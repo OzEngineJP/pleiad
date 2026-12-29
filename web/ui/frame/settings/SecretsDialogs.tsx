@@ -31,6 +31,7 @@ export function ScopeField({ label, value, onChange, rows, recent, chooseFolder,
   chooseFolder?: () => Promise<string | null>; noneLabel?: string; onlyNone?: boolean; hint?: string; t: Translate;
 }) {
   const [typing, setTyping] = useState(value === CHOOSE);
+  const [path, setPath] = useState('');
   const current = value === NONE || value === CHOOSE ? 'all' : scopeOfKey(value);
   const options = useMemo(() => {
     const folders = folderCandidates(current, rows, recent);
@@ -40,13 +41,14 @@ export function ScopeField({ label, value, onChange, rows, recent, chooseFolder,
     return items;
   }, [current, rows, recent, value, t]);
   const pick = async (next: string) => {
-    if (next !== CHOOSE) { setTyping(false); onChange(next); return; }
+    if (next !== CHOOSE) { setTyping(false); setPath(''); onChange(next); return; }
     if (chooseFolder) {
       const chosen = await chooseFolder().catch(() => null);
       if (chosen) onChange(chosen);
       return;
     }
     setTyping(true);
+    setPath('');
     onChange(CHOOSE);
   };
   return <>
@@ -63,8 +65,12 @@ export function ScopeField({ label, value, onChange, rows, recent, chooseFolder,
     {typing && value !== NONE && <Field label={t('secrets.scope.pathAria')}>
       <Input type="text" autoFocus autoComplete="off" spellCheck={false} maxLength={1024}
         placeholder={t('secrets.scope.pathPlaceholder')}
-        value={value === CHOOSE ? '' : value}
-        onChange={event => { const path = event.currentTarget.value.trim(); onChange(path || CHOOSE); }} />
+        value={path}
+        onChange={event => {
+          const typed = event.currentTarget.value;
+          setPath(typed);
+          onChange(typed.trim() || CHOOSE);
+        }} />
     </Field>}
   </>;
 }

@@ -489,6 +489,46 @@ test('the import dialog cannot import while a chosen folder has an empty path', 
   expect(calls.find(call => call.op === 'secrets.import')!.args).toMatchObject({ scope: 'all' });
 });
 
+test('typing a folder path with spaces keeps the spaces in the field and in the saved scope', async () => {
+  const { request, calls } = host();
+  mount(request);
+  await ready();
+  fireEvent.click(screen.getByRole('button', { name: 'secrets.add.open' }));
+  type('secrets.fields.envName', 'FAKE_SPACED');
+  type('secrets.fields.value', FAKE_VALUE);
+  const place = () => within(dialog()).getByLabelText(SCOPE) as HTMLSelectElement;
+  const pathField = () => within(dialog()).getByLabelText('secrets.scope.pathAria') as HTMLInputElement;
+  fireEvent.change(place(), { target: { value: CHOOSE } });
+  const typed = 'C:/My Folder';
+  for (const char of typed) fireEvent.change(pathField(), { target: { value: pathField().value + char } });
+  expect(pathField().value).toBe(typed);
+  expect(place().value).toBe(typed);
+  fireEvent.click(within(dialog()).getByRole('button', { name: 'secrets.add.submit' }));
+  await waitFor(() => expect(sentSaves(calls)).toHaveLength(1));
+  expect(sentSaves(calls)[0].args).toMatchObject({ env: { name: 'FAKE_SPACED', scope: { folders: ['C:/My Folder'] } } });
+});
+
+test('choosing the folder option again after another choice starts with an empty field', async () => {
+  const { request } = host();
+  mount(request);
+  await ready();
+  edit('LOCAL_TOKEN');
+  const place = () => within(dialog()).getByLabelText(SCOPE) as HTMLSelectElement;
+  const pathField = () => within(dialog()).getByLabelText('secrets.scope.pathAria') as HTMLInputElement;
+  fireEvent.change(place(), { target: { value: CHOOSE } });
+  fireEvent.change(pathField(), { target: { value: 'D:\\fake' } });
+  expect(pathField().value).toBe('D:\\fake');
+  fireEvent.change(place(), { target: { value: 'all' } });
+  expect(within(dialog()).queryByLabelText('secrets.scope.pathAria')).toBeNull();
+  fireEvent.change(place(), { target: { value: CHOOSE } });
+  expect(pathField().value).toBe('');
+  fireEvent.change(pathField(), { target: { value: 'D:\\fake\\another' } });
+  fireEvent.change(place(), { target: { value: 'D:\\' } });
+  expect(within(dialog()).queryByLabelText('secrets.scope.pathAria')).toBeNull();
+  fireEvent.change(place(), { target: { value: CHOOSE } });
+  expect(pathField().value).toBe('');
+});
+
 test('a list reload while the dialog is open does not bring back old values for fields that were not changed', async () => {
   let notify: (event: object) => void = () => {};
   const rows = rowsOf();
