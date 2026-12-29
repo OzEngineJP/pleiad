@@ -32,6 +32,12 @@ export function SaveResult({ job }: { job?: Job }) {
   </small> : <RunningMark title={t('pending.loading')} />;
 }
 
+/** 行を持たない変更の待ち。待ちの文は出さず、回る印の名前（読み上げ・ツールチップ）だけで伝える */
+function SaveWait({ refresh }: { refresh?: boolean }) {
+  const name = t(refresh ? 'pending.reloading' : 'pending.saving');
+  return <div className="setting-row-actions" role="status" aria-label={name}><RunningMark title={name} /></div>;
+}
+
 /** 行の失敗。saveKey の下にぶら下がるもの（saveKey/エージェント）も含めて、名前の下に並べる */
 export function SaveErrors({ saveKey }: { saveKey?: string | readonly string[] }) {
   const { jobs } = useSettingChanges();
@@ -67,11 +73,11 @@ export function SettingSaves({ connection, id, children }: {
       <div className="setting-row-actions">{!refreshing && <Button className="btn" onClick={() => void refresh().catch(noop)}>{t('stopped.fetch')}</Button>}</div>
     </div>}
     {jobs.filter(job => !job.row || job.separate).map(job => <div className="setting-row" key={job.key}>
-      <div className="setting-row-info nf-info">
-        <span className="setting-row-label nf-label">{job.label || t(job.refresh ? 'stopped.fetching' : 'stopped.saving')}</span>
+      {(job.label || job.error) && <div className="setting-row-info nf-info">
+        {job.label && <span className="setting-row-label nf-label">{job.label}</span>}
         {job.error && <SaveResult job={job} />}
-      </div>
-      <div className="setting-row-actions">{!job.error && <SaveResult job={job} />}</div>
+      </div>}
+      {!job.error && <SaveWait refresh={job.refresh} />}
     </div>)}
   </Context.Provider>;
 }

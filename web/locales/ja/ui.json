@@ -2,8 +2,6 @@
   "stopped": {
     "retry": "もう一度",
     "fetch": "取り直す",
-    "saving": "保存を待っています",
-    "fetching": "取り直しています",
     "saveFailed": "保存できませんでした：{{reason}}",
     "rejected": "変更が受け付けられませんでした",
     "lastRead": "最後に確認した日時 {{time}}",

@@ -2,8 +2,6 @@
   "stopped": {
     "retry": "Try again",
     "fetch": "Refresh",
-    "saving": "Waiting to save",
-    "fetching": "Fetching again",
     "saveFailed": "Could not save: {{reason}}",
     "rejected": "The change was rejected.",
     "lastRead": "Last checked {{time}}",

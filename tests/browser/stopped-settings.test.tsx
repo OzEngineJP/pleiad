@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { createHostRouter } from '../../web/host-router.mjs';
+import { t } from '../../web/i18n.mjs';
 import { createStoppedSettings } from '../../web/ui/data/stopped-settings.mjs';
 import { SettingSaves } from '../../web/ui/patterns/SettingSave';
 import { SettingRow } from '../../web/ui/patterns/SettingRow';
@@ -128,6 +129,25 @@ test('an agent chip shows its wait, takes a second press and retries after a fai
   fireEvent.click(chip());
   await act(async () => complete('ready'));
   expect(send.mock.calls.map(call => call[1].on)).toEqual([false]);
+});
+
+test('a change without a row waits with only a named mark, and fails without room for a missing name', async () => {
+  const { connection, complete } = fixture();
+  const request = connection.forSection('skills');
+  const { container } = render(<SettingSaves connection={connection} id="skills"><i /></SettingSaves>);
+  await act(async () => {
+    void request('setPlyInstructions', { action: 'save', name: 'Named', body: '' }).catch(() => {});
+    void request('setPlyInstructions', { action: 'delete' }).catch(() => {});
+    void connection.refresh('skills').catch(() => {});
+  });
+  const rows = () => [...container.querySelectorAll('.setting-row')];
+  expect(rows().map(row => row.textContent)).toEqual(['Named', '', '']);
+  const names = screen.getAllByRole('status').map(mark => mark.getAttribute('aria-label'));
+  expect(names).toEqual([t('pending.saving'), t('pending.saving'), t('pending.reloading')]);
+  await act(async () => complete('cloud-stopped'));
+  expect(screen.queryAllByRole('status')).toEqual([]);
+  expect(screen.getAllByRole('alert')).toHaveLength(3);
+  expect(rows().map(row => row.querySelector('.setting-row-label')?.textContent)).toEqual(['Named', undefined, undefined]);
 });
 
 test('a waiting plugin row is shown only in the scope it was changed in', async () => {
