@@ -17,6 +17,7 @@ import { settingsPages } from './frame-settings.mjs';
 export const nearbyOnly = new Map([
   ['remote.manage', 'setRemoteSettings'], ['remote.pair', 'remotePairingStart'],
   ['notify.addPhone', 'remotePairingStart'], ['ai.plusLogin', 'plusLogin'],
+  ['sharing', 'sharedHostPolicySet'],
 ]);
 
 // サーバーで許されていても、OS の操作や手元のブラウザーを使う入口は対象の PC だけに置く。
