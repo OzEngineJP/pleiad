@@ -47,7 +47,7 @@ function firstDiff(a, b, at = '') {
 /** 画面の読み口（web/stopped-cloud-read.mjs）。画面が実際に呼ぶ名前と引数で、まとめ読みから引けること */
 async function screen(t, reply) {
   let reads = 0, clock = 0, answer = reply;
-  const access = createStoppedCloudAccess({ read: async () => { reads++; return structuredClone(answer); }, now: () => clock });
+  const access = createStoppedCloudAccess({ read: async () => { reads++; return structuredClone(answer); }, savedSettings: id => id === 'h1', now: () => clock });
   const calls = [
     ['prefs', {}], ['contextSettings', {}], ['contextScopes', {}], ['plyInstructions', {}], ['listPlyMcp', {}],
     ['readPlyMcp', { name: 'fake-stdio' }], ['mcpAuthStatus', {}], ['mcpAuthStatus', { name: 'fake-http' }],
@@ -84,16 +84,15 @@ async function screen(t, reply) {
   await access.command('h1', 'prefs', {});
   t.ok('時間が経てば読み直す', reads === 2, String(reads));
 
-  // 保存値を読まない画面（PC 版）は、まとめ読みに行かない
+  // 設定で選んでいないホストには、まとめ読みに行かない
   answer = reply;
   reads = 0;
-  const plain = createStoppedCloudAccess({ read: async () => { reads++; return structuredClone(answer); }, savedSettings: () => false });
   const codes = [];
   for (const [command, args] of [['prefs', {}], ['models', { backend: 'pleiad-agent' }], ['invoke', { op: 'settings.list', args: {} }]]) {
-    codes.push(await plain.command('h1', command, args).then(() => 'ok', (e) => e.code));
+    codes.push(await access.command('h2', command, args).then(() => 'ok', (e) => e.code));
   }
-  const backends = await plain.command('h1', 'backends', {});
-  t.ok('PC 版の画面は設定のまとめ読みに行かず、今までと同じ失敗にする（エージェントの一覧は今までどおり出る）',
+  const backends = await access.command('h2', 'backends', {});
+  t.ok('選んでいないホストの設定はまとめ読みに行かず、今までと同じ失敗にする（エージェントの一覧は今までどおり出る）',
     reads === 0 && backends.length > 0 && codes.join() === 'unsupported-stopped-read,unsupported-stopped-read,stopped-unavailable', `reads=${reads} ${codes}`);
 }
 

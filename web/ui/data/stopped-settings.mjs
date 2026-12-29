@@ -1,3 +1,4 @@
+import { hostAccessLost } from '../../host-connection.mjs';
 import { isNoHost } from '../../host-ref.mjs';
 import { t } from '../../i18n.mjs';
 import { stoppedTreatment, isWakingQuery } from '../../stopped-treatment.mjs';
@@ -45,16 +46,15 @@ function writes(command, args) {
 const unavailable = () => t('app.hostNotice.capacity.title');
 
 /** 設定を離れても残る、接続ごとの待ち行列。起動と送信を分け、起動待ちの先頭も差し替えられるようにする。 */
-export function createStoppedSettings({ current, settle, send, reason = unavailable }) {
+export function createStoppedSettings({ host, settle, send, reason = unavailable }) {
   const listeners = new Set();
   const jobs = new Map();
   const reads = new Map();
-  let host;
+  let offState;
   let flight;
   let serial = 0;
   let revision = 0;
   let wasStopped = false;
-  let unsubscribe;
   let snapshot = { revision, jobs: [], reads: new Map(), stopped: false };
   function publish() {
     snapshot = { revision, jobs: [...jobs.values()].map(job => job.view), reads: new Map(reads),
@@ -62,16 +62,11 @@ export function createStoppedSettings({ current, settle, send, reason = unavaila
     for (const listener of listeners) listener();
   }
   function sync() {
-    const next = current();
-    if (host !== next) {
-      unsubscribe?.();
-      host = next;
-      unsubscribe = host?.onState?.(sync);
-      wasStopped = false;
+    // 1 つの行列は最後まで同じホストを受け持つ。画面で選ぶホストが替わっても捨てない
+    if (!offState) offState = host?.onState?.(sync);
+    if (hostAccessLost(host?.state)) {
       flight = null;
-      for (const job of jobs.values()) job.reject(new Error(unavailable()));
-      jobs.clear();
-      reads.clear();
+      for (const job of jobs.values()) if (!job.started && !job.view.error) fail(job, unavailable());
     }
     if (host?.state === 'cloud-stopped') wasStopped = true;
     if (host?.state === 'ready' && wasStopped) {
@@ -92,20 +87,19 @@ export function createStoppedSettings({ current, settle, send, reason = unavaila
     }
     job.reject(Object.assign(new Error(message), { settingFailed: true, commandRejected: true }));
   }
-  async function drain(target, token) {
+  async function drain(token) {
     try {
-      if (target.state !== 'ready') await settle(target);
+      if (!hostAccessLost(host.state) && host.state !== 'ready') await settle(host);
     } catch { /* 接続状態で判定する */ }
     if (flight !== token) return;
-    if (target !== current()) return sync();
-    if (target.state !== 'ready') {
-      for (const job of jobs.values()) if (!job.view.error) fail(job, reason(target));
+    if (host.state !== 'ready') {
+      for (const job of jobs.values()) if (!job.view.error) fail(job, reason(host));
     } else {
       const versions = new Map();
       while (flight === token) {
         const job = [...jobs.values()].find(item => !item.view.error);
         if (!job) break;
-        if (target !== current() || target.state !== 'ready') {
+        if (host.state !== 'ready') {
           fail(job, unavailable());
           continue;
         }
@@ -136,14 +130,13 @@ export function createStoppedSettings({ current, settle, send, reason = unavaila
     if (previous && !previous.started) previous.resolve(promise);
     if (!flight) {
       flight = {};
-      void drain(host, flight);
+      void drain(flight);
     }
     publish();
     return promise;
   }
-  const waiting = () => Boolean(flight || current()?.state === 'cloud-stopped');
+  const waiting = () => Boolean(flight || host?.state === 'cloud-stopped');
   function refresh(section) {
-    if (host !== current()) sync();
     if (!waiting()) {
       reads.delete(section);
       revision++;
@@ -154,7 +147,6 @@ export function createStoppedSettings({ current, settle, send, reason = unavaila
   }
   function forSection(section) {
     return async (command, args = {}, options) => {
-      if (host !== current()) sync();
       const a = command === 'invoke' ? args.args ?? {} : args;
       // 場所を place（フォルダーのパス。共通の範囲は null か 'default'）だけで渡す操作がある
       const folder = a.folder ?? a.cwd ?? (a.place && a.place !== 'default' ? a.place : undefined);
@@ -177,10 +169,9 @@ export function createStoppedSettings({ current, settle, send, reason = unavaila
           return result;
         });
       }
-      const target = host;
       try {
         const result = await send(command, args, options);
-        if (target && target === host && target.state !== 'ready' && (result?.lastReadAt || result?.devicesUnknown)) {
+        if (host && host.state !== 'ready' && (result?.lastReadAt || result?.devicesUnknown)) {
           reads.set(section, { at: result.lastReadAt, unknown: result.devicesUnknown });
           publish();
         }
@@ -189,8 +180,8 @@ export function createStoppedSettings({ current, settle, send, reason = unavaila
         if (isNoHost(error) || error?.code === 'stopped-unavailable') {
           const message = isNoHost(error) ? unavailable() : error.messageKey === 'stopped.background'
             ? t('stopped.background') : t('stopped.unavailable');
-          if (section && target === host && !writes(command, args)) {
-            if (target?.state !== 'ready') {
+          if (section && !writes(command, args)) {
+            if (host?.state !== 'ready') {
               const optional = a.key === 'shellTool' || command === 'efforts' || args.op === 'mcp.authStatus';
               // 推論の深さだけが読めないときは、理由をその行に出す
               reads.set(section, { ...reads.get(section), missing: !optional, unknown: optional, message, scope: a.scope, folder,
@@ -198,13 +189,13 @@ export function createStoppedSettings({ current, settle, send, reason = unavaila
             }
             publish();
           }
-          throw new Error(message);
+          throw Object.assign(new Error(message), { code: error.code });
         }
         throw error;
       }
     };
   }
   sync();
-  return { forSection, refresh, sync, waiting, dispose: () => unsubscribe?.(), getSnapshot: () => snapshot,
+  return { forSection, refresh, sync, waiting, dispose: () => offState?.(), getSnapshot: () => snapshot,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); } };
 }

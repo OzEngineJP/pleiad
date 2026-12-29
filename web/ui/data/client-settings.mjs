@@ -1,3 +1,4 @@
+import { createBotEnablement } from '../../bot-enablement.mjs';
 import { readPlaceStatus } from '../data-location/status.mjs';
 import { noticeOf } from '../../plus-host-link.mjs';
 import { settleForSend } from '../../host-router.mjs';
@@ -88,21 +89,21 @@ export function createClientSettings(dependencies) {
       get hostName() { return remoteBridge(window) || plusBrowser ? remoteHostDisplay(remoteBridge(window), runtime.hostName) : ''; },
       refresh() {
         if (inflight) return inflight;
-        inflight = requestHost('cliSelectionStatus', { backend: backendId }).then(result => { status = result; error = ''; }).catch(err => { error = String(err?.message ?? err ?? ''); }).finally(() => { inflight = null; tell(); });
+        inflight = settingsConnection.requestFor('setup')('cliSelectionStatus', { backend: backendId }).then(result => { status = result; error = ''; }).catch(err => { error = String(err?.message ?? err ?? ''); }).finally(() => { inflight = null; tell(); });
         return inflight;
       },
       async select(path) {
         error = '';
-        try { status = await requestHost('cliSelectionSelect', { path, backend: backendId }); tell(); return status; } catch (err) { fail(err); }
+        try { status = await settingsConnection.requestFor('setup')('cliSelectionSelect', { path, backend: backendId }); tell(); return status; } catch (err) { fail(err); }
       },
-      async probe(path) { return requestHost('cliSelectionProbe', { path, backend: backendId }); },
+      async probe(path) { return settingsConnection.requestFor('setup')('cliSelectionProbe', { path, backend: backendId }); },
       async switchNow() {
         error = '';
-        try { status = await requestHost('cliSelectionSwitchNow', { backend: backendId }); tell(); return status; } catch (err) { fail(err); }
+        try { status = await settingsConnection.requestFor('setup')('cliSelectionSwitchNow', { backend: backendId }); tell(); return status; } catch (err) { fail(err); }
       },
       // 失敗の分類も途中の状態も status で届く。返事を受け取れなかったとき（接続が切れた）は、今の状態を読み直す
       async update() {
-        try { status = await requestHost('cliUpdate', { backend: backendId }); error = ''; tell(); } catch { await source.refresh(); }
+        try { status = await settingsConnection.requestFor('setup')('cliUpdate', { backend: backendId }); error = ''; tell(); } catch { await source.refresh(); }
       },
       event(ev) {
         if (!ev.status) return;
@@ -116,7 +117,9 @@ export function createClientSettings(dependencies) {
     return source;
   }
 
-  const onboarding = setupOnboarding({ request: requestHost,
+  // アカウントや端末の管理は、設定で選んだホストにかかわらず画面の接続先で行う。
+  const requestOwn = (...args) => settingsConnection.settingsTarget(ownHostIdOrNull()).request(...args);
+  const onboarding = setupOnboarding({ request: requestOwn,
     getAuth: () => new Map([...state.auth].map(([id, st]) => [id, authCancelling.has(id) ? { ...st, cancelling: true } : st])),
     kit: agentRows, capabilities: (id) => state.backends.find((b) => b.id === id)?.capabilities,
     loadEndpoints: () => loadConfirmedEndpoints(true), getEndpoints: () => dependencies.confirmedEndpoints,
@@ -235,13 +238,10 @@ export function createClientSettings(dependencies) {
 
   function startSettings() {
     settingsConnection = createSettingsConnection({
-      cloud: plusBrowser ? {
-        current: () => {
-          const id = ownHostIdOrNull();
-          if (!id || dependencies.plusHost?.status?.readOnly) return null;
-          const host = dependencies.hostConnections.hostConnection(id);
-          return host.cloud ? host : null;
-        },
+      hostConnections: dependencies.hostConnections,
+      ownHostId: ownHostIdOrNull,
+      initial: id => id === ownHostIdOrNull() ? { prefs: state.prefs, backends: state.backends, locale: state.locale } : undefined,
+      cloud: {
         reason: host => {
           const notice = noticeOf({ state: 'cloud-unavailable', reason: host.wakeReason });
           // i18n-dynamic: app.hostNotice.
@@ -249,25 +249,27 @@ export function createClientSettings(dependencies) {
         },
         settle: host => settleForSend(host, { cause: 'settings' }),
         subscribe: listener => dependencies.plusHost?.subscribeStatus(listener),
-      } : null,
+      },
       transport: { request: requestHost, subscribe: transport.subscribe }, accounts: sessionStore.connections, navigate: frame.navigate,
     });
-    settingsTransport = { request: settingsConnection.requestFor('voice'), subscribe: transport.subscribe };
+    settingsTransport = { request: settingsConnection.requestFor('voice'), subscribe: settingsConnection.subscribeFrames };
     // bot の電源も、止まっているクラウドでは保存値を読み、ほかの行と同じ待ちで保存する
     const { stopped } = settingsConnection;
     const power = (op, args) => settingsConnection.requestFor('general')('invoke', { op, args: { key: 'botEnabled', ...args } }).then(result => result.value);
-    const botPower = stopped && botEnablement ? {
-      read: () => stopped.getSnapshot().stopped ? power('settings.get') : botEnablement.read(),
+    const enabled = createBotEnablement(settingsConnection.operations.invoke);
+    const botPower = botEnablement ? {
+      read: () => stopped.getSnapshot().stopped ? power('settings.get') : enabled.read(),
       write: value => power('settings.set', { value }),
     } : botEnablement;
+    const initial = settingsConnection.target().initial;
     deviceSettings = createDeviceSettings({
       transport: settingsTransport, connection: settingsConnection,
-      initialLocale: state.locale, initialTheme: savedTheme(), initialPrefs: state.prefs, applyTheme,
+      initialLocale: initial.locale, initialTheme: savedTheme(), initialPrefs: initial.prefs, applyTheme,
       loginItem: !remoteBridge(window) ? desktopBridge(window)?.loginItem : undefined,
       platform: desktopBridge(window)?.platform,
       botEnablement: botPower,
     });
-    autoCompactionSettings = createAutoCompactionSettings(settingsTransport, { prefs: state.prefs, backends: state.backends });
+    autoCompactionSettings = createAutoCompactionSettings(settingsTransport, initial);
     memorySettings = { power: deviceSettings.general };
     dependencies.updatesUi = createUpdateSettings({
       desktop: desktopBridge(window), remote: Boolean(remoteBridge(window)),
@@ -314,19 +316,19 @@ export function createClientSettings(dependencies) {
       get current() { return { backend: state.shownBackend, model: state.model || state.models['']?.resolvesTo || '' }; },
     };
     remoteSettings = createRemoteSettings({
-      request: requestHost, open: onboarding.open, plusHosts, otherRows: dependencies.otherRows,
+      request: requestOwn, open: onboarding.open, plusHosts, otherRows: dependencies.otherRows,
       // ワークスペースのホストは、新しい Plus は plus-workspace の hosts の節、古い Plus は plus-organization、デスクトップ版は workspace のページ
       workspaceHosts: workspaceHostsLink(frame, (page, path) => settingsConnection.openSettings(page, path)),
     });
     mountRemoteApproval(remoteSettings);
     // 設定 › Pleiad Plus
     plusSettings = createPlusSettings({
-      request: requestHost, getPrefs: () => state.prefs,
+      request: requestOwn, getPrefs: () => state.prefs,
       confirmLogout: () => dataLocation?.location.confirmLogout(state.runningIds.size),
       refreshBilling(reconcile) {
         const command = 'plusBillingRefresh';
         const args = { reconcile };
-        return requestHost(command, args);
+        return requestOwn(command, args);
       },
     });
     mountPlusApproval(plusSettings);
@@ -352,7 +354,7 @@ export function createClientSettings(dependencies) {
         sendNotice: dependencies.connStatus.setSendNotice,
         otherRows: dependencies.otherRows, invoke: settingsOperations.invoke, plus: plusSettings, remote: remoteSettings,
         peers: {
-          list: () => requestHost('workspaceHosts', {}),
+          list: () => requestOwn('workspaceHosts', {}),
           desktop: desktopBridge(window), here: ownHostIdOrNull,
           connect: id => dependencies.hostConnections.hasTransport(id) ? dependencies.hostConnections.hostConnection(id) : null,
         },
@@ -445,16 +447,16 @@ export function createClientSettings(dependencies) {
   function startDesktopSources() {
     // 設定 › 全般 › 常駐（デスクトップ版だけ。状態は remoteStatus の resident）
     // 設定 › 通知。この PC の設定とスマホの一覧（スマホの種類・ロック画面の会話名はスマホのアプリで変える）
-    browserSettings = createBrowserSettings({ ...settingsTransport, request: settingsConnection.requestFor('browser') }, { prefs: state.prefs, chromeCapability: null, chromeWaiting: [] });
-    inputSettings = createInputSettings(settingsConnection, { prefs: state.prefs, backends: state.backends });
+    browserSettings = createBrowserSettings({ ...settingsTransport, request: settingsConnection.requestFor('browser') }, { prefs: settingsConnection.target().initial.prefs, chromeCapability: null, chromeWaiting: [] });
+    inputSettings = createInputSettings(settingsConnection, settingsConnection.target().initial);
     notifySettings = createNotificationSettings(settingsConnection, pc => { dependencies.notifyPc = pc; });
     // 設定 › 秘密情報と変数。使っている所のリンクは、接続先は設定 › 接続先のそのエージェント、ほかはそのページ・タブへ
     apiKeysSettings = { request: settingsConnection.requestFor('apiKeys'), subscribe: settingsConnection.subscribe,
-      storage: createSecretStorageWatch({ request: requestHost, subscribe: listener => {
+      storage: createSecretStorageWatch({ request: settingsConnection.requestFor(''), subscribe: listener => {
         // 止まっているクラウドは ready を流さない。止まっていると分かったところで、起こさずに読む
         const { stopped } = settingsConnection;
         const off = stopped?.subscribe(() => { if (stopped.getSnapshot().stopped) listener({ kind: 'ready' }); });
-        const detach = transport.subscribe(listener);
+        const detach = settingsConnection.subscribeFrames(listener);
         return () => { off?.(); detach(); };
       } }),
       openEndpoints: openAgentConns, openPage: (path) => settingsConnection.openSettings(path),
@@ -466,7 +468,7 @@ export function createClientSettings(dependencies) {
         return typeof chosen === 'string' && chosen ? chosen : null;
       } : undefined };
     // 設定 › リモート接続 › 組織と共有（PC だけ出る。組織のクラウドには出ない）。フォルダーの候補と選び方は秘密情報と変数の画面と同じ
-    sharingSettings = createSharingSettings({ request: requestHost,
+    sharingSettings = createSharingSettings({ request: requestOwn,
       recentFolders: apiKeysSettings.recentFolders, chooseFolder: apiKeysSettings.chooseFolder });
     contextSettings = {
       request: settingsConnection.requestFor('instructions'), requestFor: settingsConnection.requestFor, subscribe: settingsConnection.subscribe,

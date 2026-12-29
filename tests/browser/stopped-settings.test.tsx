@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, expect, test, vi } from 'vitest';
 import { createHostRouter } from '../../web/host-router.mjs';
 import { t } from '../../web/i18n.mjs';
+import { createSettingsTargets } from '../../web/ui/data/settings-target.mjs';
 import { createStoppedSettings } from '../../web/ui/data/stopped-settings.mjs';
 import { SettingSaves } from '../../web/ui/patterns/SettingSave';
 import { SettingRow } from '../../web/ui/patterns/SettingRow';
@@ -16,7 +17,7 @@ function fixture() {
   let finish: () => void;
   const settle = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
   const send = vi.fn(async (_command: string, args: any) => args);
-  const connection = createStoppedSettings({ current: () => host, settle, send });
+  const connection = createStoppedSettings({ host, settle, send });
   const complete = (state: string) => {
     host.state = state;
     connection.sync();
@@ -91,7 +92,7 @@ test('failed addition keeps the draft in memory only and never exposes the paylo
 test('a missing own host in the real router is translated at the settings boundary', async () => {
   const router = createHostRouter({ localHostId: () => '', hostConnections: {}, localRequestHost: vi.fn() });
   await expect(router.requestHost('notifyStatus')).rejects.toMatchObject({ code: 'NO_HOST' });
-  const connection = createStoppedSettings({ current: () => null, settle: vi.fn(), send: router.requestHost });
+  const connection = createStoppedSettings({ host: null, settle: vi.fn(), send: router.requestHost });
   await expect(connection.forSection('notify')('notifyStatus')).rejects.not.toThrow(/NO_HOST|notifyStatus/);
   expect(connection.getSnapshot().reads.get('notify').missing).toBe(true);
 });
@@ -178,4 +179,34 @@ test('the default connection waits with its own agent and keeps the endpoint apa
   complete('ready');
   await Promise.all(saves);
   expect(send).toHaveBeenCalledTimes(2);
+});
+
+test('two hosts keep independent saves, including failures, retries and revoked access', async () => {
+  const a = 'a'.repeat(26), b = 'b'.repeat(26);
+  const hosts = { [a]: { state: 'cloud-stopped' }, [b]: { state: 'cloud-stopped' } };
+  const send = vi.fn(async (_name, args) => args.hostId);
+  const wakes = new Map<object, () => void>();
+  const pool = createSettingsTargets({ hostConnections: { hostConnection: (id: string) => hosts[id] }, send,
+    settle: (host: object) => new Promise<void>(resolve => wakes.set(host, resolve)), reason: () => 'offline', initial: undefined });
+  const first = pool.settingsTarget(a), second = pool.settingsTarget(b);
+  const save = (id: string) => pool.settingsTarget(id).request('setPref', { key: 'enabled', value: true }).catch(() => false);
+  const one = save(a), two = save(b);
+  const marker = crypto.randomUUID();
+  const edit = second.invoke('secrets.save', { mode: 'edit', name: 'item', value: marker }).catch(() => false);
+  expect(JSON.stringify(second.pending.getSnapshot()).includes(marker)).toBe(false);
+  expect(pool.pendingCounts()).toEqual({ total: 3, byHost: { [a]: 1, [b]: 2 } });
+  hosts[b].state = 'no-access';
+  second.pending.sync();
+  hosts[b].state = 'ready';
+  wakes.get(hosts[b])!();
+  expect(await Promise.all([two, edit])).toEqual([false, false]);
+  expect(second.pending.getSnapshot().jobs.every((job: any) => job.error)).toBe(true);
+  expect(send).not.toHaveBeenCalled();
+  wakes.get(hosts[a])!();
+  expect(await one).toBe(false);
+  hosts[a].state = 'ready';
+  first.pending.getSnapshot().jobs[0].retry();
+  await waitFor(() => expect(pool.pendingCounts().byHost).toEqual({ [b]: 2 }));
+  expect(send.mock.calls.map(([, args]) => args.hostId)).toEqual([a]);
+  pool.dispose();
 });

@@ -45,12 +45,12 @@ test('device settings read on entry and preserve resident, appearance, computer 
     return () => { listeners.delete(listener); };
   } };
   const invalidate = () => {};
-  const connection = createSettingsConnection({ transport, navigate: vi.fn(),
+  const connection = createSettingsConnection({ ownHostId: () => 'a'.repeat(26), hostConnections: { hostConnection: () => transport }, transport, navigate: vi.fn(),
     accounts: { claude: { invalidate }, accounts: { invalidate }, endpoints: { invalidate } } as Parameters<typeof createSettingsConnection>[0]['accounts'],
   });
   const applyTheme = vi.fn();
   const setLogin = vi.fn(async enabled => ({ supported: true, enabled }));
-  const device = createDeviceSettings({ transport, connection, initialLocale: { setting: 'auto', lang: 'ja' }, initialTheme: 'auto', applyTheme,
+  const device = createDeviceSettings({ transport: { request: connection.requestFor('voice'), subscribe: connection.subscribeFrames }, connection, initialLocale: { setting: 'auto', lang: 'ja' }, initialTheme: 'auto', applyTheme,
     loginItem: { get: async () => ({ supported: true, enabled: false }), set: setLogin },
   });
   await device.refreshResident();
@@ -66,7 +66,7 @@ test('device settings read on entry and preserve resident, appearance, computer 
   fireEvent.click(await screen.findByRole('button', { name: 'settings.appearance.theme.dark' }));
   expect(applyTheme).toHaveBeenCalledWith('dark');
   fireEvent.click(document.querySelector('[data-locale="en"]')!);
-  expect(request).toHaveBeenCalledWith('setPref', { key: 'locale', value: 'en' });
+  expect(request).toHaveBeenCalledWith('setPref', { hostId: 'a'.repeat(26), key: 'locale', value: 'en' }, undefined);
   emit({ type: 'prefs', locale: { setting: 'en', lang: 'en' }, prefs: { computerUse: {
     alwaysAllowed: [{ id: 'exe:a.exe', kind: 'exe', name: 'A' }, { id: 'exe:b.exe', kind: 'exe', name: 'B' }],
   } } });
@@ -89,7 +89,7 @@ test('device settings read on entry and preserve resident, appearance, computer 
   fireEvent.click(choose);
   expect(document.activeElement).toBe(reply);
   fireEvent.change(language, { target: { value: 'en' } });
-  expect(request).toHaveBeenCalledWith('invoke', { op: 'settings.set', args: { key: 'voice', value: { language: 'en' } } }, undefined);
+  expect(request).toHaveBeenCalledWith('invoke', { hostId: 'a'.repeat(26), op: 'settings.set', args: { key: 'voice', value: { language: 'en' } } }, undefined);
   route();
   remoteSource.dispose();
   device.dispose();
@@ -146,10 +146,10 @@ test('remote/Plus client keeps browser language in appearance settings when host
     },
   };
   const invalidate = () => {};
-  const connection = createSettingsConnection({ transport, navigate: vi.fn(),
+  const connection = createSettingsConnection({ ownHostId: () => 'a'.repeat(26), hostConnections: { hostConnection: () => transport }, transport, navigate: vi.fn(),
     accounts: { claude: { invalidate }, accounts: { invalidate }, endpoints: { invalidate } } as Parameters<typeof createSettingsConnection>[0]['accounts'],
   });
-  const device = createDeviceSettings({ transport, connection, initialLocale: { setting: 'auto', lang: 'ja' }, initialTheme: 'auto', applyTheme: vi.fn() });
+  const device = createDeviceSettings({ transport: { request: connection.requestFor('voice'), subscribe: connection.subscribeFrames }, connection, initialLocale: { setting: 'auto', lang: 'ja' }, initialTheme: 'auto', applyTheme: vi.fn() });
   try {
     act(() => listeners.forEach(listener => listener({ kind: 'ready', locale: { setting: 'auto', lang: 'en', explicit: false } }, 1)));
     expect(device.appearance.getSnapshot().locale).toEqual({ setting: 'auto', lang: 'ja' });

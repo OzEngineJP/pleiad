@@ -1321,7 +1321,12 @@ function settingsHost(navigate = vi.fn()) {
       return () => listeners.delete(listener);
     },
   };
-  const connection = createSettingsConnection({ transport, accounts, navigate });
+  const connection = createSettingsConnection({ ownHostId: () => 'a'.repeat(26), hostConnections: { hostConnection: () => transport },
+    transport: { ...transport, request(command, { hostId, ...args } = {}, options) {
+      expect(hostId).toBe('a'.repeat(26));
+      if (options) return request(command, args, options);
+      return Object.keys(args).length ? request(command, args) : request(command);
+    } }, accounts, navigate });
   return {
     connection, request, navigate, accounts, listeners, transport,
     receive(frame: object, generation = 2) {

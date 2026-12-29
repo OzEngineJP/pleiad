@@ -350,7 +350,9 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
       /** つなぎ直す（承認のあとや error の再試行） */
       retry() { return kind === 'peer' || kind === 'desktop' ? peer?.retry?.() : isBaseLink() ? plus.retry() : undefined; },
       approve() { if (kind === 'peer') peer?.approve?.(); else if (isBaseLink()) plus.approve(); },
-      close() {
+      close(removed = false) {
+        // 初回の起動で仮の接続を閉じるときは、実 ID への引き継ぎを妨げない。
+        if (removed) set('no-access');
         for (const dispose of disposers) dispose();
         disposers = [];
         listeners.clear();
@@ -370,6 +372,12 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
       const fresh = isFreshCloud(hostId);
       const key = fresh ? hostId : hostIdOf(hostId, 'hostConnection');
       let entry = entries.get(key);
+      // hello より前に別のホストとして開いた口を、画面自身の接続に使い続けない。
+      if (entry && entry.kind !== 'own' && isLocal(key)) {
+        entries.delete(key);
+        entry.close();
+        entry = null;
+      }
       if (!entry) {
         entries.set(key, entry = build(key));
         if (fresh) {
@@ -398,7 +406,7 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
     openHosts() { return [...entries.keys()].filter(isHostId); },
     /** 口を閉じる（状態の覚えは呼び出し側が持つ） */
     closeHost(hostId) {
-      entries.get(hostId)?.close();
+      entries.get(hostId)?.close(true);
       entries.delete(hostId);
     },
     closeAll() { for (const entry of entries.values()) entry.close(); entries.clear(); },
