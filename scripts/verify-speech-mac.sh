@@ -12,7 +12,7 @@ if [[ "$(lipo -archs "$contents/MacOS/Pleiad")" == arm64 ]]; then
   details=$(codesign -dv --verbose=4 "$speech" 2>&1)
   grep -q '^Authority=Developer ID Application:' <<< "$details"
   grep -q 'flags=.*runtime' <<< "$details"
-  "$speech" --version
+  if [[ "$(uname -m)" = arm64 ]]; then "$speech" --version; fi
 else
   test ! -e "$speech"
 fi
