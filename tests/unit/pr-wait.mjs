@@ -25,6 +25,47 @@ const clock = () => {
 export default async function (t) {
   t.ok('open・queue entry が無ければ not-queued で待つ', classifyPr(PR).done === false && classifyPr(PR).status === 'not-queued');
   const entry = { state: 'AWAITING_CHECKS', position: 2, enqueuedAt: '2026-12-13T00:00:00Z', estimatedTimeToMerge: 900, headCommit: { oid: 'c'.repeat(40) }, baseCommit: { oid: 'b'.repeat(40) } };
+  {
+    const seen = [];
+    const c = clock();
+    const branch = 'batch/12-123-12345678-1234-1234-1234-123456789abc';
+    const result = await waitForPr({
+      read: () => repoOf({ ...PR, timelineItems: { nodes: [removal('manual')] } }),
+      batches: () => c.now() === 0 ? [{ number: 88, branch }] : [{ number: 89, branch: branch.replace('123-', '1234-') }],
+      timeoutMs: 5000, intervalMs: 1000, ...c, onStatus: s => seen.push(s.status ?? s.result),
+    });
+    t.ok('手動の除外は該当するまとめを待ち、閉じたら removed になる',
+      seen.join() === 'batch #88,removed' && result.result === 'removed' && c.now() === 2000);
+    const next = clock();
+    const after = await waitForPr({
+      read: () => repoOf(next.now() === 2000 ? { ...PR, state: 'MERGED' }
+        : { ...PR, timelineItems: { nodes: [removal('manual')] } }),
+      batches: () => next.now() === 0 ? [{ number: 88, branch }] : [],
+      timeoutMs: 5000, intervalMs: 1000, ...next,
+    });
+    t.ok('まとめが消えた次の間隔で取り込みが反映されれば merged', after.result === 'merged' && next.now() === 2000);
+  }
+  {
+    const c = clock();
+    let reads = 0;
+    const result = await waitForPr({
+      read() {
+        reads++;
+        if (reads === 5) return repoOf({ ...PR, mergeQueueEntry: entry });
+        if (reads === 10) return repoOf({ ...PR, state: 'MERGED' });
+        throw Error('502');
+      },
+      timeoutMs: 20000, intervalMs: 1000, ...c,
+    });
+    t.ok('4回失敗して復帰すると次の4回も待てる', result.result === 'merged' && reads === 10 && c.now() === 9000);
+    const limit = clock();
+    let failures = 0;
+    let stopped = false;
+    try {
+      await waitForPr({ read() { failures++; throw Error('502'); }, timeoutMs: 20000, intervalMs: 1000, ...limit });
+    } catch (err) { stopped = err.message === '502'; }
+    t.ok('6回連続で失敗したら元の例外を返す', stopped && failures === 6 && limit.now() === 5000);
+  }
   const queued = classifyPr({ ...PR, mergeQueueEntry: entry });
   t.ok('queue entry があればその state（AWAITING_CHECKS）で待つ', queued.done === false && queued.status === 'AWAITING_CHECKS' && queued.entry.position === 2, JSON.stringify(queued));
   const requeued = classifyPr({ ...PR, mergeQueueEntry: entry, timelineItems: { nodes: [removal('failed-checks')] } });
