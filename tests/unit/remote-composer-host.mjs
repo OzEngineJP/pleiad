@@ -614,12 +614,11 @@ async function mainControlsOnRemoteHost(t) {
       connect() { requests.push('connect'); },
       async request(name) { requests.push(name); },
     };
-    // 設定の写しを読める場合も、起動や接続とは別に数える。
-    let settingsReads = 0;
-    const stoppedRead = createStoppedCloudAccess({ read: async (_, kind) => {
-      if (kind === 'settings') settingsReads++;
-      else requests.push(kind);
-    } });
+    // 手元の PC から別のホストを選ぶ画面。ブラウザー版だけが読む停止中の設定は、実際の PC 版と同じく読まない。
+    const stoppedRead = createStoppedCloudAccess({
+      savedSettings: () => false,
+      read: async (_, kind) => { requests.push(kind); },
+    });
     const stopped = createHostConnections({ plus, local: plus, stoppedRead });
     const previous = { ...hostConnections };
     hostConnections.hostConnection = id => id === 'hostownzzzzzzzzzzzzl56od73' ? previous.hostConnection(id) : stopped.hostConnection(id);
@@ -664,7 +663,6 @@ async function mainControlsOnRemoteHost(t) {
     t.ok('停止中でもモデルがあれば通常の欄と起動操作を一緒に出す',
       cached.models.cached && !cached.cloudStopped && typeof cached.startCloud === 'function');
     t.ok('写しの再表示では追加の要求を出さない', requests.join() === 'wake' && !wakes.length, JSON.stringify(requests));
-    t.ok('設定の写しを繰り返し読まない', settingsReads <= 1);
     // ブラウザー版の自分のクラウドは、モデルの取得先としては手元と同じ扱いになる。
     ports.hostAgents = { ...hostAgents, isRemote: () => false };
     t.ok('自分のクラウドも選択中のホストから起動できる', typeof mounted.get().startCloud === 'function');
