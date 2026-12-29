@@ -48,7 +48,11 @@ export async function openConnections({ target, scope, request, operations, back
     if (ev.type === 'prefs' && ev.prefs) state.prefs = ev.prefs;
     if (ev.type === 'compatEndpointsChanged') void stores.compatEndpoints.load(true).catch(noop);
     if (ev.type === 'agentAccountsChanged' || ev.type === 'claudeAccountsChanged') {
-      for (const b of backends) if (capsOf(b.id).accounts) void choices.loadAccounts(b.id, true).catch(noop);
+      // 覚えた一覧を捨ててから読み直し、読み終えてから描き直す（先に描くと、行の数が一瞬減る）
+      if (ev.type === 'claudeAccountsChanged') stores.claudeAccounts.invalidate();
+      else stores.agentAccounts.invalidate(ev.backend);
+      void Promise.all(backends.filter(b => capsOf(b.id).accounts).map(b => choices.loadAccounts(b.id))).then(() => conn.repaintConn()).catch(noop);
+      return;
     }
     if (ev.type === 'auth' && agent(ev.backend)) void checkAuthNow(agent(ev.backend));
     renderAuth();

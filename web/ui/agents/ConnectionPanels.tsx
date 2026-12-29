@@ -9,6 +9,7 @@ import { ClaudeAccountsPanel } from './ClaudeAccountsPanel';
 import { AgentAccountsPanel } from './AgentAccountsPanel';
 import { CompatEndpointsPanel } from './CompatEndpointsPanel';
 import { KIND, KIND_LABEL, PRESETS } from '../../compat-presets.mjs';
+import { useShows } from '../patterns/useShows';
 import type { Translate } from '../frame/types';
 
 type Backend = { id: string; label: string; capabilities?: Record<string, any>; [key: string]: any };
@@ -100,9 +101,11 @@ function KindGroup({ label, children }: { label: string; children: ReactNode }) 
 const PLUS = '<svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>';
 
 /** 一覧の下の［接続先を追加］と、押した後の「接続先の種類」（公式 1 つ・互換のプリセット）。追加の欄が開いている間は出さない */
-function ConnAddArea({ b, source, t }: { b: Backend; source: ConnectionPanelsSource; t: Translate }) {
+function ConnAddArea({ b, canLogin, source, t }: { b: Backend; canLogin: boolean; source: ConnectionPanelsSource; t: Translate }) {
   const c = source.conn;
-  const kind = b.capabilities?.accounts, compat = Boolean(b.capabilities?.compatEndpoints);
+  // 公式のアカウントはログインしないと足し終わらない
+  const kind = canLogin && b.capabilities?.accounts, compat = Boolean(b.capabilities?.compatEndpoints);
+  if (!kind && !compat) return null;
   if (c.adding(b)) return <div className="conn-add" hidden />;
   if (c.addOpen !== b.id) {
     return <div className="conn-add">
@@ -135,6 +138,8 @@ export function ConnectionPanels({ b, st, accounts, endpoints, source, t }: {
   const { claudeAccounts, agentAccounts, compatEndpoints } = source.stores;
   useStore(claudeAccounts); useStore(agentAccounts); useStore(compatEndpoints);
   const kind = b.capabilities?.accounts;
+  // アカウントのログインも、CLI のログインと同じく相手の前でだけ行う（別の PC を選んでいる間は出さない）
+  const canLogin = useShows()('agents.cli');
   // 環境変数の API キーは、どの接続先を選んでもそちらが使われる（事故になるので、そのときだけ 1 行）
   const envKey = kind === 'token' && claudeAccounts.envApiKey();
   return <div className="mp-panel conn-panel">
@@ -142,8 +147,8 @@ export function ConnectionPanels({ b, st, accounts, endpoints, source, t }: {
     <CliLoginCard b={b} st={st} source={source} t={t} />
     {accounts && <section className="conn-sec" data-sec="accounts">
       <div className="conn-slot">
-        {kind === 'token' && claudeAccounts.openAgent === b.id && <ClaudeAccountsPanel store={claudeAccounts} />}
-        {kind === 'agent' && agentAccounts.openAgent === b.id && <AgentAccountsPanel store={agentAccounts} agentId={b.id} onAddEnd={() => source.conn.addEnding()} />}
+        {kind === 'token' && claudeAccounts.openAgent === b.id && <ClaudeAccountsPanel store={claudeAccounts} canLogin={canLogin} />}
+        {kind === 'agent' && agentAccounts.openAgent === b.id && <AgentAccountsPanel store={agentAccounts} agentId={b.id} canLogin={canLogin} onAddEnd={() => source.conn.addEnding()} />}
       </div>
     </section>}
     {endpoints && <section className="conn-sec" data-sec="endpoints">
@@ -151,6 +156,6 @@ export function ConnectionPanels({ b, st, accounts, endpoints, source, t }: {
         {compatEndpoints.openAgent === b.id && <CompatEndpointsPanel store={compatEndpoints} />}
       </div>
     </section>}
-    {(accounts || endpoints) && <ConnAddArea b={b} source={source} t={t} />}
+    {(accounts || endpoints) && <ConnAddArea b={b} canLogin={canLogin} source={source} t={t} />}
   </div>;
 }
