@@ -182,9 +182,11 @@ export default async function (t) {
       const failed = (() => { try { ensureDataSchemaSync(d, { step: (name) => { if (name === at) throw new Error('crash'); } }); return false; } catch { return true; } })();
       const half = await schemaOf(d);
       const rolledBack = ['committed', 'inbox'].includes(at) || isDeepStrictEqual(carsOf(d), cars);
-      ensureDataSchemaSync(d);
+      migrateInChild(d);
       t.ok(`「${at}」の後で落ちても、番号は上がらず（DB は確定するまで元のまま）、やり直すと落ちなかったときと同じになる`, failed && half === 9 && rolledBack && isDeepStrictEqual(await stateOf(d), clean));
       const last = path.join(d, (await backupsOf(d)).at(-1));
+      t.ok(`「${at}」の後に別プロセスで再開しても、番号 10 と控えの名前がそろう`,
+        JSON.parse(await fs.readFile(path.join(d, 'data-schema.json'), 'utf8')).backup === path.basename(last));
       t.ok(`「${at}」の後のやり直しでも、残る最新の控えだけで変える前の一式（DM の記録・DB・送信待ち・番号）に戻せる`,
         (await read(last)) === raw && isDeepStrictEqual(carsOf(last), cars) && isDeepStrictEqual(await inboxOf(last), waiting) && (await schemaOf(last)) === 9);
       if (['committed', 'inbox'].includes(at)) t.ok(`「${at}」の後のやり直しは、変える前の控えだけを残す`, (await backupsOf(d)).length === 1);
