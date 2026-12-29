@@ -609,11 +609,12 @@ function PagePreview({ target, initial, full, from, close }: {
   </Dialog>;
 }
 
-export function registerMessageRefs(makeRoot: MountRoot) {
-  configureMessageRefs({ previewPage(target: Ref, initial: RefValue | undefined, from: Element | null, full: Promise<RefValue>) {
-    const root = makeRoot(document.createDocumentFragment());
-    root.render(<PagePreview target={target} initial={initial} from={from} full={full} close={() => root.unmount()} />);
-  } });
+export function presentPagePreview(root: Root, target: Ref, initial: RefValue | undefined, from: Element | null, full: Promise<RefValue>) {
+  root.render(<PagePreview target={target} initial={initial} from={from} full={full} close={() => root.unmount()} />);
+}
+
+export function registerMessageRefs(makeRoot: MountRoot, previewPage?: (target: Ref, initial: RefValue | undefined, from: Element | null, full: Promise<RefValue>) => void) {
+  if (previewPage) configureMessageRefs({ previewPage });
   if (!globalThis.customElements) return;
   if (!customElements.get('msg-ref-name')) {
     customElements.define('msg-ref-name', class extends HTMLElement {

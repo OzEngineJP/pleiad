@@ -11,7 +11,7 @@ import { setupRefPreview } from '../../web/composer/ref-preview.mjs';
 import { setupLinkMenu } from '../../web/link-menu.mjs';
 import { setOwnHostSource } from '../../web/host-ref.mjs';
 import { openExternalLink } from '../../web/link-open.mjs';
-import { registerMessageRefs } from '../../web/ui/history/MessageRefs';
+import { presentPagePreview, registerMessageRefs } from '../../web/ui/history/MessageRefs';
 import { BackToChat } from '../../web/ui/workspace-pages/BackToChat';
 
 vi.mock('../../web/plus-host-transport.mjs', () => ({ createPlusHostTransport: () => ({}) }));
@@ -198,7 +198,7 @@ beforeAll(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal('IntersectionObserver', FakeObserver);
-  registerMessageRefs(createRoot);
+  registerMessageRefs(createRoot, (...args) => presentPagePreview(createRoot(document.createDocumentFragment()), ...args));
 });
 beforeEach(() => {
   configure();
@@ -354,12 +354,15 @@ test('ほかの PC の会話の中のページは、その PC から読み、見
   expect(openPage).not.toHaveBeenCalled();
   let finish!: (doc: typeof PAGE) => void;
   readPage.mockReturnValueOnce(new Promise<typeof PAGE>(resolve => { finish = resolve; }));
-  fireEvent.click(bodyLink('#pleiad/pages/pg-1'));
+  const opener = bodyLink('#pleiad/pages/pg-1');
+  opener.focus();
+  fireEvent.click(opener);
   const dialog = document.querySelector('.present-preview-dialog')!;
   expect(dialog?.textContent).toContain('本文の一行目');
   await act(async () => { finish({ ...PAGE, title: '新しい題' }); });
   expect(dialog.textContent).toContain('新しい題');
   fireEvent.keyDown(dialog, { key: 'Escape' });
+  expect(document.activeElement).toBe(opener);
 });
 
 test('ワークスペースの無いリンクは、今の個人の保存先から本文と画像を読み、札にもその置き場所を出す', async () => {
