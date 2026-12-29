@@ -453,7 +453,7 @@ test('the move menu offers first, up, down and last, disables what the position 
   expect(menuItems(showMenu).map(item => item.disabled)).toEqual([false, false, true, true]);
   fireEvent.click(grip('codex:gpt-6'));
   const items = menuItems(showMenu);
-  expect(items.filter(item => item.label).map(item => item.label)).toEqual(['common.reorder.first', 'common.reorder.up', 'common.reorder.down', 'common.reorder.last']);
+  expect(items.map(item => item.label)).toEqual(['common.reorder.first', 'common.reorder.up', 'common.reorder.down', 'common.reorder.last']);
   expect(items.map(item => item.disabled)).toEqual([false, false, false, false]);
   act(() => items[3].onClick());
   await waitFor(() => expect(order()).toEqual(['claude:sonnet', 'claude:haiku', 'codex:gpt-6']));
@@ -613,7 +613,9 @@ test('the judge model hides only the provider prefix, while saving the original 
   expect(judgeButton().textContent).toBe('pplx-decider-v1.2');
   fireEvent.click(judgeButton());
   const items = menuItems(showMenu);
-  expect(items.filter(item => item.label).map(item => item.label)).toEqual(['judge-a', 'pplx-decider-v1.2', 'routing.settings.judgeNone']);
+  expect(items.map(item => item.label)).toEqual(['judge-a', 'pplx-decider-v1.2', undefined, 'routing.settings.judgeNone']);
+  expect(items[2]).toMatchObject({ sep: true });
+  expect(server.stored.judge).toBe('perplexity/pplx-decider-v1.2');
   act(() => items.find(item => item.label === 'judge-a')!.onClick());
   await waitFor(() => expect(server.sent.at(-1)).toEqual({ judge: null }));
 });
@@ -624,7 +626,7 @@ test('the judge model keeps provider prefixes when stripping them would duplicat
   const { showMenu } = await mount(server);
   expect(judgeButton().textContent).toBe('other/foo');
   fireEvent.click(judgeButton());
-  expect(menuItems(showMenu).filter(item => item.label).map(item => item.label)).toEqual(['perplexity/foo', 'other/foo', 'routing.settings.judgeNone']);
+  expect(menuItems(showMenu).map(item => item.label)).toEqual(['perplexity/foo', 'other/foo', undefined, 'routing.settings.judgeNone']);
 });
 
 test('a failed judge change goes back to the previous model and shows the failure', async () => {
