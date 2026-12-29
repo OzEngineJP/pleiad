@@ -56,6 +56,7 @@ export const COMMANDS = new Set([
   'resolveApiKeyGuide', // { keep: id|null } -> { merged }。移行の案内への答え（まとめる / このままにする）
   'providerUsage', // { backend } -> subscription quota + locally recorded usage（Claude はアカウントを登録していれば quota.accounts にアカウントごと）
   'cliSelectionStatus', 'cliSelectionProbe', 'cliSelectionSelect', 'cliSelectionSwitchNow', // エージェントの実行ファイルの選択（設定 › エージェント設定。backend を渡す）
+  'cliUpdate',           // { backend } -> cliSelectionStatus と同じ形。今使っている実行ファイルを更新し、終わってから返る（途中の状態は cliSelection イベント）
   // Claude のアカウント（会話ごとに選ぶ。アカウントごとの専用フォルダのログイン。core/claude-accounts.mjs）
   'claudeAccounts',      // {} -> { accounts: [{ id, name, usageLogin, usageExpired, connectors? }] }
   'saveClaudeAccount',   // { id, name } -> 名前の変更（追加は claudeLoginStart の name とログイン）

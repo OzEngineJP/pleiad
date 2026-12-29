@@ -24,6 +24,8 @@ export default async function (t) {
   const write = async (p, v) => { await fs.mkdir(path.dirname(p), { recursive: true }); await fs.writeFile(p, typeof v === 'string' ? v : JSON.stringify(v, null, 2)); };
   const baseEnv = { USERPROFILE: home, HOME: home, CODEX_HOME: path.join(home, '.codex'), CLAUDE_CONFIG_DIR: path.join(home, '.claude') };
   let host, client;
+  // 一覧（Hooks × エージェント）に移る前の版で登録した状態（hooks.json だけがある）。旧の担当の切り替えはこの状態で通す
+  const register = (dataDir, hook) => write(path.join(tmp, dataDir, 'hooks.json'), { version: 1, hooks: [{ ...hook, createdAt: '2026-11-01T00:00:00.000Z', updatedAt: '2026-11-01T00:00:00.000Z' }] });
   try {
     await fs.mkdir(path.join(cwd, '.git'), { recursive: true });
     await write(path.join(home, '.codex', 'hooks.json'), { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo user-stop' }] }] } });
@@ -44,7 +46,7 @@ export default async function (t) {
     t.ok('エージェント任せの会話: ネイティブの hooks が走る（Codex の通知で見える）', nativeRuns.observable && nativeRuns.runs.some(r => r.source === 'project') && !nativeRuns.unify, JSON.stringify(nativeRuns.runs));
 
     // 登録（Claude の形の PreToolUse を Codex へ。アダプター越し）＋ ネイティブの 1 件を取り込んで、この場所の担当を Pleiad に
-    await client.cmd('savePlyHook', { value: { name: 'claude-guard', agent: 'claude', event: 'PreToolUse', matcher: 'Bash', command: 'node guard.mjs', targets: ['codex', 'antigravity'] } });
+    await register('data', { id: 'h-000000000001', name: 'claude-guard', agent: 'claude', event: 'PreToolUse', matcher: 'Bash', command: 'node guard.mjs', targets: ['codex', 'antigravity'] });
     const stale = await client.cmd('setHooksOwner', { place: cwd, value: { owner: 'ply', disabled: [] }, revision: preview.revision, imports: [{ id: guard.id, digest: guard.digest }] }).then(() => null, e => e);
     t.ok('確認の後に登録が変わっていれば保存しない（確認票の revision）', stale && /開き直して/.test(stale.message), stale?.message);
     const fresh = await client.cmd('hooksUnifyPreview', { cwd, direction: 'ply' });
@@ -88,13 +90,14 @@ export default async function (t) {
     await write(allow, "process.stdin.resume(); process.stdin.on('end', () => process.stdout.write(JSON.stringify({ decision: 'allow' })));");
     await write(path.join(home, '.gemini', 'config', 'hooks.json'), { user_probe: { PreToolUse: [{ matcher: 'run_command', hooks: [{ type: 'command', command: `node ${allow}` }] }] } });
     await write(path.join(cwd, '.agents', 'hooks.json'), { ws_probe: { PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: `node ${allow}` }] }] } });
+    const reg = { id: 'h-000000000002', name: 'agy-deny', agent: 'antigravity', event: 'PreToolUse', matcher: 'run_command', command: `node ${deny}`, targets: ['antigravity'] };
+    await register('data-agy', reg);
     host = await startServer({ dataDir: path.join(tmp, 'data-agy'), timeoutMs: 60_000, env: { ...baseEnv, PLEIAD_BACKENDS: 'antigravity',
       PLEIAD_AGY_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-agy.mjs')}"` } });
     client = await open(host);
     const a0 = await client.cmd('newSession', { cwd, backend: 'antigravity' });
     const nativeTurn = await client.runTurn({ ...a0, prompt: 'agy-hooks' }, { ms: 60_000 });
     t.ok('agy・エージェント任せ: ユーザーと作業場所の定義が走る', /user_probe:allow/.test(textOf(nativeTurn)) && /ws_probe:allow/.test(textOf(nativeTurn)), textOf(nativeTurn));
-    const reg = await client.cmd('savePlyHook', { value: { name: 'agy-deny', agent: 'antigravity', event: 'PreToolUse', matcher: 'run_command', command: `node ${deny}`, targets: ['antigravity'] } });
     await client.cmd('setHooksOwner', { place: null, value: { owner: 'ply', disabled: [] }, revision: (await client.cmd('plyHooks', {})).revision });
     const a1 = await client.cmd('newSession', { cwd, backend: 'antigravity' });
     const plyTurn = await client.runTurn({ ...a1, prompt: 'agy-hooks' }, { ms: 60_000 });

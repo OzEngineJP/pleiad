@@ -1,5 +1,6 @@
 import { VoiceHttpError } from './openrouter.mjs';
 import { createEvenChunker } from './pcm.mjs';
+import { DEFAULTS } from './settings.mjs';
 
 export const CLOUD_TTS_MODEL = 'qwen/qwen3-tts-1.7b';
 const FIRST_MS = 6000;
@@ -18,7 +19,8 @@ function acceptsPcm(type) {
 }
 
 // 通話ごとに、認証済みの画面から得た利用者を固定する。券は文ごとに取得する。
-export function createCloudTts({ connection, actor, fetch = globalThis.fetch, firstMs = FIRST_MS, idleMs = IDLE_MS }) {
+// voice() は文ごとに呼ぶ（設定で声を替えると、次の文から効く）。
+export function createCloudTts({ connection, actor, voice = () => DEFAULTS.cloudVoice, fetch = globalThis.fetch, firstMs = FIRST_MS, idleMs = IDLE_MS }) {
   function plus() {
     const client = connection();
     if (!client?.cloud || !client.tenantId || !actor?.actorUid) throw new VoiceHttpError('cloud voice unavailable', 'permanent');
@@ -38,6 +40,7 @@ export function createCloudTts({ connection, actor, fetch = globalThis.fetch, fi
     joined.addEventListener('abort', cancel, { once: true });
     arm(firstMs);
     try {
+      const speaker = await voice();
       for (let retry = false; ; retry = true) {
         joined.throwIfAborted();
         const auth = await client.authorization(CLOUD_TTS_MODEL, joined, {
@@ -47,7 +50,7 @@ export function createCloudTts({ connection, actor, fetch = globalThis.fetch, fi
         const response = await fetch(new URL('/v2/proxy/voice/audio/speech', client.url), {
           method: 'POST', signal: joined, redirect: 'error',
           headers: { ...auth.headers, authorization: 'Bearer ' + auth.key, 'content-type': 'application/json' },
-          body: JSON.stringify({ model: CLOUD_TTS_MODEL, input: text, voice: 'ono_anna', response_format: 'pcm' }),
+          body: JSON.stringify({ model: CLOUD_TTS_MODEL, input: text, voice: speaker, response_format: 'pcm' }),
         });
         if (!response.ok) {
           const { status } = response;

@@ -119,6 +119,9 @@ const LAUNCHER_CWD = path.resolve('/');
 /** コマンドを起こす包み（保持役の子）自身の作業フォルダー。起動役を通すときは、コマンドの作業フォルダーへ入らない */
 export const wrapperCwd = (cwd, launch = shellLaunchPlan()) => (usesLauncher(launch) ? LAUNCHER_CWD : cwd || undefined);
 
+/** 場所の指定が無いコマンドの作業フォルダー。起動役を通すホストは渡さない（起動役がエージェントの作業場所で起こす）。直に起こすホストはサーバーの作業フォルダー */
+export const defaultCommandCwd = (cwd, launch = shellLaunchPlan()) => cwd ?? (usesLauncher(launch) ? undefined : process.cwd());
+
 /**
  * 起動役を通して起こすときの { command, args, cwd, env }。起動役を使わないホストでは null（呼び出し側が直に起こす）。
  * 起動役が要るのに無ければ投げる（直の起動へ落とさない）。env はコマンドへ渡す変数だけ

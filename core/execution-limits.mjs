@@ -141,6 +141,11 @@ export const MAX_ACTIVE_CHILDREN = limit('MAX_ACTIVE_CHILDREN', 400, {
   protects: '1 つの会話から子が止まらずに作られ続け、端末とアカウントの枠を使い切らないこと',
   shown: false, lastResort: true,
 });
+/** ホストが依頼元の端末 1 台から受け持つ、動いている作業の合計（全会話の子孫を含む） */
+export const MAX_ACTIVE_REMOTE_TASKS = limit('MAX_ACTIVE_REMOTE_TASKS', MAX_ACTIVE_CHILDREN, {
+  protects: 'ホストをまたぐと委譲の深さは 1 に戻り、MAX_DELEGATION_DEPTH では止まらない PC 同士の委譲の連鎖を、端末ごとの合計で止める',
+  shown: false, lastResort: true,
+});
 /** 委譲の深さ（会話から数えた子・孫・ひ孫の段数）。子の深さは 1 */
 export const MAX_DELEGATION_DEPTH = limit('MAX_DELEGATION_DEPTH', 8, {
   protects: '子が子を作る鎖が止まらずに伸び続けないこと',

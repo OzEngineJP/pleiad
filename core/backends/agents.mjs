@@ -18,6 +18,10 @@ import path from 'node:path';
  *             自動で見つけた候補は `--version` で確かめ、本体が無いことを告げるものは選ばない（core/cli-installation.mjs）。
  *             candidateDirs は PATH のほかに候補として探す置き場（{ source, dir } の一覧）、excludeCandidate は候補から外すパスの判定、
  *             fallback は読める候補が無いときの候補の並べ方（'find-executable' は findExecutable と同じ順、'first-candidate' は記述の候補を先）。
+ *             update は Pleiad からの更新の仕方（設定の版の行の［更新］。core/cli-update.mjs）。args は今使っている実行ファイルに付ける引数、
+ *             dropEnv は更新の子に渡さない環境変数の名前の頭（エージェントの会話の中から起こされた Pleiad に残る印。設定の置き場や
+ *             入れる場所を決めるものは、外すと別の場所を更新するので渡す）、manual は Pleiad から更新できない入れ方なら
+ *             { command }（人が打つ公式のコマンド。確かめていなければ null）を、更新できるなら null を返す関数。書かなければ［更新］を出さない。
  *             null は CLI を使わない（fake）
  * idleCompaction  会話を離れた後の自動の圧縮の既定 { enabled, delayMinutes }。null は Pleiad が圧縮しない
  *             （エージェントが自分で決める）。文字列なら、その id の設定の行を借りる（fake は claude の行で試験する）
@@ -51,6 +55,32 @@ const CLAUDE_INSTALL_COMMAND = (platform) => platform === 'win32'
 //   先頭の入れ方は macOS/Linux の「standalone installer」: curl -fsSL https://chatgpt.com/codex/install.sh | sh（本体は ~/.local/bin/codex）。
 //   npm・Homebrew は「also」の別の入れ方で、非推奨とは書かれていない。Windows のタブの 1 行はページの本文から読み取れなかったので、Windows では出さない（「インストール」の案内のページへ）。
 const CODEX_INSTALL_COMMAND = (platform) => platform === 'win32' ? null : 'curl -fsSL https://chatgpt.com/codex/install.sh | sh';
+// 更新（2026-12-29 に公式のページで確かめた）。
+// Claude Code: https://code.claude.com/docs/en/setup — `claude update` は、ネイティブと npm の入れ方を自分で見分けて更新する。
+//   Homebrew・WinGet・apt・dnf・apk の入れ方は更新せず、それぞれの道具のコマンドで上げる。
+const CLAUDE_UPDATE = {
+  args: ['update'],
+  dropEnv: ['CLAUDECODE', 'CLAUDE_CODE_'],
+  manual: ({ file, platform, exists }) => {
+    const cask = /\/Caskroom\/(claude-code(?:@latest)?)\//.exec(file)?.[1];
+    if (cask) return { command: `brew upgrade ${cask}` };
+    if (platform === 'win32') return /\/WinGet\/(?:Links|Packages)\//i.test(file) ? { command: 'winget upgrade Anthropic.ClaudeCode' } : null;
+    // apt・dnf・apk は /usr（/usr/local の外）に入れる。npm の置き場がその中にあるものは、npm の入れ方
+    if (platform !== 'linux' || !/^\/usr\/(?!local\/)/.test(file) || file.includes('/node_modules/')) return null;
+    if (exists('/var/lib/dpkg/info/claude-code.list')) return { command: 'sudo apt update && sudo apt upgrade claude-code' };
+    if (exists('/etc/apk/repositories')) return { command: 'apk update && apk upgrade claude-code' };
+    if (exists('/usr/bin/dnf')) return { command: 'sudo dnf upgrade claude-code' };
+    return { command: null };
+  },
+};
+// Codex: https://github.com/openai/codex/blob/main/codex-rs/tui/src/update_action.rs — `codex update` は npm・bun・pnpm・Homebrew・standalone を
+//   見分けて更新する。デスクトップアプリに同梱のものは、アプリの更新で上がる
+const CODEX_UPDATE = {
+  args: ['update'],
+  // CODEX_HOME は渡す。codex update は、実行ファイルがその下にあるかで standalone の入れ方を見分ける（codex-rs/install-context/src/lib.rs）
+  dropEnv: ['CODEX_MANAGED_BY_'],
+  manual: ({ source }) => source === 'codex-app' ? { command: null } : null,
+};
 // Copilot CLI: https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli
 //   Windows は WinGet（winget install GitHub.Copilot）、macOS・Linux は公式のインストールスクリプト（~/.local/bin に入る）。npm も同じページにある
 const COPILOT_INSTALL_COMMAND = (platform) => platform === 'win32' ? 'winget install GitHub.Copilot' : 'curl -fsSL https://gh.io/copilot-install | bash';
@@ -100,7 +130,7 @@ export const AGENTS = {
     bundledPackage: '@anthropic-ai/claude-agent-sdk',
     shortLabel: 'Claude',
     brand: { logo: 'claude.svg', mark: false },
-    cli: { exe: 'claude', binEnv: 'PLEIAD_CLAUDE_BIN', pickNewest: true, prefKey: 'claudeCliPath', npmPackage: '@anthropic-ai/claude-code', installCommand: CLAUDE_INSTALL_COMMAND, installUrl: 'https://code.claude.com/docs/en/setup', searchDirs: null, candidateDirs: claudeCandidateDirs, fallback: 'first-candidate' },
+    cli: { exe: 'claude', binEnv: 'PLEIAD_CLAUDE_BIN', pickNewest: true, prefKey: 'claudeCliPath', npmPackage: '@anthropic-ai/claude-code', installCommand: CLAUDE_INSTALL_COMMAND, update: CLAUDE_UPDATE, installUrl: 'https://code.claude.com/docs/en/setup', searchDirs: null, candidateDirs: claudeCandidateDirs, fallback: 'first-candidate' },
     idleCompaction: { enabled: true, delayMinutes: 50 },
     rebuildIdleMinutes: 60,
     contextSources: ['claude'],
@@ -117,7 +147,7 @@ export const AGENTS = {
     bundledPackage: null,
     shortLabel: 'Codex',
     brand: { logo: 'openai.svg', mark: true },
-    cli: { exe: 'codex', binEnv: 'PLEIAD_CODEX_BIN', pickNewest: true, prefKey: 'codexCliPath', npmPackage: '@openai/codex', installCommand: CODEX_INSTALL_COMMAND, installUrl: 'https://developers.openai.com/codex/cli/', searchDirs: null, candidateDirs: codexCandidateDirs, excludeCandidate: codexInternalCopy, fallback: 'find-executable' },
+    cli: { exe: 'codex', binEnv: 'PLEIAD_CODEX_BIN', pickNewest: true, prefKey: 'codexCliPath', npmPackage: '@openai/codex', installCommand: CODEX_INSTALL_COMMAND, update: CODEX_UPDATE, installUrl: 'https://developers.openai.com/codex/cli/', searchDirs: null, candidateDirs: codexCandidateDirs, excludeCandidate: codexInternalCopy, fallback: 'find-executable' },
     idleCompaction: { enabled: false, delayMinutes: 25 },
     rebuildIdleMinutes: 60,
     contextSources: ['codex'],

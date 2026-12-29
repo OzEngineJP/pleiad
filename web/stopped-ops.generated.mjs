@@ -13,6 +13,7 @@ export const STOPPED_OPS = {
   'agents.list': 'read',
   'agents.models': 'read',
   'agents.modes': 'read',
+  'agents.updateCli': 'unavailable',
   'apiKeys.check': 'wake',
   'apiKeys.list': 'read',
   'app.cliSetup': 'unavailable',

@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { t } from '../i18n.mjs';
 import { defineOp, maskOutput } from './registry.mjs';
 import { diffRows } from './settings.mjs';
+import { connectRegisteredMcp } from './context.mjs';
 import { byAgent, cwdFor, maskMcp, maskUrl, restoreMasked, run } from './redact.mjs';
 
 const D = (id, key) => `agent:ops.mcp.${id}.${key}`;
@@ -134,7 +135,10 @@ export const mcpOps = [
         const raw = (await ctx.mcp.registration(args.name)).args;
         value = { ...value, args: restoreMasked(ctx, value.args, maskOutput(maskMcp({ args: raw }, true)).args, raw, 'value.args') };
       }
-      return ctx.mcp.save({ ...args, value });
+      const saved = await ctx.mcp.save({ ...args, value });
+      // 担当の 2 択のままだと追加した登録がどのエージェントにも渡らないので、ここでオンにする
+      if (args.mode === 'add') await connectRegisteredMcp(ctx, args.name);
+      return saved;
     }),
   }),
   defineOp({

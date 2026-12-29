@@ -2,20 +2,24 @@
 // - bot の会話を引く問い合わせ（threadSessions・concernSession）は、session_fields の 'bot' の索引
 //   （session_fields_bot）だけで答える。表は圧縮の記録などで数百 MB になり、全行をなめると 1 回で数百 ms 止まっていた。
 //   新しい置き場でも、索引の無い前の版の置き場でも（開いたときに足す）同じ。
-// - syncTasks は、写し終えた項目しか無ければ持ち主の並びも会話の bot の記録（botOf）も読まない。1 つの委譲が動いたら、
-//   その持ち主だけを読み直し、botOf は多くて 1 回。
+// - syncTasks は、最初の 1 回だけ結んだ項目の全件を照合し、後は委譲の状態が変わらなければ表を読まない。1 つの委譲が
+//   動いたら、その委譲を結んだ項目を索引で引き、その持ち主だけを読み直し、botOf は多くて 1 回。
+// - 覚えた状態と表がずれうる道（項目の書き戻し・後からの持ち主・書き込みの失敗・別の道の書き換え）でも写し直す。
+// - 委譲・返事待ち・気がかりを引く問い合わせは、全行を読まない索引（前の版の置き場・壊れた行があっても）。
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createTodos } from '../../core/todos.mjs';
+import { createTodos, TODO_TASK_FULL_CHECK_MS } from '../../core/todos.mjs';
+import { openData } from '../../core/data-schema.mjs';
 import { createDb, dbPath, loadSqlite, openRaw, sessionTable, todoTable } from '../../core/db.mjs';
 
 export const name = 'todo-sync-queries';
-export const title = 'ToDo と委譲の写しの問い合わせ: スレッドの会話は索引で引く（新しい置き場・前の版の置き場）・syncTasks は写しが古い持ち主だけ読む';
+export const title = 'ToDo と委譲の写しの問い合わせ: 索引で引く（新しい置き場・前の版の置き場）・syncTasks は動いた委譲の項目だけ読む・取りこぼさない';
 
 const THREAD_SQL = "SELECT session_id FROM session_fields WHERE field = 'bot'";
 const BOT_OF_SQL = "WHERE session_id = ? AND field = 'bot'";
 const LIST_SQL = 'FROM todos WHERE scope_kind = ? AND scope_id = ? ORDER BY ord';
+const BY_TASK_SQL = 'IN (SELECT value FROM json_each(?))';
 
 const taskId = (n) => `ply-task-00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
@@ -37,7 +41,7 @@ function countQueries(fn) {
     StatementSync.prototype[method] = function (...args) { seen.push(this.sourceSQL); return original[method].apply(this, args); };
   }
   try { fn(); } finally { Object.assign(StatementSync.prototype, original); }
-  return { total: seen.length, matching: (part) => seen.filter((sql) => String(sql).includes(part)).length };
+  return { seen, total: seen.length, matching: (part) => seen.filter((sql) => String(sql).includes(part)).length };
 }
 
 export default async function (t) {
@@ -145,11 +149,12 @@ export default async function (t) {
 
       // 足した時点で写しは済んでいる → 何度呼んでも、持ち主の並びも botOf も読まない
       events.length = 0;
+      const first = countQueries(() => todos.syncTasks());
+      t.ok('起動後の最初の syncTasks は、結んだ項目の全件を 1 回で照合する', first.total === 1 && first.matching(BY_TASK_SQL) === 0, `total ${first.total}`);
       const steady = countQueries(() => { todos.syncTasks(); todos.syncTasks(); });
       t.ok('写し終えた項目しか無ければ、syncTasks は会話の bot の記録（botOf）を 1 回も読まない',
         steady.matching(BOT_OF_SQL) === 0, `botOf ${steady.matching(BOT_OF_SQL)}`);
-      t.ok('写し終えた項目しか無ければ、syncTasks は持ち主の並びを 1 つも読み直さない（結んだ項目を 1 回の問い合わせで見るだけ）',
-        steady.matching(LIST_SQL) === 0 && steady.total === 2, `list ${steady.matching(LIST_SQL)} / total ${steady.total}`);
+      t.ok('委譲の状態が変わらなければ、syncTasks は表を 1 回も読まない', steady.total === 0, `total ${steady.total}`);
       t.ok('変わらなければ何も配らない', events.length === 0, String(events.length));
 
       // 1 つの委譲が終わる → その持ち主だけ読み直し、botOf は多くて 1 回
@@ -157,6 +162,8 @@ export default async function (t) {
       tasks[moved] = { ...tasks[moved], status: 'completed' };
       const one = countQueries(() => todos.syncTasks());
       t.ok('1 つの委譲が動いたら、読み直すのはその持ち主だけ', one.matching(LIST_SQL) === 1, `list ${one.matching(LIST_SQL)}`);
+      t.ok('結んだ項目は、動いた委譲の分だけを索引で引く（全件を読まない）',
+        one.matching(BY_TASK_SQL) === 1 && one.matching('IS NOT NULL') === 0, JSON.stringify(one.seen));
       t.ok('1 つの委譲が動いたら、botOf は多くて 1 回（写しが古い項目の持ち主の判定だけ）', one.matching(BOT_OF_SQL) <= 1, `botOf ${one.matching(BOT_OF_SQL)}`);
       const item = todos.list({ kind: 'thread', id: 'b1:p2' }).items.find((i) => i.taskId === moved);
       t.ok('動いた委譲は項目に写る（終わった委譲の項目は done）', item?.status === 'done', JSON.stringify(item));
@@ -183,6 +190,147 @@ export default async function (t) {
       todos.syncTasks();
       const foreignItem = todos.list({ kind: 'thread', id: 'b1:p1' }).items.find((i) => i.taskId === foreign);
       t.ok('持ち主でないスレッドの委譲は写さない（持ち主の判定は残っている）', foreignItem?.taskIssue !== 'failed', JSON.stringify(foreignItem));
+    }
+
+    // ================================================================ 覚えた状態と表がずれうる道
+    {
+      const dir = path.join(root, 'drift');
+      await fs.mkdir(dir);
+      createDb(dbPath(dir)).close();
+      const tasks = {};
+      let clock = 1_800_000_000_000;
+      const todos = createTodos({ dataDir: dir, now: () => clock, taskOf: (id) => tasks[id] ?? null });
+      opened.push(todos);
+      const handle = openData(dir);
+      const outside = openRaw(dbPath(dir));
+      try {
+        const by = { kind: 'user' };
+        const scope = { kind: 'session', id: 's1' };
+        const stored = (id) => JSON.parse(outside.prepare('SELECT external FROM todos WHERE id = ?').get(id)?.external ?? 'null');
+        const item = (id, at = scope) => todos.list(at).items.find((i) => i.id === id);
+        const run = (status, humanWaiting = false, parentSessionId = 's1') => ({ parentSessionId, status, humanWaiting });
+        todos.syncTasks();
+
+        tasks[taskId(1)] = run('queued');
+        const id = todos.add(scope, { entries: [{ text: '後から結ぶ', taskId: taskId(1) }], by }).items[0].id;
+        tasks[taskId(1)] = run('running');
+        todos.syncTasks();
+        t.ok('最初の照合の後に結んだ項目にも、開始が写る', item(id).status === 'doing' && stored(id).taskStatus === 'running', JSON.stringify(stored(id)));
+        tasks[taskId(1)] = run('completed');
+        todos.syncTasks();
+        tasks[taskId(1)] = run('running');
+        todos.syncTasks();
+        t.ok('終わった子を起こし直すと、状態が写る（完了にした項目は戻さない）', item(id).status === 'done' && stored(id).taskStatus === 'running', JSON.stringify(stored(id)));
+        tasks[taskId(1)] = run('failed');
+        todos.syncTasks();
+        t.ok('失敗が写る', item(id).taskIssue === 'failed', JSON.stringify(item(id)));
+        tasks[taskId(1)] = run('cancelled');
+        todos.syncTasks();
+        t.ok('取り消しが写る', item(id).taskIssue === 'cancelled', JSON.stringify(item(id)));
+
+        // 前に読んだ行の書き戻し（同じ接続の別の書き手）。委譲の状態は変わらない
+        const table = todoTable(handle.db);
+        const [row] = table.list('session', 's1');
+        table.replace('session', 's1', [{ ...row, external: { ...row.external, taskStatus: 'running' } }]);
+        todos.syncTasks();
+        t.ok('古い状態が項目に書き戻されても、次の syncTasks で写し直す', stored(id).taskStatus === 'cancelled', JSON.stringify(stored(id)));
+
+        // 書き込みに失敗した回の分は、次の呼び出しで写る
+        outside.exec("CREATE TRIGGER fail_todo BEFORE UPDATE ON todos BEGIN SELECT RAISE(ABORT, 'boom'); END");
+        tasks[taskId(1)] = run('running');
+        let threw = false;
+        try { todos.syncTasks(); } catch { threw = true; }
+        outside.exec('DROP TRIGGER fail_todo');
+        todos.syncTasks();
+        t.ok('書けなかった回があっても、次の syncTasks で写る', threw && stored(id).taskStatus === 'running', `${threw} ${JSON.stringify(stored(id))}`);
+
+        // この接続を通らない書き換えは覚えに印が付かない → 全件の照合で追いつく
+        outside.prepare("UPDATE todos SET external = json_set(external, '$.taskStatus', 'queued') WHERE id = ?").run(id);
+        clock += TODO_TASK_FULL_CHECK_MS;
+        todos.syncTasks();
+        t.ok('印の付かない書き換えは、全件の照合で写し直す', stored(id).taskStatus === 'running', JSON.stringify(stored(id)));
+
+        // 開き直し（再起動）の後の最初の呼び出しは、前の起動の間に変わった分を写す
+        todos.close();
+        tasks[taskId(1)] = run('completed');
+        todos.syncTasks();
+        t.ok('開き直した後の最初の syncTasks は、その前に変わった分を写す', stored(id).taskStatus === 'completed', JSON.stringify(stored(id)));
+
+        // 結びを外した項目・消した項目は、その後の委譲の動きを受けない
+        todos.update(scope, { changes: [{ id, taskId: null }], by });
+        tasks[taskId(1)] = run('failed');
+        todos.syncTasks();
+        t.ok('結びを外した項目には写さない', item(id).taskIssue === null && stored(id).taskStatus === undefined, JSON.stringify(stored(id)));
+        todos.update(scope, { changes: [{ id, taskId: taskId(1) }], by });
+        tasks[taskId(1)] = run('interrupted');
+        todos.syncTasks();
+        t.ok('結び直した項目にはまた写る', item(id).taskIssue === 'interrupted', JSON.stringify(item(id)));
+        todos.remove(scope, { ids: [id], by });
+        tasks[taskId(1)] = run('running');
+        todos.syncTasks();
+        t.ok('項目を消した後に委譲が動いても何も起きない', todos.list(scope).items.length === 0);
+
+        // 記録に無かった委譲が後で現れ（ホストに任せたタスクの写し）、持ち主の判定に要る会話の bot の記録はさらに後で付く
+        const thread = { kind: 'thread', id: 'b1:p1' };
+        const late = todos.add(thread, { entries: [{ text: '後から現れる委譲', taskId: taskId(2) }], by }).items[0].id;
+        todos.syncTasks();
+        tasks[taskId(2)] = run('running', false, 's_late');
+        todos.syncTasks();
+        t.ok('持ち主と分からないうちは写さない', stored(late).taskStatus === undefined, JSON.stringify(stored(late)));
+        seedBots(handle.db, { s_late: { botId: 'b1', kind: 'thread', channelId: 'c1', threadId: 'p1' } });
+        todos.syncTasks();
+        t.ok('持ち主と分かれば、委譲の状態が変わらなくても写る', item(late, thread).status === 'doing' && stored(late).taskStatus === 'running', JSON.stringify(stored(late)));
+
+        // 持ち主をまたぐ移し替え（始まらなかったスレッドの項目を bot の ToDo へ）の後に委譲が動く
+        todos.releaseThread('b1:p1');
+        tasks[taskId(2)] = run('completed', false, 's_late');
+        todos.syncTasks();
+        t.ok('移した項目は失わず、bot の ToDo には写さない（今までどおり）',
+          item(late, { kind: 'bot', id: 'b1' })?.status === 'doing' && todos.list(thread).items.length === 0);
+      } finally {
+        outside.close();
+        handle.release();
+      }
+    }
+
+    // ================================================================ 委譲・返事待ち・気がかりの索引
+    {
+      const lookups = (table) => countQueries(() => {
+        table.linkedItems([taskId(1)]);
+        table.humanWaiting();
+        table.followUps('wake');
+        table.followUps('wake', 'b1');
+      }).seen;
+      const plans = (db, sqls) => sqls.map((sql) => planOf(db, sql, ...Array(sql.split('?').length - 1).fill('[]')));
+      const INDEXES = ['todos_task', 'todos_human_waiting', 'todos_follow_up', 'todos_follow_up'];
+      const indexed = (got) => got.length === INDEXES.length && got.every((plan, i) => plan.includes(`USING INDEX ${INDEXES[i]}`));
+      const dir = path.join(root, 'indexes');
+      await fs.mkdir(dir);
+      const made = createDb(dbPath(dir));
+      let fresh;
+      try { fresh = plans(made, lookups(todoTable(made))); } finally { made.close(); }
+      t.ok('新しい置き場: 委譲・返事待ち・気がかりは索引で引く', indexed(fresh), JSON.stringify(fresh));
+
+      // 前の版の置き場（索引が無い）で、external が壊れた行がある
+      const old = openRaw(dbPath(dir));
+      for (const index of new Set(INDEXES)) old.exec(`DROP INDEX ${index}`);
+      const insert = (id, external) => old.prepare("INSERT INTO todos (id, scope_kind, scope_id, text, status, ord, external) VALUES (?, 'session', 's1', 'x', 'todo', 1, ?)").run(id, external);
+      insert('todo_broken', '{not json');
+      insert('todo_linked', JSON.stringify({ taskId: taskId(1), humanWaiting: true, humanWaitingAt: 1, followUp: { type: 'wake', botId: 'b1' } }));
+      old.close();
+      const db = openRaw(dbPath(dir));
+      try {
+        const table = todoTable(db);
+        const got = plans(db, lookups(table));
+        t.ok('前の版の置き場も、壊れた行があっても、開いて ToDo の表を使えば索引が足される', indexed(got), JSON.stringify(got));
+        const answers = [table.linkedItems(), table.linkedItems([taskId(1)])].map((rows) => rows.map((r) => r.external.taskId))
+          .concat([table.humanWaiting(), table.followUps('wake', 'b1')].map((rows) => rows.map((r) => r.id)));
+        t.ok('索引で引いても答えは同じ（壊れた行は入らない）',
+          JSON.stringify(answers) === JSON.stringify([[taskId(1)], [taskId(1)], ['todo_linked'], ['todo_linked']]), JSON.stringify(answers));
+        let written = true;
+        try { db.prepare("UPDATE todos SET text = 'y'").run(); } catch { written = false; }
+        t.ok('壊れた行も今までどおり書き換えられる', written);
+      } finally { db.close(); }
     }
   } finally {
     for (const todos of opened) { try { todos.close(); } catch { /* 閉じるだけ */ } }
