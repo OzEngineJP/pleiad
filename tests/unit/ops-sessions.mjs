@@ -11,6 +11,7 @@ import { settings } from '../../core/ops/settings.mjs';
 import { isAutomatedOrigin } from '../../core/external-origin.mjs';
 import { passesFilters } from '../../core/session-search.mjs';
 import { taskRow } from '../../core/ops/delegation.mjs';
+import { createSecretMasker } from '../../core/secret-mask.mjs';
 
 export const name = 'ops-sessions';
 export const title = '操作の一覧（会話・設定・委譲）: 一覧のページ送り・本文の範囲と上限・題と状態・設定の見え方';
@@ -93,6 +94,15 @@ export default async function (t) {
   const big = readWindow(msgs(30, () => ({ text: 'x'.repeat(8000) })), { messageId: 'm0', after: 20, maxChars: 8000 });
   const total = big.messages.reduce((n, m) => n + m.text.length, 0);
   t.ok('返り全体の本文は 40000 字まで。超えた分は返さず hasMoreAfter で知らせる', total <= READ_TOTAL_MAX && big.messages.length === 5 && big.hasMoreAfter === true && big.to === 4, `${total} 字・${big.messages.length} 件`);
+  const aggregateSecret = 'x'.repeat(8) + '-aggregate-' + 'a'.repeat(24);
+  const aggregateMasker = createSecretMasker();
+  aggregateMasker.set([aggregateSecret]);
+  const aggregateMessages = [
+    ...Array.from({ length: 4 }, (_, i) => ({ uuid: `a${i}`, role: 'assistant', text: 'x'.repeat(8000), at: null })),
+    { uuid: 'a4', role: 'assistant', text: 'x'.repeat(7990) + aggregateSecret + ' tail', at: null },
+  ];
+  const aggregateCut = JSON.stringify(readWindow(aggregateMessages, { messageId: 'a4', before: 4, after: 0, maxChars: 8000, masker: aggregateMasker }));
+  t.ok('合計の上限で切る前にも伏せ、値の前半・後半を残さない', aggregateCut.includes('***') && !aggregateCut.includes(aggregateSecret.slice(0, 8)) && !aggregateCut.includes(aggregateSecret.slice(-8)), aggregateCut.slice(-200));
 
   // ---- invoke: 偽の依存（会話の本体はサーバーが渡す）
   const human = { by: 'human', via: 'ui', local: true };

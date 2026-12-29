@@ -136,7 +136,7 @@ export function sidebarPage(rows, { size, cursor, keep, recentOnly = false }) {
  * messageId の前後の発言を返す。messageId を省けば末尾（最後の発言を中心にする）。
  * 1 件は maxChars 字まで、合計は READ_TOTAL_MAX 字まで。超えた分は切り、truncated・hasMoreAfter で知らせる。
  */
-export function readWindow(messages, { messageId, before = READ_SIDE_DEFAULT, after = READ_SIDE_DEFAULT, maxChars = READ_CHARS_DEFAULT } = {}) {
+export function readWindow(messages, { messageId, before = READ_SIDE_DEFAULT, after = READ_SIDE_DEFAULT, maxChars = READ_CHARS_DEFAULT, masker = null } = {}) {
   const list = messages.filter((m) => m && typeof m === 'object' && (m.role === 'user' || m.role === 'assistant'));
   if (!list.length) return { total: 0, from: 0, to: 0, messages: [], hasMoreBefore: false, hasMoreAfter: false };
   const anchor = messageId === undefined ? list.length - 1 : list.findIndex((m) => m.uuid === messageId);
@@ -148,7 +148,8 @@ export function readWindow(messages, { messageId, before = READ_SIDE_DEFAULT, af
   for (let i = lo; i <= hi; i++) {
     if (budget <= 0) { stoppedAt = i; break; }
     const m = list[i];
-    const full = String(m.text ?? '');
+    // 返す本文は、1 件の字数と合計の字数で切る前に伏せる（値の途中で切れた前半・後半を残さない）
+    const full = masker ? masker.json(String(m.text ?? '')) : String(m.text ?? '');
     const text = full.slice(0, Math.min(maxChars, budget));
     budget -= text.length;
     const tools = Array.isArray(m.toolCalls) ? m.toolCalls.map((c) => c?.name).filter(Boolean) : [];
@@ -230,7 +231,9 @@ const searchOps = [
     // サーバーが ctx.app.searchSessions（core/session-search.mjs の search）を渡す。壊れた入力（語が多すぎる・cursor）は INVALID にする
     handler: async (ctx, args) => {
       try {
-        return await ctx.app.searchSessions(args);
+        const masker = await ctx.secretMaskForActor?.(ctx.actor);
+        const result = await ctx.app.searchSessions(args, { maskValues: masker?.values });
+        return masker ? masker.deep(result) : result;
       } catch (e) {
         if (e instanceof TypeError || e instanceof RangeError) throw new OpError('INVALID', e.message);
         throw e;
@@ -372,8 +375,10 @@ export const sessionOps = [
     handler: async (ctx, { sessionId: id, includeInternal, ...window }) => {
       const messages = await ctx.sessions.read(id, { includeInternal: Boolean(includeInternal) });
       if (messages === null) throw missing(ctx, id);
-      try { return { sessionId: id, ...readWindow(messages, window) }; }
-      catch (e) { if (e instanceof OpError && e.code === 'MESSAGE_NOT_FOUND') throw new OpError('MESSAGE_NOT_FOUND', agentT(ctx.locale, 'ops.errors.MESSAGE_NOT_FOUND', { id: window.messageId })); throw e; }
+      try {
+        const masker = await ctx.secretMaskForActor?.(ctx.actor);
+        return { sessionId: id, ...readWindow(messages, { ...window, masker }) };
+      } catch (e) { if (e instanceof OpError && e.code === 'MESSAGE_NOT_FOUND') throw new OpError('MESSAGE_NOT_FOUND', agentT(ctx.locale, 'ops.errors.MESSAGE_NOT_FOUND', { id: window.messageId })); throw e; }
     },
   }),
 

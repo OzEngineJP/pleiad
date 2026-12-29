@@ -7563,13 +7563,13 @@ async function createStatusGroup(status, actor, workspaceId = null) {
  * 人が探すときに、外で作った会話を古い方まで全部読み込み始め、読み込めていない分が残る間は部分結果にする（core/session-list.mjs の searchWithExternal）。
  * 起動の 3 秒後の裏の索引づくりはこれを呼ばない（数万件の外の会話を起動直後に読み足さない）。workspaceId: そのワークスペースの会話だけ（省けば全部）
  */
-const searchSessionsIn = (input, workspaceId) => searchWithExternal({
-  view: sessionView, ready: startSessionView, search: () => sessionSearch.search(input, { workspaceId }),
+const searchSessionsIn = (input, workspaceId, { maskValues } = {}) => searchWithExternal({
+  view: sessionView, ready: startSessionView, search: () => sessionSearch.search(input, { workspaceId, maskValues }),
 }, input, workspaceId);
 
 // 操作の一覧（core/ops/）の handler へ渡す、サーバーの状態への口
 const opsApp = {
-  searchSessions: (input) => searchSessionsIn(input),
+  searchSessions: (input, options) => searchSessionsIn(input, undefined, options),
   // 一時チャットの流れ（sessions.roots）: bot の会話・委譲の子・未送信を除いた会話を新しい順に。頭は検索の写しから（会話の本文を読み直さない）
   // workspaceId（2 つ目）は opsAppIn が渡す（そのワークスペースの会話だけ）
   sessionRoots: async ({ before, limit = ROOTS_DEFAULT } = {}, workspaceId = undefined) => {
@@ -7623,7 +7623,7 @@ const opsApp = {
 /** そのワークスペースに狭めた opsApp（core/ops/workspace-scope.mjs の narrow が ctx.app に重ねる）。undefined は狭めない */
 const opsAppIn = (workspaceId) => workspaceId === undefined ? opsApp : {
   ...opsApp,
-  searchSessions: (input) => searchSessionsIn(input, workspaceId),
+  searchSessions: (input, options) => searchSessionsIn(input, workspaceId, options),
   sessionRoots: (input) => opsApp.sessionRoots(input, workspaceId),
   sentMessages: (input) => opsApp.sentMessages(input, workspaceId),
   running: (input) => opsApp.running(input, workspaceId),
@@ -10515,6 +10515,30 @@ function opsDelegation() {
 }
 
 /**
+ * 会話の記録を読む操作の返り用の伏せ口。読んでいる会話に環境変数として渡している値はその会話のシェルで読めるので伏せず、
+ * 渡していない値だけを伏せる。会話が分からない・渡す値を決められないときは全部伏せる。
+ * 値そのものは返さず、作った masker の中にだけ持つ。
+ */
+async function secretMaskForActor(actor) {
+  const masker = createSecretMasker();
+  let all = secretMasker.values;
+  try { all = await secrets.maskValues(); } catch { /* 読めなければ送る口の今の一覧（無ければ空ではなく全部に倒せない） */ }
+  let hide = all;
+  if (actor?.by === 'agent' && actor.sessionId) {
+    const row = await store.get(actor.sessionId).catch(() => null);
+    if (row?.cwd) {
+      const read = await readScopedSecrets(actor.sessionId, row.cwd, false);
+      if (!read.failed) {
+        const passed = new Set(Object.values(read.vars ?? {}).filter((value) => typeof value === 'string'));
+        hide = all.filter((value) => !passed.has(value));
+      }
+    }
+  }
+  masker.set(hide);
+  return masker;
+}
+
+/**
  * 操作の一覧（registry.invoke）へ渡す依存。locale は呼び出し元の言語（会話の言語・PC の言語）。
  * modeOf は束縛された会話の承認モード（引けなければ undefined。policy は弱い側に倒す）。audit は書く操作の記録（by: 'agent'・via・sessionId）
  */
@@ -10634,6 +10658,8 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
     secrets: secretsOps,
     // 組織ワークスペースの会話のターンが一覧で見てよい秘密情報・API キーの絞り（絞らないなら null）
     sharedSecretsOnly: (sessionId) => sharedSecretsOnly(sessionId),
+    // 会話の記録を読む操作の返り用の伏せ口（読んでいる会話に渡している値は伏せない）
+    secretMaskForActor,
     compactionSettings: () => compactionSettings,
     statuses: fixed ? opsStatusesFor(workspaceId) : opsStatuses,
     worktrees: opsWorktrees,

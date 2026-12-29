@@ -29,6 +29,10 @@ export const name = 'server-secrets-cut';
 export const title = '秘密の値が切れ目にまたがっても、前半を画面へ出さない（ツール結果・入力の頭・スレッドの要約）';
 
 const TOKEN = 'tok-cut-' + 'q'.repeat(28);
+const PASS_TOKEN = 'tok-pass-' + 'p'.repeat(27);
+const PRIVATE_TOKEN = 'tok-private-' + 'v'.repeat(24);
+const PASS_HEAD = PASS_TOKEN.slice(0, 8);
+const PRIVATE_HEAD = PRIVATE_TOKEN.slice(0, 8);
 /** 値を切れ目の何字手前から始めるか */
 const LEAD = 10;
 /** 値の先頭。切った後にこれが出ていたら漏れている（要約は切る位置が 1 字手前になるので、LEAD より短く見る） */
@@ -36,7 +40,8 @@ const HEAD = TOKEN.slice(0, 8);
 /** スレッドの要約に出す最後の返事の字数（core/channels/service.mjs の LAST_REPLY_MAX） */
 const REPLY_MAX = 120;
 /** 切る所（max 字目）の少し手前から値を始める */
-const straddle = (max, fill = 'x', tail = ' tail') => fill.repeat(max - LEAD) + TOKEN + tail;
+const straddleWith = (token, max, fill = 'x', tail = ' tail') => fill.repeat(max - LEAD) + token + tail;
+const straddle = (max, fill = 'x', tail = ' tail') => straddleWith(TOKEN, max, fill, tail);
 
 /** 実の CLI や端末の通知が要らない切り口は、関数に直に流す */
 function directCuts(t) {
@@ -74,6 +79,8 @@ export default async function (t) {
   const show = value => { const s = JSON.stringify(value), at = s.indexOf(HEAD); return at < 0 ? '' : s.slice(Math.max(0, at - 40), at + 60); };
   try {
     await invoke('secrets.save', { kind: 'secret', label: 'CUT_TOKEN', value: TOKEN, env: { name: 'CUT_TOKEN', scope: 'all' } });
+    await invoke('secrets.save', { kind: 'secret', label: 'PASS_TOKEN', value: PASS_TOKEN, env: { name: 'PASS_TOKEN', scope: 'all' } });
+    await invoke('secrets.save', { kind: 'secret', label: 'PRIVATE_TOKEN', value: PRIVATE_TOKEN, env: { name: 'PRIVATE_TOKEN', scope: { folders: [path.join(scratch, 'elsewhere')] } } });
     const { sessionId } = await c.cmd('newSession', { backend: 'fake', cwd: scratch });
     const steps = [
       { tool: 'Bash', input: { command: 'print' }, result: straddle(MAX_RESULT_CHARS, 'x', ' tail' + 'w'.repeat(100)), ms: 1 },
@@ -124,6 +131,41 @@ export default async function (t) {
         if (ready(value) || Date.now() > end) return value;
       }
     };
+
+    // 会話に束縛された AI の読み取り: その会話に渡している値は残し、渡していない値は伏せる
+    const readHolder = await say(`zzread ${PASS_TOKEN} ${PRIVATE_TOKEN}`);
+    const cutHolder = await say(straddleWith(PRIVATE_TOKEN, 100, 'r'));
+    const controlTurn = await c.runTurn({ sessionId: null, prompt: 'control-info', cwd: scratch, backend: 'fake', mode: 'default' }, { ms: 30_000 });
+    const controlInfo = JSON.parse((await c.cmd('loadSession', { sessionId: controlTurn.sessionId })).messages.at(-1).text);
+    const op = async (name, args = {}) => (await fetch(`http://127.0.0.1:${server.port}/api/ops/${name}`, {
+      method: 'POST', headers: { authorization: `Bearer ${controlInfo.token}`, 'content-type': 'application/json' }, body: JSON.stringify(args),
+    })).json();
+    const agentRead = await op('sessions.read', { sessionId: readHolder, before: 4, after: 4, maxChars: 1000 });
+    const agentReadText = JSON.stringify(agentRead.result);
+    t.ok('AI の読み取りは、その会話に渡している秘密を残し、渡していない秘密を伏せる',
+      agentRead.status !== 403 && agentReadText.includes(PASS_TOKEN) && !agentReadText.includes(PRIVATE_HEAD) && agentReadText.includes('***'), agentReadText);
+    const agentCut = await op('sessions.read', { sessionId: cutHolder, before: 4, after: 4, maxChars: 100 });
+    const agentCutText = JSON.stringify(agentCut.result);
+    t.ok('AI の読み取りは 1 件を切る前に伏せ、切れ目の前後に値を残さない',
+      agentCutText.includes('***') && !agentCutText.includes(PRIVATE_HEAD) && !agentCutText.includes(PRIVATE_TOKEN.slice(-8)), agentCutText);
+    const humanReadText = JSON.stringify(await invoke('sessions.read', { sessionId: readHolder, before: 4, after: 4, maxChars: 1000 }));
+    t.ok('読んでいる会話が分からない読み取りは、渡している値も含めて全部伏せる', !humanReadText.includes(PASS_HEAD) && !humanReadText.includes(PRIVATE_HEAD), humanReadText);
+
+    const agentSearch = await until(() => op('sessions.search', { query: 'zzread' }), v => v.result?.sessions?.some(s => s.sessionId === readHolder && s.hits.length));
+    const agentSearchText = JSON.stringify(agentSearch.result);
+    t.ok('会話の検索でも、渡している秘密を残し、渡していない秘密を抜粋を切る前に伏せる',
+      agentSearchText.includes(PASS_TOKEN) && !agentSearchText.includes(PRIVATE_HEAD), agentSearchText);
+
+    await invoke('channels.post', { channelId: channel.id, text: `zzchan ${PASS_TOKEN} ${PRIVATE_TOKEN}` });
+    const agentChannelRead = await op('channels.read', { channelId: channel.id });
+    const agentChannelText = JSON.stringify(agentChannelRead.result);
+    t.ok('チャンネルの読み取りでも、渡している秘密を残し、渡していない秘密を伏せる',
+      agentChannelText.includes(PASS_TOKEN) && !agentChannelText.includes(PRIVATE_HEAD), agentChannelText);
+    const agentChannelSearch = await op('channels.search', { query: 'zzchan', channelId: channel.id });
+    const agentChannelSearchText = JSON.stringify(agentChannelSearch.result);
+    t.ok('チャンネルの検索でも、渡している秘密を残し、渡していない秘密を抜粋を切る前に伏せる',
+      agentChannelSearchText.includes(PASS_TOKEN) && !agentChannelSearchText.includes(PRIVATE_HEAD), agentChannelSearchText);
+
     const hits = await until(() => invoke('sessions.search', { query: 'zzneedle' }), v => v.sessions.some(s => s.sessionId === found && s.hits.length));
     const excerpts = JSON.stringify(hits.sessions);
     t.ok('会話の検索の抜粋の切れ目に値の前半が無い', excerpts.includes('zzneedle') && !excerpts.includes(HEAD), show(hits.sessions));
