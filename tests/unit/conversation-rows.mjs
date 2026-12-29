@@ -93,7 +93,7 @@ async function resumeStrip(t) {
       applying: () => false, storage: { getItem: () => null, setItem() {} }, present: value => { shown = value; } });
     strip.sync();
     await strip.startAll();
-    return { visible: shown.visible || resumed.length > 0, text: shown.text, resumed, host: strip.hostOf('s') };
+    return { visible: shown.visible || resumed.length > 0, text: shown.text, resumed, host: strip.hostOf?.('s') };
   };
   const a = await run(''), b = await run(OTHER);
   t.ok('更新で中断した会話の帯と一括の再開は、A と B で同じ', a.visible && b.visible && a.resumed.join() === b.resumed.join() && b.resumed.join() === 's',
@@ -121,17 +121,20 @@ function contextParity(t) {
 
 function shellParity(t) {
   const availability = hostId => {
-    const { rows } = place({ id: 'c', backend: 'codex', unsent: false }, hostId);
+    const { state, rows } = place({ id: 'c', backend: 'codex', unsent: false }, hostId);
+    // 今のエージェントは本物の部品で決める（手元の既定は claude。会話は codex）
+    const agents = createClientAgents({ sessions: () => state.sessions, currentId: () => state.current, getDefaultBackend: () => 'claude',
+      sessionStore: {}, currentRow: () => rows.current(), remoteHost: () => rows.hostOf('c'), remoteDefaultBackend: () => 'claude' });
+    const caps = id => (id === 'codex' ? { shell: 'native' } : {});
     let shell;
-    const chatShell = createChatShell({ conversationRows: rows, current: 'c', freshSessionId: null, labelOf: id => id,
-      activeBackendId: () => rows.current()?.backend ?? 'claude',
-      currentCapsOf: id => (id === 'codex' ? { shell: 'native' } : {}), capsOf: () => ({}),
+    const chatShell = createChatShell({ conversationRows: rows, sessions: state.sessions, current: 'c', freshSessionId: null, labelOf: id => id,
+      activeBackendId: () => agents.activeBackendId(), currentCapsOf: caps, capsOf: caps,
       chatComposer: { useShell: options => { shell = options; return {}; } } });
     chatShell.mountShell();
     return shell.availability();
   };
   const a = availability(''), b = availability(OTHER);
-  t.ok('! が使えるかは、A と B で同じ（会話のエージェントで決める）', a.ok === true && b.ok === true, JSON.stringify({ a, b }));
+  t.ok('! が使えるかは、A と B で同じ（手元の既定ではなく会話のエージェントで決める）', a.ok === true && b.ok === true, JSON.stringify({ a, b }));
 }
 
 function agentParity(t) {
@@ -141,6 +144,10 @@ function agentParity(t) {
       sessionStore: {}, currentRow: () => rows.current(), remoteHost: () => rows.hostOf('c'), remoteDefaultBackend: () => 'codex' });
     return { notice: agents.retiredHere(), backend: agents.activeBackendId() };
   };
+  // モードの変更は「今のエージェント」と次回の予約を比べて、今の変更か次回の予約かを決める（web/composer/main-controls.mjs）
+  const reserved = { id: 'c', backend: 'codex', nextSettings: { backend: 'claude' } };
+  const now = [look(reserved, '').backend, look(reserved, OTHER).backend];
+  t.ok('次回の予約と比べる今のエージェントは、A と B で同じ（手元の既定と比べない）', now.join() === 'codex,codex', now.join());
   const viewOnly = { id: 'c', backend: 'antigravity', viewOnly: true };
   const a = look(viewOnly, ''), b = look(viewOnly, OTHER);
   t.ok('閲覧用の会話の理由とエージェントは、A と B で同じ', Boolean(a.notice) && a.notice === b.notice && a.backend === b.backend, JSON.stringify({ a, b }));
