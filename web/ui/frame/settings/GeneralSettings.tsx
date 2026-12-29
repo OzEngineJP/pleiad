@@ -25,7 +25,7 @@ export function GeneralSettings({ source, t }: { source: ReturnType<typeof creat
   const sleep = t('settings.updates.resident.sleep');
   if (!resident?.available) return null;
   return <section className="hs-section">
-    {resident?.available && <SettingRow label={sleep}>
+    {resident?.available && <SettingRow item="general.sleep" label={sleep}>
       <div className="seg sec hs-sleep-seg" role="group" aria-label={sleep}>
         {(['working', 'off'] as const).map(value => <Button key={value} className={resident.sleep === value ? 'on' : undefined}
           aria-pressed={resident.sleep === value} disabled={busy}
@@ -34,7 +34,7 @@ export function GeneralSettings({ source, t }: { source: ReturnType<typeof creat
         </Button>)}
       </div>
     </SettingRow>}
-    {resident?.available && view.visible && <SettingRow label={launch}
+    {resident?.available && view.visible && <SettingRow item="launchAtLogin" label={launch}
       description={view.blocked
         ? (source.platform === 'darwin' ? t('settings.updates.resident.launchAtLoginBlockedMac') : t('settings.updates.resident.launchAtLoginBlockedWin'))
         : t('settings.updates.resident.launchAtLoginNote')}

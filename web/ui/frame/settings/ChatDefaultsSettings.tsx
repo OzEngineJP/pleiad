@@ -121,29 +121,29 @@ export function ChatDefaultsSettings({ source, t }: { source: ChatDefaultsSource
 
   return <div className="chat-defaults" data-scope={scope.scope}>
     <h4 className="chat-defaults-sub">{t('settings.chatDefaults.agentAndModel')}</h4>
-    <SettingRow label={t('settings.chatDefaults.agent')} source={sourceOf('backend')} reset={resetOf('backend')}>
+    <SettingRow item="backend" label={t('settings.chatDefaults.agent')} source={sourceOf('backend')} reset={resetOf('backend')}>
       {picker(t('settings.chatDefaults.agent'), agentLabel, () => agents.map(agent => ({
         label: agent.label, checked: agent.id === agentId, onClick: () => void write('backend', agent.id),
       })))}
     </SettingRow>
-    <SettingRow label={t('settings.chatDefaults.connection')} source={sourceOf('account')} reset={resetOf('account', agentId)}>
+    <SettingRow item="account" label={t('settings.chatDefaults.connection')} source={sourceOf('account')} reset={resetOf('account', agentId)}>
       <Button className="chat-defaults-pick" onClick={() => agentId && source.openConns(agentId)}>
         <span className="chat-defaults-value">{text(rows.account?.value) || t('settings.chatDefaults.connectionDefault')}</span><Chevron />
       </Button>
     </SettingRow>
-    <SettingRow label={t('settings.chatDefaults.model')} source={sourceOf('model')} reset={resetOf('model', agentId)}>
+    <SettingRow item="model" label={t('settings.chatDefaults.model')} source={sourceOf('model')} reset={resetOf('model', agentId)}>
       {picker(t('settings.chatDefaults.model'), itemLabel(vocab.models, modelId), () =>
         Object.entries(vocab.models ?? {}).map(([id, item]) => ({
           label: itemLabel(vocab.models, id), hint: id === '' ? item.resolvesTo : undefined,
           checked: id === modelId, onClick: () => void write('model', id, agentId),
         })))}
     </SettingRow>
-    {effortIds.length > 1 && <SettingRow label={t('settings.chatDefaults.effort')} source={sourceOf('effort')} reset={resetOf('effort', agentId)}>
+    {effortIds.length > 1 && <SettingRow item="effort" label={t('settings.chatDefaults.effort')} source={sourceOf('effort')} reset={resetOf('effort', agentId)}>
       {picker(t('settings.chatDefaults.effort'), itemLabel(efforts, effort), () => effortIds.map(id => ({
         label: itemLabel(efforts, id), checked: id === effort, onClick: () => void write('effort', id, agentId),
       })))}
     </SettingRow>}
-    <SettingRow label={t('settings.chatDefaults.mode')} source={sourceOf('mode')} reset={resetOf('mode', agentId)}>
+    <SettingRow item="mode" label={t('settings.chatDefaults.mode')} source={sourceOf('mode')} reset={resetOf('mode', agentId)}>
       {picker(t('settings.chatDefaults.mode'), itemLabel(vocab.modes, text(rows.mode?.value)), () =>
         Object.entries(vocab.modes ?? {}).map(([id, item]) => ({
           label: itemLabel(vocab.modes, id), hint: item.note, checked: id === text(rows.mode?.value),

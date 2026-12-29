@@ -5773,6 +5773,8 @@
       "polishDictationNoKey": "キーを選ぶと使えます。",
       "callPages": "終わった通話をページに残す",
       "callPagesHint": "書き起こしを「この PC › 通話の記録」に残します。この PC が通話を管理するときは、通話のまとめもスレッドに投稿します",
+      "callSummary": "終わった通話のまとめをスレッドに投稿する",
+      "callSummaryHint": "通話が終わると、まとめをそのスレッドに投稿します",
       "models": {
         "engine": "読み上げ",
         "standard": "Supertonic 3（標準）",

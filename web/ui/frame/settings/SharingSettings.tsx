@@ -60,28 +60,28 @@ export function SharingSettings({ source, t }: { source: SharingSettingsSource; 
   const addingTo = adding ? view.workspaces.find(w => w.id === adding.tenantId) : undefined;
   const recent = (source.recentFolders() ?? []).filter(folder => !addingTo?.folders.includes(folder)).slice(0, 5);
   return <div className="sharing-settings">
-    <SettingRow label={t('settings.sharing.consent')} description={t('settings.sharing.consentNote')}
+    <SettingRow item="sharing" label={t('settings.sharing.consent')} description={t('settings.sharing.consentNote')}
       toggle={{ checked: consented, disabled: busy, name: t('settings.sharing.consent'),
         onChange: () => { if (consented) void run(() => source.setConsent(false)); else setConfirming(true); } }} />
     {consented && view.workspacesError && <p className="mp-note rm-strong">{t('settings.sharing.workspacesFailed')}</p>}
     {consented && !view.workspaces.length && !view.workspacesError && <p className="mp-note">{t('settings.sharing.noWorkspaces')}</p>}
     {consented && view.workspaces.map(workspace => <section key={workspace.id} aria-labelledby={`sharing-${workspace.id}`}>
       <h4 id={`sharing-${workspace.id}`} className="auto-compaction-sub">{workspace.name || t('settings.sharing.unnamed')}</h4>
-      <SettingRow label={t('settings.sharing.folders')}
+      <SettingRow item="sharing" label={t('settings.sharing.folders')}
         description={workspace.folders.length ? undefined : t('settings.sharing.noFolders')}>
         <Button className="btn" disabled={busy} onClick={() => void addFolder(workspace)}>{t('settings.sharing.addFolder')}</Button>
       </SettingRow>
-      {workspace.folders.map(folder => <SettingRow key={folder} label={<code>{folder}</code>}>
+      {workspace.folders.map(folder => <SettingRow item="sharing" key={folder} label={<code>{folder}</code>}>
         <Button className="btn" disabled={busy} aria-label={t('settings.sharing.removeFolderNamed', { folder })}
           onClick={() => void saveWorkspace(workspace, { folders: workspace.folders.filter(f => f !== folder) })}>
           {t('settings.sharing.removeFolder')}
         </Button>
       </SettingRow>)}
-      <SettingRow label={t('settings.sharing.secrets')}
+      <SettingRow item="sharing" label={t('settings.sharing.secrets')}
         description={secrets && !secrets.length ? t('settings.sharing.noSecrets') : undefined} />
       {(secrets ?? []).map(row => {
         const on = workspace.secrets.includes(row.id);
-        return <SettingRow key={row.id} label={secretName(row)}>
+        return <SettingRow item="sharing" key={row.id} label={secretName(row)}>
           <Checkbox checked={on} disabled={busy} aria-label={t('settings.sharing.useSecret', { name: secretName(row) })}
             onChange={() => void saveWorkspace(workspace, { secrets: on ? workspace.secrets.filter(id => id !== row.id) : [...workspace.secrets, row.id] })} />
         </SettingRow>;

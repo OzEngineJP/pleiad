@@ -52,11 +52,11 @@ function CurrentRow({ location, state, view }: { location: DataLocation; state: 
       : t('dataLocation.row.movableUntil', { date: dayText(account.readableUntil) })),
   ] : [browser ? account.paymentFailed && t('dataLocation.notice.paymentFailed') : sizeText(current.contents), view.plan === 'ends' && t('dataLocation.row.planEnds', { date: dayText(account.endsAt) })]} />;
   return <>
-    <SettingRow icon={<PlaceIcon place={current} />} label={placeName(current)} description={description}>
+    <SettingRow item="dataLocation" icon={<PlaceIcon place={current} />} label={placeName(current)} description={description}>
       {browser ? null : view.down ? <CheckButton location={location} state={state} />
         : <Button className="btn" onClick={() => location.show({ type: 'choose', choice: choiceOf(current.kind), go: false })}>{t('dataLocation.action.change')}</Button>}
     </SettingRow>
-    {view.reconnect && <SettingRow icon={<Glyph markup={undoIcon} />} label={t('dataLocation.row.rebuilt')} description={t('dataLocation.row.rebuiltHint')}>
+    {view.reconnect && <SettingRow item="dataLocation" icon={<Glyph markup={undoIcon} />} label={t('dataLocation.row.rebuilt')} description={t('dataLocation.row.rebuiltHint')}>
       <Button className="btn" onClick={() => location.show({ type: 'reconnect', go: false })}>{t('dataLocation.action.reconnect')}</Button>
     </SettingRow>}
   </>;
@@ -77,7 +77,7 @@ const statusOf = ({ data, lock }: LeftRow) => lockText(lock) ?? (data.kind === '
 
 function LeftDataRow({ row, account, location }: { row: LeftRow; account: Account; location: DataLocation }) {
   const { data, plan, action } = row, { actions } = location, name = nameInText(data);
-  return <SettingRow icon={<PlaceIcon place={data} />} label={placeName(data)} description={<Details parts={[
+  return <SettingRow item="dataLocation" icon={<PlaceIcon place={data} />} label={placeName(data)} description={<Details parts={[
     !data.unknown && sizeText(data.contents), data.stoppedBots > 0 && t('dataLocation.row.botsStopped'),
     plan === 'grace' && account.readableUntil ? t('dataLocation.row.movableUntil', { date: dayText(account.readableUntil) }) : plan === 'ends' && t('dataLocation.row.planEnds', { date: dayText(account.endsAt) }),
     statusOf(row),
@@ -101,7 +101,7 @@ function PreviousRow({ previous, account, location }: { previous: NonNullable<Se
   ];
   return <div className="hs-sub">
     <div className="hs-sub-head"><h4>{t('dataLocation.row.previous')}</h4></div>
-    <SettingRow icon={<PlaceIcon place={data} />} label={placeName(data)} description={<Details parts={[
+    <SettingRow item="dataLocation" icon={<PlaceIcon place={data} />} label={placeName(data)} description={<Details parts={[
       sizeText(data.contents),
       plan === 'active' ? t('dataLocation.row.subscribed') : plan === 'ends' ? t('dataLocation.row.planEnds', { date: dayText(account.endsAt) })
         : plan === 'grace' && account.readableUntil && t('dataLocation.row.keptUntil', { date: dayText(account.readableUntil) }),
@@ -116,7 +116,7 @@ function PreviousRow({ previous, account, location }: { previous: NonNullable<Se
 /** 保存先が分かるまでの骨組み。絵・名前・件数・［変更］を、本物の行と同じ位置と大きさで置く */
 function Loading() {
   const bar = (name: string) => <span className={`history-line dl-bar ${name}`} aria-hidden="true" />;
-  const row = <SettingRow icon={bar('dl-bar-icon')} label={bar('dl-bar-name')} description={bar('dl-bar-size')}>
+  const row = <SettingRow item="dataLocation" icon={bar('dl-bar-icon')} label={bar('dl-bar-name')} description={bar('dl-bar-size')}>
     <Button className="btn" disabled>{t('dataLocation.action.change')}</Button>
   </SettingRow>;
   // すぐに届く時は骨組みを見せない。その間も行の高さは取っておき、下の設定を動かさない

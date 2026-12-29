@@ -36,9 +36,9 @@ export const joinCommand = (command: string, args: string[] = []) =>
 const toPairs = (record: Record<string, string | null> | undefined): Pair[] =>
   Object.entries(record ?? {}).map(([key, value]) => ({ key, value: '', masked: value === MASK, missing: value === null }));
 
-export function newDraft(): McpDraft {
+export function newDraft(auth: McpAuth = 'oauth'): McpDraft {
   return {
-    existing: false, name: '', kind: 'url', auth: 'oauth', commandLine: '', url: '', env: [], headers: [],
+    existing: false, name: '', kind: 'url', auth, commandLine: '', url: '', env: [], headers: [],
     clientId: '', clientSecret: '', token: '', base: {},
   };
 }

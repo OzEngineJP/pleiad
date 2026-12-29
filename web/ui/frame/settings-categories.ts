@@ -1,9 +1,10 @@
 import { settingsGroups } from '../../frame-settings.mjs';
+import { pageShown } from '../../setting-shows.mjs';
 import { plusEntryCategory } from '../../plus-settings-contract.mjs';
 import type { FrameState, SettingsCategory, SettingsEntry } from './types';
 
 type Plus = FrameState['plus'];
-export type SettingsRow = readonly [string, string, string, string];
+export type SettingsRow = (typeof settingsGroups)[number][2][number];
 
 /** Plus の設定の契約（ブラウザー版。web/plus-settings-contract.mjs）が項目を返している */
 export const hasContract = (settings: readonly SettingsEntry[]) => settings.some(entry => entry.contract && entry.loadBody);
@@ -42,8 +43,10 @@ export const entryHidden = (entry: SettingsEntry, plus: Plus) =>
  * 固定の行を出さない。ブラウザー版（Plus が配る画面）には Pleiad Plus の登録が無い。ログインしていれば、枠が組み立てるページを出す。
  * 一般（この PC の常駐）・ブラウザーは、この PC だけの設定なので、登録が無ければ出さない。
  * Plus の設定の契約があるときは、固定の「Pleiad Plus」の行の代わりに契約の項目が並ぶ。
+ * 画面とホストの種類で出さないページ（対象が無いページ）は、web/setting-shows.mjs の欄で決まる。
  */
 export function rowHidden(id: string, settings: readonly SettingsEntry[], plus: Plus) {
+  if (!pageShown(id)) return true;
   const extension = settings.find(entry => entry.id === id);
   if ((id === 'plus' || id === 'workspace') && hasContract(settings)) return true;
   if (extension) return Boolean(extension.loadBody && (id === 'plus' || id === 'workspace') && !plus.available) || extension.visible === false

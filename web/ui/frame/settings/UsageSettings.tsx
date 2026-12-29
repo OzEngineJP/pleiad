@@ -99,7 +99,7 @@ function LocalUsage({ local, t }: { local: Local; t: Translate }) {
               const metric = total[key];
               const value = !total.turns ? t('usage.local.none') : metric.value == null ? t('usage.unknown')
                 : key === 'costUsd' ? '$' + metric.value.toFixed(4) : fmt.number(metric.value, { maximumFractionDigits: 1 });
-              return <td key={key} title={t('usage.local.measured', { count: String(total.turns), measured: String(metric.measured) })}>
+              return <td key={key} title={t('usage.local.measured', { count: total.turns, measured: metric.measured })}>
                 {value}{metric.measured > 0 && metric.measured < total.turns && t('usage.local.partial')}</td>;
             })}</tr>;
         })}</tbody>

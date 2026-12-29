@@ -25,7 +25,7 @@ export function MemorySettings({ source, t }: { source: MemorySettingsSource; t:
   }
 
   return <section className="hs-section">
-    <SettingRow label={t('settings.memory.botEnabled')}
+    <SettingRow item="botEnabled" label={t('settings.memory.botEnabled')}
       toggle={{ checked: botEnabled === true, disabled: busy || typeof botEnabled !== 'boolean', onChange: () => void change(botEnabled !== true) }} />
     {error && <p className="mp-state" role="alert">{error}</p>}
   </section>;

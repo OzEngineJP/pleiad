@@ -7,6 +7,7 @@ import { Button } from '../../components/Button';
 import { useShownMotion } from '../../components/useShownMotion';
 import { Switch } from '../../components/Switch';
 import { ConfirmDialog } from '../../patterns/ConfirmDialog';
+import { useShows } from '../../patterns/useShows';
 import type { Translate } from '../types';
 import { createReleaseNotesState, ReleaseNotes, scrollToReleaseHeading } from './ReleaseNotes';
 
@@ -37,6 +38,7 @@ function UpdateHistory({ source, info, state, notesRequest }: { source: Source }
 
 export function UpdateSettings({ source, t }: { source: Source; t: Translate }) {
   const { state, info, busy, installing, failure, failedAction, notesRequest, stops } = useSyncExternalStore(source.subscribe, source.getSnapshot);
+  const shows = useShows();
   const [confirm, setConfirm] = useState(false);
   const [askAlpha, setAskAlpha] = useState(false);
   const focus = useRef<'confirm' | 'install' | null>(null);
@@ -69,7 +71,7 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
     // 更新の確認などが失敗していても、サーバーの切り替えの待ち（理由・会話・「今すぐ切り替える」）は消さずに、補足の行へ出し続ける
     if (pending) { switchShown = true; note = [pending.status, pending.note].filter(Boolean).join(' '); }
   }
-  else if (!state.enabled) status = source.desktop ? t('updates.hint.noAutoUpdate') : t('updates.phase.unavailable');
+  else if (!state.enabled) status = source.desktop ? t('updates.hint.noAutoUpdate') : shows('updates.autoStatus') ? t('updates.phase.unavailable') : '';
   else {
     // i18n-dynamic: updates.phase.
     status = phase === 'idle' ? '' : t(`updates.phase.${phases.has(phase) ? phase : 'idle'}`) + (state.target ? ` · ${state.target}` : '');
