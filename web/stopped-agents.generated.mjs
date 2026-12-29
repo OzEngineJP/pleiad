@@ -15,6 +15,7 @@ export const STOPPED_CLOUD_AGENTS = [
     "idleCompaction": "pleiad-agent",
     "contextAt": "turn",
     "logoutConfirm": null,
+    "accountLoginAway": null,
     "shellDefault": "native",
     "suggestionsStopped": false,
     "capabilities": {
