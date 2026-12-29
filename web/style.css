@@ -2036,12 +2036,16 @@ main.dropping #log{background:var(--surface-1)}
 .bg-row-title{font-size:var(--fs-s);min-width:0;display:flex;align-items:center;gap:6px}
 .bg-row-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bg-row-time{font-size:var(--fs-xs);color:var(--ink-weak)}
-.bg-row-meta{grid-column:2/4;display:flex;align-items:center;gap:6px;font-size:var(--fs-xs);color:var(--ink-weak);min-width:0;overflow:hidden;white-space:nowrap}
-.bg-row-meta>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.bg-row-meta{grid-column:2/4;display:flex;flex-wrap:wrap;align-items:center;gap:0 6px;font-size:var(--fs-xs);color:var(--ink-weak);min-width:0;overflow:hidden;white-space:nowrap}
+.bg-row-meta>span{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .bg-row.sub{position:relative;margin-left:calc(20px * min(var(--bg-depth), 4));width:calc(100% - 20px * min(var(--bg-depth), 4))}
 .bg-row.sub::before{content:"";position:absolute;left:-12px;top:0;width:11px;height:21px;background:linear-gradient(var(--line),var(--line)) left top/1px 21px no-repeat,linear-gradient(var(--line),var(--line)) left bottom/11px 1px no-repeat}
 .bg-more{margin:4px 8px;font-size:var(--fs-xs);color:var(--ink-weak)}
-.bg-model{color:var(--ink);display:inline-flex;align-items:center;gap:5px;min-width:0}
+.bg-model{color:var(--ink);display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:100%}
+.bg-model-text{display:flex;min-width:0;white-space:pre}
+.bg-model-name{flex:0 1000000 auto;min-width:4em;overflow:hidden;text-overflow:ellipsis}
+.bg-model-name.short{flex:none;min-width:0}
+.bg-model-keep{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 /* 承認待ちだけ差し色（あなたを待っている、§1）。弧も同じ色 */
 .bg-waiting,.run.waiting{color:var(--ink-mark)}
 .work-detail{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--surface-paper);border-radius:var(--r-l) 0 0 0;overflow:hidden}
@@ -2052,6 +2056,7 @@ main.dropping #log{background:var(--surface-1)}
 .bg-dt-title{margin:0;font-size:var(--fs-m);font-weight:600;display:flex;align-items:center;gap:8px;min-width:0}
 .bg-dt-title>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bg-dt-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;font-size:var(--fs-xs);color:var(--ink-weak);margin-top:3px}
+.bg-dt-meta .bg-model-text{display:block;white-space:normal;overflow-wrap:anywhere}
 .bg-dt-actions{display:flex;align-items:center;gap:6px;flex:none}
 /* 子の会話の入力欄（web/composer/work-composer.mjs）。メインと同じ部品を、会話の面の下に静的に置く（メインの #composer は履歴に重ねる） */
 .work-composer-slot{flex:none;min-width:0;position:relative}

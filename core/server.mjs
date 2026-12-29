@@ -152,6 +152,7 @@ import { createApiKeys, ApiKeyError, USES as API_KEY_USES } from './api-keys.mjs
 import { createSecrets, SecretsError, ENV_NAME as SECRET_ENV_NAME, reservedEnvName, normalizeSite, normalizeFolder, normalizeScope } from './secrets.mjs';
 import { createSecretMasker, createStreamMasker } from './secret-mask.mjs';
 import { setBeforeCut, beforeCut } from '../web/before-cut.mjs';
+import { cleanAccountLabel, resolveTaskAccount, taskAccountFields } from '../web/task-account.mjs';
 import { createSecretsReader, readIfChanged } from './secrets-turn.mjs';
 import { shellSecretsNotice, turnSecretsPrompt } from './secrets-prompt.mjs';
 import { sweepClaudeEnvFiles } from './claude-env-file.mjs';
@@ -2553,7 +2554,12 @@ async function usageEndpoints(b) {
 async function accountLabelOf(id, accounts) {
   if (!id) return maskEmail(t('claude.usage.loginAccount'));
   const row = (accounts ?? await allAccountRows()).find(a => a.id === id);
-  return row ? maskEmail(row.name) : null;
+  if (row) {
+    const masked = maskEmail(row.name);
+    if (masked) connectionLabels.accounts.set(row.id, masked);
+    return masked;
+  }
+  return null;
 }
 /**
  * アカウントを書かない固定の委譲（と pleiad_task_send でエージェントを替えるとき）のアカウント。
@@ -2735,7 +2741,50 @@ async function allAccountRows() {
 /** アカウントの内部の値 → 委譲カードの見出し（'' はログイン中のアカウント）。タスクの記録の routing に残す */
 async function accountLabelMap() {
   const accounts = await allAccountRows().catch(() => []);
+  for (const a of accounts) { const masked = maskEmail(a.name); if (masked) connectionLabels.accounts.set(a.id, masked); }
   return { '': maskEmail(t('claude.usage.loginAccount')), ...Object.fromEntries(accounts.map(a => [a.id, maskEmail(a.name)])) };
+}
+
+/** 登録したアカウント・互換の接続先の最新名キャッシュ（配るときに同期で id から今の名前を引く） */
+const connectionLabels = { accounts: new Map(), endpoints: new Map() };
+async function refreshConnectionLabels() {
+  const [accounts, endpoints] = await Promise.all([
+    allAccountRows().catch(() => []),
+    compatEndpoints.list().then(r => r?.endpoints ?? []).catch(() => []),
+  ]);
+  connectionLabels.accounts = new Map(accounts.map(a => [a.id, maskEmail(a.name)]));
+  connectionLabels.endpoints = new Map(endpoints.map(e => [e.id, maskEmail(e.name)]));
+}
+const serverAccountLookup = {
+  accountName: id => connectionLabels.accounts.get(id) ?? null,
+  endpointName: id => connectionLabels.endpoints.get(id) ?? null,
+  hasAccounts: backendId => Boolean(accountKind(getBackend(backendId))),
+  defaultConnectionLabel: backendId => getBackend(backendId)?.defaultConnectionLabel ?? null,
+};
+/** タスク・サブエージェントのアカウント名を 1 か所で解決する（秘密とメールを伏せて返す） */
+function resolveServerTaskAccount(row) {
+  const resolved = resolveTaskAccount(row, serverAccountLookup);
+  if (resolved.accountKind === 'named' && resolved.accountLabel) {
+    const safe = cleanAccountLabel(beforeCut(resolved.accountLabel));
+    return safe ? { accountKind: 'named', accountLabel: safe } : { accountKind: 'unknown', accountLabel: null };
+  }
+  return resolved;
+}
+/** 画面へ返すタスクの行に、今の登録名から解決したアカウント・接続先を重ねる（名前変更や既存記録でも正しく出る） */
+function withTaskAccount(row) {
+  if (!row) return row;
+  const resolved = resolveServerTaskAccount(row);
+  const fields = taskAccountFields(resolved);
+  let routing = row.routing;
+  if (routing?.target && !row.host && resolved.accountKind === 'named' && resolved.accountLabel) {
+    const target = routing.target;
+    if (target.endpoint && target.endpointLabel !== resolved.accountLabel) {
+      routing = { ...routing, target: { ...target, endpointLabel: resolved.accountLabel } };
+    } else if (!target.endpoint && target.account && target.accountLabel !== resolved.accountLabel) {
+      routing = { ...routing, target: { ...target, accountLabel: resolved.accountLabel } };
+    }
+  }
+  return { ...row, ...fields, ...(routing !== row.routing ? { routing } : {}) };
 }
 
 // ---- 端末の AI からの委譲（ホストの側。docs/specs/remote-relay.md、docs/specs/host.md）------------
@@ -2789,10 +2838,12 @@ function remoteTaskEvent(row) {
   // view の先頭ページは伏せた全文の字数を持つ。完了通知の全文も同じ基準で数える。
   const result = String(row.result ?? '');
   const shown = beforeCut(result);
+  const resolvedAccount = resolveServerTaskAccount(row);
   return {
     taskId: row.taskId, requesterSessionId: parsed?.sessionId ?? null, title: row.title ?? null,
     status: waiting ? 'waiting' : row.status, rawStatus: row.status, notification: row.notification ?? null,
     backend: row.backend ?? null, model: row.model ?? null, effort: row.effort ?? null, mode: row.mode ?? null, cwd: row.cwd ?? null,
+    ...taskAccountFields(resolvedAccount),
     sessionId: row.sessionId ?? null, createdAt: row.createdAt ?? null, updatedAt: row.updatedAt ?? null,
     error: row.error ? beforeCut(String(row.error)).slice(0, 500) : null, instructionRevision: row.instructionRevision ?? 0,
     limit: row.limit ? { resetsAt: row.limit.resetsAt ?? null, window: row.limit.window ?? null, backend: row.limit.backend ?? null, model: row.limit.model ?? null } : null,
@@ -2831,7 +2882,7 @@ function remoteTasksChanged(activeOnly = false) {
         if (!parsed) continue;
         const event = remoteTaskEvent(row);
         if (REMOTE_ACTIVE.has(row.status)) { const n = counts.get(parsed.deviceId) ?? [0, 0]; n[0]++; if (event.status === 'waiting') n[1]++; counts.set(parsed.deviceId, n); }
-        const signature = JSON.stringify([event.status, event.updatedAt, event.instructionRevision, event.resultLength, event.error, event.pendingMessages, event.telemetry]);
+        const signature = JSON.stringify([event.status, event.updatedAt, event.instructionRevision, event.resultLength, event.error, event.pendingMessages, event.telemetry, event.accountKind, event.accountLabel]);
         if (remotePushed.get(row.taskId) !== signature && remoteAgentPort.pushTask(parsed.deviceId, event)) remotePushed.set(row.taskId, signature);
       }
       // 設定 › リモートの端末の行の「任された作業 N・承認待ち M」。数が変わったときだけ配り直す
@@ -2966,7 +3017,8 @@ function remoteDescendantEvent(row, parentTaskId) {
   const ev = remoteTaskEvent(row);
   const first = String(row.task ?? '').split('\n').find(line => line.trim())?.trim().replace(/\s+/g, ' ') ?? '';
   return { taskId: ev.taskId, parentTaskId, sessionId: ev.sessionId, title: ev.title ? beforeCut(String(ev.title)).slice(0, 200) : (beforeCut(first).slice(0, 80) || null), status: ev.status, rawStatus: ev.rawStatus,
-    backend: ev.backend, model: ev.model, effort: ev.effort, createdAt: ev.createdAt, updatedAt: ev.updatedAt, error: ev.error };
+    backend: ev.backend, model: ev.model, effort: ev.effort, accountKind: ev.accountKind, ...(ev.accountLabel ? { accountLabel: ev.accountLabel } : {}),
+    createdAt: ev.createdAt, updatedAt: ev.updatedAt, error: ev.error };
 }
 /**
  * 端末の画面の経過の読み出し（口の view。docs/specs/remote-relay.md）。見せる範囲は、この端末が任せた子（remoteRowsOf）とその子孫だけ。
@@ -6301,6 +6353,9 @@ function emitOne(event) {
   // 通知の一覧: 人以外の投稿の @あなた・チャンネルの既読・アーカイブ
   if (event.type === 'channelsChanged' || event.type === 'channelPost' && event.op !== 'add') void calls?.refresh();
   if (event.type === 'channelPost' || event.type === 'channelRead' || event.type === 'channelsChanged') void inboxSources.observe(event);
+  if (['claudeAccountsChanged', 'agentAccountsChanged', 'compatEndpointsChanged'].includes(event.type)) {
+    void refreshConnectionLabels().then(() => { remoteTasksChanged(true); broadcastRunning(); }).catch(() => {});
+  }
   if (streamEvents.has(event.type)) event = { ...event, streamSeq: ++streamSequence };
   const live = runtime.turns.get(event.sessionId);
   if (live && streamEvents.has(event.type)) live.stream.events.push(event);
@@ -10287,7 +10342,7 @@ function rememberSettingsRead(op, args, result) {
 
 /** 委譲のタスクの操作（ctx.delegation。core/ops/delegation.mjs）。所で狭めるのは関所（core/ops/workspace-scope.mjs） */
 function opsDelegation() {
-  return { list: (owner) => withWorktreeLive(agentTasks?.list(owner) ?? []), get: (taskId, offset) => agentTasks?.get(taskId, offset) ?? null,
+  return { list: (owner) => withWorktreeLive(agentTasks?.list(owner) ?? []).map(withTaskAccount), get: (taskId, offset) => withTaskAccount(agentTasks?.get(taskId, offset) ?? null),
     call: (owner, name, args, locale) => callAgentOp(owner, name, args, { locale }),
     instructions: (taskId) => agentTasks.instructions(taskId),
     // 委譲ごとの選択と結果（delegation.stats。core/delegation-stats.mjs）。使用量は子の会話 id で引く（ホストの子は手元に無い）
@@ -10934,11 +10989,17 @@ async function runningWork() {
       const origin = await subagentOrigin(t, sessionId, agentId);
       const hint = t.taskHints.get(origin);
       const state = await subagentState(t, sessionId, agentId);
+      const subAccount = resolveServerTaskAccount({
+        backend: t.backend.id,
+        account: t.info.endpoint ? null : (accountKind(t.backend) ? (t.info.account ?? '') : null),
+        endpoint: t.info.endpoint || null,
+      });
       return {
         id: agentId,
         kind: "subagent",
         sessionId,
         backend: t.backend.id,
+        ...taskAccountFields(subAccount),
         // 生んだ委譲ツールの tool_use id。画面はこれで会話の中のツールカードと結ぶ
         origin: origin ?? null,
         // 答えたモデル。記録（Claude は assistant 行の message.model）を先に見て、無ければ依頼のときの指定。どちらも無ければ null（親と同じ）
@@ -12236,7 +12297,9 @@ const heldShellJobs = await shellJobHolder.adoptable().catch(err => { console.er
 const heldWaitingSessions = new Set(heldShellJobs.filter(item => item.held.unsettled).map(item => item.card.sessionId)
   .filter(id => !interruptedAtStart.has(id) && !adopting.some(a => a.ctx.sessionId === id)));
 let delegatedQueueReady = false;
+await refreshConnectionLabels();
 agentTasks = await createAgentTasks({
+  accountOf: resolveServerTaskAccount,
   resultMasker: secretMasker,
   resumeQueued: Boolean(hostedPort && BOOT_ENV.PLEIAD_QUEUED_RESUME_VERSION && BOOT_ENV.PLEIAD_QUEUED_RESUME_VERSION === APP_VERSION),
   canStart: () => delegatedQueueReady && !updateGate.locked,
@@ -12352,10 +12415,16 @@ agentTasks = await createAgentTasks({
     // 振り分けの記録（タスクと子の会話に残す）。委譲先は実際に使う値で書く（固定のときのモデルの既定への戻り・継いだアカウントも）。
     // アカウントの見出しは、選んだアカウントのまま走るときだけ残す
     const { effortTier: _tier, ...routed } = args.routing ?? {};
-    const label = accountKind(backend) && args.routing?.target?.accountLabel && (args.routing.target.account ?? null) === account ? { accountLabel: args.routing.target.accountLabel }
-      : tierRule ? { accountLabel: await accountLabelOf(account) } : {};
+    const resolvedAccountLabel = !endpoint && accountKind(backend)
+      ? (args.routing?.target?.accountLabel && (args.routing.target.account ?? null) === account
+        ? maskEmail(args.routing.target.accountLabel)
+        : (account || tierRule) ? await accountLabelOf(account) : null)
+      : null;
+    const label = resolvedAccountLabel ? { accountLabel: resolvedAccountLabel } : {};
     // 互換の接続先で走らせるときは、アカウントではなく接続先を書く（見出しは接続先の名前。カード・一覧の「モデル · 接続先」）
-    const where = endpoint ? { account: null, endpoint, endpointLabel: (routedEndpoint && args.routing?.target?.endpointLabel) || (await compatEndpoints.get(endpoint))?.name || endpoint }
+    const endpointMeta = endpoint ? await compatEndpoints.get(endpoint) : null;
+    if (endpoint && endpointMeta?.name) connectionLabels.endpoints.set(endpoint, maskEmail(endpointMeta.name));
+    const where = endpoint ? { account: null, endpoint, endpointLabel: (routedEndpoint && args.routing?.target?.endpointLabel) || endpointMeta?.name || endpoint }
       : { account: accountKind(backend) ? account : null, ...label };
     const routing = args.routing ? { ...routed, target: { backend: backend.id, model, ...where, effort:(decided?.source === 'model' ? decided.effort : effort) || null },
       ...(decided ? { effortSource: decided.source, ...(decided.tier ? { effortTier: decided.tier } : {}), ...(decided.asked ? { effortAsked: decided.asked } : {}) } : {}) } : null;
@@ -12497,9 +12566,16 @@ agentTasks = await createAgentTasks({
       : contextLimitFor({ settings, tier: next.tier ?? effortTierFor({ settings, candidate: nextCandidate }), candidate: nextCandidate });
     const modes = backend.modes();
     const mode = continuing ? switchMode : modes[task.mode] ? task.mode : firstMode(modes);
-    const label = accountKind(backend) && next.target.accountLabel && (next.target.account ?? null) === account ? { accountLabel: next.target.accountLabel } : {};
+    const reroutedLabel = !endpoint && accountKind(backend)
+      ? (next.target.accountLabel && (next.target.account ?? null) === account
+        ? maskEmail(next.target.accountLabel)
+        : account ? await accountLabelOf(account) : null)
+      : null;
+    const label = reroutedLabel ? { accountLabel: reroutedLabel } : {};
     // 失敗した回の記録（error は完了通知に載せるのと同じ、伏せ済みの文言）。新しい子の会話の routing にも同じ attempts を書く
-    const where = endpoint ? { account: null, endpoint, endpointLabel: next.target.endpointLabel || (await compatEndpoints.get(endpoint))?.name || endpoint }
+    const reroutedEp = endpoint ? await compatEndpoints.get(endpoint) : null;
+    if (endpoint && reroutedEp?.name) connectionLabels.endpoints.set(endpoint, maskEmail(reroutedEp.name));
+    const where = endpoint ? { account: null, endpoint, endpointLabel: next.target.endpointLabel || reroutedEp?.name || endpoint }
       : { account: accountKind(backend) ? account : null, ...label };
     const target = { backend: backend.id, model, ...where, effort: (decided?.source === 'model' ? decided.effort : effort) || null };
     const attempt = { target: { backend: prev.target?.backend ?? null, model: prev.target?.model ?? null, account: prev.target?.account ?? null,
@@ -13248,7 +13324,14 @@ async function prepareTurn(args, hooks, compactionRevision) {
       }
     }
     // 委譲の子なら、タスクの記録を実際に走る値に合わせる（依頼元が替えた予約を人が取り消した・替えたとき）
-    const synced = await agentTasks?.sync(sessionId, { backend: backend.id, model, effort, mode: permissionMode, account: accountKind(backend) ? accountId : null }).catch(() => null);
+    const syncAccount = endpointId ? null : (accountKind(backend) ? accountId : null);
+    const syncAccountLabel = syncAccount ? await accountLabelOf(syncAccount) : null;
+    const syncEndpointLabel = endpointId ? (endpointInfo?.name || endpointId) : null;
+    const synced = await agentTasks?.sync(sessionId, {
+      backend: backend.id, model, effort, mode: permissionMode,
+      account: syncAccount, accountLabel: syncAccountLabel,
+      endpoint: endpointId || null, endpointLabel: syncEndpointLabel,
+    }).catch(() => null);
     if (synced) emitGlobal({ type: 'agentTaskChanged', sessionId: null, taskId: synced });
   }
 

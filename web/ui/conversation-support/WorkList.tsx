@@ -2,9 +2,24 @@ import { useLayoutEffect, useRef, type CSSProperties } from 'react';
 import { Button } from '../components/Button';
 import './work-list.css';
 
+export type ModelParts = {
+  model: string; effort: string; account: string; full: string; keep: string; short: boolean;
+};
+
+/** 一覧・見出しで共有する「モデル · 思考の強さ · アカウント」の描画。狭い一覧ではモデル名だけを縮める */
+export function ModelLabel({ parts }: { parts: ModelParts }) {
+  if (!parts.model) {
+    return <span className="bg-model-text" title={parts.full}><span className="bg-model-keep">{parts.keep}</span></span>;
+  }
+  return <span className="bg-model-text" title={parts.full}>
+    <span className={`bg-model-name${parts.short ? ' short' : ''}`}>{parts.model}</span>
+    {parts.keep && <span className="bg-model-keep">{` · ${parts.keep}`}</span>}
+  </span>;
+}
+
 type WorkRow = {
   key: string; depth: number; title: string; command: boolean; elapsed: string;
-  details: { text: string; className?: string }[];
+  details: { text: string; className?: string; model?: ModelParts }[];
   mark: Node | null; logo: Node | null; host: Node | null;
 };
 type Group = { id: string; name: string; logo?: Node | null; rows: WorkRow[]; more?: string };
@@ -36,8 +51,8 @@ export function WorkList({ groups, selected, empty, select, showMore }: WorkList
         <span className="bg-row-name">{row.title}</span>
       </span>
       <span className="bg-row-time">{row.elapsed}</span>
-      <span className="bg-row-meta">{row.details.map(({ text, className }, detail) =>
-        <span key={detail} className={className}>{text}</span>)}</span>
+      <span className="bg-row-meta">{row.details.map(({ text, className, model }, detail) =>
+        <span key={detail} className={className}>{model ? <ModelLabel parts={model} /> : text}</span>)}</span>
     </Button>)}
     {group.more && <Button className="btn bg-more" onClick={showMore}>{group.more}</Button>}
   </div>) : <div className="bg-empty">{empty}</div>;
