@@ -117,13 +117,17 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
   if (setup || usage) page('connections', async () => {
     const [{ SetupSettings }, { UsageSettings }] = await Promise.all([import('./settings/SetupSettings'), import('./settings/UsageSettings')]);
     // エージェントの一覧は後から届く（止まっているクラウドでは、覚えた分）
+    const Usage = () => {
+      const { sources } = useHostView();
+      const data = sources?.usage ?? usage!;
+      const backends = useSyncExternalStore((sources?.setup ?? setup)?.connections.subscribe ?? unwatched, () => data.backends);
+      return saves('setup', <UsageSettings {...data} backends={backends} t={t} />, sources?.scope);
+    };
     return ({ tab, path }) => {
       const { sources } = useHostView();
       const agents = sources?.setup ?? setup;
-      const data = sources?.usage ?? usage;
-      const backends = useSyncExternalStore(agents?.connections.subscribe ?? unwatched, () => data?.backends);
       return tab === 'usage'
-        ? data && saves('setup', <UsageSettings {...data} backends={backends ?? []} t={t} />, sources?.scope)
+        ? usage && <Usage />
         : agents && saves('setup', <SetupSettings options={agents} agent={path[0]} toUpdate={path[1] === 'update'} t={t} />, sources?.scope);
     };
   }, { tabVisible: tab => Boolean(tab === 'usage' ? usage : setup) });
@@ -161,10 +165,10 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
       const selected = useHostView().sources;
       const { browser, device, setup } = selected ?? sources;
       return <>
-      {tab === 'browser' && browser && saves('browser', <BrowserSettings {...browser} focusConfirmation={path[0] === 'confirmation'} focusProfile={path[0] === 'profile'} t={t} />, selected?.scope)}
-      {tab === 'computer' && device && <ComputerSettings source={device.computer} t={t} />}
-      {tab === 'shell' && setup?.shell && saves('setup', <ShellToolSettings source={setup.shell} t={t} />, selected?.scope)}
-    </>;
+        {tab === 'browser' && browser && saves('browser', <BrowserSettings {...browser} focusConfirmation={path[0] === 'confirmation'} focusProfile={path[0] === 'profile'} t={t} />, selected?.scope)}
+        {tab === 'computer' && device && <ComputerSettings source={device.computer} t={t} />}
+        {tab === 'shell' && setup?.shell && saves('setup', <ShellToolSettings source={setup.shell} t={t} />, selected?.scope)}
+      </>;
     };
   }, { tabVisible: tab => tab === 'browser' ? Boolean(browser) : tab === 'computer' ? Boolean(device) && shows('computerUse') : shellChoices(sources) });
   if (context) page('plugins', async () => {
