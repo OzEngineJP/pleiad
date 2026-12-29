@@ -101,15 +101,14 @@ export function ChatDefaultsSettings({ source, t }: { source: ChatDefaultsSource
   const firstAgent = agents[0]?.id;
   useEffect(() => {
     setTargets({});
-    if (!scope?.getAt || !parent || folderMissing) return;
+    if (!scope || !parent || folderMissing) return;
     const keys = KEYS.filter(key => saved[key]?.source === scope.scope || (key === 'account' && hasEndpoint));
     if (!keys.length) return;
     let alive = true;
-    const getAt = scope.getAt;
     if (!keys.includes('backend')) keys.push('backend');
     // 親が別のエージェントなら、そのモデル・接続先などは戻り先にならない。
     void Promise.all(keys.map(async key => {
-      const result = await getAt(key, parent).catch(() => undefined);
+      const result = await scope.get(key, parent).catch(() => undefined);
       return [key, result?.value] as const;
     })).then(entries => {
       if (!alive) return;

@@ -42,7 +42,7 @@ export function AutoCompactionSettings({ source, t }: {
       if (alive && result) setRead({ value: result.value ?? {}, items: result.items ?? {}, default: result.default });
     }, () => {});
     setAccountValue(undefined);
-    if (scope.scope === 'host') scope.getAt?.('compaction.auto', 'account').then(result => {
+    if (scope.scope === 'host') scope.get('compaction.auto', 'account').then(result => {
       if (alive) setAccountValue(result?.value);
     }, () => {});
     if (scope.scope === 'host') scope.get('contextRebuild').then(result => {

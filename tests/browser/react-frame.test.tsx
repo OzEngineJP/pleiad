@@ -965,7 +965,7 @@ test('settings with a legacy Plus contract sort account vs workspace items, show
   // 古い形の契約（category なし）でも、アカウントはアカウント、使用量・ストレージ・組織はワークスペース、運営者は運営者に振り分ける
   expect(shownGroups(menu)).toEqual(['app', 'agents', 'account', 'workspace', 'operator']);
   // 固定の「プロフィール」「ワークスペース」の行は隠れ、Plus の項目が代わりに並ぶ（Pleiad のページは後ろに残る）
-  expect(groupRows(menu, 'account')).toEqual(['remoteTab', 'dataTab', 'frame-setting-plus-account']);
+  expect(groupRows(menu, 'account')).toEqual(['frame-setting-plus-account', 'remoteTab', 'dataTab']);
   expect(groupRows(menu, 'workspace')).toEqual(['frame-setting-plus-billing', 'frame-setting-plus-storage', 'frame-setting-plus-organization']);
   expect(groupRows(menu, 'operator')).toEqual(['frame-setting-operator-accounts', 'frame-setting-operator-audit']);
   expect((menu.querySelector('#profileTab') as HTMLElement).hidden).toBe(true);
@@ -1036,7 +1036,7 @@ test('a Plus contract that stacks its sections lists them as rows and scrolls in
   ];
   const { props, update } = renderFrame({ route: { area: 'settings', path: ['plus-workspace', 'overview'] }, settings, plus: signedIn });
   const menu = screen.getByRole('navigation', { name: 'app.settings' });
-  expect(groupRows(menu, 'account')).toEqual(['remoteTab', 'dataTab', 'frame-setting-plus-account-profile', 'frame-setting-plus-account-identity']);
+  expect(groupRows(menu, 'account')).toEqual(['frame-setting-plus-account-profile', 'frame-setting-plus-account-identity', 'remoteTab', 'dataTab']);
   expect(groupRows(menu, 'workspace')).toEqual([
     'frame-setting-plus-workspace-overview', 'frame-setting-plus-workspace-members',
     'frame-setting-plus-workspace-usage', 'frame-setting-plus-workspace-storage',

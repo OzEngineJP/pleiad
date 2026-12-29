@@ -8,6 +8,7 @@ import { ChatDefaultsSettings, type ChatDefaultsSource } from '../../web/ui/fram
 import { AutoCompactionSettings } from '../../web/ui/frame/settings/AutoCompactionSettings';
 import { ShellToolSettings } from '../../web/ui/frame/settings/ShellToolSettings';
 import { createAutoCompactionSettings } from '../../web/ui/data/auto-compaction-settings.mjs';
+import { createSettingsTargets } from '../../web/ui/data/settings-target.mjs';
 import { desktopSettingsEntries } from '../../web/ui/frame/desktopSettings';
 import { t as translate } from '../../web/i18n.mjs';
 
@@ -237,6 +238,36 @@ const compactionSource = (contextRebuild = false, list = backends) => createAuto
 
 /** 「圧縮するエージェント」のアイコン */
 const chip = (agent: string) => within(screen.getByRole('group', { name: 'compaction.agents' })).getAllByRole('button').find(button => button.dataset.agent === agent)!;
+
+test('auto compaction: switching hosts reads the reset value from the selected host', async () => {
+  const pc = 'a'.repeat(26), cloud = 'b'.repeat(26);
+  const hosts = { [pc]: { state: 'ready' }, [cloud]: { state: 'ready', cloud: true } };
+  const send = vi.fn(async (_command, { hostId, args }) => {
+    if (args.key !== 'compaction.auto') return {};
+    return { value: { enabled: args.scope === 'account' && hostId === pc }, items: { enabled: 'host' } };
+  });
+  const pool = createSettingsTargets({ hostConnections: { hostConnection: (id: string) => hosts[id] },
+    send, settle: vi.fn(), reason: () => 'offline' });
+  const source = compactionSource();
+  const page = (id: string) => {
+    const target = pool.settingsTarget(id);
+    return <Page scopes={['account', 'host']} source={{ invoke: target.invoke, stopped: target.pending }}>
+      <AutoCompactionSettings source={source} t={translate} />
+    </Page>;
+  };
+  const view = render(page(pc));
+  try {
+    const reset = () => resetOf(rowOf(screen.getByRole('switch', { name: '自動で圧縮する' })));
+    await waitFor(() => expect(reset()?.title).toContain('（オン）'));
+    send.mockClear();
+    view.rerender(page(cloud));
+    await waitFor(() => expect(reset()?.title).toContain('（オフ）'));
+    expect(reset()?.getAttribute('aria-label')).toBe(reset()?.title);
+    expect(send.mock.calls.every(([, request]) => request.hostId === cloud)).toBe(true);
+    expect(send).toHaveBeenCalledWith('invoke', { hostId: cloud, op: 'settings.get',
+      args: { key: 'compaction.auto', scope: 'account' } }, undefined);
+  } finally { view.unmount(); pool.dispose(); }
+});
 
 test.each([true, false, undefined])('auto compaction: reset title and accessible name reflect the account value %s', async enabled => {
   const fake = fakeSettings({ host: { 'compaction.auto': { enabled: !enabled }, contextRebuild: false },
