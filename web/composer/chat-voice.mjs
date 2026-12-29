@@ -42,10 +42,10 @@ export function createChatVoice(ports) {
   }
 
   function mountVoice() {
-    // 作成前と、その下書きに会話の ID が付いた後は、同じ入力欄として扱う。
+    // 会話を開くまでは ID が付いても下書きを使い、その会話を開いた後も同じ下書きを使う。
     const dictationTarget = () => {
       const { current, draft } = ports;
-      return current === (draft.sessionId ?? null) ? draft : current;
+      return !current || current === draft.sessionId ? draft : current;
     };
     voiceUi.dictation.mount(ports.chatComposer, dictationTarget, () => sameHost(ports.current) && !ports.retiredHere(),
       () => ({ place: ports.current ? { sessionId: ports.current } : null }));
