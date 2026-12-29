@@ -245,6 +245,6 @@ export class AgentLink extends EventEmitter {
   /** つなぎ直したとき: 持っているタスクの今の状態（task の便り）と、待っている中継する承認（relays）を求める */
   sync(taskIds = []) {
     if (!this.usable) return false;
-    try { this.#send({ t: 'sync', taskIds: taskIds.slice(0, 100) }); return true; } catch { return false; }
+    try { this.#send({ t: 'sync', taskIds }); return true; } catch { return false; }
   }
 }
