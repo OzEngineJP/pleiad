@@ -327,6 +327,61 @@ export default async function(t) {
     t.ok('別ホストの view も窓の最大化状態と toPanel / max / close をやり取りする', true);
   }
 
+  // ---- 窓の view の遷移: page-title-updated を今の窓へ知らせ、窓移動・右パネルへ戻すときも今の題と今のファイルになる ----
+  {
+    const s = setup({ connected: ['h1'] });
+    const entryA = s.manager.entries.get(await s.invoke(s.mainWin, 'pleiad:preview-open', { tabs: [hostFile('h1', 's1', 'dir')], pinned: true }));
+    s.boot(entryA);
+    const tab = entryA.tabs[0];
+    const view = entryA.views.get(tab.id);
+    const nextUrl = page('h1', 'file', 's1', 'next.md');
+    view.webContents.url = nextUrl;
+    view.webContents.mainFrame.url = nextUrl;
+    view.webContents.emit('did-navigate', {}, nextUrl);
+    view.webContents.emit('page-title-updated', {}, 'next.md · Pleiad');
+    const titlesA = s.sentOf(entryA.win, 'pleiad:preview-tab-title');
+    assert.deepEqual(titlesA, [{ id: tab.id, title: 'next.md · Pleiad' }], 'hostPage の view の題の変化を窓へ知らせる');
+    // 文字列以外・長すぎる題・行き先の外へ動いた view は守る
+    view.webContents.emit('page-title-updated', {}, 123);
+    view.webContents.emit('page-title-updated', {}, 'x'.repeat(500));
+    assert.equal(s.sentOf(entryA.win, 'pleiad:preview-tab-title').length, 2);
+    assert.ok(s.sentOf(entryA.win, 'pleiad:preview-tab-title')[1].title.length <= 220, '長い題は上限で切る');
+    view.webContents.url = page('h2', 'file', 's1', 'evil.md');
+    view.webContents.emit('page-title-updated', {}, 'evil.md · Pleiad');
+    assert.equal(s.sentOf(entryA.win, 'pleiad:preview-tab-title').length, 2, '行き先の外へ動いた view の題は送らない');
+    view.webContents.url = nextUrl;
+    // 隔離のページ（viz）の view は対象外
+    await s.invoke(s.mainWin, 'pleiad:preview-open', { tabs: [{ url: `http://vabc.localhost:41501/viz/${'a'.repeat(64)}/index.html`, title: 'v', sessionId: 's1', hostId: 'h1' }], pinned: false });
+    const vizEntry = [...s.manager.entries.values()].find(e => e !== entryA && !e.spare);
+    s.boot(vizEntry);
+    const vizView = vizEntry.views.get(vizEntry.tabs[0].id);
+    vizView.webContents.emit('page-title-updated', {}, 'changed');
+    assert.equal(s.sentOf(vizEntry.win, 'pleiad:preview-tab-title').length, 0, '隔離のページの view は題を伝えない');
+    // 窓の画面が整えた題を tabInfo で main に戻す（A の setTitle と同じ道）
+    s.fire(entryA.win, 'pleiad:preview-tab-info', { id: tab.id, title: 'next.md' });
+    assert.equal(tab.title, 'next.md');
+    assert.equal(tab.url, nextUrl, 'did-navigate でタブの記録の URL も今のファイルへ更新する');
+    // 別の窓へ移したあとも、新しい題と URL が引き継がれ、その後の遷移も移した先の窓へ届く
+    await s.manager._internals.moveTabs(entryA, [tab.id], vizEntry, null);
+    const moved = vizEntry.tabs.find(t => t.id === tab.id);
+    assert.equal(moved.title, 'next.md');
+    assert.equal(moved.url, nextUrl);
+    const thirdUrl = page('h1', 'file', 's1', 'third.md');
+    view.webContents.url = thirdUrl;
+    view.webContents.emit('did-navigate', {}, thirdUrl);
+    view.webContents.emit('page-title-updated', {}, 'third.md · Pleiad');
+    assert.deepEqual(s.sentOf(vizEntry.win, 'pleiad:preview-tab-title'), [{ id: tab.id, title: 'third.md · Pleiad' }], '移した先の窓へ題の変化が届く');
+    s.fire(vizEntry.win, 'pleiad:preview-tab-info', { id: tab.id, title: 'third.md' });
+    // 右パネルへ戻すと、今のファイル（third.md）と今の題（third.md）で戻る
+    s.fire(vizEntry.win, 'pleiad:preview-to-panel', tab.id);
+    await tick();
+    const received = s.sentOf(s.mainWin, 'pleiad:preview-receive').at(-1);
+    assert.equal(received.url, thirdUrl, '右パネルへ戻すと今のファイルが開く');
+    assert.equal(received.title, 'third.md', '右パネルへ戻すと今の題になる');
+    assert.equal(received.hostId, 'h1');
+    t.ok('別ホストの view で別ファイルへ移るとタブ名・URL が追従し、窓移動・右パネル戻しでも今のファイルと題になる', true);
+  }
+
   // ---- view の preload: つなぎ先のファイルのページにだけ、頼みの口を出す ----
   // preload は electron の口とページの location・window だけを使う。読み込み器で読み、electron とページの globals を差し替える
   {

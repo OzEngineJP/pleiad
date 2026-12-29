@@ -481,6 +481,9 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
       bridge!.onRemoveTab((id: string) => removeLocal(id));
       bridge!.onActivate((id: string) => activate(id, { notify: false }));
       bridge!.onReorder(({ id, index }: { id: string; index: number }) => reorderLocal(id, index));
+      bridge!.onTabTitle?.(({ id, title }: { id: string; title: unknown }) => {
+        if (typeof id === 'string' && typeof title === 'string') setTitle(id, pageTitle(title).slice(0, 200));
+      });
       bridge!.onPage(onPageMessage);
       bridge!.onPinned((value: unknown) => setPinned(value === true));
       bridge!.onMaximized?.((value: unknown) => {

@@ -21,6 +21,9 @@ const MAX_TABS = 40;
 const MAIN = 'main';
 // view のページの頼みの上限（1 つの view から 10 秒にこれだけ）
 const VIEW_REQUESTS_MAX = 30, VIEW_REQUESTS_WINDOW_MS = 10_000;
+// 別ホストの view から受ける題の上限（' · Pleiad' の分を含めて少し余裕を持ち、窓の setTitle と tabInfo で 200 字に収める）
+const VIEW_TITLE_MAX = 220;
+const VIEW_URL_MAX = 4096;
 
 function createPreviewWindows(deps) {
   const { BrowserWindow, WebContentsView, screen, ipcMain, nativeTheme, trust, session, getMain, origin, external, icon,
@@ -212,6 +215,22 @@ function createPreviewWindows(deps) {
     view.webContents.on('will-navigate', (event, url) => { if (originOf(url) !== base) event.preventDefault(); });
     // サーバーの転送（302 など）でも行き先の外へは出さない（つなぎ先のホストが手元の origin へ転送しても読まない）
     view.webContents.on('will-redirect', (event, url) => { if (originOf(event?.url ?? url) !== base) event.preventDefault(); });
+    // 別ホストのファイルのページ（hostPage の view）は、窓の中で別ファイルへ移ったときにタブ名・URL を A の iframe と同じく追う
+    if (tab.hostPage && tab.sessionId) {
+      view.webContents.on('did-navigate', (_event, url) => {
+        const found = tabWithId(tab.id, t => t.kind === 'view');
+        const ctx = found?.tab.hostPage ? hostPages.context(found.tab.hostId) : null;
+        if (ctx && typeof url === 'string' && url.length <= VIEW_URL_MAX && originOf(url) === ctx.origin) found.tab.url = url;
+      });
+      view.webContents.on('page-title-updated', (_event, rawTitle) => {
+        const found = tabWithId(tab.id, t => t.kind === 'view');
+        if (!found?.tab.hostPage || !found.entry.ready) return;
+        const ctx = hostPages.context(found.tab.hostId);
+        if (!ctx || originOf(view.webContents.getURL?.() ?? '') !== ctx.origin) return;
+        const title = typeof rawTitle === 'string' ? rawTitle.slice(0, VIEW_TITLE_MAX) : '';
+        if (title) send(found.entry, 'pleiad:preview-tab-title', { id: found.tab.id, title });
+      });
+    }
     entry.views.set(tab.id, view);
     entry.win.contentView.addChildView(view);
     view.webContents.loadURL(tab.url).catch(() => {});
@@ -637,6 +656,14 @@ function createPreviewWindows(deps) {
       send(entry, 'pleiad:preview-pinned', entry.pinned);
       send(entry, 'pleiad:preview-maximized', entry.win.isMaximized?.() === true);
       for (const tab of entry.tabs) send(entry, 'pleiad:preview-add-tab', { tab, state: null, index: null, activate: tab.id === entry.active });
+      // 窓の画面が立ち上がる前に view の題が決まっていた分を届ける（同じ題なら窓の setTitle が無視する）
+      for (const tab of entry.tabs) {
+        if (!tab.hostPage || !tab.sessionId) continue;
+        const view = entry.views.get(tab.id), ctx = hostPages.context(tab.hostId);
+        if (!view || !ctx || originOf(view.webContents.getURL?.() ?? '') !== ctx.origin) continue;
+        const raw = view.webContents.getTitle?.();
+        if (typeof raw === 'string' && raw) send(entry, 'pleiad:preview-tab-title', { id: tab.id, title: raw.slice(0, VIEW_TITLE_MAX) });
+      }
     });
     // 先に作った窓は、中身が描けても出さない（開くときに使う）
     ipcMain.on('pleiad:preview-rendered', event => { const entry = entryOf(event); if (entry && !entry.spare && entry.tabs.length) reveal(entry); });

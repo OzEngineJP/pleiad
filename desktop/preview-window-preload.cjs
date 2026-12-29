@@ -36,6 +36,7 @@ contextBridge.exposeInMainWorld('previewWindow', {
   onPinned: listener => on('pleiad:preview-pinned', listener),
   onMaximized: listener => on('pleiad:preview-maximized', listener),
   onBackdrop: listener => on('pleiad:preview-backdrop', listener),   // メニューの間 view の代わりに敷く絵（null で外す）
+  onTabTitle: listener => on('pleiad:preview-tab-title', listener), // 別ホストの view の題の変化（iframe の watchTitle と同じ setTitle へ渡す）
   onCapture: listener => on('pleiad:preview-capture', listener),
   onPage: listener => on('pleiad:preview-page-reply', listener),
   onChrome: listener => on('pleiad:preview-chrome', listener),
