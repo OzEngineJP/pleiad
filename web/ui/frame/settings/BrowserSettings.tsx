@@ -146,7 +146,8 @@ function ChromeProfiles({ prefs, profiles, save, reset, t }: {
   const listId = useId();
   const openerRef = useRef<HTMLButtonElement>(null);
 
-  const manage = useShows()('chrome.manage');
+  const shows = useShows();
+  const manage = shows('chrome.manage');
   const multiBrowser = new Set(profiles.map(p => p.browser)).size > 1;
   const withBrowser = (p: Profile, name: string) => multiBrowser ? `${browserLabel(p.browser)} · ${name}` : name;
   const nameOf = (p: Profile) => withBrowser(p, profileLabel(p, profiles));
@@ -246,7 +247,8 @@ export function BrowserSettings({ available, source, focusConfirmation, focusPro
   focusConfirmation?: boolean; focusProfile?: boolean; t: Translate;
 }) {
   const host = useHostView();
-  const manage = useShows()('chrome.manage');
+  const shows = useShows();
+  const manage = shows('chrome.manage');
   const { confirm, dialog } = usePermissionConfirmation();
   const { prefs: saved, chromeCapability, chromeWaiting, hostRevision, hostPlatform } = useSyncExternalStore(source.subscribe, source.getSnapshot);
   // 停止中のクラウドで保存を待つ変更は、保存した後の値で見せる
