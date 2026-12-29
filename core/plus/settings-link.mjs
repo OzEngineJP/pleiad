@@ -2,8 +2,13 @@ import { ownPersonalTenant, tenantKind } from '../../web/workspace-key.mjs';
 
 const tenantIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const navigationId = /^[A-Za-z0-9_-]{43}$/;
-/** Plus が配る設定のページ。storage（保存容量の管理）は請求と違い、組織の種類を問わず、今のワークスペースのものを開く。 */
-const sections = ['organization', 'billing', 'storage'];
+/**
+ * Plus が配る設定のページ。storage（保存容量の管理）は請求と違い、組織の種類を問わず、今のワークスペースのものを開く。
+ * payment は請求のページの支払いのタブ（tab=pay）。
+ */
+const sections = ['organization', 'billing', 'payment', 'storage'];
+/** 組織の設定のうち、名指しで開ける節（tab=<節>）。Plus の services/api/web/lib/app-navigation.mjs が受ける名前と同じ */
+const organizationTabs = ['overview', 'members', 'hosts', 'policy'];
 
 /**
  * 設定を開けるワークスペース。組織・請求は owner / admin だけ（manageable）。ストレージはゲスト以外の全員（notGuest。役割が無い応答も含む）。
@@ -42,22 +47,32 @@ export async function plusSettingsNavigation(client) {
 }
 
 /**
- * @param {{ section?: string, kind?: 'organization' | 'personal', theme?: string, tenantId?: string }} [options]
+ * @param {{ section?: string, kind?: 'organization' | 'personal', theme?: string, tenantId?: string, tab?: string }} [options]
  *   tenantId: 開くワークスペース（画面が今開いている所）。省くと、権限のある最初のもの。
+ *   tab: 組織の設定（organization）で開く節。省くと先頭の節。
  */
-export async function plusSettingsLink(client, { section, kind, theme, tenantId } = {}) {
+export async function plusSettingsLink(client, { section, kind, theme, tenantId, tab } = {}) {
   if (!sections.includes(section)) throw new TypeError('Invalid Plus setting');
   if (kind !== undefined && !['organization', 'personal'].includes(kind)) throw new TypeError('Invalid workspace kind');
   if (tenantId !== undefined && !(typeof tenantId === 'string' && tenantIdPattern.test(tenantId))) throw new TypeError('Invalid workspace');
+  if (tab !== undefined && !(section === 'organization' && organizationTabs.includes(tab))) throw new TypeError('Invalid Plus setting tab');
   const workspaceKind = section === 'organization' ? 'organization' : kind;
   const workspaces = await workspacesOf(client);
   const tenants = section === 'storage' ? notGuest(workspaces) : manageable(workspaces);
   const target = tenants.find(tenant => (!tenantId || tenant.id === tenantId) && (!workspaceKind || tenantKind(tenant) === workspaceKind));
   if (!target) throw new Error('Plus setting unavailable');
 
-  const query = new URLSearchParams({ tenant: target.id, return: '/' });
-  if (theme === 'light' || theme === 'dark') query.set('theme', theme);
-  const pathname = '/settings/' + section;
+  const open = params => navigationTo(client, '/settings/' + (section === 'payment' ? 'billing' : section),
+    { tenant: target.id, return: '/', ...(theme === 'light' || theme === 'dark' ? { theme } : {}), ...params });
+  const wanted = section === 'payment' ? 'pay' : tab;
+  if (!wanted) return open();
+  // その tab を知らない Plus は断る（400）ので、付けずに頼み直す
+  return open({ tab: wanted }).catch(error => { if (error?.status === 400) return open(); throw error; });
+}
+
+/** 行き先（pathname と問い合わせ）を Plus に渡し、券の付いた URL を受け取る。頼んだ行き先と違う答えは断る */
+async function navigationTo(client, pathname, params) {
+  const query = new URLSearchParams(params);
   const { url } = await client.request('POST', '/v1/app-navigation', { body: { path: pathname + '?' + query } });
   const destination = new URL(url);
   const loopback = destination.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(destination.hostname);

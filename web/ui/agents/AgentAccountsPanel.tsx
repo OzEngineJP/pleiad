@@ -39,7 +39,7 @@ function ShownForm({ shown, ...props }: { shown: boolean } & ComponentPropsWithR
   return <form {...props} ref={own} />;
 }
 
-const status = (a: Account) => a.hasCredential ? (a.label ? t('conn.officialAs', { email: a.label }) : t('conn.signedIn')) : t('conn.signedOut');
+const status = (a: Account) => a.hasCredential ? a.label || t('conn.signedIn') : t('conn.signedOut');
 
 export function AgentAccountsPanel({ store, agentId, onAddEnd = () => {} }: { store: Store; agentId: string; onAddEnd?: () => void }) {
   useSyncExternalStore(store.subscribe, () => store.state.version);

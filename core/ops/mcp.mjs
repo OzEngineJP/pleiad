@@ -92,7 +92,7 @@ export const mcpOps = [
 
   // ---- Pleiad の登録
   defineOp({
-    whenStopped: 'unavailable',
+    whenStopped: 'read',
     paging: { fixed: 'Server definitions in one application configuration file' },
     id: 'mcp.list', summary: 'agent:ops.mcp.list.summary', risk: 'read',
     input: z.object({}),
@@ -102,7 +102,7 @@ export const mcpOps = [
     handler: (ctx) => run(ctx, async () => maskedServerList(ctx, await ctx.mcp.list())),
   }),
   defineOp({
-    whenStopped: 'unavailable',
+    whenStopped: 'read',
     id: 'mcp.read', summary: 'agent:ops.mcp.read.summary', risk: 'read',
     input: z.object({ name: NAME.describe(A('name')) }),
     output: z.object({ name: z.string(), revision: z.string(), value: z.record(z.string(), z.unknown()) }).passthrough(),
@@ -202,7 +202,7 @@ export const mcpOps = [
     handler: (ctx, { reason, ...value }) => run(ctx, () => ctx.mcp.setSettings(value)),
   }),
   defineOp({
-    whenStopped: 'background',
+    whenStopped: 'read',
     paging: { fixed: 'Authentication status snapshot for configured servers' },
     id: 'mcp.authStatus', summary: 'agent:ops.mcp.authStatus.summary', risk: 'read',
     input: z.object({ name: NAME.optional().describe(D('authStatus', 'name')) }),

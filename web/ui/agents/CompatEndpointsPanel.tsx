@@ -9,6 +9,7 @@ import { Button } from '../components/Button';
 import { Checkbox } from '../components/Checkbox';
 import { Input, Radio } from '../components/Input';
 import { ConnCard, ConnConfirm, type ConnAction } from './ConnCard';
+import { WarnMark } from '../patterns/WarnMark';
 import { t, fmt } from '../../i18n.mjs';
 import { createCombo } from '../../combo.mjs';
 import { modelCandidates, comboModelOptions, SHOW_LIMIT } from '../../compat-models.mjs';
@@ -50,7 +51,7 @@ const Field = ({ label, children, help = null }: { label: string; children: Reac
 /** 秘密を入れる場所で共通の 1 行（旧 api-key-ui.mjs の notEncryptedNote） */
 function NotEncrypted({ storage, openPage }: { storage: any; openPage: (page: string) => void }) {
   if (!storage || storage.encrypted !== false) return null;
-  return <p className="mp-warn ak-warn">⚠ {t('apiKeys.notEncrypted')}<Button className="ak-link" onClick={() => openPage('apiKeys')}>{t('apiKeys.howToFix')}</Button></p>;
+  return <p className="mp-warn ak-warn"><WarnMark />{t('apiKeys.notEncrypted')}<Button className="ak-link" onClick={() => openPage('secrets')}>{t('apiKeys.howToFix')}</Button></p>;
 }
 
 export function CompatEndpointsPanel({ store }: { store: Store }) {
@@ -84,7 +85,7 @@ export function CompatEndpointsPanel({ store }: { store: Store }) {
   const claude = KIND[agent] === 'anthropic-messages';
   const keyData = state.keyData;
 
-  // 状態の 1 行の文字（種類 · ホスト · 確認の結果）。失敗は ⚠ で強める
+  // 状態の 1 行の文字（種類 · ホスト · 確認の結果）。失敗は注意の印で強める
   function checkText(e: any) {
     if (state.checking === e.id) return { text: t('compat.checking'), warn: false };
     const c = e.lastCheck;
@@ -148,9 +149,9 @@ export function CompatEndpointsPanel({ store }: { store: Store }) {
         return select.element;
       }} /></>}
       {picked ? <small>{/* 「登録済みのキー」と言った後ろなので、確認の結果（確かめていれば）・使っている数・管理へのリンクだけ続ける */}
-        {check ? <>{check.failed ? <span className="mp-warn">{check.text}</span> : check.text}{' · '}</> : null}
+        {check ? <>{check.failed ? <span className="mp-warn"><WarnMark />{check.text}</span> : check.text}{' · '}</> : null}
         {`${uses ? t('apiKeys.endpoint.usedBy', { count: uses }) : t('apiKeys.endpoint.unused')} · `}
-        <Button className="ak-link" onClick={() => store.openPage('apiKeys')}>{t('apiKeys.manage')}</Button>
+        <Button className="ak-link" onClick={() => store.openPage('secrets')}>{t('apiKeys.manage')}</Button>
       </small> : null}
     </>;
     return <fieldset className="mp-field ak-pick">
@@ -276,7 +277,7 @@ export function CompatEndpointsPanel({ store }: { store: Store }) {
   }
 
   // ---------------------------------------------------------------- 一覧（互換のカードだけ。公式・見出し・［＋ 追加］は接続先の一覧の面が持つ）
-  // 1 枚 = 名前（· 新しい会話の既定）・「種類 · ホスト · 確認」の 1 行 |［接続を確認］（確かめていない・失敗のときだけ）［既定にする］［編集］［削除］
+  // 1 行 = 名前（既定の札）・「種類 · ホスト · 確認」（失敗は理由が先）|［接続を確認］（確かめていない・失敗のときだけ）［既定にする］［編集］［削除］
   const shown = (state.endpoints as any[]).filter(x => x.agent === agent);
   const cards = shown.map(e => {
     const asking = state.confirming === e.id, c = checkText(e);
@@ -288,9 +289,10 @@ export function CompatEndpointsPanel({ store }: { store: Store }) {
       { label: t('conn.edit'), onClick: () => store.startForm(e) },
       { label: t('conn.delete'), onClick: () => store.confirm(e.id) },
     ];
+    const where = `${(KIND_LABEL as Record<string, string>)[e.kind ?? (KIND as Record<string, string>)[agent]] ?? ''} · ${hostOf(e.baseUrl)}`;
     return <ConnCard key={e.id} name={e.name} isDefault={e.isDefault} warn={c.warn} data={{ endpoint: e.id }} confirming={asking}
       className={mine ? 'is-open' : ''}
-      status={t('conn.compatLine', { kind: (KIND_LABEL as Record<string, string>)[e.kind ?? (KIND as Record<string, string>)[agent]] ?? '', host: hostOf(e.baseUrl), check: c.text })}
+      status={c.warn ? c.text : where} detail={c.warn ? where : c.text}
       actions={actions}
       extra={mine ? formBody() : asking ? <ConnConfirm name={e.name} withKey={e.hasKey && !e.keyRef} onNo={() => store.unconfirm()} onYes={() => store.remove(e)} /> : null} />;
   });

@@ -5,6 +5,7 @@ import { AppFrame, type AppFrameProps, type FrameOutlets, type FrameSectionProps
 import { createInputSettings, createNotificationSettings } from '../../web/ui/data/desktop-settings.mjs';
 import { createSettingsConnection } from '../../web/ui/data/settings-connection.mjs';
 import { createSecretStorageWatch } from '../../web/ui/data/secret-storage-watch.mjs';
+import { watchSettingTabs } from '../../web/ui/frame/desktopSettings';
 import { createBrowserSettings } from '../../web/ui/data/browser-settings.mjs';
 import { createDeviceSettings } from '../../web/ui/data/device-settings.mjs';
 import { configurePreviewConfirmation, confirmedPreview, receivePreviewViolation, releaseConfirmedPreview } from '../../web/preview-confirm.mjs';
@@ -12,6 +13,7 @@ import { createPlusSettings } from '../../web/plus-settings-source.mjs';
 import { createUsageSource } from '../../web/usage-source.mjs';
 import { createRemoteSettings } from '../../web/remote-settings-source.mjs';
 import { settingsPages } from '../../web/frame-settings.mjs';
+import { currentFrameRoute } from '../../web/frame-routes.mjs';
 import { plusSettingsEntries, type PlusSettingsContext, type PlusSettingsContract, type PlusSettingsHandlers } from '../../web/ui/frame/PlusSettingsEntry';
 import type { SettingsEntry } from '../../web/ui/frame/types';
 import { useSettingScope } from '../../web/ui/frame/settings-scope';
@@ -61,8 +63,8 @@ test('a Pages area that does not need Plus stays in the rail signed out, once th
 
 test('the rail keeps Pages on every screen the person moves to while signed in', () => {
   const { update } = renderFrame({ plus: signedIn, route: { area: 'pages', path: [] } });
-  const names = () => within(screen.getByRole('tablist')).getAllByRole('tab').map(tab => tab.getAttribute('data-area'));
-  for (const route of [{ area: 'chats', path: [] }, { area: 'channels', path: [] }, { area: 'settings', path: ['setup'] }, { area: 'pages', path: [] }]) {
+  const names = () => within(document.querySelector<HTMLElement>('#sideRail')!).getAllByRole('tab').map(tab => tab.getAttribute('data-area'));
+  for (const route of [{ area: 'chats', path: [] }, { area: 'channels', path: [] }, { area: 'settings', path: ['connections'] }, { area: 'pages', path: [] }]) {
     update({ plus: signedIn, route });
     expect(names()).toEqual(['chats', 'channels', 'pages', 'settings']);
   }
@@ -100,10 +102,10 @@ test('the Plus page reads only after opening and uses the shared account source'
   source.subscribe = listener => { const stop = subscribe(listener); return () => { stop(); unsubscribe(); }; };
   const { props, update } = renderFrame({
     desktopSettings: { plus: { source, openExternal: vi.fn() } } });
-  fireEvent.click(screen.getByRole('button', { name: 'settings.nav.plus' }));
-  expect(props.onNavigate).toHaveBeenCalledWith({ area: 'settings', path: ['plus'] });
+  fireEvent.click(screen.getByRole('button', { name: 'settings.nav.profile' }));
+  expect(props.onNavigate).toHaveBeenCalledWith({ area: 'settings', path: ['profile'] });
   expect(request).not.toHaveBeenCalled();
-  update({ route: { area: 'settings', path: ['plus'] } });
+  update({ route: { area: 'settings', path: ['profile'] } });
   expect(await screen.findByText('person@example.invalid')).toBeDefined();
   expect(request).toHaveBeenCalledWith('plusStatus', { refresh: true });
   fireEvent.click(screen.getByRole('button', { name: 'settings.plus.rebind' }));
@@ -115,7 +117,7 @@ test('the Plus page reads only after opening and uses the shared account source'
   expect(unsubscribe).toHaveBeenCalledOnce();
 });
 
-test('plugin pages read nothing until opened, then stack as one page that only reads and releases host updates on close', async () => {
+test('the plugin page reads nothing until opened, then only the open tab reads, and host updates are released on close', async () => {
   const stop = vi.fn();
   const subscribe = vi.fn(() => stop);
   const request = vi.fn(async (command: string) => {
@@ -123,56 +125,59 @@ test('plugin pages read nothing until opened, then stack as one page that only r
     return new Promise(() => {});
   });
   const { props, update } = renderFrame({ desktopSettings: { context: { request, subscribe } } });
-  const names = ['instructions', 'skills', 'mcp', 'hooks', 'services'];
-  for (const name of names) expect(screen.getByRole('button', { name: `settings.nav.${name}` })).toBeDefined();
-  fireEvent.click(screen.getByRole('button', { name: 'settings.nav.skills' }));
-  expect(props.onNavigate).toHaveBeenCalledWith({ area: 'settings', path: ['skills'] });
+  fireEvent.click(screen.getByRole('button', { name: 'settings.nav.plugins' }));
+  expect(props.onNavigate).toHaveBeenCalledWith({ area: 'settings', path: ['plugins'] });
   expect(request).not.toHaveBeenCalled();
   expect(subscribe).not.toHaveBeenCalled();
-  update({ route: { area: 'settings', path: ['skills'] } });
+  update({ route: { area: 'settings', path: ['plugins', 'skills'] } });
   expect(await screen.findByText('settings.plugins.skillsEmpty')).toBeDefined();
-  // 同じ分類の項目は 1 枚に重なるので、開いたときに 5 つの画面がそれぞれの読み取りを出す。書き込みの命令は 1 つも出ない
-  // 画面は別々の束で読むので、読み取りが出そろうのを待つ
+  const body = within(props.outlets.settingsBody);
+  expect(body.getAllByRole('tab').map(tab => tab.textContent))
+    .toEqual(['instructions', 'skills', 'mcp', 'hooks', 'outside'].map(tab => `settings.tab.${tab}`));
+  expect(body.getByRole('tab', { selected: true }).textContent).toBe('settings.tab.skills');
+  // 開いているタブの画面だけが読む。書き込みの命令は 1 つも出ない
   const issued = () => [...new Set(request.mock.calls.map(call => String(call[0])))];
-  await waitFor(() => expect(issued()).toEqual(expect.arrayContaining(['docMatrix', 'plyInstructions', 'mcpMatrix'])));
-  const commands = issued();
-  expect(commands.filter(command => /^(set|save|delete|rename|revert|repair|remove|mcpAuth)/.test(command))).toEqual([]);
+  expect(issued()).toContain('docMatrix');
+  expect(issued()).not.toContain('plyInstructions');
+  expect(issued().filter(command => /^(set|save|delete|rename|revert|repair|remove|mcpAuth)/.test(command))).toEqual([]);
   expect(props.outlets.settingsBody.querySelector('.cx-add')).toBeNull();
+  fireEvent.click(body.getByRole('tab', { name: 'settings.tab.instructions' }));
+  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['plugins', 'instructions'] });
+  update({ route: { area: 'settings', path: ['plugins', 'instructions'] } });
+  await waitFor(() => expect(issued()).toContain('plyInstructions'));
   expect(subscribe).toHaveBeenCalled();
   update({ route: { area: 'chats', path: [] } });
   expect(stop).toHaveBeenCalledTimes(subscribe.mock.calls.length);
 });
 
-test('the plugin page has one scope band for all five screens; the folder range reads each screen at that folder, and with no folder each says so', async () => {
+test('the plugin page has one scope switch that stays as chosen across its tabs; with no folder each tab says so', async () => {
   const request = vi.fn(async (command: string) => {
     if (command === 'docMatrix') return { agents: ['claude'], rows: [] };
     if (command === 'plyInstructions') return { items: [], agents: [], routing: true, total: 0 };
     return new Promise(() => {});
   });
   const invoke = vi.fn(async (op: string) => (op === 'settings.get' ? { value: {} } : { ok: true }));
-  const { props } = renderFrame({
-    route: { area: 'settings', path: ['skills'] },
+  const { props, update } = renderFrame({
+    route: { area: 'settings', path: ['plugins', 'skills'] },
     desktopSettings: { context: { request, subscribe: () => () => {} }, scope: { invoke, recentFolders: () => [] } },
   });
   const lane = () => props.outlets.settingsBody.querySelector<HTMLElement>('.settings-lane')!;
   await screen.findByText('settings.plugins.skillsEmpty');
-  await waitFor(() => expect(lane().querySelectorAll('.settings-scope-band')).toHaveLength(1));
-  const seg = () => [...lane().querySelectorAll<HTMLButtonElement>('.settings-scope-band .scope-header-bar-seg button')];
+  const seg = () => [...lane().querySelectorAll<HTMLButtonElement>('.settings-page-title > .settings-scope-bar .scope-header-bar-seg button')];
   // アカウント・この PC・フォルダーの 3 つ。最初はこの PC
   expect(seg().map(b => b.getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false']);
-  // 5 つの画面の見出しは残る（帯の下に重なる）
-  expect(lane().querySelectorAll('.settings-section')).toHaveLength(5);
-  // 帯は 5 つの節の上の 1 つの枠に入り、5 つの節は同じ連なりの中に並ぶ
-  expect(lane().querySelectorAll('.settings-scope-run')).toHaveLength(1);
-  expect(lane().querySelector('.settings-scope-run > .settings-scope-slot .settings-scope-band')).not.toBeNull();
+  expect(lane().querySelectorAll('.settings-scope-bar')).toHaveLength(1);
   const askedHost = request.mock.calls.filter(call => call[0] === 'docMatrix').map(call => (call[1] as { cwd?: string } | undefined)?.cwd);
   expect(askedHost.every(cwd => cwd === undefined)).toBe(true);
-  // フォルダーが 1 つも無い範囲: 帯は 1 つのまま、画面ごとに「フォルダーが無い」と出し、フォルダーは読まない
+  // フォルダーが 1 つも無い範囲: タブを替えても範囲はそのままで、どのタブも「フォルダーが無い」と出し、フォルダーは読まない
   const before = request.mock.calls.length;
   fireEvent.click(seg()[2]);
-  await waitFor(() => expect(lane().querySelectorAll('.cx-empty')).not.toHaveLength(0));
-  expect(lane().querySelectorAll('.settings-scope-band')).toHaveLength(1);
-  expect(lane().textContent).toContain('settings.plugins.noFolder');
+  for (const tab of ['skills', 'instructions', 'mcp', 'hooks']) {
+    update({ route: { area: 'settings', path: ['plugins', tab] } });
+    await waitFor(() => expect(lane().textContent).toContain('settings.plugins.noFolder'));
+    expect(seg().map(b => b.getAttribute('aria-pressed'))).toEqual(['false', 'false', 'true']);
+  }
+  expect(lane().querySelectorAll('.settings-scope-bar')).toHaveLength(1);
   expect(request.mock.calls.slice(before).filter(call => call[1] && (call[1] as { cwd?: string }).cwd)).toEqual([]);
 });
 
@@ -184,11 +189,12 @@ test('opening a plugin screen with a folder in the route lands on the folder ran
   });
   const invoke = vi.fn(async (op: string) => (op === 'settings.get' ? { value: {} } : { ok: true }));
   renderFrame({
-    route: { area: 'settings', path: ['mcp', 'folder', encodeURIComponent('D:/work/app')] },
+    // 前の住所（設定 › 外部 MCP）でも、プラグインの外部 MCP のタブが開く
+    route: currentFrameRoute({ area: 'settings', path: ['mcp', 'folder', encodeURIComponent('D:/work/app')] }),
     desktopSettings: { context: { request, subscribe: () => () => {} }, scope: { invoke, recentFolders: () => [] } },
   });
-  await waitFor(() => expect(document.querySelectorAll('.settings-scope-band')).toHaveLength(1));
-  const seg = () => [...document.querySelectorAll<HTMLButtonElement>('.settings-scope-band .scope-header-bar-seg button')];
+  expect(screen.getByRole('tab', { name: 'settings.tab.mcp' }).getAttribute('aria-selected')).toBe('true');
+  const seg = () => [...document.querySelectorAll<HTMLButtonElement>('.settings-scope-bar .scope-header-bar-seg button')];
   await waitFor(() => expect(seg().map(b => b.getAttribute('aria-pressed'))).toEqual(['false', 'false', 'true']));
   await waitFor(() => expect(request.mock.calls.some(call => JSON.stringify(call[1] ?? {}).includes('D:/work/app'))).toBe(true));
 });
@@ -245,10 +251,10 @@ test('the agent settings route attaches the requested agent and rechecks without
   const recheck = vi.fn().mockRejectedValueOnce(new Error('Check failed'));
   const { update } = renderFrame({ desktopSettings: { setup: { connections, recheck } } });
   expect(subscribe).not.toHaveBeenCalled();
-  update({ route: { area: 'settings', path: ['setup', 'codex'] } });
+  update({ route: { area: 'settings', path: ['connections', 'agents', 'codex'] } });
   const button = await screen.findByRole('button', { name: 'settings.agents.recheck' });
   expect(openAgent).toHaveBeenCalledWith('codex');
-  expect(document.querySelector('#authSec [data-agent="codex"] .agent-meta')?.textContent).toBe('codex');
+  expect(document.querySelector('#authSec [data-agent="codex"] .agent-path')?.textContent).toBe('codex');
   fireEvent.click(button);
   expect(await screen.findByText('Check failed')).toBeDefined();
   update({ route: { area: 'chats', path: [] } });
@@ -264,10 +270,10 @@ test('API keys are read on open and their event callback stops after leaving the
     : { rows: [{ id: 'key', kind: 'apiKey', layer: 'host', label: 'Local provider', provider: 'custom', note: '', env: null, by: 'user', uses: [] }] });
   const { props, update } = renderFrame({ desktopSettings: { apiKeys: { request, subscribe } } });
   expect(request).not.toHaveBeenCalled();
-  update({ route: { area: 'settings', path: ['apiKeys'] } });
-  const region = await screen.findByRole('region', { name: 'settings.nav.apiKeys' });
+  update({ route: { area: 'settings', path: ['secrets'] } });
+  const region = await screen.findByRole('region', { name: 'settings.nav.secrets' });
   expect(await within(region).findByText('Local provider')).toBeDefined();
-  expect(props.outlets.settingsBody.querySelectorAll('#apiKeysPanel')).toHaveLength(1);
+  expect(props.outlets.settingsBody.querySelectorAll('#secretsPanel')).toHaveLength(1);
   expect(request).toHaveBeenCalledTimes(2);
   await act(async () => notify({ type: 'secretsChanged' }));
   expect(request).toHaveBeenCalledTimes(4);
@@ -284,7 +290,7 @@ async function renderApiKeys(storage: object | null) {
     : { rows: [] });
   const watch = createSecretStorageWatch({ request, subscribe: () => () => {} });
   const { update } = renderFrame({ desktopSettings: { apiKeys: { request, subscribe: () => () => {}, storage: watch } } });
-  update({ route: { area: 'settings', path: ['apiKeys'] } });
+  update({ route: { area: 'settings', path: ['secrets'] } });
   await act(async () => { await Promise.resolve(); });
 }
 
@@ -303,8 +309,18 @@ test.each([
   if (fix) expect(status.textContent).toContain(fix);
   expect(status.textContent).not.toContain(otherFix);
   if (!fix) expect(status.querySelectorAll('p')).toHaveLength(2);
-  const nav = screen.getByRole('button', { name: 'settings.nav.apiKeysUnencrypted' });
-  expect(nav.textContent).toContain('⚠');
+  const nav = screen.getByRole('button', { name: 'settings.nav.secretsUnencrypted' });
+  expect(nav.querySelector('.setting-warn-mark')).not.toBeNull();
+});
+
+test('the frame is told to redraw when the storage state arrives after the settings page opened', async () => {
+  const request = vi.fn(async () => ({ keys: [], storage: { encrypted: false, backend: 'plain', cause: 'noKeyring' } }));
+  const storage = createSecretStorageWatch({ request, subscribe: () => () => {} });
+  const changed = vi.fn();
+  const stop = watchSettingTabs({ apiKeys: { request, subscribe: () => () => {}, storage } }, changed);
+  expect(changed).not.toHaveBeenCalled();
+  await waitFor(() => expect(changed).toHaveBeenCalledOnce());
+  stop();
 });
 
 test('the storage watch reads again when the host connects after the first try failed', async () => {
@@ -327,11 +343,11 @@ test('the storage watch reads again when the host connects after the first try f
 
 test('encrypted storage shows no warning and no list mark', async () => {
   await renderApiKeys({ encrypted: true, backend: 'os', reason: '' });
-  await screen.findByRole('region', { name: 'settings.nav.apiKeys' });
+  await screen.findByRole('region', { name: 'settings.nav.secrets' });
   expect(document.querySelector('.secrets-storage')).toBeNull();
-  expect(screen.queryByRole('button', { name: 'settings.nav.apiKeysUnencrypted' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'settings.nav.secretsUnencrypted' })).toBeNull();
   expect(document.body.textContent).not.toContain('secrets.unencrypted.heading');
-  expect(document.body.textContent).not.toContain('⚠');
+  expect(document.querySelector('.settings-link .setting-warn-mark')).toBeNull();
 });
 
 test('the registered list and body share the route and the list can close the narrow drawer', () => {
@@ -370,7 +386,7 @@ test('a list row can pass the destination host to the route change, and omits it
 test('the list header icon buttons hold their icons directly, so they line up with the title', () => {
   const { props, update } = renderFrame({ plus: signedIn });
   for (const area of ['chats', 'channels', 'pages', 'settings']) {
-    update({ plus: signedIn, route: { area, path: area === 'settings' ? ['setup'] : [] } });
+    update({ plus: signedIn, route: { area, path: area === 'settings' ? ['connections'] : [] } });
     const header = props.outlets.header.querySelector('header')!;
     const buttons = [...header.querySelectorAll('.btn-icon')];
     expect(buttons.map(button => button.id)).toEqual(['closeSidebar']);
@@ -386,26 +402,25 @@ test('the list header icon buttons hold their icons directly, so they line up wi
 test('the browser fallback splits account and workspace, keeping usage and storage out of account and hiding members/admin for personal workspaces', async () => {
   // 契約が無いときのフォールバック: アカウントにはアカウント情報だけ、使用量・ストレージ・組織はワークスペースへ置く
   const plusSections = vi.fn();
-  const { props, update } = renderFrame({ route: { area: 'settings', path: ['plus'] } });
+  const { props, update } = renderFrame({ route: { area: 'settings', path: ['profile'] } });
   const open = async (panelId: string, name: string | RegExp) => {
     fireEvent.click(within(props.outlets.settingsBody.querySelector(panelId) as HTMLElement).getByRole('button', { name }));
     await act(async () => {});
   };
   // ログインしていなければ、アカウント・ワークスペースの左の項目を出さない
-  expect(screen.queryByRole('button', { name: 'settings.nav.plus' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'settings.nav.profile' })).toBeNull();
   update({ plus: { ...signedIn, operator: true, settings: { organizationName: 'Production team', personalBilling: true, organizationBilling: true, storageEnabled: true } }, plusSections });
-  const accountPage = props.outlets.settingsBody.querySelector('#plusPanel')!;
+  const accountPage = props.outlets.settingsBody.querySelector('#profilePanel')!;
   expect(accountPage).not.toBeNull();
-  const [heading, ...sections] = [...accountPage.children];
-  expect(heading.matches('h3.settings-heading')).toBe(true);
-  expect(sections.map(section => section.id)).toEqual(['plusAccount', 'plusOperator']);
+  expect(screen.getByRole('heading', { level: 3 }).textContent).toBe('settings.nav.profile');
+  expect([...accountPage.children].map(section => section.id)).toEqual(['plusAccount', 'plusOperator']);
   expect(within(accountPage as HTMLElement).getByText('test@example.invalid')).toBeDefined();
   expect(accountPage.querySelector('#plusThisPc')).toBeNull();
   // アカウントに使用量・ストレージ・組織は出さない
   expect(accountPage.querySelector('[data-plus-entry="billing"]')).toBeNull();
   expect(accountPage.querySelector('[data-plus-entry="storage"]')).toBeNull();
   expect(accountPage.querySelector('[data-plus-entry="organization"]')).toBeNull();
-  await open('#plusPanel', 'app.frame.operator');
+  await open('#profilePanel', 'app.frame.operator');
   expect(props.onExternal).toHaveBeenLastCalledWith('https://account.pleiad.dev/admin/tenant-billing');
 
   // ワークスペース（組織）: 基本情報・メンバー・ホストと連携・共有ポリシー・使用量・ストレージ・管理のすべてが出る
@@ -429,32 +444,34 @@ test('the browser fallback splits account and workspace, keeping usage and stora
   const wsPage = props.outlets.settingsBody.querySelector('#workspacePanel') as HTMLElement;
   expect([...wsPage.querySelectorAll<HTMLElement>('[data-workspace-group]')].map(el => el.dataset.workspaceGroup))
     .toEqual(['overview', 'members', 'hosts', 'policy', 'usage', 'storage', 'admin']);
-  // 左の列は 2 段。上の段の見出しは「アカウントとこの PC」、下の段（ワークスペースの分類だけ）の見出しと上の帯に、開いているワークスペース名が出る
-  const groupHeadings = () => [...props.outlets.settingsNav.querySelectorAll<HTMLElement>('[data-settings-group]')]
-    .map(el => [el.dataset.settingsGroup, el.textContent]);
-  expect(groupHeadings()).toEqual([['account', 'app.frame.settingsAccountGroup'], ['workspace', 'Production team']]);
-  const workspaceHeading = props.outlets.settingsNav.querySelector('[data-settings-group="workspace"]')!;
-  expect(workspaceHeading.nextElementSibling?.querySelector('.settings-category-button')?.id).toBe('settings-category-workspace');
-  expect(workspaceHeading.nextElementSibling?.nextElementSibling).toBeNull();
+  // ワークスペースのまとまりの見出しと上の帯に、開いているワークスペース名が出る
+  const workspaceHeading = () => props.outlets.settingsNav.querySelector('[data-settings-group="workspace"] > h2')!.textContent;
+  expect(workspaceHeading()).toBe('Production team');
   expect(props.outlets.settingsHeader.querySelector('.settings-top-workspace')?.textContent).toBe('Production team');
   await open('#workspacePanel', 'app.frame.storage');
   expect(plusSections).toHaveBeenLastCalledWith('storage', undefined, 'ws-o');
   await open('#workspacePanel', /settings\.plus\.organizationBilling/);
   expect(plusSections).toHaveBeenLastCalledWith('billing', 'organization', 'ws-o');
   await open('#workspacePanel', /^app\.frame\.organization/);
-  expect(plusSections).toHaveBeenLastCalledWith('organization', 'organization', 'ws-o');
+  expect(plusSections).toHaveBeenLastCalledWith('organization', 'organization', 'ws-o', undefined);
+  // 各グループの「Pleiad Plus で管理」は、組織の設定のその節を名指しで開く（管理は、監査ログとシングルサインオンがある共有ポリシーの節）
+  for (const [group, tab] of [['Members', 'members'], ['Hosts', 'hosts'], ['Policy', 'policy'], ['Admin', 'policy']]) {
+    plusSections.mockClear();
+    await open('#plusWorkspace' + group, 'settings.workspace.openInPlus');
+    expect(plusSections.mock.calls).toEqual([['organization', 'organization', 'ws-o', tab]]);
+  }
 
-  // 個人のワークスペース: メンバー・管理を隠し、使用量とストレージは残る
+  // 個人のワークスペース: メンバー・共有ポリシー・管理（組織の設定へ移る行だけのもの）を隠し、使用量とストレージは残る
   update({
     route: { area: 'settings', path: ['workspace'] },
     plus: { ...signedIn, settings: { organizationName: '', personalBilling: true, organizationBilling: false, storageEnabled: true } },
     plusSections,
     workspaces: ws('personal'),
   });
-  // 個人のワークスペースでは、下の段の見出しは「個人」
-  expect(groupHeadings()).toEqual([['account', 'app.frame.settingsAccountGroup'], ['workspace', 'settings.remote.workspaces.personal']]);
+  // 個人のワークスペースでは、まとまりの見出しは「個人」
+  expect(workspaceHeading()).toBe('settings.remote.workspaces.personal');
   expect([...wsPage.querySelectorAll<HTMLElement>('[data-workspace-group]')].map(el => el.dataset.workspaceGroup))
-    .toEqual(['overview', 'hosts', 'policy', 'usage', 'storage']);
+    .toEqual(['overview', 'hosts', 'usage', 'storage']);
   expect(wsPage.querySelector('#plusWorkspaceMembers')).toBeNull();
   expect(wsPage.querySelector('#plusWorkspaceAdmin')).toBeNull();
   await open('#workspacePanel', 'app.frame.consumption');
@@ -477,16 +494,16 @@ test('the desktop Plus pages separate account (without usage or storage) from wo
     // 組織の名前が無い（開いているワークスペースが個人）ので、ワークスペースのページには個人のプランが出る
     settings: { organizationName: '', personalBilling: true, organizationBilling: true, storageEnabled: true } };
   const { props, update } = renderFrame({
-    route: { area: 'settings', path: ['plus'] }, plus,
+    route: { area: 'settings', path: ['profile'] }, plus,
     desktopSettings: { plus: { source, openExternal: vi.fn() } },
   });
   expect(await screen.findByText('person@example.invalid')).toBeDefined();
-  const page = props.outlets.settingsBody.querySelector('#plusPanel') as HTMLElement;
+  const page = props.outlets.settingsBody.querySelector('#profilePanel') as HTMLElement;
   expect([...page.querySelectorAll('#plusAccount, #plusOperator, #plusThisPc')].map(section => section.id))
-    .toEqual(['plusAccount', 'plusOperator', 'plusThisPc']);
+    .toEqual(['plusAccount', 'plusThisPc', 'plusOperator']);
   // アカウントには請求・ストレージ・組織の行を出さない
   expect([...page.querySelectorAll('[data-plus-entry]')].map(row => (row as HTMLElement).dataset.plusEntry))
-    .toEqual(['operator', 'remote']);
+    .toEqual(['remote', 'operator']);
   const logout = within(page).getByRole('button', { name: 'settings.plus.signOut' });
   fireEvent.click(within(page).getByRole('button', { name: 'settings.nav.remote' }));
   expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['remote'] });
@@ -516,7 +533,7 @@ test('the desktop account row names the person without the email, and changes or
   });
   const source = createPlusSettings({ request });
   const { props } = renderFrame({
-    route: { area: 'settings', path: ['plus'] }, plus: { ...signedIn, email: 'person@example.invalid' },
+    route: { area: 'settings', path: ['profile'] }, plus: { ...signedIn, email: 'person@example.invalid' },
     desktopSettings: { plus: { source, openExternal: vi.fn() } },
   });
   const row = await waitFor(() => {
@@ -598,7 +615,7 @@ test('the account menu is one avatar under the settings gear and carries login, 
   expect(props.onExternal).toHaveBeenLastCalledWith('https://account.pleiad.dev/admin/tenant-billing');
   fireEvent.click(avatar);
   fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'app.settings' }));
-  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['plus'] });
+  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['profile'] });
   fireEvent.click(avatar);
   fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'settings.plus.signOut' }));
   expect(accountActions.signOut).toHaveBeenCalledTimes(1);
@@ -690,109 +707,121 @@ test('in mobile shell, AccountMenu renders phone login/logout, plan, account she
   }
 });
 
-// 左の列の 1 段目（隠れていない分類）の名前と、分類の 2 段目（出している項目）の id
-const shownCategories = (menu: HTMLElement) => [...menu.querySelectorAll<HTMLElement>('.settings-category:not([hidden]) > .settings-category-button')]
-  .map(button => button.textContent);
-const categoryLinks = (menu: HTMLElement, category: string) =>
-  [...menu.querySelectorAll<HTMLButtonElement>(`#settings-category-${category}-links .settings-link`)].filter(link => !link.hidden).map(link => link.id);
-const sevenCategories = ['general', 'agents', 'plugins', 'secrets', 'hosts', 'account', 'workspace'].map(name => `settings.category.${name}`);
+// 左の列に出ているまとまり（data-settings-group）と、その中の行の id
+const shownGroups = (menu: HTMLElement) => [...menu.querySelectorAll<HTMLElement>('.settings-group:not([hidden])')].map(group => group.dataset.settingsGroup);
+const groupRows = (menu: HTMLElement, group: string) =>
+  [...menu.querySelectorAll<HTMLButtonElement>(`[data-settings-group="${group}"]:not([hidden]) .settings-link`)].filter(row => !row.hidden).map(row => row.id);
+const searchFor = (menu: HTMLElement, value: string) => fireEvent.change(within(menu).getByRole('searchbox'), { target: { value } });
+/** 検索の結果（名前と、それがある場所） */
+const hits = (menu: HTMLElement) => [...menu.querySelectorAll('.settings-hit')]
+  .map(row => [row.querySelector('span')?.textContent, row.querySelector('small')?.textContent]);
 
-test('settings list seven categories with their items, one Pleiad Plus item under account and no separate account or profile item', () => {
+test('settings list one row per page under plain headings, one profile row for the account and no leftover Plus rows', () => {
   const settings = [
     { id: 'general', label: 'General', group: 'application' },
-    { id: 'browser', label: 'Browser', group: 'application' },
-    // Plus 側が古いまとまりの名前（organization）で登録した項目は、ワークスペースの分類に並ぶ
+    // Plus 側が古いまとまりの名前（organization）で登録した項目は、ワークスペースのまとまりに並ぶ
     { id: 'integrations', label: 'app.frame.connections', group: 'organization' },
     { id: 'plan-admin', label: 'Plan admin', group: 'account', requiresPlus: true },
   ] as const;
   const plus = { ...signedIn, operator: true,
     settings: { organizationName: 'Production team', personalBilling: true, organizationBilling: true, storageEnabled: true } };
-  const route = { area: 'settings', path: ['setup'] };
+  const route = { area: 'settings', path: ['connections'] };
   const { props, update } = renderFrame({ route, settings, plus });
   const menu = screen.getByRole('navigation', { name: 'app.settings' });
-  // 1 段目は 7 つの分類（運営者の項目が無いので、運営者の分類は出さない）。段の見出しは見出しの役割を持たない（読み上げの見出しの並びを増やさない）
-  expect(shownCategories(menu)).toEqual(sevenCategories);
-  expect(within(menu).queryAllByRole('heading')).toEqual([]);
-  // 分類には見出しの印（線の絵）が付く
-  const agentsCategory = menu.querySelector('#settings-category-agents')!;
-  expect(agentsCategory.querySelector('svg')?.getAttribute('class')).toBe('i');
-  expect(agentsCategory.querySelector('svg [fill]')).toBeNull();
-  // Plus の入口はアカウントとワークスペースに分かれる。Plus が登録した項目は、そのまとまりの分類に並ぶ
-  expect(categoryLinks(menu, 'account')).toEqual(['plusTab', 'frame-setting-plan-admin']);
-  expect(categoryLinks(menu, 'workspace')).toEqual(['workspaceTab', 'frame-setting-integrations']);
-  expect(within(menu).getByRole('button', { name: 'settings.nav.plus' }).id).toBe('plusTab');
-  // 旧設定の「アカウント」「プロフィール」「請求」「組織」「運営者」の入口は、左の項目としては無い
+  // まとまりは見出しだけで、開閉はしない（運営者の項目が無いので、運営者は出さない）
+  expect(shownGroups(menu)).toEqual(['app', 'agents', 'account', 'workspace']);
+  expect(within(menu).getAllByRole('heading', { level: 2 }).slice(0, 3).map(heading => heading.textContent))
+    .toEqual(['settings.group.app', 'settings.group.agents', 'settings.group.account']);
+  expect(menu.querySelector('[aria-expanded]')).toBeNull();
+  expect(groupRows(menu, 'app')).toEqual(['generalTab', 'notifyTab', 'voiceTab', 'aboutTab']);
+  // 操作の権限・連携は、中身が登録されているときだけ
+  expect(groupRows(menu, 'agents')).toEqual(['connectionsTab', 'chatTab', 'delegationTab', 'pluginsTab', 'secretsTab']);
+  // Plus が登録した項目は、そのまとまりの後ろに並ぶ
+  expect(groupRows(menu, 'account')).toEqual(['profileTab', 'remoteTab', 'dataTab', 'frame-setting-plan-admin']);
+  expect(groupRows(menu, 'workspace')).toEqual(['workspaceTab', 'frame-setting-integrations']);
+  // 行には印（線の絵）が付く
+  const connections = menu.querySelector('#connectionsTab')!;
+  expect(connections.querySelector('svg')?.getAttribute('class')).toBe('i');
+  expect(connections.querySelector('svg [fill]')).toBeNull();
+  // 旧設定の「アカウント」「プロフィール」「請求」「組織」「運営者」の入口は、左の行としては無い
   for (const name of ['app.frame.account', 'app.frame.profile', 'app.frame.consumption', 'app.frame.storage', 'app.frame.organization', 'app.frame.operator', 'app.frame.management']) {
     expect(within(menu).queryByRole('button', { name })).toBeNull();
   }
-  fireEvent.click(within(menu).getByRole('button', { name: 'settings.nav.plus' }));
-  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['plus'] });
+  fireEvent.click(within(menu).getByRole('button', { name: 'settings.nav.profile' }));
+  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['profile'] });
   fireEvent.click(within(menu).getByRole('button', { name: 'app.frame.connections' }));
   expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['integrations'] });
-  expect(categoryLinks(menu, 'agents')).toContain('delegationTab');
-  expect(categoryLinks(menu, 'agents')).not.toContain('usageTab');
-  expect(categoryLinks(menu, 'hosts')).toContain('remoteTab');
-  expect(within(menu).getByRole('button', { name: 'settings.nav.connections', pressed: true }).id).toBe('setupTab');
-  // 登録した項目（settingsPages に無いもの）を除くと、2 段目の並びは settingsPages のとおり。Plus は 1 つ
+  expect(within(menu).getByRole('button', { current: 'page' }).id).toBe('connectionsTab');
+  // 登録した項目（settingsPages に無いもの）を除くと、行の並びは settingsPages のとおり
   expect([...menu.querySelectorAll('.settings-link')].map(button => button.id).filter(id => !id.startsWith('frame-setting-')))
     .toEqual(settingsPages.map(([, button]) => button));
-  expect(settingsPages.filter(([, , , key]) => key === 'settings.nav.plus')).toHaveLength(1);
 
-  // ログインしていなければ、Plus の項目も Plus が登録した項目も出さない（アカウントの分類ごと。ほかの項目は変わらない）
+  // ログインしていなければ、Plus の行も Plus が登録した項目も出さない（ほかの行は変わらない）
   update({ route, settings, plus: { available: true, connected: false, email: '', operator: false } });
-  expect(within(menu).queryByRole('button', { name: 'settings.nav.plus' })).toBeNull();
-  expect(within(menu).queryByRole('button', { name: 'Plan admin' })).toBeNull();
-  expect(shownCategories(menu)).toEqual(sevenCategories.filter(name => name !== 'settings.category.account'));
-  expect(categoryLinks(menu, 'agents')).toContain('delegationTab');
-  // 検索は「請求」「ストレージ」の名前でワークスペースの項目に当たる。当たらない項目と分類は隠れる
-  update({ route, settings, plus });
-  const search = within(menu).getByRole('searchbox');
-  fireEvent.change(search, { target: { value: 'app.frame.consumption' } });
-  expect(menu.querySelector('#workspaceTab')!.className).not.toContain('setting-mismatch');
-  expect(menu.querySelector('#delegationTab')!.className).toContain('setting-mismatch');
-  expect(shownCategories(menu)).toEqual(['settings.category.workspace']);
-  // 「ストレージ」の名前でもワークスペースの項目に当たる
-  fireEvent.change(search, { target: { value: 'app.frame.storage' } });
-  expect(menu.querySelector('#workspaceTab')!.className).not.toContain('setting-mismatch');
-  expect(menu.querySelector('#delegationTab')!.className).toContain('setting-mismatch');
-  // 「使用量」の名前では、使用量を中に持つエージェントのページ（setup）に当たる
-  fireEvent.change(search, { target: { value: 'settings.nav.usage' } });
-  expect(menu.querySelector('#setupTab')!.className).not.toContain('setting-mismatch');
-  expect(menu.querySelector('#delegationTab')!.className).toContain('setting-mismatch');
+  expect(groupRows(menu, 'account')).toEqual(['remoteTab', 'dataTab']);
+  expect(groupRows(menu, 'agents')).toContain('delegationTab');
+  expect(groupRows(menu, 'workspace')).toEqual(['frame-setting-integrations']);
 });
 
-test('a category opens its first item and folds its own items; the item rows jump inside the open page', () => {
-  const route = { area: 'settings', path: ['setup'] };
-  const { props, update } = renderFrame({ route });
+test('the settings list moves by the arrow keys, and the search finds pages, tabs, fields and former names', async () => {
+  const words: Record<string, string> = { 'settings.searchWords.usage': 'former-usage', 'settings.searchWords.compaction': 'former-compaction' };
+  const { props, update } = renderFrame({ narrow: false, translate: key => words[key] ?? key });
   const menu = screen.getByRole('navigation', { name: 'app.settings' });
-  const agents = menu.querySelector<HTMLButtonElement>('#settings-category-agents')!;
-  const general = menu.querySelector<HTMLButtonElement>('#settings-category-general')!;
-  const links = (category: string) => menu.querySelector<HTMLElement>(`#settings-category-${category}-links`)!;
-  // 開いている分類だけ 2 段目を広げる。印は aria-current（aria-pressed は 2 段目の行だけ）
-  expect(agents.getAttribute('aria-current')).toBe('true');
-  expect(agents.getAttribute('aria-expanded')).toBe('true');
-  expect(agents.hasAttribute('aria-pressed')).toBe(false);
-  expect(links('agents').hasAttribute('inert')).toBe(false);
-  expect(general.getAttribute('aria-expanded')).toBe('false');
-  expect(links('general').hasAttribute('inert')).toBe(true);
-  // 開いている分類を押すとたたみ、もう一度押すと広げる（項目は移らない）
-  props.onNavigate.mockClear();
-  fireEvent.click(agents);
-  expect(agents.getAttribute('aria-expanded')).toBe('false');
-  expect(links('agents').hasAttribute('inert')).toBe(true);
-  fireEvent.click(agents);
-  expect(agents.getAttribute('aria-expanded')).toBe('true');
+  const box = within(menu).getByRole('searchbox');
+  const row = (id: string) => menu.querySelector<HTMLElement>(`#${id}`)!;
+  // 設定を開くと、焦点は開いたページの行へ。上下の矢印で行を移り、いちばん上の行の上は検索の欄。Home・End は端の行
+  update({ route: { area: 'settings', path: ['notify'] } });
+  expect(document.activeElement).toBe(row('notifyTab'));
+  fireEvent.keyDown(row('notifyTab'), { key: 'ArrowUp' });
+  expect(document.activeElement).toBe(row('generalTab'));
+  fireEvent.keyDown(row('generalTab'), { key: 'ArrowUp' });
+  expect(document.activeElement).toBe(box);
+  fireEvent.keyDown(box, { key: 'ArrowDown' });
+  expect(document.activeElement).toBe(row('generalTab'));
+  fireEvent.keyDown(row('generalTab'), { key: 'End' });
+  expect(document.activeElement).toBe(row('dataTab'));
   expect(props.onNavigate).not.toHaveBeenCalled();
-  // ほかの分類を押すと、その分類の最初の項目を開く
-  fireEvent.click(general);
-  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['appearance'] });
-  update({ route: { area: 'settings', path: ['appearance'] } });
-  expect(general.getAttribute('aria-current')).toBe('true');
-  expect(general.getAttribute('aria-expanded')).toBe('true');
-  expect(agents.getAttribute('aria-expanded')).toBe('false');
-  // 2 段目の行は、本文の中のその項目へ移る（同じ分類のページの中なので、開く項目も変わる）
-  fireEvent.click(within(links('general')).getByRole('button', { name: 'settings.nav.notify' }));
-  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['notify'] });
+
+  // タブの名前。前の名前（言い換え）でも同じ場所に当たる
+  searchFor(menu, 'settings.tab.usage');
+  expect(hits(menu)).toEqual([['settings.tab.usage', 'settings.nav.connections']]);
+  expect(menu.querySelector('.settings-pages')).toBeNull();
+  searchFor(menu, 'former-usage');
+  expect(hits(menu)).toEqual([['settings.tab.usage', 'settings.nav.connections']]);
+  fireEvent.click(menu.querySelector('.settings-hit')!);
+  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['connections', 'usage'] });
+  // 欄の名前は「ページ › 欄」の形で当たり、押すとそのページを開く。当たった字は強める
+  searchFor(menu, 'COMPACTION.autoEnabled');
+  expect(hits(menu)).toEqual([['compaction.autoEnabled', 'settings.nav.chat']]);
+  expect(menu.querySelector('mark')?.textContent).toBe('compaction.autoEnabled');
+  searchFor(menu, 'former-compaction');
+  expect(hits(menu)).toEqual([['compaction.autoEnabled', 'settings.nav.chat']]);
+  // Enter は先頭の結果を開く。Esc は検索をやめるだけ
+  fireEvent.keyDown(box, { key: 'Enter' });
+  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['chat'] });
+  fireEvent.keyDown(box, { key: 'Escape' });
+  expect((box as HTMLInputElement).value).toBe('');
+  expect(row('generalTab')).not.toBeNull();
+  // 無いときはその旨を出す。消すボタンで一覧へ戻り、焦点は欄に残る
+  searchFor(menu, 'nothing-like-this');
+  expect(within(menu).getByRole('status').textContent).toBe('settings.search.none');
+  fireEvent.click(within(menu).getByRole('button', { name: 'settings.search.clear' }));
+  expect(menu.querySelector('.settings-pages')).not.toBeNull();
+  expect(document.activeElement).toBe(box);
+});
+
+test('a field chosen in the search is scrolled to on its page, and is waited for while the page loads', async () => {
+  let finish!: (component: () => React.JSX.Element) => void;
+  const loadBody = vi.fn(() => new Promise<() => React.JSX.Element>(resolve => { finish = resolve; }));
+  const settings: SettingsEntry[] = [{ id: 'general', label: 'settings.nav.general', group: 'application', loadBody }];
+  const { update } = renderFrame({ route: { area: 'settings', path: ['chat'] }, settings });
+  const menu = screen.getByRole('navigation', { name: 'app.settings' });
+  searchFor(menu, 'settings.input.historyRecall.title');
+  fireEvent.click(menu.querySelector('.settings-hit')!);
+  update({ route: { area: 'settings', path: ['general'] }, settings });
+  const scrolled = vi.fn();
+  await act(async () => finish(() => <div data-setting-label="settings.input.historyRecall.title" ref={node => { if (node) node.scrollIntoView = scrolled; }}>Theme</div>));
+  await waitFor(() => expect(scrolled).toHaveBeenCalledOnce());
 });
 
 // 帯で選んだ範囲を本文から読み書きする（useSettingScope）
@@ -801,80 +830,93 @@ function ScopeProbe({ name }: { name: string }) {
   return <button type="button" onClick={() => { void scope?.set(`${name}.value`, 1); }}>{`${name}:${scope?.scope}:${scope?.folder ?? ''}`}</button>;
 }
 
-test('a settings page stacks its category\'s items with icon headings, and items with scopes read and write through the scope band', async () => {
+test('a page with scopes has one switch beside its title, and its body reads and writes in the chosen scope', async () => {
   const invoke = vi.fn(async (op: string, _args?: Record<string, unknown>) =>
     op === 'settings.get' ? { value: { 'D:/work/saved': { a: 1, b: 2 } } } : { ok: true });
   const probe = (name: string) => () => <ScopeProbe name={name} />;
   const settings: SettingsEntry[] = [
-    { id: 'setup', label: 'Agents', group: 'application', scopes: ['account', 'host', 'folder'], Body: probe('setup') },
-    // 範囲を書いても、本文が範囲を読まない（useSettingScope を呼ばない）項目には帯を出さない
-    { id: 'delegation', label: 'Usage', group: 'application', scopes: ['account', 'host'], Body: () => <p>usage body</p> },
-    { id: 'autoCompaction', label: 'Compaction', group: 'application', scopes: ['account', 'host'], Body: probe('compaction') },
+    { id: 'chat', label: 'Chat', group: 'application', scopes: ['account', 'host', 'folder'], Body: probe('chat') },
+    { id: 'secrets', label: 'Secrets', group: 'application', scopes: ['account', 'host'], Body: probe('secrets') },
+    { id: 'notify', label: 'Notify', group: 'application', Body: () => <p>notify body</p> },
   ];
-  renderFrame({ route: { area: 'settings', path: ['setup'] }, settings,
+  const { props, update } = renderFrame({ route: { area: 'settings', path: ['chat'] }, settings,
     desktopSettings: { scope: { invoke, recentFolders: () => [{ value: 'D:/work/recent', hint: 'today' }] } } });
-  const lane = document.querySelector<HTMLElement>('.settings-lane')!;
-  const sections = [...lane.querySelectorAll<HTMLElement>('.settings-section')];
-  // 同じ分類（エージェント）で本文のある項目が、1 枚のページに上から並ぶ
-  expect(sections.map(section => section.dataset.section)).toEqual(['setup', 'delegation', 'autoCompaction']);
-  // 本文が範囲を読まない項目は、印つきの見出し。範囲を読む項目は、範囲の帯が見出しになる（印は帯の題の前）
-  const usage = sections[1].querySelector('h3.settings-heading')!;
-  expect(usage.querySelector('svg')).not.toBeNull();
-  expect(usage.textContent).toBe('Usage');
-  expect(sections[1].querySelector('.settings-scope-band')).toBeNull();
-  // 帯は節の中ではなく、同じ範囲の連なりの上端の枠（貼りつく）に入る。連なりは 2 つ: setup / delegation + autoCompaction
-  const slots = [...lane.querySelectorAll<HTMLElement>('.settings-scope-slot')];
-  expect(slots).toHaveLength(2);
-  expect(slots.map(slot => slot.querySelectorAll('.settings-scope-band').length)).toEqual([1, 1]);
-  expect(sections.some(section => section.querySelector('.settings-scope-band'))).toBe(false);
-  // 帯は、その連なりの節の上（同じ連なりの枠）にある
-  expect(slots[0].parentElement).toBe(sections[0].parentElement);
-  expect(slots[1].parentElement).toBe(sections[2].parentElement);
-  const band = (index: number) => slots[index === 0 ? 0 : 1].querySelector<HTMLElement>('.settings-scope-band')!;
-  const scopeButtons = (index: number) => [...band(index).querySelectorAll<HTMLButtonElement>('.scope-header-bar-seg button')];
-  expect(band(0).querySelector('.scope-header-bar-title > svg')).not.toBeNull();
-  expect(band(0).querySelector('h3.settings-heading')?.textContent).toBe('Agents');
-  expect(scopeButtons(0)).toHaveLength(3);
-  expect(scopeButtons(2)).toHaveLength(2);
+  // 本文は開いたページだけ。範囲の切り替えは名前の右に 1 つ
+  expect([...document.querySelectorAll<HTMLElement>('.settings-page-body')].map(body => body.dataset.page)).toEqual(['chat']);
+  expect(screen.getByRole('heading', { level: 3 }).textContent).toBe('Chat');
+  expect(document.querySelectorAll('.settings-scope-bar')).toHaveLength(1);
+  const scopeButtons = () => [...document.querySelectorAll<HTMLButtonElement>('.settings-page-title > .settings-scope-bar .scope-header-bar-seg button')];
   // 最初はこの PC。本文は選んだ範囲で書く
-  expect(scopeButtons(0).map(button => button.getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false']);
-  fireEvent.click(screen.getByRole('button', { name: 'setup:host:' }));
-  expect(invoke).toHaveBeenLastCalledWith('settings.set', { key: 'setup.value', value: 1, scope: 'host' });
-  fireEvent.click(scopeButtons(0)[0]);
-  fireEvent.click(screen.getByRole('button', { name: 'setup:account:' }));
-  expect(invoke).toHaveBeenLastCalledWith('settings.set', { key: 'setup.value', value: 1, scope: 'account' });
+  expect(scopeButtons().map(button => button.getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false']);
+  fireEvent.click(screen.getByRole('button', { name: 'chat:host:' }));
+  expect(invoke).toHaveBeenLastCalledWith('settings.set', { key: 'chat.value', value: 1, scope: 'host' });
+  fireEvent.click(scopeButtons()[0]);
+  fireEvent.click(screen.getByRole('button', { name: 'chat:account:' }));
+  expect(invoke).toHaveBeenLastCalledWith('settings.set', { key: 'chat.value', value: 1, scope: 'account' });
   // フォルダーの一覧は、最近の会話の場所と、フォルダーの層に値があるフォルダー（settings.get の repoDefaults）
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.get', { key: 'repoDefaults' }));
-  fireEvent.click(scopeButtons(0)[2]);
-  fireEvent.click(await screen.findByRole('button', { name: 'setup:folder:D:/work/recent' }));
-  expect(invoke).toHaveBeenLastCalledWith('settings.set', { key: 'setup.value', value: 1, scope: 'folder', folder: 'D:/work/recent' });
-  // 帯は項目ごと。ほかの項目の範囲は変わらない
-  expect(screen.getByRole('button', { name: 'compaction:host:' })).toBeDefined();
+  fireEvent.click(scopeButtons()[2]);
+  fireEvent.click(await screen.findByRole('button', { name: 'chat:folder:D:/work/recent' }));
+  expect(invoke).toHaveBeenLastCalledWith('settings.set', { key: 'chat.value', value: 1, scope: 'folder', folder: 'D:/work/recent' });
+  // 範囲を持たないページに切り替えは出ない。フォルダーの無いページは「この PC」から始まり、戻れば選んだフォルダーのまま
+  const go = (id: string) => update({ route: { area: 'settings', path: [id] }, settings, desktopSettings: props.desktopSettings });
+  go('notify');
+  expect(screen.getByText('notify body')).toBeDefined();
+  expect(document.querySelector('.settings-scope-bar')).toBeNull();
+  go('secrets');
+  expect(screen.getByRole('button', { name: 'secrets:host:' })).toBeDefined();
+  expect(scopeButtons()).toHaveLength(2);
+  go('chat');
+  expect(screen.getByRole('button', { name: 'chat:folder:D:/work/recent' })).toBeDefined();
 });
 
-test('choosing the account on the instructions page does not carry over to delegation, which has no account and starts at this PC', async () => {
+test('choosing the account on the plugin page does not carry over to delegation, which has no account and starts at this PC', async () => {
   const invoke = vi.fn(async (op: string) => (op === 'settings.get' ? { value: {} } : { ok: true }));
   const probe = (name: string) => () => <ScopeProbe name={name} />;
-  // 実際の項目と同じ選択肢: 指示は 3 つ、委譲はこの PC とフォルダーだけ
+  // 実際のページと同じ選択肢: プラグインは 3 つ、委譲はこの PC とフォルダーだけ
   const settings: SettingsEntry[] = [
-    { id: 'instructions', label: 'Instructions', group: 'application', scopes: ['account', 'host', 'folder'], Body: probe('instructions') },
+    { id: 'plugins', label: 'Plugins', group: 'application', scopes: ['account', 'host', 'folder'], Body: probe('plugins') },
     { id: 'delegation', label: 'Delegation', group: 'application', scopes: ['host', 'folder'], Body: probe('delegation') },
   ];
-  const { update } = renderFrame({ route: { area: 'settings', path: ['instructions'] }, settings,
+  const { update } = renderFrame({ route: { area: 'settings', path: ['plugins'] }, settings,
     desktopSettings: { scope: { invoke, recentFolders: () => [] } } });
-  const seg = () => [...document.querySelectorAll<HTMLButtonElement>('.settings-scope-band .scope-header-bar-seg button')];
+  const seg = () => [...document.querySelectorAll<HTMLButtonElement>('.settings-scope-bar .scope-header-bar-seg button')];
   await waitFor(() => expect(seg()).toHaveLength(3));
   fireEvent.click(seg()[0]);
-  expect(screen.getByRole('button', { name: 'instructions:account:' })).toBeDefined();
-  // 委譲を開く（別の分類なので、帯は別のページ）。帯は 2 つ（この PC・フォルダー）で、この PC が選ばれている
+  expect(screen.getByRole('button', { name: 'plugins:account:' })).toBeDefined();
+  // 委譲を開く。切り替えは 2 つ（この PC・フォルダー）で、この PC が選ばれている
   update({ route: { area: 'settings', path: ['delegation'] } });
   await waitFor(() => expect(screen.getByRole('button', { name: 'delegation:host:' })).toBeDefined());
   expect(seg()).toHaveLength(2);
   expect(seg().map(button => button.getAttribute('aria-pressed'))).toEqual(['true', 'false']);
   expect(screen.queryByRole('button', { name: /^delegation:account/ })).toBeNull();
-  // 指示のページへ戻っても、アカウントの選択はそのまま
-  update({ route: { area: 'settings', path: ['instructions'] } });
-  await waitFor(() => expect(screen.getByRole('button', { name: 'instructions:account:' })).toBeDefined());
+  // プラグインのページへ戻っても、アカウントの選択はそのまま
+  update({ route: { area: 'settings', path: ['plugins'] } });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'plugins:account:' })).toBeDefined());
+});
+
+test('a tab with nothing in the chosen scope is left out, and the first tab shows instead', async () => {
+  const invoke = vi.fn(async () => ({ value: {} }));
+  // クラウドの委譲と同じ形: 「詳細」は、フォルダーの範囲では中身が無い
+  const settings: SettingsEntry[] = [{
+    id: 'delegation', label: 'Delegation', group: 'application', scopes: ['host', 'folder'],
+    tabVisible: (tab, scope) => tab !== 'detail' || scope !== 'folder',
+    Body: ({ tab }: FrameSectionProps) => <p>{`shown:${tab}`}</p>,
+  }];
+  renderFrame({ route: { area: 'settings', path: ['delegation', 'detail'] }, settings,
+    desktopSettings: { scope: { invoke, recentFolders: () => [{ value: 'D:/work/recent', hint: 'today' }] } } });
+  const seg = () => [...document.querySelectorAll<HTMLButtonElement>('.settings-scope-bar .scope-header-bar-seg button')];
+  await waitFor(() => expect(seg()).toHaveLength(2));
+  const tabs = () => screen.getAllByRole('tab').length;
+  expect(screen.getByText('shown:detail')).toBeDefined();
+  const all = tabs();
+  fireEvent.click(seg()[1]);
+  await waitFor(() => expect(screen.getByText('shown:candidates')).toBeDefined());
+  expect(tabs()).toBe(all - 1);
+  // この PC に戻すと、開いていたタブに戻る
+  fireEvent.click(seg()[0]);
+  await waitFor(() => expect(screen.getByText('shown:detail')).toBeDefined());
+  expect(tabs()).toBe(all);
 });
 
 // Plus が配る画面（ブラウザー版）の設定の契約（web/plus-settings-contract.mjs）の項目。本文は Plus のモジュール（mount）が描くので、ここでは偽の mount を渡す
@@ -909,24 +951,20 @@ function contractSettings(overrides: Partial<PlusSettingsHandlers> = {}, operato
   return { handlers, disposed, mount, settings };
 }
 
-test('settings with a legacy Plus contract sort account vs workspace items, show the operator category, and drop the fixed Plus row and page', () => {
+test('settings with a legacy Plus contract sort account vs workspace items, show the operator group, and drop the fixed Plus rows and page', () => {
   const { settings } = contractSettings();
   const route = { area: 'settings' as const, path: ['plus-account'] };
   const { props, update } = renderFrame({ route, settings, plus: { ...signedIn, operator: true } });
   const menu = screen.getByRole('navigation', { name: 'app.settings' });
   // 古い形の契約（category なし）でも、アカウントはアカウント、使用量・ストレージ・組織はワークスペース、運営者は運営者に振り分ける
-  // 運営者の分類は上の段（アカウントとこの PC）に入り、ワークスペースの分類だけが下の段に残る
-  expect(shownCategories(menu)).toEqual([...sevenCategories.filter(name => name !== 'settings.category.workspace'),
-    'app.frame.operatorGroup', 'settings.category.workspace']);
-  expect(categoryLinks(menu, 'account')).toEqual(['frame-setting-plus-account']);
-  expect(categoryLinks(menu, 'workspace')).toEqual(['frame-setting-plus-billing', 'frame-setting-plus-storage', 'frame-setting-plus-organization']);
-  expect(categoryLinks(menu, 'operator')).toEqual(['frame-setting-operator-accounts', 'frame-setting-operator-audit']);
-  expect(within(menu).getByRole('button', { name: 'General' }).id).toBe('frame-setting-general');
-  const visible = (category: string) => categoryLinks(menu, category).filter(id =>
-    !menu.querySelector(`#${id}`)!.classList.contains('setting-mismatch') && !menu.querySelector(`#settings-category-${category}`)!.parentElement!.hidden);
-  // 固定の「Pleiad Plus」の行は隠れる。本文は枠の 1 か所（#frameSettingBody）で、Plus の入口のページ（#plusPanel）は出ない
-  expect((menu.querySelector('#plusTab') as HTMLElement).hidden).toBe(true);
-  expect(props.outlets.settingsBody.querySelector('#plusPanel')).toBeNull();
+  expect(shownGroups(menu)).toEqual(['app', 'agents', 'account', 'workspace', 'operator']);
+  // 固定の「プロフィール」「ワークスペース」の行は隠れ、Plus の項目が代わりに並ぶ（Pleiad のページは後ろに残る）
+  expect(groupRows(menu, 'account')).toEqual(['remoteTab', 'dataTab', 'frame-setting-plus-account']);
+  expect(groupRows(menu, 'workspace')).toEqual(['frame-setting-plus-billing', 'frame-setting-plus-storage', 'frame-setting-plus-organization']);
+  expect(groupRows(menu, 'operator')).toEqual(['frame-setting-operator-accounts', 'frame-setting-operator-audit']);
+  expect((menu.querySelector('#profileTab') as HTMLElement).hidden).toBe(true);
+  // 本文は枠の 1 か所（#frameSettingBody）で、契約が無いときのプロフィールのページは出ない
+  expect(props.outlets.settingsBody.querySelector('#profilePanel')).toBeNull();
   // 補足は行の中に出る。押すと、その項目へ移る
   const organization = within(menu).getByRole('button', { name: /Organization/ });
   expect(organization.textContent).toContain('Production team');
@@ -934,25 +972,23 @@ test('settings with a legacy Plus contract sort account vs workspace items, show
   expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['plus-organization'] });
   fireEvent.click(within(menu).getByRole('button', { name: 'Audit log' }));
   expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['operator-audit'] });
-  expect(within(menu).getByRole('button', { name: 'Account', pressed: true }).id).toBe('frame-setting-plus-account');
+  expect(within(menu).getByRole('button', { name: 'Account', current: 'page' }).id).toBe('frame-setting-plus-account');
 
   // 検索は名前と補足に当たる
-  fireEvent.change(within(menu).getByRole('searchbox'), { target: { value: 'production' } });
-  expect(visible('workspace')).toEqual(['frame-setting-plus-organization']);
-  expect(shownCategories(menu)).toEqual(['settings.category.workspace']);
-  fireEvent.change(within(menu).getByRole('searchbox'), { target: { value: 'audit' } });
-  expect(visible('operator')).toEqual(['frame-setting-operator-audit']);
-  expect(visible('workspace')).toEqual([]);
+  searchFor(menu, 'production');
+  expect(hits(menu).map(([name]) => name)).toEqual(['Organization']);
+  searchFor(menu, 'audit');
+  expect(hits(menu)).toEqual([['Audit log', 'app.frame.operatorGroup']]);
 
-  // ログインしていなければ、Plus の項目も運営者の項目も出さない（アカウント・ワークスペース・運営者の分類ごと）
-  fireEvent.change(within(menu).getByRole('searchbox'), { target: { value: '' } });
+  // ログインしていなければ、Plus の項目も運営者の項目も出さない
+  searchFor(menu, '');
   update({ route, settings, plus: { available: true, connected: false, email: '', operator: false } });
-  expect(shownCategories(menu)).toEqual(sevenCategories.filter(name => !['settings.category.account', 'settings.category.workspace'].includes(name)));
+  expect(shownGroups(menu)).toEqual(['app', 'agents', 'account']);
   expect(within(menu).queryByRole('button', { name: 'Audit log' })).toBeNull();
   expect(within(menu).queryByRole('button', { name: 'Billing' })).toBeNull();
 });
 
-test('a categorized Plus contract lists its sections in the second menu level and scrolls inside Shadow DOM without remounting', async () => {
+test('a Plus contract that stacks its sections lists them as rows and scrolls inside Shadow DOM without remounting', async () => {
   const handlers: PlusSettingsHandlers = {
     session: { id: 'account-1' }, tenantId: 'tenant-org', theme: () => 'light',
     close: vi.fn(), openExternal: vi.fn(), signOut: vi.fn(), changed: vi.fn(),
@@ -994,12 +1030,15 @@ test('a categorized Plus contract lists its sections in the second menu level an
   ];
   const { props, update } = renderFrame({ route: { area: 'settings', path: ['plus-workspace', 'overview'] }, settings, plus: signedIn });
   const menu = screen.getByRole('navigation', { name: 'app.settings' });
-  expect(categoryLinks(menu, 'account')).toEqual(['frame-setting-plus-account-profile', 'frame-setting-plus-account-identity']);
-  expect(categoryLinks(menu, 'workspace')).toEqual([
+  expect(groupRows(menu, 'account')).toEqual(['remoteTab', 'dataTab', 'frame-setting-plus-account-profile', 'frame-setting-plus-account-identity']);
+  expect(groupRows(menu, 'workspace')).toEqual([
     'frame-setting-plus-workspace-overview', 'frame-setting-plus-workspace-members',
     'frame-setting-plus-workspace-usage', 'frame-setting-plus-workspace-storage',
   ]);
-  expect(within(menu).getByRole('button', { name: 'General', pressed: true }).id).toBe('frame-setting-plus-workspace-overview');
+  expect(within(menu).getByRole('button', { current: 'page' }).id).toBe('frame-setting-plus-workspace-overview');
+  // 全部の節が並ぶ本文なので、見出しは節ではなく項目の名前。タブは出ない
+  expect(screen.getByRole('heading', { level: 3 }).textContent).toBe('Workspace');
+  expect(within(props.outlets.settingsBody).queryByRole('tab')).toBeNull();
   await waitFor(() => expect(mount).toHaveBeenCalledTimes(1));
   expect(mount.mock.calls[0][2].section).toBe('overview');
 
@@ -1009,11 +1048,53 @@ test('a categorized Plus contract lists its sections in the second menu level an
   update({ route: { area: 'settings', path: ['plus-workspace', 'usage'] } });
   expect(mount).toHaveBeenCalledTimes(1);
   expect(scrolled).toEqual(['usage']);
-  expect(within(menu).getByRole('button', { name: 'Usage', pressed: true }).id).toBe('frame-setting-plus-workspace-usage');
+  expect(within(menu).getByRole('button', { current: 'page' }).id).toBe('frame-setting-plus-workspace-usage');
 
-  // アカウントの分類を押すと最初の節（profile）へ移る
-  fireEvent.click(menu.querySelector('#settings-category-account')!);
+  // 同じ行を押し直すと、送って離れた節へ戻る
+  fireEvent.click(within(menu).getByRole('button', { name: 'Usage' }));
+  expect(scrolled).toEqual(['usage', 'usage']);
+  fireEvent.click(within(menu).getByRole('button', { name: 'Profile' }));
   expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['plus-account', 'profile'] });
+});
+
+test('a stacked Plus body keeps the opened section in place while its contents arrive, until the person touches the screen', async () => {
+  const grown = new Set<() => void>();
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private readonly changed: () => void) {}
+    observe(node: Element) { if (node.classList.contains('plus-settings-entry')) grown.add(this.changed); }
+    disconnect() { grown.delete(this.changed); }
+  });
+  const grow = () => { for (const changed of [...grown]) changed(); };
+  const scrolled: string[] = [];
+  const contract: PlusSettingsContract = {
+    entries: [{ id: 'plus-workspace', group: 'plus', category: 'workspace', label: 'Workspace', sections: ['overview', 'members', 'usage'].map(id => ({ id, label: id })) }],
+    mount: (_id, root) => {
+      for (const id of ['overview', 'members', 'usage']) {
+        const section = root.appendChild(document.createElement('section'));
+        section.dataset.section = id;
+        section.scrollIntoView = () => { scrolled.push(id); };
+      }
+    },
+  };
+  const settings = plusSettingsEntries(contract, { session: {}, theme: () => 'light', close: vi.fn(), openExternal: vi.fn(), signOut: vi.fn(), changed: vi.fn() }, key => key);
+  const { props, update } = renderFrame({ route: { area: 'settings', path: ['plus-workspace', 'members'] }, settings, plus: signedIn });
+  await waitFor(() => expect(props.outlets.settingsBody.querySelector('[data-section="members"]')).not.toBeNull());
+  // 最初に送るのは Plus の本文。中身が届いて伸びた分だけ、枠が送り直す
+  expect(scrolled).toEqual([]);
+  grow();
+  expect(scrolled).toEqual(['members']);
+  // 人が触ったら、もう動かさない
+  fireEvent.wheel(props.outlets.settingsBody);
+  grow();
+  expect(scrolled).toEqual(['members']);
+  // 別の節を選んだら、その節へ送り、また伸びた分を直す。前の節へは戻らない
+  update({ route: { area: 'settings', path: ['plus-workspace', 'usage'] } });
+  grow();
+  expect(scrolled).toEqual(['members', 'usage', 'usage']);
+  // 先頭の節を開いたときと、離れた後は何もしない
+  update({ route: { area: 'settings', path: ['general'] } });
+  grow();
+  expect(scrolled).toEqual(['members', 'usage', 'usage']);
 });
 
 test('the storage item is Plus\'s own item: Pleiad adds no storage row of its own with a contract, and none when Plus returns no item', async () => {
@@ -1039,12 +1120,11 @@ test('the storage item is Plus\'s own item: Pleiad adds no storage row of its ow
   expect(within(menuWithout).queryByRole('button', { name: 'app.frame.storage' })).toBeNull();
 });
 
-test('the operator category is hidden when the contract returns no operator entries', () => {
+test('the operator group is hidden when the contract returns no operator entries', () => {
   const { settings } = contractSettings({}, false);
   renderFrame({ route: { area: 'settings', path: ['plus-account'] }, settings, plus: signedIn });
   const menu = screen.getByRole('navigation', { name: 'app.settings' });
-  expect(shownCategories(menu)).not.toContain('app.frame.operatorGroup');
-  expect((menu.querySelector('#settings-category-operator')!.parentElement as HTMLElement).hidden).toBe(true);
+  expect(shownGroups(menu)).not.toContain('operator');
   expect(menu.querySelector('[id^="frame-setting-operator-"]')).toBeNull();
 });
 
@@ -1061,7 +1141,7 @@ test('a contract entry mounts Plus\'s body with the context, switches between en
   expect(context).toMatchObject({ session: handlers.session, tenantId: 'tenant-org', theme: 'dark',
     close: handlers.close, openExternal: handlers.openExternal, signOut: handlers.signOut, changed: handlers.changed });
   expect(context.signal.aborted).toBe(false);
-  expect(screen.getByRole('heading', { level: 2, name: 'Organization' })).toBeDefined();
+  expect(screen.getByRole('heading', { level: 3, name: 'Organization' })).toBeDefined();
 
   // 別の項目へ移ると、前の項目の signal が abort され、後始末が呼ばれる。tenantId を持たない項目は開いているワークスペース
   update({ route: { area: 'settings', path: ['plus-billing'] } });
@@ -1075,7 +1155,7 @@ test('a contract entry mounts Plus\'s body with the context, switches between en
   update({ route: { area: 'chats', path: [] } });
   expect(mount.mock.calls[1][2].signal.aborted).toBe(true);
   expect(disposed).toEqual(['plus-organization', 'plus-billing']);
-  expect(props.outlets.settingsBody.querySelector('#frameSettingBody')!.textContent).toBe('');
+  expect(props.outlets.settingsBody.textContent).toBe('');
 });
 
 test('a contract entry that cannot mount shows the unavailable notice instead of an empty page', async () => {
@@ -1175,10 +1255,10 @@ test('the account menu operator row still leaves for the operator page without a
 });
 
 test('the current settings body survives frame updates and unmounts when leaving the page', async () => {
-  const route = { area: 'settings' as const, path: ['setup'] };
+  const route = { area: 'settings' as const, path: ['connections'] };
   const loadBody = vi.fn(async () => () => <input aria-label="Connection name" />);
   const { props, update } = renderFrame({
-    route, settings: [{ id: 'setup', group: 'application', label: 'Agents', loadBody }],
+    route, settings: [{ id: 'connections', group: 'application', label: 'Agents', loadBody }],
   });
   const input = await screen.findByRole('textbox', { name: 'Connection name' });
   fireEvent.change(input, { target: { value: 'Connection status from the settings controller' } });
@@ -1186,8 +1266,8 @@ test('the current settings body survives frame updates and unmounts when leaving
   expect(screen.getByRole('textbox', { name: 'Connection name' })).toBe(input);
   expect((input as HTMLInputElement).value).toBe('Connection status from the settings controller');
   expect(loadBody).toHaveBeenCalledOnce();
-  update({ listOpen: false, route: { area: 'settings', path: ['appearance'] } });
-  expect(props.outlets.settingsBody.querySelector('#setupPanel')).toBeNull();
+  update({ listOpen: false, route: { area: 'settings', path: ['general'] } });
+  expect(props.outlets.settingsBody.querySelector('#connectionsPanel')).toBeNull();
 });
 
 test('a registered desktop setting loads by route and ignores a result after leaving', async () => {
@@ -1196,12 +1276,12 @@ test('a registered desktop setting loads by route and ignores a result after lea
     .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
     .mockResolvedValue(() => <p>Current input settings</p>);
   const { props, update } = renderFrame({
-    settings: [{ id: 'input', label: 'Input', group: 'application', loadBody }],
+    settings: [{ id: 'voice', label: 'Input', group: 'application', loadBody }],
   });
-  expect(screen.getByRole('button', { name: 'Input' }).getAttribute('aria-controls')).toBe('inputPanel');
+  expect(screen.getByRole('button', { name: 'Input' }).id).toBe('voiceTab');
   expect(loadBody).not.toHaveBeenCalled();
   expect(props.outlets.settingsBody.querySelector('#authSec')).toBeNull();
-  const input = { area: 'settings', path: ['input'] };
+  const input = { area: 'settings', path: ['voice'] };
   update({ route: input });
   expect(loadBody).toHaveBeenCalledTimes(1);
   update({ route: { area: 'chats', path: [] } });
@@ -1209,18 +1289,17 @@ test('a registered desktop setting loads by route and ignores a result after lea
   expect(screen.queryByText('Stale input settings')).toBeNull();
   update({ route: input });
   expect(await screen.findByText('Current input settings')).toBeDefined();
-  // 節は項目の見出しと本文（読み込みの古い結果は混ざらない）
-  const panel = props.outlets.settingsBody.querySelector('#inputPanel')!;
-  expect(panel.querySelector('h3.settings-heading')?.textContent).toBe('Input');
-  expect(panel.textContent).toBe('InputCurrent input settings');
+  // 見出しと本文（読み込みの古い結果は混ざらない）
+  expect(screen.getByRole('heading', { level: 3 }).textContent).toBe('Input');
+  expect(props.outlets.settingsBody.querySelector('#voicePanel')!.textContent).toBe('Current input settings');
 });
 
 test('a failed setting body can retry without leaving the route', async () => {
   const loadBody = vi.fn().mockRejectedValueOnce(new Error('offline'))
     .mockResolvedValueOnce(() => <p>Registered API key list</p>);
   renderFrame({
-    route: { area: 'settings', path: ['apiKeys'] },
-    settings: [{ id: 'apiKeys', label: 'API keys', group: 'application', loadBody }],
+    route: { area: 'settings', path: ['secrets'] },
+    settings: [{ id: 'secrets', label: 'API keys', group: 'application', loadBody }],
   });
   await screen.findByRole('alert');
   fireEvent.click(screen.getByRole('button', { name: 'pending.retry' }));
@@ -1258,12 +1337,12 @@ test('settings connection operations work without a mounted page and release the
   const host = settingsHost();
   const event = vi.fn();
   const stop = host.connection.subscribe(event);
-  host.connection.openSettings('setup', ['codex']);
-  expect(host.navigate).toHaveBeenCalledWith({ area: 'settings', path: ['setup', 'codex'] });
-  host.connection.openSettings('plus');
-  expect(host.navigate).toHaveBeenCalledWith({ area: 'settings', path: ['plus'] });
+  host.connection.openSettings('connections/agents', ['codex']);
+  expect(host.navigate).toHaveBeenCalledWith({ area: 'settings', path: ['connections', 'agents', 'codex'] });
+  host.connection.openSettings('profile');
+  expect(host.navigate).toHaveBeenCalledWith({ area: 'settings', path: ['profile'] });
   host.connection.openPreviewSettings();
-  expect(host.navigate).toHaveBeenCalledWith({ area: 'settings', path: ['browser', 'confirmation'] });
+  expect(host.navigate).toHaveBeenCalledWith({ area: 'settings', path: ['access', 'browser', 'confirmation'] });
   host.connection.listAgentAccounts('codex', { force: true });
   expect(host.accounts.accounts.get).toHaveBeenCalledWith('codex', { force: true });
   host.emit({ type: 'remotePairing', phase: 'request', request: { id: 'pair' } });
@@ -1317,14 +1396,13 @@ test('input reads changes while closed, shows rejected writes, and keeps one set
   const input = createInputSettings(host.connection, { prefs: {}, backends: [] });
   try {
     const { props, update } = renderFrame({ desktopSettings: { input } });
-    expect(props.outlets.settingsBody.querySelector('#inputPanel')).toBeNull();
-    expect(props.outlets.settingsBody.querySelector('#apiKeysPanel')).toBeNull();
+    expect(props.outlets.settingsBody.querySelector('.settings-page-body')).toBeNull();
     act(() => host.emit({ type: 'prefs', prefs: { composerHistoryRecall: false } }));
-    update({ route: { area: 'settings', path: ['input'] } });
+    update({ route: { area: 'settings', path: ['general'] } });
     const control = await screen.findByRole('switch', { name: 'settings.input.historyRecall.title' });
     expect(control.getAttribute('aria-checked')).toBe('false');
     expect(screen.getAllByRole('switch')).toHaveLength(1);
-    expect(props.outlets.settingsBody.querySelectorAll('#inputPanel')).toHaveLength(1);
+    expect(props.outlets.settingsBody.querySelectorAll('#generalPanel')).toHaveLength(1);
     let reject!: (error: Error) => void;
     host.request.mockImplementationOnce(() => new Promise((_, rejectWrite) => { reject = rejectWrite; }));
     fireEvent.click(control);
@@ -1332,8 +1410,8 @@ test('input reads changes while closed, shows rejected writes, and keeps one set
     expect(host.request).toHaveBeenCalledWith('setPref', { key: 'composer.historyRecall', value: true });
     await act(() => reject(Object.assign(new Error('server rejected write'), { commandRejected: true })));
     expect(control.getAttribute('aria-checked')).toBe('false');
-    const panel = screen.getByRole('region', { name: 'settings.nav.input' });
-    expect(within(panel).getByRole('status').textContent).toBe('settings.input.saveFailed');
+    const panel = screen.getByRole('region', { name: 'settings.nav.general' });
+    expect(within(panel).getByRole('alert').textContent).toBe('settings.input.saveFailed');
   } finally {
     input.dispose();
     host.connection.dispose();
@@ -1385,19 +1463,16 @@ test('usage reads the shared source only after opening the page and unsubscribes
   const endpoints = vi.fn().mockResolvedValue([]);
   try {
     const { connections } = fakeConnections();
-    const scrolled = vi.fn();
-    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scrolled });
     const { props, update } = renderFrame({
       desktopSettings: { setup: { connections, recheck: async () => {} }, usage: { source, backends: [{ id: 'codex', label: 'Codex' }], endpoints } } });
-    // 使用量だけの項目は左の列にも本文にも無い（設定 › エージェントの中の 1 区画）
-    expect(props.outlets.settingsBody.querySelector('#usagePanel')).toBeNull();
-    expect(document.getElementById('usageTab')).toBeNull();
+    // 使用量は接続先のページのタブ。エージェントのタブを開いただけでは読まない
+    update({ route: { area: 'settings', path: ['connections'] } });
+    expect(await screen.findByRole('button', { name: 'settings.agents.recheck' })).toBeDefined();
     expect(readUsage).not.toHaveBeenCalled();
-    // 使用量へ飛ぶ住所（設定 › エージェントの 2 つ目の印が usage）は、使用量の先頭へ合わせる
-    update({ route: { area: 'settings', path: ['setup', 'usage'] } });
+    // 前の住所（設定 › エージェントの使用量）でも、使用量のタブが開く
+    update({ route: currentFrameRoute({ area: 'settings', path: ['setup', 'usage'] }) });
     expect(await screen.findByText('Weekly window')).toBeDefined();
-    expect(document.querySelector('#agentUsage')).not.toBeNull();
-    expect(scrolled).toHaveBeenCalled();
+    expect(within(props.outlets.settingsBody).getByRole('tab', { selected: true }).textContent).toBe('settings.tab.usage');
     expect(source.get('codex')).toEqual(result);
     expect(readUsage).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole('button', { name: 'settings.usage.refresh' }));
@@ -1417,10 +1492,10 @@ test('the operation permissions route focuses allowed sites and saves through se
   try {
     const { props, update } = renderFrame({
       desktopSettings: { browser: { source, available: false, getAgentLabel: id => id } } });
-    fireEvent.click(screen.getByRole('button', { name: 'settings.nav.operationAccess' }));
-    expect(props.onNavigate).toHaveBeenCalledWith({ area: 'settings', path: ['browser'] });
+    fireEvent.click(screen.getByRole('button', { name: 'settings.nav.access' }));
+    expect(props.onNavigate).toHaveBeenCalledWith({ area: 'settings', path: ['access'] });
     act(() => host.emit({ type: 'prefs', prefs: { confirmExternalLoads: true, confirmAgentSites: true, agentSitePermissions: [{ origin, mode: 'ask' }] } }));
-    update({ route: { area: 'settings', path: ['browser', 'confirmation'] } });
+    update({ route: { area: 'settings', path: ['access', 'browser', 'confirmation'] } });
     const allowed = await screen.findByRole('heading', { name: 'settings.browser.confirm.sites' });
     expect(document.activeElement).toBe(allowed);
     const group = screen.getByRole('group', { name: origin });
@@ -1457,12 +1532,14 @@ test('operation permissions hide browser controls when off and protect required 
   });
   try {
     const { update } = renderFrame({ desktopSettings: { browser: { source, available: true, getAgentLabel: id => id } } });
-    update({ route: { area: 'settings', path: ['browser'] } });
+    update({ route: { area: 'settings', path: ['access', 'browser'] } });
     const toggle = await screen.findByRole('button', { name: /settings\.browser\.profiles\.title/ });
     fireEvent.click(toggle);
-    const boxes = await screen.findAllByRole('checkbox', { name: 'settings.operationAccess.allowProfile' });
-    expect((boxes[0] as HTMLInputElement).disabled).toBe(true);
-    expect((boxes[1] as HTMLInputElement).disabled).toBe(false);
+    const switches = await screen.findAllByRole('switch', { name: 'settings.operationAccess.allowProfile' });
+    expect(switches.map(item => item.getAttribute('aria-disabled'))).toEqual(['true', null]);
+    expect(switches[0].title).toBe('settings.operationAccess.defaultLocked');
+    fireEvent.click(switches[0]);
+    expect(setSettingCalls(host)).toEqual([]);
     expect(screen.getByRole('combobox', { name: 'settings.browser.agentBrowser.idleClose.label' })).toBeDefined();
     const access = screen.getByRole('combobox', { name: 'settings.browser.access' });
     await act(async () => { fireEvent.change(access, { target: { value: 'off' } }); });
@@ -1478,7 +1555,7 @@ test('browser settings save the bot and routine Chrome window reuse and backgrou
   host.request.mockImplementation(async () => ({}));
   try {
     const { update } = renderFrame({ desktopSettings: { browser: { source, available: true, getAgentLabel: id => id } } });
-    update({ route: { area: 'settings', path: ['browser'] } });
+    update({ route: { area: 'settings', path: ['access', 'browser'] } });
     const reuse = await screen.findByRole('combobox', { name: 'settings.browser.agentBrowser.windowReuse.label' }) as HTMLSelectElement;
     expect(reuse.value).toBe('bot');
     await act(async () => { fireEvent.change(reuse, { target: { value: 'routine' } }); });
@@ -1496,7 +1573,52 @@ test('browser settings save the bot and routine Chrome window reuse and backgrou
   } finally { source.dispose(); host.connection.dispose(); }
 });
 
-test('the last usable Chrome profile cannot be unchecked and default-unset focuses the first profile without a check', async () => {
+test('browser rows reset to their defaults, a malformed site is refused in the dialog, and a failed save shows its reason', async () => {
+  const host = settingsHost();
+  const source = createBrowserSettings(host.transport, {
+    prefs: { confirmExternalLoads: true, confirmAgentSites: true, chromeIdleCloseMinutes: 360 }, chromeCapability: null, chromeWaiting: [],
+  });
+  let fail = false;
+  host.request.mockImplementation(async () => { if (fail) throw new Error('disk full'); return {}; });
+  const calls = (op: string) => host.request.mock.calls.filter(([command, args]) => command === 'invoke' && (args as any)?.op === op).map(([, args]) => (args as any).args);
+  try {
+    const { update } = renderFrame({ desktopSettings: { browser: { source, available: true, getAgentLabel: id => id } } });
+    update({ route: { area: 'settings', path: ['access', 'browser'] } });
+    const idle = await screen.findByRole('combobox', { name: 'settings.browser.agentBrowser.idleClose.label' }) as HTMLSelectElement;
+    expect([...idle.options].map(option => Number(option.value))).toEqual([5, 15, 30, 60, 180, 360, 720, 1440, 0]);
+    expect(idle.value).toBe('360');
+    await act(async () => { fireEvent.click(idle.closest('.setting-row')!.querySelector('.setting-row-reset')!); });
+    expect(calls('settings.reset')).toContainEqual(expect.objectContaining({ key: 'chromeIdleCloseMinutes' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'settings.operationAccess.addSite' }));
+    fireEvent.change(await screen.findByLabelText('settings.operationAccess.siteField'), { target: { value: 'not a site' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'settings.operationAccess.add' })); });
+    expect(screen.getByText('settings.operationAccess.siteInvalid')).toBeDefined();
+    expect(calls('settings.set')).toEqual([]);
+
+    fail = true;
+    await act(async () => { fireEvent.change(idle, { target: { value: '5' } }); });
+    await waitFor(() => expect(screen.getByText('settings.browser.saveFailed')).toBeDefined());
+  } finally { source.dispose(); host.connection.dispose(); }
+});
+
+test('the background-window switch is offered only when the host is macOS or its OS is unknown', async () => {
+  const host = settingsHost();
+  const source = createBrowserSettings(host.transport, { prefs: {}, chromeCapability: null, chromeWaiting: [] });
+  const row = () => screen.queryByRole('switch', { name: 'settings.browser.agentBrowser.windowBackground.label' });
+  try {
+    const { update } = renderFrame({ desktopSettings: { browser: { source, available: true, getAgentLabel: id => id } } });
+    update({ route: { area: 'settings', path: ['access', 'browser'] } });
+    await screen.findByRole('combobox', { name: 'settings.browser.agentBrowser.windowReuse.label' });
+    expect(row()).not.toBeNull();
+    act(() => source.receiveHost(null, 'win32'));
+    expect(row()).toBeNull();
+    act(() => source.receiveHost(null, 'darwin'));
+    expect(row()).not.toBeNull();
+  } finally { source.dispose(); host.connection.dispose(); }
+});
+
+test('the last usable Chrome profile cannot be turned off, and the list opens in place under its row', async () => {
   const host = settingsHost();
   const source = createBrowserSettings(host.transport, { prefs: {
     confirmAgentSites: true,
@@ -1508,14 +1630,24 @@ test('the last usable Chrome profile cannot be unchecked and default-unset focus
   });
   try {
     const { update } = renderFrame({ desktopSettings: { browser: { source, available: true, getAgentLabel: id => id } } });
-    update({ route: { area: 'settings', path: ['browser'] } });
-    fireEvent.click(await screen.findByRole('button', { name: /settings\.browser\.profiles\.title/ }));
-    const radio = await screen.findByRole('radio', { name: 'settings.operationAccess.makeDefault' }) as HTMLInputElement;
-    expect(radio.checked).toBe(false);
-    expect(document.activeElement).toBe(radio);
-    const box = screen.getByRole('checkbox', { name: 'settings.operationAccess.allowProfile' }) as HTMLInputElement;
-    expect(box.disabled).toBe(true);
-    expect(box.title).toBe('settings.operationAccess.lastLocked');
+    update({ route: { area: 'settings', path: ['access', 'browser'] } });
+    const opener = await screen.findByRole('button', { name: /settings\.browser\.profiles\.title/ });
+    expect(opener.textContent).toContain('settings.browser.profiles.lastUsed');
+    fireEvent.click(opener);
+    expect(opener.getAttribute('aria-expanded')).toBe('true');
+    // 既定を選んでいない間は「既定」の印が無く、既定にするボタンが出る
+    expect(screen.queryByText('settings.operationAccess.defaultBadge')).toBeNull();
+    expect(screen.getByRole('button', { name: 'settings.operationAccess.makeDefault' })).toBeDefined();
+    const last = screen.getByRole('switch', { name: 'settings.operationAccess.allowProfile' });
+    expect(last.getAttribute('aria-disabled')).toBe('true');
+    expect(last.title).toBe('settings.operationAccess.lastLocked');
+    fireEvent.click(last);
+    expect(setSettingCalls(host)).toEqual([]);
+    // 一覧の中の Escape は一覧だけを閉じ、開いたボタンへ戻る
+    last.focus();
+    fireEvent.keyDown(last, { key: 'Escape' });
+    expect(screen.queryByRole('switch', { name: 'settings.operationAccess.allowProfile' })).toBeNull();
+    expect(document.activeElement).toBe(opener);
   } finally { source.dispose(); host.connection.dispose(); }
 });
 
@@ -1533,7 +1665,7 @@ test('computer access saves enabled/allowAllApps flags, adds apps, and hides lis
   });
   try {
     const { update } = renderFrame({ desktopSettings: { browser: { source, available: true, getAgentLabel: id => id }, device } });
-    update({ route: { area: 'settings', path: ['browser'] } });
+    update({ route: { area: 'settings', path: ['access', 'computer'] } });
     const access = await screen.findByRole('combobox', { name: 'settings.computer.access' }) as HTMLSelectElement;
     expect(access.value).toBe('ask');
     expect(screen.getByRole('list', { name: 'settings.computer.allowedTitle' })).toBeDefined();
@@ -1548,6 +1680,9 @@ test('computer access saves enabled/allowAllApps flags, adds apps, and hides lis
         alwaysAllowed: [expect.objectContaining({ id: 'exe:c:/windows/system32/notepad.exe', kind: 'exe', name: 'Notepad' })],
       }),
     });
+    expect(screen.getByText('C:\\Windows\\System32\\notepad.exe')).toBeDefined();
+    await act(async () => { fireEvent.click(document.querySelector('.oa-ent .oa-remove')!); });
+    expect(host.request).toHaveBeenLastCalledWith('setPref', { key: 'computerUse', value: expect.objectContaining({ alwaysAllowed: [] }) });
     await act(async () => { fireEvent.change(access, { target: { value: 'always' } }); });
     expect(host.request).toHaveBeenCalledWith('setPref', {
       key: 'computerUse',
@@ -1575,7 +1710,7 @@ function profileScreen(prefs: Record<string, unknown>, profiles: { browser: stri
     return {};
   });
   const { update } = renderFrame({ desktopSettings: { browser: { source, available: true, getAgentLabel: id => id } } });
-  update({ route: { area: 'settings', path: ['browser'] } });
+  update({ route: { area: 'settings', path: ['access', 'browser'] } });
   return { host, source };
 }
 
@@ -1596,7 +1731,7 @@ test('toggling or removing an allowed site keeps the other rows in their origina
     const { update } = renderFrame({ desktopSettings: { browser: { source, available: false, getAgentLabel: id => id } } });
     act(() => host.emit({ type: 'prefs', prefs: { confirmExternalLoads: true, confirmAgentSites: true,
       agentSitePermissions: [{ origin: a, mode: 'ask' }, { origin: b, mode: 'always' }, { origin: c, mode: 'ask' }] } }));
-    update({ route: { area: 'settings', path: ['browser'] } });
+    update({ route: { area: 'settings', path: ['access', 'browser'] } });
     const groupA = await screen.findByRole('group', { name: a });
     await act(async () => { fireEvent.click(within(groupA).getByRole('button', { name: 'settings.browser.confirm.always' })); });
     expect(host.request).toHaveBeenLastCalledWith('invoke', { op: 'settings.set', args: { key: 'browserSites', scope: 'host',
@@ -1615,9 +1750,9 @@ test('an unchecked non-default profile is saved as the narrower chromeProfiles l
     chromeProfiles: [ref('Default'), ref('Profile 1'), ref('Profile 2')] }, THREE);
   try {
     fireEvent.click(await screen.findByRole('button', { name: /settings\.browser\.profiles\.title/ }));
-    const boxes = await screen.findAllByRole('checkbox', { name: 'settings.operationAccess.allowProfile' }) as HTMLInputElement[];
-    expect(boxes.map(box => box.disabled)).toEqual([true, false, false]);
-    await act(async () => { fireEvent.click(boxes[1]); });
+    const switches = await screen.findAllByRole('switch', { name: 'settings.operationAccess.allowProfile' });
+    expect(switches.map(item => item.getAttribute('aria-disabled'))).toEqual(['true', null, null]);
+    await act(async () => { fireEvent.click(switches[1]); });
     expect(setSettingCalls(host)).toEqual([{ op: 'settings.set', key: 'chromeProfiles', value: [ref('Default'), ref('Profile 2')] }]);
   } finally { source.dispose(); host.connection.dispose(); }
 });
@@ -1627,8 +1762,10 @@ test('making a not-yet-usable profile the default allows it first, then saves th
     chromeProfiles: [ref('Default')] }, THREE);
   try {
     fireEvent.click(await screen.findByRole('button', { name: /settings\.browser\.profiles\.title/ }));
-    const radios = await screen.findAllByRole('radio', { name: 'settings.operationAccess.makeDefault' });
-    await act(async () => { fireEvent.click(radios[1]); });
+    // 既定のプロフィールの行には「既定にする」が出ない
+    const makeDefault = await screen.findAllByRole('button', { name: 'settings.operationAccess.makeDefault' });
+    expect(makeDefault).toHaveLength(2);
+    await act(async () => { fireEvent.click(makeDefault[0]); });
     expect(setSettingCalls(host)).toEqual([
       { op: 'settings.set', key: 'chromeProfiles', value: [ref('Default'), ref('Profile 1')] },
       { op: 'settings.set', key: 'chromeNewProfile', value: ref('Profile 1') },
@@ -1641,7 +1778,7 @@ test('resetting the Chrome profiles clears the usable list before the default', 
     chromeProfiles: [ref('Default'), ref('Profile 1')] }, THREE);
   try {
     await screen.findByRole('button', { name: /settings\.browser\.profiles\.title/ });
-    const reset = document.querySelector('.oa-chrome-summary-wrap .setting-row-reset') as HTMLElement;
+    const reset = document.querySelector('.oa-profile-row .setting-row-reset') as HTMLElement;
     await act(async () => { fireEvent.click(reset); });
     expect(setSettingCalls(host)).toEqual([
       { op: 'settings.reset', key: 'chromeProfiles', value: undefined },
@@ -1677,8 +1814,10 @@ test('the Chrome connection row connects and disconnects, and is hidden when off
   });
   try {
     const { update } = renderFrame({ desktopSettings: { browser: { source, available: true, getAgentLabel: id => id } } });
-    update({ route: { area: 'settings', path: ['browser'] } });
+    update({ route: { area: 'settings', path: ['access', 'browser'] } });
     const connect = await screen.findByRole('button', { name: 'settings.browser.agentBrowser.off.connect' });
+    // 何につなぐのかと、つないだ間の帯は、つながる前から「？」で読める
+    expect(document.querySelector('.oa-conn .help-tip')?.getAttribute('data-tip')).toBe('settings.browser.agentBrowser.help');
     await act(async () => { fireEvent.click(connect); });
     expect(host.request).toHaveBeenCalledWith('chromeConnect');
     act(() => host.emit({ type: 'chromeBrowser', state: 'connected', product: 'Chrome/131.0.1' }));
@@ -1705,10 +1844,43 @@ test('the Chrome connection row shows the waiting-for-permission state and offer
   });
   try {
     const { update } = renderFrame({ desktopSettings: { browser: { source, available: true, getAgentLabel: id => id } } });
-    update({ route: { area: 'settings', path: ['browser'] } });
+    update({ route: { area: 'settings', path: ['access', 'browser'] } });
     expect(await screen.findByText('settings.browser.agentBrowser.waiting')).not.toBeNull();
     expect(document.body.textContent).not.toContain('autoAllow');
     expect(host.request).not.toHaveBeenCalledWith('invoke', expect.objectContaining({ args: expect.objectContaining({ key: 'chromeAutoAllow' }) }));
+  } finally { source.dispose(); host.connection.dispose(); }
+});
+
+test('the Chrome setup state offers turning it on, giving up, and the manual steps behind a disclosure', async () => {
+  const host = settingsHost();
+  const source = createBrowserSettings(host.transport, { prefs: {}, chromeCapability: 'available', chromeWaiting: [] });
+  host.request.mockImplementation(async (command: string, args?: any) => {
+    if (command === 'chromeStatus') return { state: 'setup', enable: true };
+    if (command === 'invoke' && args?.op === 'browser.listProfiles') return { profiles: [] };
+    return {};
+  });
+  const K = 'settings.browser.agentBrowser.';
+  try {
+    const { update } = renderFrame({ desktopSettings: { browser: { source, available: true, getAgentLabel: id => id } } });
+    update({ route: { area: 'settings', path: ['access', 'browser'] } });
+    const enable = await screen.findByRole('button', { name: K + 'enable.connect' });
+    await act(async () => { fireEvent.click(enable); });
+    expect(host.request).toHaveBeenCalledWith('chromeEnable');
+    expect(screen.queryByText('chrome://inspect/#remote-debugging')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: K + 'enable.manual' }));
+    expect(screen.getByText('chrome://inspect/#remote-debugging')).toBeDefined();
+    expect(screen.getByRole('button', { name: K + 'setup.copy' })).toBeDefined();
+    // 一度オンにすれば残ることも、手順と一緒に出す
+    expect(screen.getByText(K + 'setup.note')).toBeDefined();
+    // 自分でオンにするしかないときは、手順とコピーをはじめから出す
+    act(() => host.emit({ type: 'chromeBrowser', state: 'setup', assist: 'enable-failed', enable: true, enableReason: 'screen-permission' }));
+    expect(screen.getByText(K + 'enable.failed')).toBeDefined();
+    expect(screen.getByText(K + 'enable.macScreenPermission')).toBeDefined();
+    expect(screen.queryByRole('button', { name: K + 'enable.manual' })).toBeNull();
+    expect(screen.getByRole('button', { name: K + 'setup.copy' })).toBeDefined();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: K + 'denied.retry' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: K + 'giveUp' })); });
+    expect(host.request).toHaveBeenLastCalledWith('chromeDisconnect');
   } finally { source.dispose(); host.connection.dispose(); }
 });
 
@@ -1724,7 +1896,7 @@ test('a blocked preview origin can be permitted from the allowed sites list', as
   const source = createBrowserSettings(host.transport, { prefs: { confirmExternalLoads: true, confirmAgentSites: true }, chromeCapability: null, chromeWaiting: [] });
   try {
     const { update } = renderFrame({ desktopSettings: { browser: { source, available: false, getAgentLabel: id => id } } });
-    update({ route: { area: 'settings', path: ['browser'] } });
+    update({ route: { area: 'settings', path: ['access', 'browser'] } });
     act(() => host.emit({ type: 'prefs', prefs: { confirmExternalLoads: true, confirmAgentSites: true } }));
     expect(await screen.findByRole('heading', { name: 'settings.browser.confirm.stopped' })).toBeDefined();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'settings.operationAccess.permitSite' })); });

@@ -1,41 +1,72 @@
 /* 設定 › ホストと端末（この PC・この PC への接続）。部品の見た目は patterns の SettingRow に任せ、ここは並べ方だけを持つ */
 .hs-section { display: flex; flex-direction: column; }
 .hs-sub { margin-top: var(--sp-4); }
-/* スリープの切り替え。共通の .seg の button は flex:1 で縮み、「作業中だけ防ぐ」が 2 行に折れる。字の幅のまま 1 行に置く（.t-prefs .seg と同じ） */
-.hs-sleep-seg { flex: none; }
-.hs-sleep-seg button { flex: none; padding: 4px 14px; white-space: nowrap; }
 .hs-sub-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); margin-bottom: var(--sp-1); }
 .hs-sub-head > h4 { margin: 0; font-size: var(--fs-meta); font-weight: 600; color: var(--ink-weak); }
 .hs-gated { opacity: .45; }
-.hs-gate-note { margin: var(--sp-2) 0; color: var(--ink-weak); font-size: var(--fs-meta); }
-.hs-empty { margin: var(--sp-2) 0; color: var(--ink-weak); font-size: var(--fs-meta); }
+.hs-section > .hs-sub:has(> .setting-section) { margin-top: 10px; }
+.hs-revoked { margin-top: 28px; }
+[data-orphans] > .setting-section { margin-top: 28px; }
+/* 名前の右の ›。開くと下を向く */
+.hs-revoked-toggle { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: 40px; margin-left: calc(-1 * var(--sp-2)); padding: 4px var(--sp-2);
+  border-radius: var(--r-s); background: none; color: var(--ink); cursor: pointer; }
+.hs-revoked-toggle:hover { background: var(--surface-hover); }
+.hs-revoked-toggle > .i { width: 14px; height: 14px; color: var(--ink-weak); transition: transform var(--dur) var(--ease-out); }
+.hs-revoked-toggle[aria-expanded="true"] > .i { transform: rotate(90deg); }
+/* 一覧の下の「＋ PC を追加」。＋ の左端を行の絵とそろえる */
+.btn.hs-add { margin: var(--sp-1) 0 0 -12px; color: var(--ink-blue); }
+.btn.hs-add-small { color: var(--ink-blue); }
+.btn.hs-add-small > .i { width: 14px; height: 14px; }
+.hs-other .rm-group { margin-top: 18px; }
+.hs-other .rm-group + .rm-group { margin-top: 28px; }
+.hs-other .rm-gh { min-height: 30px; padding-inline: 0; color: var(--ink-strong); letter-spacing: normal; }
+.hs-other .rm-row { padding: 4px 0; min-height: 48px; }
+/* 絵は 16 の枠で描いてあるので、ほかの行の絵（24 の枠）と同じ太さに見えるよう線を細くする */
+.hs-other .rm-row > svg.i:first-child { flex: none; width: 18px; height: 18px; margin: 1px; stroke-width: 1.15; }
+.hs-other-ws-gear > svg.i { stroke-width: 1.15; }
+/* 見出しと本文の間は .settings-page-body が持つ。縦に並べる箱の中では余白が重ならないので、最初の節の分を消す */
+.hs-section > :first-child,
+.hs-section > .hs-sub:first-child > .setting-section:first-child,
+.hs-section > :first-child > .hs-other > .rm-group:first-child { margin-top: 0; }
+/* 文・表・ボタンも、行と同じ左の端にそろえる */
+.settings-content .hs-other .rm-warn { padding-inline: 0; }
+.settings-content .hs-other :is(.rm-kv, .rm-acts, .rm-weak, .rm-err, .rm-confirm, .rm-dt-name) { margin-inline: 0; }
+.hs-other .rm-back { margin: var(--sp-3) 0 0 calc(-1 * var(--sp-1)); }
+.hs-other:has(.rm-back) + .hs-add { margin-top: 28px; }
+.hs-other .rm-sub { line-height: 1.5; }
+/* 触れたときは、行ではなく › と名前の地を変える（右のボタンと 1 つの面に見せない） */
+.hs-host > button.rm-row:hover { background: none; }
+.hs-host > button.rm-row:hover .rm-lead-nm { background: var(--surface-hover); }
+.hs-host { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; justify-content: flex-end; }
+.hs-host > .rm-row { flex: 1 1 140px; min-width: 0; }
+.hs-host .rm-nm { overflow-wrap: anywhere; white-space: normal; }
+.hs-other .rm-group:last-child { margin-bottom: 12px; }
 .hs-warn { font-weight: 600; color: var(--ink-strong); }
-.hs-devices { padding-inline-start: 30px; }
-.hs-state-online { color: var(--ink-weak); }
+.setting-row-desc > .hs-warn { display: block; }
 .hs-icon { display: block; }
 .hs-icon-fill-ink { fill: var(--ink); stroke: none; }
 .hs-icon-fill-accent { fill: var(--ink-blue); stroke: none; } /* allow-blue: Pleiad Plus のロゴの色 */
 .hs-icon-fill-primary { fill: var(--fill-primary); stroke: none; }
-.hs-actions-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; }
+.hs-actions-row > .btn { margin-inline: auto -12px; }
+/* 一行だけの節は行の高さが無いので、次の見出しとの間を足す */
+.sharing-settings .setting-section-sub > p { margin-bottom: var(--sp-2); }
+.hs-actions-row { margin-top: var(--sp-2); display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; }
 .hs-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
 .hs-dialog-head > h2 { margin: 0; font-size: var(--fs-title); }
 .hs-dialog-body { display: flex; flex-direction: column; gap: var(--sp-3); margin-top: var(--sp-3); min-width: 0; }
 .hs-dialog-body > p { margin: 0; }
 .hs-add-dialog .setting-row-info { min-width: 0; }
-.hs-detail { margin: 0 0 var(--sp-2); padding-inline-start: 30px; display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--fs-meta); }
-.hs-detail > div { display: flex; gap: var(--sp-3); flex-wrap: wrap; }
-.hs-detail dt { min-width: 8em; color: var(--ink-weak); }
+.hs-detail { margin: 0 0 8px 12px; padding: 10px 14px; display: grid; gap: 2px; background: var(--surface-1); border-radius: var(--r-m); font-size: var(--fs-s); }
+.hs-detail > div { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 12px; line-height: 1.7; }
+.hs-detail dt { color: var(--ink-weak); overflow-wrap: anywhere; }
 .hs-detail dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-.hs-workspaces { margin: 0 0 var(--sp-2); padding: 0 0 0 30px; border: 0; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
-.hs-workspace { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
-.hs-workspace > small { color: var(--ink-weak); }
+.hs-workspaces { margin: 0; padding: 0; border: 0; min-width: 0; }
 .hs-other { min-width: 0; }
 .hs-other-ws-head { display: flex; align-items: center; gap: var(--sp-2); }
 .hs-other-ws-head > :first-child { flex: 1; min-width: 0; }
-.hs-other-ws { margin: 0 0 var(--sp-2); padding: 0 0 0 30px; border: 0; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
-.hs-other-ws > legend { padding: 0; color: var(--ink-weak); font-size: var(--fs-meta); }
-.hs-other-ws > label { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
-.hs-other-ws > label > small { color: var(--ink-weak); }
+.hs-other-ws-gear.btn-icon { flex: none; margin-right: -7px; color: var(--ink-weak); }
+.hs-other-ws { margin: 0 0 var(--sp-2); padding: 0 0 0 20px; border: 0; min-width: 0; }
+.hs-other-ws > legend { padding: 0; min-height: 30px; line-height: 30px; color: var(--ink-strong); font-size: var(--fs-s); font-weight: 600; }
 .hs-qr-row { display: flex; align-items: center; gap: var(--sp-4); }
 .hs-qr-row > .rm-stack { min-width: 0; }
 /* 中継先の行はボタンが 3 つ並ぶ。窓の幅ではなく行の幅で、名前の欄が 96px を切る前にボタンを次の段へ送る
@@ -45,7 +76,15 @@
 .hs-relay > .setting-row-actions { margin-inline-start: auto; flex-wrap: wrap; justify-content: flex-end; }
 
 @media (max-width: 700px) {
-  .hs-devices { padding-inline-start: 18px; }
-  .hs-relay > .setting-row-actions { gap: var(--sp-2); }
+  .hs-detail { margin-left: 0; }
+  .hs-detail > div { grid-template-columns: 88px minmax(0, 1fr); }
+  .hs-host .rm-nm { font-size: var(--fs-target); }
+  .rm-lead-nm { min-height: 32px; }
+  .hs-other-ws > legend { font-size: var(--fs-meta); }
+  .hs-host > .rm-row { flex-basis: 100%; }
+  .hs-other-ws-head:has(> .hs-host) { align-items: flex-end; }
+  .hs-host { padding-top: 8px; }
+  .hs-relay { row-gap: 0; }
+  .hs-relay > .setting-row-actions { flex-basis: 100%; }
   .hs-qr-row { flex-direction: column; align-items: flex-start; }
 }

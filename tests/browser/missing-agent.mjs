@@ -417,7 +417,7 @@ try {
     await page.evaluate(() => document.getElementById('settings')?.click());
     await page.waitForSelector('#refreshAgents', { timeout: 10_000 });
     // 状態が読み直され、行が「使える」になるまで（ログインの操作は、ログイン済みなら出ない）
-    await retryUntil(page, () => document.getElementById('refreshAgents').click(), () => document.querySelector('#authSec [data-agent="claude"] .arow')?.dataset.sig === 'ok/ready');
+    await retryUntil(page, () => document.getElementById('refreshAgents').click(), () => document.querySelector('#authSec [data-agent="claude"] [data-row]')?.dataset.sig === 'ok/ready');
     await backToChat(page);
     await page.waitForSelector('.outbox-fix [data-fix="resend"]', { timeout: 20_000 });
     check(true, '直ると［再送する］が出る');
@@ -459,7 +459,7 @@ try {
     s.login();
     await page.evaluate(() => document.getElementById('settings')?.click());
     await page.waitForSelector('#refreshAgents', { timeout: 10_000 });
-    await retryUntil(page, () => document.getElementById('refreshAgents').click(), () => document.querySelector('#authSec [data-agent="claude"] .arow')?.dataset.sig === 'ok/ready');
+    await retryUntil(page, () => document.getElementById('refreshAgents').click(), () => document.querySelector('#authSec [data-agent="claude"] [data-row]')?.dataset.sig === 'ok/ready');
     await backToChat(page);
     await page.waitForSelector('.outbox-fix [data-fix="resend"]', { timeout: 20_000 });
     await page.click('.outbox-fix [data-fix="resend"]');
@@ -526,8 +526,14 @@ try {
     // 設定
     await s.page.click('#onboardingGear');
     await s.page.waitForSelector('#refreshAgents', { timeout: 10_000 });
-    await s.page.waitForFunction(() => document.querySelector('body.settings [data-row="claude"] .st'), null, { timeout: 10_000 });
-    checkEdges(await leftEdges(s.page, 'body.settings'), '設定のエージェント設定');
+    await s.page.waitForFunction(() => document.querySelector('#authSec [data-row="claude"] .agent-row-name'), null, { timeout: 10_000 });
+    const set = await s.page.evaluate(() => {
+      const card = document.querySelector('#authSec [data-agent="claude"]');
+      const left = e => (e ? Math.round(e.getBoundingClientRect().left * 10) / 10 : null);
+      return { name: left(card.querySelector('.agent-row-name')), line: left(card.querySelector('.agent-row-line')),
+        sdkName: left(card.querySelector('[data-note="sdk"] span')), sdkLine: left(card.querySelector('[data-note="sdk"] small')), terms: card.querySelectorAll('[data-note="sdk"] a[href]').length };
+    });
+    check(set.name !== null && [set.line, set.sdkName, set.sdkLine].every(x => x === set.name) && set.terms === 1, '設定のエージェントの行: 名前・状態・SDK の名前と状態の左端が同じで、規約への道がある', set);
     // 会話の中の一覧
     s = await scene({ login: true, sdk: 'local', backends: 'claude' });
     await s.page.waitForSelector('#prompt', { timeout: 20_000 });
@@ -573,13 +579,13 @@ try {
     // 確かめ直しは 2 秒ごと。三回り（6 秒）たっても、待っている表示のまま
     await page.waitForTimeout(6000);
     const text = await card.innerText();
-    check(/ログインを待っている/.test(text), 'ログインの途中: 6 秒たっても「待っている」のまま', text);
+    check(/ログインを待っています/.test(text), 'ログインの途中: 6 秒たっても「待っています」のまま', text);
     check(await cancelBtn.count() === 1, '［やめる］が残っている');
     check(await loginBtn.count() === 0, '［ログイン］に戻らない（二重に始められない）');
     check(await card.locator('.copy, button:has-text("コピー")').count() >= 1, 'URL（端末で打つコマンド）の欄が残っている');
     await cancelBtn.click();
     await loginBtn.waitFor({ timeout: 10_000 });
-    check(!/ログインを待っている/.test(await card.innerText()), 'やめると未ログインに戻る');
+    check(!/ログインを待っています/.test(await card.innerText()), 'やめると未ログインに戻る');
     check(s.errors.length === 0, 'ページの例外が無い', s.errors);
   }]);
 
@@ -632,10 +638,10 @@ try {
     await page.fill('#prompt', 'こんにちは');
     check(await page.evaluate(() => !document.getElementById('send').disabled), '送信ボタンは無効にならない');
     await retryUntil(page, () => document.getElementById('settings').click(), () => Boolean(document.querySelector('#authSec [data-agent="claude"]')), 15_000);
-    await page.evaluate(() => document.getElementById('setupTab')?.click());
+    await page.evaluate(() => document.getElementById('connectionsTab')?.click());
     const card = page.locator('#authSec [data-agent="claude"]');
     await card.locator('button:has-text("やめる")').waitFor({ timeout: 10_000 });
-    check(/ログインを待っている/.test(await card.innerText()), '行は「ログインを待っている」のまま', await card.innerText());
+    check(/ログインを待っています/.test(await card.innerText()), '行は「ログインを待っています」のまま', await card.innerText());
     check(await card.locator('button:has-text("やめる")').count() === 1, '［やめる］が出ている');
     check(s.errors.length === 0, 'ページの例外が無い', s.errors);
   }]);
@@ -715,7 +721,7 @@ try {
     check(aligned(first), '初回の窓: SDK の行の操作の右端が、ほかの行の操作の右端と同じ', first);
     await page.click('#onboardingGear');
     await page.waitForTimeout(600);
-    await page.evaluate(() => document.getElementById('setupTab').click());
+    await page.evaluate(() => document.getElementById('connectionsTab').click());
     await page.waitForSelector('#authSec [data-agent="claude"] button:has-text("もう一度取得")', { timeout: 10_000 });
     const set = await edgesOf('#authSec [data-agent="claude"]');
     check(aligned(set), '設定: SDK の行の操作の右端が、ほかの行の操作の右端と同じ', set);
@@ -826,28 +832,28 @@ try {
     const base = read();
     await s.page.waitForTimeout(10_000);
     check(read() === base, '使えると分かっている Claude の CLI を、裏の確かめ直しは起こさない', { base, now: read() });
-    // 未ログインの Claude: 設定の別のページでは起こさず、エージェント設定のページでは 4 秒おきに起こす
+    // 未ログインの Claude: 設定の別のページでは起こさず、接続先のページでは 4 秒おきに起こす
     fs.rmSync(count, { force: true });
     s = await scene({ login: false, sdk: 'local', backends: 'claude,codex', env: { FAKE_CLAUDE_COUNT_FILE: count } });
     await s.page.waitForSelector('#prompt', { timeout: 20_000 });
     // 判定が済んで窓が出るのを待ってから歯車を押す（先に設定を開くと、判定の後で窓が設定の上に出る）
     await s.page.waitForFunction(() => Boolean(document.getElementById('onboardingDialog')?.open), null, { timeout: 20_000 });
-    await retryUntil(s.page, () => { document.getElementById('onboardingGear')?.click(); document.getElementById('appearanceTab')?.click(); }, () => { const p = document.getElementById('appearancePanel'); return Boolean(p && p.offsetParent); });
+    await retryUntil(s.page, () => { document.getElementById('onboardingGear')?.click(); document.getElementById('generalTab')?.click(); }, () => { const p = document.getElementById('generalPanel'); return Boolean(p && p.offsetParent); });
     // 起動の確かめが落ち着く（数が 5 秒変わらない）のを待ってから数え始める
     await stable(s.page, read, 5000);
     const b2 = read();
     await s.page.waitForTimeout(9000);
-    check(read() === b2, '外観のページを見ている間は、確かめ直しが CLI を起こさない', { b2, now: read(), dialog: await dialogOpen(s.page), appearance: await s.page.evaluate(() => Boolean(document.getElementById('appearancePanel')?.offsetParent)), auth: await s.page.evaluate(() => document.getElementById('authSec')?.getClientRects().length ?? -1) });
-    await s.page.evaluate(() => document.getElementById('setupTab').click());
+    check(read() === b2, '一般のページを見ている間は、確かめ直しが CLI を起こさない', { b2, now: read(), dialog: await dialogOpen(s.page), general: await s.page.evaluate(() => Boolean(document.getElementById('generalPanel')?.offsetParent)), auth: await s.page.evaluate(() => document.getElementById('authSec')?.getClientRects().length ?? -1) });
+    await s.page.evaluate(() => document.getElementById('connectionsTab').click());
     await s.page.waitForSelector('#authSec', { state: 'visible', timeout: 10_000 });
     const b3 = read();
     await s.page.waitForTimeout(9000);
     const n = read() - b3;
-    check(n >= 2 && n <= 3, 'エージェント設定のページでは 4 秒おき（9 秒で 2〜3 回）', n);
+    check(n >= 2 && n <= 3, '接続先のページでは 4 秒おき（9 秒で 2〜3 回）', n);
     // ログインしたら 5 秒以内に見つける
     s.login();
     const t0 = Date.now();
-    await s.page.waitForFunction(() => document.querySelector('#authSec [data-agent="claude"] .arow')?.dataset.sig === 'ok/ready', null, { timeout: 8000 }).catch(() => {});
+    await s.page.waitForFunction(() => document.querySelector('#authSec [data-agent="claude"] [data-row]')?.dataset.sig === 'ok/ready', null, { timeout: 8000 }).catch(() => {});
     const took = Date.now() - t0;
     check(took <= 5000, 'ログインしたのを 5 秒以内に見つける', took);
   }]);

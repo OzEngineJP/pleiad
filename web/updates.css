@@ -1,68 +1,67 @@
-/* 設定 › バージョンと更新。上の枠: 版・状態の 1 行・主ボタン 1 つ */
-.t-head { display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between; gap:12px 16px; }
-.t-id { flex:1 1 200px; min-width:0; }
-.t-ver { margin:0; font-size:var(--fs-xl); font-weight:600; color:var(--ink-strong); line-height:1.4; }
-.t-status { display:flex; flex-wrap:wrap; gap:0 12px; margin:4px 0 0; line-height:1.7; overflow-wrap:anywhere; }
-.t-status[hidden] { display:none; }
+/* 設定 › バージョンと更新。上の枠: 版・状態の 1 行・主ボタン 1 つ。行の高さと字は SettingRow に揃える */
+.t-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 12px; min-height:48px; padding:6px 0; }
+.t-id { flex:1 1 140px; min-width:0; }
+.t-id > .t-ver { margin:0; line-height:inherit; }
+.t-id > .t-status { margin:0; font-size:var(--fs-s); color:var(--ink-weak); line-height:1.5; overflow-wrap:anywhere; }
 .t-status.strong > span:first-child { font-weight:600; color:var(--ink-strong); }
 .t-last, .t-note { color:var(--ink-weak); font-size:var(--fs-s); }
-.t-last { align-self:center; }
-.t-note { margin:6px 0 0; }
-/* 更新を断ったときに止めていた会話（断りの文の下）。弱い見出しと、押すとその会話を開く題名（リンクと同じ色と下線） */
-.t-blockers { margin:6px 0 0; }
-.t-blockers-label { margin:0; color:var(--ink-weak); font-size:var(--fs-s); }
-.t-blockers ul { display:flex; flex-direction:column; gap:2px; margin:2px 0 0; padding:0; list-style:none; }
-.t-blocker { max-width:100%; padding:2px 0; border:0; background:transparent; color:var(--ink-blue); font:inherit; text-align:left; text-decoration:underline; text-decoration-color:var(--line-strong); text-underline-offset:2px; overflow-wrap:anywhere; cursor:pointer; }
-.t-blocker:hover { text-decoration-color:var(--line-blue); }
+.t-last:not(:empty)::before { content:" · "; }
+.t-id > .t-note { margin:0; line-height:1.5; overflow-wrap:anywhere; }
+/* 更新を断ったときに止めていた会話。上の行にぶら下げ（字下げ）、押すとその会話を開く題名を 1 行ずつ並べる */
+.t-blockers { padding-left:20px; }
+.t-blockers-label { display:flex; align-items:center; min-height:30px; margin:0; font-size:var(--fs-s); font-weight:600; color:var(--ink-strong); }
+.t-blockers ul { margin:0; padding:0; list-style:none; }
+.t-blocker { width:100%; min-height:44px; padding:4px 0; border:0; background:transparent; text-align:start; cursor:pointer; }
+.t-blocker:hover { text-decoration:underline; }
 .t-acts { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; margin-left:auto; }
+.t-acts:not(:has(> button:not([hidden]), #updateConfirm:not([hidden]))) { display:none; }
 .t-acts #updateConfirm { display:flex; gap:8px; }
 .t-acts #updateConfirm[hidden] { display:none; }
 /* 進み。数が分かるときは幅で、分からないとき（適用の準備）は行き来する帯で */
-.t-bar { position:relative; height:4px; max-width:320px; margin:10px 0 2px; border-radius:var(--r-pill); background:var(--surface-3); overflow:hidden; }
+.t-bar { position:relative; height:6px; margin:8px 0 2px; border-radius:var(--r-pill); background:var(--surface-3); overflow:hidden; }
 .t-bar[hidden] { display:none; }
 .t-bar i { position:absolute; inset:0 auto 0 0; border-radius:var(--r-pill); background:var(--fill-primary); color:var(--on-fill); transition:width var(--dur) linear; }
 .t-bar.ind i { width:36%; animation:t-ind 1.4s ease-in-out infinite; }
 @keyframes t-ind { from { left:-36%; } to { left:100%; } }
 @media (prefers-reduced-motion:reduce) { .t-bar.ind i { animation:none; left:32%; } }
-.t-docs { margin:8px 0 0; }
-.t-docs a { font-size:var(--fs-s); color:var(--ink-weak); }
-.t-prefs { margin:24px 0 0; }
+.t-docs a { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:44px; padding:4px 0; text-decoration:none; }
+.t-docs a:hover .setting-row-label { text-decoration:underline; }
+.t-docs .i { color:var(--ink-weak); }
 .t-prefs[hidden] { display:none; }
-.t-prefs .rm-mrow, .t-exp .rm-mrow { padding-left:0; padding-right:0; }
-.t-prefs .rm-mrow.off .rm-lbl, .t-exp .rm-mrow.off .rm-lbl { color:var(--ink-weak); }
-.t-prefs .rm-lbl { flex:1; }
-.t-prefs .seg { flex:none; }
-.t-prefs .seg button { flex:none; padding:4px 14px; }
+.t-prefs .off .setting-row-label { color:var(--ink-weak); }
 .t-prefs .seg button[aria-disabled="true"] { opacity:.45; cursor:default; }
-/* 試験的な機能（α 版を受け取る）。先行版の行の下に、見出しつきの 1 行 */
-.t-exp[hidden] { display:none; }
-.t-sec { margin:32px 0 0; }
-.t-sec > h3 { margin:0 0 4px; }
-/* リリースノート: 1 つの節に、同じ形の行（版 · 日付 / 題・右の ›）。押すと本文が開く（web/release-notes.mjs） */
+@media (max-width: 700px) {
+  .t-acts:has(#updateConfirm:not([hidden]), > .btn-primary:not([hidden])) { flex-basis:100%; }
+}
+/* 版ごとの変更点 */
 .rn-group + .rn-group { margin-top:20px; }
 .rn-gh { display:flex; align-items:center; gap:8px; min-height:32px; font-size:var(--fs-s); font-weight:600; color:var(--ink-weak); letter-spacing:.04em; }
 .rn-gh span { font-weight:400; letter-spacing:0; }
-.rn-list { display:flex; flex-direction:column; gap:2px; }
-.rn-row { margin:0 -8px; }
-.rn-head { display:flex; align-items:flex-start; gap:12px; width:100%; text-align:left; padding:8px; border:0; background:transparent; color:inherit; font:inherit; border-radius:var(--r-m); cursor:pointer; transition:background-color var(--dur-fast) var(--ease-out); }
+.rn-list { display:flex; flex-direction:column; }
+.rn-row { margin:4px 0 4px -4px; }
+.rn-head { display:flex; align-items:flex-start; gap:4px; width:100%; text-align:left; padding:6px 4px 6px 0; border:0; background:transparent; color:inherit; font:inherit; border-radius:var(--r-m); cursor:pointer; transition:background-color var(--dur-fast) var(--ease-out); }
 .rn-head:hover { background:var(--surface-hover); }
 .rn-txt { flex:1; min-width:0; }
 .rn-meta { display:block; font-size:var(--fs-s); color:var(--ink-weak); }
 .rn-title { display:block; color:var(--ink-strong); overflow-wrap:anywhere; }
-.rn-row.open > .rn-head .rn-title { font-weight:600; }
-.rn-chev { flex:none; width:16px; height:16px; margin-top:4px; color:var(--ink-weak); transition:transform var(--dur) var(--ease-out); }
+.rn-chev { flex:none; width:12px; height:12px; margin-top:4px; color:var(--ink-weak); transition:transform var(--dur) var(--ease-out); }
 .rn-row.open > .rn-head .rn-chev { transform:rotate(90deg); }
 /* 開け閉めは高さを 0fr ↔ 1fr で動かす。閉じている間は見えず、キーボードも届かない（visibility を動きの後に切り替える） */
 .rn-body { display:grid; grid-template-rows:0fr; transition:grid-template-rows var(--dur) var(--ease-out); }
 .rn-row.open > .rn-body { grid-template-rows:1fr; }
-.rn-body > div { overflow:hidden; min-height:0; padding:0 8px; visibility:hidden; transition:visibility 0s var(--dur); }
+.rn-body > div { overflow:hidden; min-height:0; padding:0 0 0 16px; visibility:hidden; transition:visibility 0s var(--dur); }
 .rn-row.open > .rn-body > div { visibility:visible; transition-delay:0s; }
-.rn-content { overflow-wrap:anywhere; }
+.rn-content { font-size:var(--fs-s); overflow-wrap:anywhere; }
 .rn-content :is(h1, h2, h3, h4) { margin:10px 0 4px; font-size:var(--fs); color:var(--ink-strong); }
 .rn-content ul { margin:0 0 6px; padding-left:20px; }
-.rn-content li { margin-bottom:6px; line-height:1.7; overflow-wrap:anywhere; }
-.rn-content > :last-child { margin-bottom:14px; }
-.rn-more { margin:8px 0 0; }
+.rn-content li { line-height:1.8; overflow-wrap:anywhere; }
+.rn-content > :last-child { margin-bottom:8px; }
+.rn-more { margin:4px 0 0 -14px; }
+@media (max-width: 700px) {
+  .rn-meta, .rn-content, .t-last, .t-id > :is(.t-note, .t-status), .t-blockers-label { font-size:var(--fs-meta); }
+  .t-head { min-height:56px; }
+  .t-blocker, .t-docs a { min-height:52px; }
+}
 .rn-in { animation:rn-in var(--dur) var(--ease-out); }
 @keyframes rn-in { from { opacity:0; transform:translateY(-4px); } }
 #settings.has-update { position: relative; }

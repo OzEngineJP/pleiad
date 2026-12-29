@@ -7,9 +7,9 @@ Bots hold memories — short factual notes grounded in things you said — and r
 
 Memories move to the same [data location](../data-location/) as the bot. A bot uses the same memories across hosts. Each memory shows the host where the bot learned it. Your original Markdown files (`memory/bots/<botId>.md`) stay on disk. After the move, editing those files no longer updates the bot’s memories. To edit a memory, open “See memories” on the bot page and select the entry, or use `memory.edit`.
 
-Memory settings live under "Memory" in Settings › "Bots".
+Memory settings live under "Memory" on each bot's page.
 
-Use "Turn on bots" in Settings › "Bots" to turn bot replies, proactive activity, and nightly memory organizing on or off together. Bots are off on a new installation. You can still open saved memories with "See memories" when bots are off.
+Use "Turn on bots" in Settings › "General" to turn bot replies, proactive activity, and nightly memory organizing on or off together. Bots are off on a new installation. You can still open saved memories with "See memories" when bots are off.
 
 ## When a memory is given
 
@@ -32,7 +32,7 @@ Promises and work progress are not written to memory. They go to the thread's to
 
 ## Nightly organizing
 
-"Relearn from conversations every night" in Settings › "Bots" re-reads conversations at a set time (02:00 by default) and writes what matters into memories. **It is off by default** — for both new users and users upgrading from an earlier version. Nothing runs until you turn it on. Toggling it never deletes the memories you already have.
+"Relearn from conversations every night" on a bot's page re-reads conversations at a set time (02:00 by default) and writes what matters into memories. **It is off by default** — for both new users and users upgrading from an earlier version. Nothing runs until you turn it on. Toggling it never deletes the memories you already have.
 
 Besides learning new things, it also re-decides when already-saved memories are given (up to 20 per run; the bot page's "Memory" shows "re-decided when to give N" in the organizing result). It doesn't send all memories, only the ones that relate.
 
@@ -41,7 +41,7 @@ Besides learning new things, it also re-decides when already-saved memories are 
 
 While nightly organizing is off, the time and the carry-over switch can't be changed (their values are kept).
 
-The "Rebuild context from records at conversation boundaries, without summarizing" switch is not here: it affects every conversation, not just memory, so it sits at the top of Settings › "Auto compaction" (its on/off state carries over unchanged from the old "Experimental" page).
+The "Rebuild context from records at conversation boundaries, without summarizing" switch is not here: it affects every conversation, not just memory, so it sits at the top of auto compaction in Settings › "Chat" (its on/off state carries over unchanged from the old "Experimental" page).
 
 ### The agent used for organizing
 
@@ -70,6 +70,6 @@ Memories that are "Not decided yet" are decided by the AI a little at a time at 
 
 - Memory text is never rewritten. Only when it is given and the workspace are set. A memory whose workspace can't be decided becomes "Not given".
 - It runs on the agent used for organizing (the same as "The agent used for organizing" above).
-- Settings › "Bots" shows "N memories with no set time to be given", "Deciding 500 each night (about N more nights)", and a breakdown of what was decided. If a night didn't go well, it continues from where it left off the next night.
+- The bot's page shows "N memories with no set time to be given", "Deciding 500 each night (about N more nights)", and a breakdown of what was decided. If a night didn't go well, it continues from where it left off the next night.
 - To stop it, turn "Relearn from conversations every night" off. What has been decided stays.
 - "Undo what was decided" removes what was decided (it works even while nightly organizing is off). Memories you edited afterwards are not reverted. After undoing, it won't decide again until you turn "Relearn from conversations every night" back on.

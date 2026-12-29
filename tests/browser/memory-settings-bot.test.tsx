@@ -46,3 +46,14 @@ test('a failed change is shown beside the row', async () => {
   fireEvent.click(screen.getByRole('switch', { name: 'settings.memory.botEnabled' }));
   expect((await screen.findByRole('alert')).textContent).toBe('boom');
 });
+
+test('a failure that the row itself reports with a retry is not repeated below it', async () => {
+  const failed = (settingFailed: boolean) => source(true, vi.fn(async () => { throw Object.assign(new Error('no host'), { settingFailed }); }));
+  const { source: own } = failed(true);
+  const view = render(<MemorySettings source={own} t={t} />);
+  await act(async () => { fireEvent.click(screen.getByRole('switch')); });
+  expect(screen.queryByRole('alert')).toBeNull();
+  view.rerender(<MemorySettings source={failed(false).source} t={t} />);
+  await act(async () => { fireEvent.click(screen.getByRole('switch')); });
+  expect(screen.getByRole('alert').textContent).toBe('no host');
+});

@@ -465,10 +465,10 @@ export default async function (t) {
   const todayLocal = new Date(now);
   const sameDayIso = new Date(todayLocal.getFullYear(), todayLocal.getMonth(), todayLocal.getDate(), 1, 5).toISOString();
   t.ok('最後に送った時刻: 無ければ「まだ送っていません」', lastSentText(null, now) === 'まだ送っていません' && lastSentText('bad', now) === 'まだ送っていません');
-  t.ok('最後に送った時刻: 今日なら時刻、前の日なら日付つき', /^最後に送った \d{1,2}:\d{2}$/.test(lastSentText(sameDayIso, now)) && /^最後に送った \d{1,2}\/\d{1,2}/.test(lastSentText('2026-10-01T03:00:00Z', now)));
+  t.ok('最後に送った時刻: 今日なら時刻、前の日なら日付つき', /^最後の通知は \d{1,2}:\d{2}$/.test(lastSentText(sameDayIso, now)) && /^最後の通知は \d{1,2}\/\d{1,2}/.test(lastSentText('2026-10-01T03:00:00Z', now)));
   t.ok('スマホの状態: 登録済み・端末で入・止めていない → オン（切り替えられる）', JSON.stringify(phoneState({ notify: { registered: true, enabled: true, muted: false } })) === JSON.stringify({ on: true, switchable: true, hint: '' }));
   t.ok('スマホの状態: ホストで止めた → オフ（戻せる）', phoneState({ notify: { registered: true, enabled: true, muted: true } }).on === false && phoneState({ notify: { registered: true, enabled: true, muted: true } }).switchable === true);
-  t.ok('スマホの状態: スマホ側でオフ → ここでは切り替えられず、理由を添える', (() => { const s = phoneState({ notify: { registered: true, enabled: false, muted: false } }); return !s.on && !s.switchable && s.hint === 'スマホ側でオフ'; })());
+  t.ok('スマホの状態: スマホ側で通知がオフです → ここでは切り替えられず、理由を添える', (() => { const s = phoneState({ notify: { registered: true, enabled: false, muted: false } }); return !s.on && !s.switchable && s.hint === 'スマホ側で通知がオフです'; })());
   t.ok('スマホの状態: 一度も登録していない → オフで理由なし', (() => { const s = phoneState({ notify: { registered: false } }); return !s.on && !s.switchable && s.hint === ''; })());
 
   // ── スマホのアプリの帯と通知から開く会話 ──

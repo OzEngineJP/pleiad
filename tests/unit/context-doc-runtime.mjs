@@ -293,6 +293,8 @@ export default async function (t) {
     t.ok('WS docMatrix(default): untouched で summaryRow(__workspace__) とユーザー行を返す',
       initM.touched === false && initM.summaryRow.key === WORKSPACE_SUMMARY_KEY
       && initM.rows.some((r) => r.scope === 'user' && r.name === 'CLAUDE.md'));
+    t.ok('WS docMatrix は、列と読み込み元のエージェントの表示名も渡す（画面が内部の id を出さないため）',
+      initM.agents.every((id) => initM.labels?.[id] && initM.labels[id] !== id), initM.labels);
 
     // ユーザーの CLAUDE.md を Codex へ広げる
     const userRow = initM.rows.find((r) => r.scope === 'user' && r.name === 'CLAUDE.md');

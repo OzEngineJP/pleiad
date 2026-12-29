@@ -218,7 +218,7 @@ export const delegationOps = [
       legacyCommand: 'cancelAgentTask', ui: (ctx, { taskId }) => fromHost(() => ctx.delegation.cancel(taskId)) },
     { id: 'taskList', tool: 'pleiad_task_list', risk: 'read', input: z.object({}) },
     // 画面は、設定の「使用量」の 1 エージェント分（使用枠とこの PC での実績）。AI は委譲先を選ぶのに要る分だけ（pleiad_usage）
-    { id: 'usage', tool: 'pleiad_usage', risk: 'read', whenStopped: 'background', input: z.object({ backend: z.string().optional().describe(D('usage', 'backend')),
+    { id: 'usage', tool: 'pleiad_usage', risk: 'read', whenStopped: 'read', input: z.object({ backend: z.string().optional().describe(D('usage', 'backend')),
       host: z.string().max(200).optional().describe(D('usage', 'host')) }),
       // 画面（設定の「使用量」）はこの PC の分だけ。host は AI の口（pleiad_usage）で読む（黙って手元の値を返さない）
       legacyCommand: 'providerUsage', ui: (ctx, { backend, host }) => {
@@ -365,7 +365,7 @@ export const delegationOps = [
 
   // 委譲先の自動選択の今の状態（設定・使える候補・警告）。自動選択に使うキーは持たない（登録の有無だけ）。設定を変えるのは settings.set の delegationRouting
   defineOp({
-    whenStopped: 'unavailable',
+    whenStopped: 'read',
     id: 'delegation.routing',
     summary: 'agent:ops.delegation.routing.summary',
     risk: 'read',

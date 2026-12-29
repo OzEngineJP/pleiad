@@ -3,7 +3,7 @@
  * Guarantees Settings UI, Right Panel, and runtime per-agent execution derive from the exact same rules.
  */
 import os from 'node:os';
-import { agentShortName, agentShortNames } from './backends/agents.mjs';
+import { DEFAULT_AGENT_IDS, agentShortName, agentShortNames } from './backends/agents.mjs';
 import { SOURCES, pathKey } from './context-settings.mjs';
 import {
   DOC_AGENT_IDS,
@@ -214,8 +214,8 @@ export function buildDocMatrix({ kind, entries = [], legacyConfig, docAgentsConf
     legacyOwner: sourceState.legacyOwner,
     devinImportsStopped: Boolean(devinImportsStopped),
     agents: [...DOC_AGENT_IDS],
-    // 列の表示名（行の鍵の吹き出しの `{{agent}}` 用。画面のエージェントの一覧に無い列でも、内部の id を出さない）
-    labels: agentShortNames(DOC_AGENT_IDS),
+    // 列と、読み込み元のエージェントの表示名（行の鍵の吹き出しの `{{agent}}`・「読み込んでいる設定ファイル」用。画面のエージェントの一覧に無くても、内部の id を出さない）
+    labels: agentShortNames(new Set([...DEFAULT_AGENT_IDS, ...DOC_AGENT_IDS])),
     summaryRow,
     rows,
     byKey,

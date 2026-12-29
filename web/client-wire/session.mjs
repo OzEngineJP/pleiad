@@ -132,7 +132,7 @@ export function wireSession() {
     requestHost: app.requestHost, sessionStore: app.sessionStore, $: app.$,
     get onboarding() { return app.onboarding; }, forgetVocab: app.forgetVocab, agentConnections: app.agentConnections, renderAuth: app.renderAuth, connIsDefault: app.connIsDefault,
     setConnDefault: app.setConnDefault, labelOf: app.labelOf, capsOf: app.capsOf, state: app.state, effortsLoader: app.effortsLoader, syncTopbar: app.syncTopbar,
-    get usageSource() { return app.usageSource; }, openAgentConns: app.openAgentConns,
+    get usageSource() { return app.usageSource; }, openAgentConns: app.openAgentConns, get frame() { return app.frame; },
   });
   ({ claudeAccounts: app.claudeAccounts,
     agentAccounts: app.agentAccounts } = app.connectionChoices);
@@ -167,7 +167,7 @@ export function wireSession() {
   });
   ({ setupComposerUsage: app.setupComposerUsage, usageLogin: app.usageLogin } = createComposerUsage({
     $: app.$, source: app.usageSource, getBackends: () => app.state.backends, claudeAccounts: app.claudeAccounts, accountList: app.accountList,
-    openSettings: () => { void app.settingsConnection.openSettings('setup', ['usage']); },
+    openSettings: () => { void app.settingsConnection.openSettings('connections', ['usage']); },
   }));
   // i18n-dynamic: channels:side.botState.
   ({ controls: app.controls, slashSkills: app.slashSkills } = app.mainControls.mountControls());

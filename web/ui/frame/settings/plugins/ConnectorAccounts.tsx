@@ -3,7 +3,7 @@ import { t } from '../../../../i18n.mjs';
 import { ensureLockTips } from '../../../../lock-tip.mjs';
 import { Button } from '../../../components/Button';
 import { Switch } from '../../../components/Switch';
-import { LockGlyph, type PluginsSource } from './shared';
+import { LockGlyph, PluginRow, type PluginsSource } from './shared';
 
 /*
  * 登録した Claude アカウントごとの claude.ai のコネクター（エージェント自身の設定の下）。
@@ -84,7 +84,7 @@ export function ConnectorAccounts({ accounts, source, cwd, reload, run }: {
   const refresh = (r: ConnectorAccount) => void act(r.id, () => source.request('invoke', { op: 'accounts.refreshConnectors', args: { id: r.id, ...(cwd ? { cwd } : {}) } }));
 
   return <div className="cx-block cx-acct-block">
-    <div className="cx-sec"><span className="n">{t('mcp.accounts.group')}</span></div>
+    <h5 className="plg-sub">{t('mcp.accounts.group')}</h5>
     <div className="cx-list" role="group" aria-label={t('mcp.accounts.group')}>
       {accounts.map(r => {
         const view = { ...r, enabled: optimistic[r.id] ?? r.enabled };
@@ -94,17 +94,11 @@ export function ConnectorAccounts({ accounts, source, cwd, reload, run }: {
         const key = blockKey(view);
         const foldable = st === 'on' && Array.isArray(r.connectors) && r.connectors.length > 0;
         const isOpen = opened.has(r.id);
-        const body = <>
-          <span className="cx-ic" data-kind="connector" title={t('mcp.matrix.connector')}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18.5h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.2 9.6 4.5 4.5 0 0 0 7 18.5z" /></svg>
-          </span>
-          <span className="t">
-            <span className="nl"><span className="nm">{r.name}</span></span>
-            <span className="p">{statusText(view, isBusy)}</span>
-            {Boolean(r.moved?.shared?.length) && <span className="p">{t('mcp.accounts.movedShared', { entries: r.moved!.shared!.join(', ') })}</span>}
-            {Boolean(r.moved?.archived?.length) && <span className="p">{t('mcp.accounts.movedArchived', { entries: r.moved!.archived!.join(', ') })}</span>}
-          </span>
-        </>;
+        const lines = [
+          statusText(view, isBusy),
+          r.moved?.shared?.length ? t('mcp.accounts.movedShared', { entries: r.moved.shared.join(', ') }) : '',
+          r.moved?.archived?.length ? t('mcp.accounts.movedArchived', { entries: r.moved.archived.join(', ') }) : '',
+        ].filter(Boolean);
         let action: React.ReactNode = null;
         if (st === 'nologin' || (st === 'blocked' && ['login', 'ownDirLogin', 'keychainAuth'].includes(key))) {
           if (source.openAccount) {
@@ -119,16 +113,17 @@ export function ConnectorAccounts({ accounts, source, cwd, reload, run }: {
         }
         const name = t('mcp.accounts.switchAria', { name: r.name });
         return <div key={r.id}>
-          <div className={`cx-row acct${st === 'on' ? '' : ' off'}`} data-acct={r.id}>
-            {foldable
-              ? <Button className="cx-open" aria-expanded={isOpen}
-                onClick={() => setOpened(prev => { const next = new Set(prev); if (!next.delete(r.id)) next.add(r.id); return next; })}>{body}</Button>
-              : <span className="cx-open">{body}</span>}
+          <PluginRow className="acct" data-acct={r.id} name={r.name} off={st !== 'on'} open={foldable ? isOpen : undefined}
+            icon={<span className="cx-ic" data-kind="connector" title={t('mcp.matrix.connector')}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18.5h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.2 9.6 4.5 4.5 0 0 0 7 18.5z" /></svg>
+            </span>}
+            onToggle={foldable ? () => setOpened(prev => { const next = new Set(prev); if (!next.delete(r.id)) next.add(r.id); return next; }) : undefined}
+            sub={lines.map(line => <span key={line} className="plg-line">{line}</span>)}>
             {action}
             {reason
               ? <Switch className="cx-acct-toggle" checked={Boolean(view.enabled)} aria-disabled="true" data-tip={reason} aria-label={`${name}（${reason}）`}><LockGlyph /></Switch>
               : <Switch className="cx-acct-toggle" checked={Boolean(view.enabled)} aria-busy={isBusy || undefined} aria-label={name} onClick={() => toggle(r)} />}
-          </div>
+          </PluginRow>
           {foldable && isOpen && <div className="cx-peek cx-acct-peek" role="list" aria-label={t('mcp.accounts.peekAria', { name: r.name })}>
             {r.connectors!.map(connector => {
               const off = (r.needsAuth ?? []).includes(connector);

@@ -415,7 +415,7 @@ export default async function (t) {
 
   const ja = JSON.parse(fs.readFileSync(new URL('../../web/locales/ja/ui.json', import.meta.url), 'utf8'));
   const en = JSON.parse(fs.readFileSync(new URL('../../web/locales/en/ui.json', import.meta.url), 'utf8'));
-  t.ok('プラグイン改名と窓の語は分かれている', ja.settings.nav.context === 'プラグイン' && en.settings.nav.context === 'Plugins'
+  t.ok('プラグイン改名と窓の語は分かれている', ja.settings.nav.plugins === 'プラグイン' && en.settings.nav.plugins === 'Plugins'
     && ja.session.context.label === 'プラグイン' && JSON.stringify(ja).includes('"context":"コンテキスト長"')
     && JSON.stringify(ja).includes('"context":"プラグイン長"') === false);
 }

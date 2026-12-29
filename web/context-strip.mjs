@@ -5,9 +5,9 @@ import { mountContextMeterMenu, mountContextStripMeter, mountContextStripStatus 
 import { t, lang } from './i18n.mjs';
 import { meterLine } from './context-limit.mjs';
 import { waitsInStrip } from './ui/composer/waits-strip.mjs';
+import { compactNumber } from './usage.mjs';
 
-/** 12345 → 12k、1000000 → 1M、1500000 → 1.5M */
-export const compactNumber = value => (value >= 1e6 ? `${Math.round(value / 1e5) / 10}M` : `${Math.round(value / 1000)}k`);
+export { compactNumber };
 export const compactTime = at => new Date(at).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
 
 export function createContextStrip({ state, isNarrow, canCompactHere, requestCompaction,

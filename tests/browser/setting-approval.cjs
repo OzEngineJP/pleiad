@@ -146,7 +146,7 @@ async page => {
   });
   if (!card.mark.includes('承認を待っている') || !/が設定を変えようとしています$/.test(card.q) || card.label !== '設定'
       || card.key !== 'エージェントがサイトを使う前に確認' || card.was !== 'オン' || card.now !== 'オフ'
-      || !card.sub.includes('設定 › ブラウザー') || !card.sub.includes('理由: 確認のたびに止まってしまうため') || card.warn !== '⚠ 確認なしでできることが増える変更です。'
+      || !card.sub.includes('設定 › 操作の権限 › ブラウザー') || !card.sub.includes('理由: 確認のたびに止まってしまうため') || card.warn !== '⚠ 確認なしでできることが増える変更です。'
       || card.buttons.join() !== '拒否,変更を許可' || /confirmAgentSites|関所|true|\{/.test(card.text))
     throw Error('setting approval card: ' + JSON.stringify(card));
   // 会話の単独のカード（ツールの行の中ではない。ターンが終わっても残る）・会話の列の内側・「承認を待っている」の稼働表示も「中断」も出さない

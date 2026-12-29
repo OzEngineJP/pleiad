@@ -72,25 +72,51 @@ export function groupHead(text, tail = null) {
   return gh;
 }
 
-/** 一覧の 1 行。押すと詳しい画面。sub は弱い字の 2 行目（「オフライン」だけ） */
-export function listRow({ icon, name, sub = '', onclick, key }) {
-  const row = onclick ? button('', onclick, 'rm-row') : el('div', 'rm-row');
+/**
+ * 一覧の 1 行。押すと onclick。sub は弱い字の 2 行目。› の位置は、その行の詳しい画面を開くなら名前の左（detail）、
+ * ほかのページへ移るなら右の端。off は使えなくなった行（名前も弱い字）
+ */
+export function listRow({ icon, name, sub = '', onclick, key, detail = false, off = false }) {
+  const row = onclick ? button('', onclick, `rm-row${off ? ' rm-off' : ''}`) : el('div', 'rm-row');
   if (key) row.dataset.fk = key;
   const text = el('span', 'rm-rt');
-  text.append(el('span', 'rm-nm', name));
+  const label = el('span', 'rm-nm', name);
+  if (detail) {
+    const lead = el('span', 'rm-lead-nm');
+    lead.append(rmIcon('chevron'), label);
+    text.append(lead);
+  } else text.append(label);
   if (sub) text.append(el('span', 'rm-sub', sub));
-  const end = el('span', 'rm-end');
-  end.append(rmIcon('chevron'));
   row.append(rmIcon(icon), text);
-  if (onclick) row.append(end);
+  if (onclick && !detail) {
+    const end = el('span', 'rm-end');
+    end.append(rmIcon('chevron'));
+    row.append(end);
+  }
   return row;
 }
 
-/** 詳しい画面の頭（「‹ リモート」と、絵つきの名前） */
+/** 設定のスイッチの行（SettingRow と同じ見た目）。行のどこを押しても切り替わる */
+export function switchRow({ label, reason = '', checked, disabled, key, onToggle }) {
+  const [row, info, name, actions] = ['setting-row setting-row-clickable', 'setting-row-info', 'setting-row-name', 'setting-row-actions'].map(cls => el('div', cls));
+  name.append(el('span', 'setting-row-label', label));
+  info.append(name);
+  if (reason) info.append(el('small', 'setting-row-desc setting-row-strong', reason));
+  const sw = switchButton(label, onToggle);
+  sw.setAttribute('aria-checked', String(checked));
+  sw.disabled = disabled;
+  sw.dataset.fk = key;
+  actions.append(sw);
+  row.append(info, actions);
+  row.onclick = e => { if (!sw.contains(e.target)) sw.click(); };
+  return row;
+}
+
+/** 詳しい画面の頭（一覧のタブの名前の「‹ ほかの PC」と、絵つきの名前） */
 export function detailHead({ icon, name, onBack }) {
   const back = button('', onBack, 'rm-back');
   back.dataset.fk = 'back';
-  back.append(rmIcon('back'), document.createTextNode(t('settings.nav.remote')));
+  back.append(rmIcon('back'), document.createTextNode(t('settings.tab.hosts')));
   const title = el('h3', 'rm-dt-name');
   title.append(rmIcon(icon), el('span', null, name));
   return [back, title];
@@ -115,7 +141,7 @@ export function keyValues(pairs) {
 export function workspaceBox({ row, opened, busy, failed, rows, labels, onGear, onToggle }) {
   const box = el('div');
   const header = el('div', 'hs-other-ws-head');
-  const gear = button('', onGear, 'btn hs-other-ws-gear');
+  const gear = button('', onGear, 'btn btn-icon hs-other-ws-gear');
   gear.append(rmIcon('gear'));
   gear.title = labels.title;
   gear.setAttribute('aria-label', labels.button);
@@ -128,20 +154,12 @@ export function workspaceBox({ row, opened, busy, failed, rows, labels, onGear, 
   fieldset.setAttribute('aria-busy', String(Boolean(busy)));
   fieldset.append(el('legend', null, labels.title));
   for (const workspace of rows) {
-    const choice = el('label');
-    const check = el('input');
-    check.type = 'checkbox';
-    check.checked = workspace.enabled;
-    check.disabled = Boolean(busy) || workspace.reason !== null;
-    check.dataset.fk = `${labels.gearKey}-${workspace.id}`;
-    check.onchange = () => {
-      const enabled = check.checked;
-      check.checked = workspace.enabled;
-      onToggle(workspace, enabled);
-    };
-    choice.append(check, el('span', null, isPersonalKind(workspace.kind) ? labels.personal : workspace.name));
-    if (workspace.reason === 'pc_not_allowed') choice.append(el('small', null, labels.pcNotAllowed));
-    fieldset.append(choice);
+    fieldset.append(switchRow({
+      label: isPersonalKind(workspace.kind) ? labels.personal : workspace.name,
+      reason: workspace.reason === 'pc_not_allowed' ? labels.pcNotAllowed : '',
+      checked: workspace.enabled, disabled: Boolean(busy) || workspace.reason !== null,
+      key: `${labels.gearKey}-${workspace.id}`, onToggle: () => onToggle(workspace, !workspace.enabled),
+    }));
   }
   for (const [show, text, role] of [[busy && !rows.length, labels.loading, 'status'], [failed, labels.failed, 'alert']]) {
     if (!show) continue;
