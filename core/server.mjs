@@ -189,6 +189,7 @@ import { createTurnCredentials, turnRequester } from './plus/turn.mjs';
 import { plusSettingsLink, plusSettingsNavigation } from './plus/settings-link.mjs';
 import { createIdTokenVerifier } from './plus/verify.mjs';
 import { createTicketIssuer, createTicketVerifier } from './plus/tickets.mjs';
+import { answerPlusTicket } from './plus/ticket-bridge.mjs';
 import { createPlusHost } from './plus/hosts.mjs';
 import { cloudFromApi, personalTenantId } from './plus/cloud-desktop.mjs';
 import { isPersonalKind, ownPersonalTenant, recordWorkspace, storedWorkspace } from '../web/workspace-key.mjs';
@@ -17249,29 +17250,24 @@ mainPort.on("message", async ({ data }) => {
   }
   // 端末の券を取る api の呼び出し（desktop/remote-windows.cjs。証明は端末の鍵を持つ main が作る）。通すのは券の 2 つの口だけ
   if (data?.type === 'plus-ticket') {
-    const admission = await plusAdmission();
-    const p = data.path === '/v1/tickets/challenge' || data.path === '/v1/tickets' ? data.path : null;
-    try {
-      if (!p) throw Object.assign(new Error('bad path'), { status: 400, code: 'bad_request' });
-      if (!plusSession.snapshot().signedIn) throw Object.assign(new Error('not signed in'), { code: 'not_signed_in' });
-      let body;
-      if (data.tenantId) {
+    const reply = await answerPlusTicket(data, {
+      admission: plusAdmission, session: plusSession, request: plusTicketRequest,
+      workspaceTicket: async ({ path: p, next }) => {
         const { tenantId, hostId } = data;
         await checkDesktopWorkspace(data);
         const row = (await desktopCatalog(tenantId)).find(h => h.id === hostId);
         if (!row) throw new Error('host outside workspace');
         const origin = BOOT_ENV.PLEIAD_REMOTE_BROWSER_ORIGIN || 'https://app.pleiad.dev';
         const path = '/v1/tenants/' + tenantId + '/hosts/' + encodeURIComponent(hostId) + '/ticket';
-        body = await plusSession.client.request('POST', path + (p.endsWith('/challenge') ? '/challenge' : ''), {
+        next();
+        const body = await plusSession.client.request('POST', path + (p.endsWith('/challenge') ? '/challenge' : ''), {
           headers: { origin }, body: data.body,
         });
         body.origin = origin;
-      } else body = await plusTicketRequest('POST', p, data.body && typeof data.body === 'object' ? data.body : {});
-      mainPort.postMessage({ type: 'plus-ticket', id: data.id, ok: true, body, admission });
-    } catch (e) {
-      mainPort.postMessage({ type: 'plus-ticket', id: data.id, ok: false, status: typeof e?.status === 'number' ? e.status : null,
-        code: typeof e?.code === 'string' ? e.code : null, error: String(e?.message ?? e), admission });
-    }
+        return body;
+      },
+    });
+    mainPort.postMessage({ type: 'plus-ticket', id: data.id, ...reply });
   }
   // デスクトップの main が拾った pleiad://plus/enable|disable（desktop/plus-link.cjs。ほかの pleiad://… は来ない）
   if (data?.type === 'plus-entrance' && (data.action === 'enable' || data.action === 'disable')) {
