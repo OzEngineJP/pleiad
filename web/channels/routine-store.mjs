@@ -40,7 +40,7 @@ export function routineHostState(host, hostId) {
 /** 使えない理由（ホバーの title）。使えるときは空 */
 export function routineHostUnavailable(host, hostId) {
   const state = routineHostState(host, hostId);
-  return state === 'ready' ? '' : hostStatusText(state);
+  return state === 'ready' ? '' : hostStatusText(state, { reason: host.hostConnections?.hostReasonIfOpen?.(normalizeRoutineHost(host, hostId)) });
 }
 
 export function getRoutineStore(host, hostId) {

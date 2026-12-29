@@ -178,7 +178,10 @@ export function wireHosts({ protocolVersion }) {
           // 口が切れたホストの稼働状況は残さない（ワークスペースの切り替えでも ready → 接続し直しになる）
           app.hostActivity?.drop(hostId);
         }
-        if (state === 'offline' && connection.reason) app.channelsUi?.hostOffline?.(hostId);
+        if (state === 'offline' && connection.reason) {
+          app.channelsUi?.hostOffline?.(hostId);
+          app.side?.remoteActivityChanged?.(hostId, { statusChanged: true });
+        }
         prevState = state;
         app.controls?.paint?.();
       });

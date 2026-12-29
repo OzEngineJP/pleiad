@@ -9,7 +9,7 @@ import type { createMemoryPageOperations } from '../data/memory-page-settings.mj
 import type { Translate } from '../frame/types';
 
 // hostState はほかのホストの口だけが持つ（createHostMemoryPageOperations）。無ければ手元で、いつもつながっている
-type Operations = ReturnType<typeof createMemoryPageOperations> & { hostState?: () => string };
+type Operations = ReturnType<typeof createMemoryPageOperations> & { hostState?: () => string; hostReason?: () => string | undefined };
 type Loose = Record<string, any>;
 
 const pollMs = 2000;
@@ -30,9 +30,9 @@ function changeText(entry: { text: string; tier?: string; status?: string; works
 }
 
 /** ボタンを押せないわけの印。つないでいる間は回る弧だけ（待ちの文字は出さない）、ほかは印と、重ねると出る状態名 */
-function BlockedMark({ blocked }: { blocked: string }) {
+function BlockedMark({ blocked, reason }: { blocked: string; reason?: string }) {
   if (!blocked) return null;
-  const label = hostStatusText(blocked);
+  const label = reason ?? hostStatusText(blocked);
   if (blocked === 'connecting') return <DelayedWait as="span" label={label}><RunningMark /></DelayedWait>;
   return <span className="mem-blocked" role="img" aria-label={label} title={label}>
     <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
@@ -42,8 +42,8 @@ function BlockedMark({ blocked }: { blocked: string }) {
   </span>;
 }
 
-function RecentChanges({ operations, running, status, interrupted, scope, blocked: hostBlocked, t }: {
-  operations: Operations; running: boolean; status: unknown; interrupted: string; scope: string; blocked: string; t: Translate;
+function RecentChanges({ operations, running, status, interrupted, scope, blocked: hostBlocked, linkReason, t }: {
+  operations: Operations; running: boolean; status: unknown; interrupted: string; scope: string; blocked: string; linkReason?: string; t: Translate;
 }) {
   const [open, setOpen] = useState(false);
   const [limit, setLimit] = useState(20);
@@ -52,7 +52,7 @@ function RecentChanges({ operations, running, status, interrupted, scope, blocke
   const [busy, setBusy] = useState(false);
   const [missing, setMissing] = useState(false);
   const blocked = hostBlocked || (missing ? 'update-required' : '');
-  const reason = blocked && blocked !== 'connecting' ? hostStatusText(blocked) : undefined;
+  const reason = blocked && blocked !== 'connecting' ? hostStatusText(blocked, { reason: linkReason }) : undefined;
   const sequence = useRef(0);
   const lastOpen = useRef(false);
 
@@ -101,7 +101,7 @@ function RecentChanges({ operations, running, status, interrupted, scope, blocke
       {changes?.length === 0 && !feedback && !blocked && <p>{t('settings.memory.changes.empty')}</p>}
       {blocked && !changes?.length && <div className="mem-actions">
         <Button className="btn" disabled title={reason}>{t('settings.memory.changes.undo')}</Button>
-        <BlockedMark blocked={blocked} />
+        <BlockedMark blocked={blocked} reason={reason} />
       </div>}
       {changes?.length > limit && <Button className="btn" onClick={() => setLimit(limit + 20)}>{t('settings.memory.changes.more')}</Button>}
     </div>
@@ -144,6 +144,7 @@ export function MemoryOrganizer({ host, operations, remote, t }: {
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [link, setLink] = useState(() => linkOf(operations));
+  const [linkReason, setLinkReason] = useState(operations.hostReason?.());
   const [missing, setMissing] = useState(false);
   const refreshStatus = useRef<() => Promise<void>>(async () => {});
   const prefs = remote ? {} : host.state?.prefs ?? {};
@@ -170,6 +171,7 @@ export function MemoryOrganizer({ host, operations, remote, t }: {
     const read = async () => {
       const state = linkOf(operations);
       setLink(state);
+      setLinkReason(operations.hostReason?.());
       if (state !== 'ready') { clearTimeout(poll); stateRead++; return; }
       const on = await operations.readEnabled().catch(() => undefined);
       if (!mounted) return;
@@ -188,7 +190,7 @@ export function MemoryOrganizer({ host, operations, remote, t }: {
   }, [operations]);
 
   const blocked = link !== 'ready' ? link : missing ? 'update-required' : '';
-  const reason = blocked && blocked !== 'connecting' ? hostStatusText(blocked) : undefined;
+  const reason = blocked && blocked !== 'connecting' ? hostStatusText(blocked, { reason: linkReason }) : undefined;
   // ほかのホストは、読めなかった（null）ときも失敗として出す（手元の設定からは、整理が動くかを決められない）
   const learnEnabled = learnEnabledOf(status, prefs);
   const failed = !(missing && !status) && (remote && status === null
@@ -221,10 +223,10 @@ export function MemoryOrganizer({ host, operations, remote, t }: {
     <div className="mem-actions" hidden={!failed && !wait && !blocked}>
       <Button className="btn" disabled={saving || Boolean(blocked)} title={reason} onClick={() => void retry()}>{t('settings.memory.act.retry')}</Button>
       {authOut && backend && <Button className="btn" onClick={() => host.loginMemory?.(backend)}>{t('settings.memory.act.login')}</Button>}
-      <BlockedMark blocked={blocked} />
+      <BlockedMark blocked={blocked} reason={reason} />
     </div>
     <p className="mp-note" role="status">{feedback && t(feedback)}</p>
-    <RecentChanges operations={operations} running={!blocked && Boolean(status?.running)} status={status} t={t}
+    <RecentChanges operations={operations} linkReason={linkReason} running={!blocked && Boolean(status?.running)} status={status} t={t}
       scope={remote ? t('settings.memory.changes.scopeRemote') : t('settings.memory.changes.scope')} blocked={blocked}
       interrupted={status?.failure || status?.halted || status?.lastResult?.stopped === 'halted'
         ? 'settings.memory.status.organizeFailed'

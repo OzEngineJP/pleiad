@@ -60,7 +60,8 @@ function proxyVoiceUrl(pageUrl, mode) {
 }
 
 /** 端末の線（device.mjs / device-link.mjs）の状態を 8 分類（と ready / connecting）へ寄せる */
-function mapDeviceState(raw) {
+function mapDeviceState(raw, cloud = false) {
+  if (!cloud && (raw === 'blocked' || raw === 'limit')) return 'offline';
   if (!raw) return null;
   if (raw === 'revoked' || raw === 'reapprove' || raw === 'removed') return 'no-access';
   if (raw === 'update') return 'update-required';
@@ -123,6 +124,12 @@ export function createDesktopHostConnection(hostId, {
     if (terminal || closed) return;
     if (isCloud()) return setState('offline');
     if (raw) deviceReason = raw;
+    // アカウントで止まった時は一時的な切断の猶予を待たず、後から来る /ws の close でも案内を残す。
+    if (deviceReason === 'blocked' || deviceReason === 'limit') {
+      clearTimeout(disconnectTimer);
+      disconnectTimer = null;
+      return setState('offline', deviceReason);
+    }
     if (state !== 'offline') {
       disconnectTimer = setTimeout(() => {
         disconnectTimer = null;
@@ -212,7 +219,7 @@ export function createDesktopHostConnection(hostId, {
       return resume();
     }
     if (isCloud() && payload.status?.state === 'host-offline') return;
-    const mapped = mapDeviceState(payload?.status?.state);
+    const mapped = mapDeviceState(payload?.status?.state, isCloud());
     if (!mapped) return;
     if (mapped === 'no-access' || mapped === 'update-required') {
       reason = mapped === 'no-access' ? payload.status.state : null;
@@ -266,7 +273,7 @@ export function createDesktopHostConnection(hostId, {
         if (wake && opened?.reason) onWakeFailure?.(opened.reason);
         return false;
       }
-      const initial = mapDeviceState(opened.status?.state);
+      const initial = mapDeviceState(opened.status?.state, isCloud());
       if (initial === 'no-access' || initial === 'update-required') {
         reason = initial === 'no-access' ? opened.status.state : null;
         terminal = true;

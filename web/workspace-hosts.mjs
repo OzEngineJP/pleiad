@@ -24,9 +24,11 @@ const STATUS_KEY = Object.freeze({
 const NOT_MAINABLE = new Set(['offline', 'no-access', 'update-required', 'error', 'sign-in-required']);
 
 /** 状態 → 行の下の一言 */
-export function hostStatusText(state, { local = false, noTransport = false, reason, host } = {}) {
+export function hostStatusText(state, { local = false, noTransport = false, reason, host, compact = false } = {}) {
   if (state === 'offline') {
-    if (reason === 'offline') return t('chat.sys.pcDisconnected');
+    if (reason === 'blocked') return t('app.remoteStop.blocked.title');
+    if (reason === 'limit') return t('app.remoteStop.limit.title');
+    if (reason === 'offline') return compact ? t('chat.sys.pcReconnecting') : t('chat.sys.pcDisconnected');
     if (reason === 'paused') return t('app.remotePaused');
     if (reason === 'reconnecting' || reason === 'unknown') return t('chat.sys.pcReconnecting');
     if (host && (reason === 'host-offline' || !reason)) return t('chat.sys.hostOffline', { host });

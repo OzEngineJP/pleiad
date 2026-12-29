@@ -551,6 +551,8 @@ try {
   await away.reload();
   await awayRow('remote-kept').click(WAIT);
   await inLog('この PC の接続が切れています。つなぎ直しています');
+  await place(awayId, 'remote-1 · つなぎ直しています');
+  assert.match(await awayRow(awayId).locator('.row-place').getAttribute('title'), /この PC の接続が切れています。つなぎ直しています/);
   await awayThread.click(WAIT);
   const inThread = text => away.locator('#chThread').getByText(text, { exact: true }).first().waitFor(WAIT);
   await inThread('この PC の接続が切れています。つなぎ直しています');

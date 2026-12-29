@@ -447,6 +447,7 @@ export function mountSessionSidebar(ports) {
   }
 
   const side = createSide({
+    hostReasonIfOpen: id => ports.hostConnections?.hostReasonIfOpen?.(id),
     setSearchResults: (rows, footer) => uiStore.setState({ sidebarSearch: { rows, footer } }),
     mountRecentSearch, mountSidebarFilter, searchHosts,
     onHostsChanged: () => syncStores(),

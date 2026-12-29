@@ -780,7 +780,8 @@ export function mountClientChannels(ports) {
     memoryOps: createMemoryPageOperations({ request: (op, args) => transport.request(op, args), subscribe: transport.subscribe }, botEnablement),
     memoryOpsFor: (hostId) => {
       if (!hostMemoryOps.has(hostId)) hostMemoryOps.set(hostId,
-        createHostMemoryPageOperations(() => hostConnections.hostConnection(hostId), createBotEnablement));
+        createHostMemoryPageOperations(() => hostConnections.hostConnection(hostId), createBotEnablement,
+          () => hostConnections.hostReasonIfOpen?.(hostId)));
       return hostMemoryOps.get(hostId);
     },
     scheduleEnvironment: (hostZone = runtime.hostTimeZone, hostId = null) => channelActions.scheduleEnvironment(hostZone, hostId),
