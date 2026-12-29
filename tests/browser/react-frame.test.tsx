@@ -1498,6 +1498,35 @@ test('browser settings save the bot and routine Chrome window reuse and backgrou
   } finally { source.dispose(); host.connection.dispose(); }
 });
 
+test('browser rows reset to their defaults, a malformed site is refused in the dialog, and a failed save shows its reason', async () => {
+  const host = settingsHost();
+  const source = createBrowserSettings(host.transport, {
+    prefs: { confirmExternalLoads: true, confirmAgentSites: true, chromeIdleCloseMinutes: 360 }, chromeCapability: null, chromeWaiting: [],
+  });
+  let fail = false;
+  host.request.mockImplementation(async () => { if (fail) throw new Error('disk full'); return {}; });
+  const calls = (op: string) => host.request.mock.calls.filter(([command, args]) => command === 'invoke' && (args as any)?.op === op).map(([, args]) => (args as any).args);
+  try {
+    const { update } = renderFrame({ desktopSettings: { browser: { source, available: true, getAgentLabel: id => id } } });
+    update({ route: { area: 'settings', path: ['browser'] } });
+    const idle = await screen.findByRole('combobox', { name: 'settings.browser.agentBrowser.idleClose.label' }) as HTMLSelectElement;
+    expect([...idle.options].map(option => Number(option.value))).toEqual([5, 15, 30, 60, 180, 360, 720, 1440, 0]);
+    expect(idle.value).toBe('360');
+    await act(async () => { fireEvent.click(idle.closest('.setting-row')!.querySelector('.setting-row-reset')!); });
+    expect(calls('settings.reset')).toContainEqual(expect.objectContaining({ key: 'chromeIdleCloseMinutes' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'settings.operationAccess.addSite' }));
+    fireEvent.change(await screen.findByLabelText('settings.operationAccess.siteField'), { target: { value: 'not a site' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'settings.operationAccess.add' })); });
+    expect(screen.getByText('settings.operationAccess.siteInvalid')).toBeDefined();
+    expect(calls('settings.set')).toEqual([]);
+
+    fail = true;
+    await act(async () => { fireEvent.change(idle, { target: { value: '5' } }); });
+    await waitFor(() => expect(screen.getByText('settings.browser.saveFailed')).toBeDefined());
+  } finally { source.dispose(); host.connection.dispose(); }
+});
+
 test('the background-window switch is offered only when the host is macOS or its OS is unknown', async () => {
   const host = settingsHost();
   const source = createBrowserSettings(host.transport, { prefs: {}, chromeCapability: null, chromeWaiting: [] });
