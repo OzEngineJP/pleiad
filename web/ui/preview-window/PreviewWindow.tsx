@@ -363,6 +363,21 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
   // view のタブ（別ホストのページを開いたもの）は main の WebContentsView で、この画面の上に重なる。メニューを出している間は main に隠してもらう
   const menuOpen = menu != null;
   useEffect(() => { if (desktop) bridge!.overlay?.(menuOpen); }, [menuOpen]);
+  // 隠す直前の view の絵（main の capturePage）を、view と同じ位置に敷く。view が隠れても中身が白くならない。敷き終えたら main に知らせる
+  const [backdrop, setBackdrop] = useState<{ seq: number; tabId: string; url: string } | null>(null);
+  const backdropUrl = useRef<string | null>(null);
+  useEffect(() => {
+    if (!desktop) return;
+    bridge!.onBackdrop?.((message: { seq: number; tabId: string; png: Uint8Array } | null) => {
+      const next = message && message.png instanceof Uint8Array && message.png.length
+        ? { seq: message.seq, tabId: message.tabId, url: URL.createObjectURL(new Blob([message.png as BlobPart], { type: 'image/png' })) } : null;
+      if (backdropUrl.current) URL.revokeObjectURL(backdropUrl.current);
+      backdropUrl.current = next?.url ?? null;
+      setBackdrop(next);
+    });
+    return () => { if (backdropUrl.current) { URL.revokeObjectURL(backdropUrl.current); backdropUrl.current = null; } };
+  }, []);
+  const backdropPainted = (seq: number) => requestAnimationFrame(() => requestAnimationFrame(() => bridge!.backdropReady?.(seq)));
 
   // ---- 一度だけつなぐもの ----
   useEffect(() => {
@@ -535,6 +550,8 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
         ref={node => { if (node) frames.current.set(tab.id, node); else frames.current.delete(tab.id); }}
         onLoad={event => onFrameLoad(tab, event.currentTarget)} />)}
       {!tabs.length && <div className="pw-empty" />}
+      {backdrop && backdrop.tabId === activeId && <img className="pw-backdrop" src={backdrop.url} alt="" draggable={false}
+        onLoad={() => backdropPainted(backdrop.seq)} onError={() => bridge!.backdropReady?.(backdrop.seq)} />}
     </main>
     {menu?.kind === 'more' && moreRect && <MenuView onClose={() => setMenu(null)}
       style={{ top: Math.round(moreRect.bottom + 4), right: Math.max(8, Math.round(innerWidth - moreRect.right)) }}>

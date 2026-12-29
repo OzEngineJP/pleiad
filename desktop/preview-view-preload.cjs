@@ -9,6 +9,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 const PAGE = /^\/_pleiad\/s\/[^/]+\/[^/]+$/;
 const REQUEST_MAX = 65536;
+const WINDOW_ACTIONS = new Set(['hello', 'toPanel', 'max', 'close']);
 
 if (location.protocol === 'http:' && location.hostname === '127.0.0.1' && PAGE.test(location.pathname)) {
   // 送るだけで値は返さない（bridge.mjs の requestResult は、返事の事件を待つ）
@@ -16,8 +17,14 @@ if (location.protocol === 'http:' && location.hostname === '127.0.0.1' && PAGE.t
   contextBridge.exposeInMainWorld('pleiadPage', send);
   contextBridge.exposeInMainWorld('plyPage', send);
   contextBridge.exposeInMainWorld('pleiadPreviewView', true);
+  contextBridge.exposeInMainWorld('pleiadPreviewWindow', action => {
+    if (WINDOW_ACTIONS.has(action)) ipcRenderer.send('pleiad:preview-view-window', action);
+  });
   ipcRenderer.on('pleiad:preview-view-result', (_event, detail) => {
     window.dispatchEvent(new CustomEvent('pleiad:page-result', { detail }));
+  });
+  ipcRenderer.on('pleiad:preview-view-window', (_event, detail) => {
+    window.dispatchEvent(new CustomEvent('pleiad:preview-window', { detail }));
   });
   // 主の画面から開いた別ホストのページは、主の画面と partition も origin も違うので、コメント類の BroadcastChannel が届かない。
   // このページの origin の知らせを main へ写し、主の画面の知らせをここへ流す（どの view のものを通すかは main、中身の検査は主の画面の web/host-page-frame.mjs）

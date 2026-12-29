@@ -241,20 +241,90 @@ export default async function(t) {
     t.ok('閉じる・右パネルへ戻す・ホストの登録を外すと view の webContents を閉じる。窓どうしで移すときは閉じない', true);
   }
 
-  // ---- 窓の画面がメニューを出している間は view を隠す（view は画面の上に重なる） ----
+  // ---- 窓の画面がメニューを出している間は、view の絵を敷いてから view を隠し、閉じたら view を戻してから絵を外す ----
+  {
+    const s = setup({ connected: ['h1'] });
+    const entry = s.manager.entries.get(await s.invoke(s.mainWin, 'pleiad:preview-open', { tabs: [hostFile('h1')], pinned: true }));
+    s.boot(entry);
+    const tabId = entry.tabs[0].id;
+    const view = entry.views.get(tabId);
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+    let captureResult = () => Promise.resolve({ isEmpty: () => false, toPNG: () => png });
+    view.webContents.capturePage = () => captureResult();
+    assert.equal(view.visible, true);
+
+    // 絵が取れて窓が敷き終えた合図で初めて view を隠す（白い瞬間を出さない）
+    s.fire(entry.win, 'pleiad:preview-overlay', true);
+    assert.equal(view.visible, true, '絵を敷き終える前は view をまだ隠さない');
+    await tick();
+    const sent = s.sentOf(entry.win, 'pleiad:preview-backdrop');
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].tabId, tabId);
+    assert.deepEqual(sent[0].png, png);
+    assert.equal(view.visible, true, '敷き終えの合図を待つ間は view を隠さない');
+    s.fire(entry.win, 'pleiad:preview-backdrop-ready', sent[0].seq + 99);
+    assert.equal(view.visible, true, '違う seq の合図では隠さない');
+    s.fire(entry.win, 'pleiad:preview-backdrop-ready', sent[0].seq);
+    assert.equal(view.visible, false, '敷き終えたら view を隠す');
+
+    // 閉じたら先に view を戻し、短い間の後に絵を外す
+    s.fire(entry.win, 'pleiad:preview-overlay', false);
+    assert.equal(view.visible, true, '閉じたらすぐ view を戻す');
+    assert.equal(s.sentOf(entry.win, 'pleiad:preview-backdrop').length, 1, 'view を戻した直後はまだ絵を外さない');
+    s.advanceTimers(100);
+    assert.equal(s.sentOf(entry.win, 'pleiad:preview-backdrop').at(-1), null, '戻した後に絵を外す');
+
+    // 絵が取れない（失敗・空）・遅いときは待たせずに view を隠す
+    captureResult = () => Promise.reject(new Error('capture failed'));
+    s.fire(entry.win, 'pleiad:preview-overlay', true);
+    await tick();
+    assert.equal(view.visible, false, 'capturePage が失敗しても待たずに隠す');
+    s.fire(entry.win, 'pleiad:preview-overlay', false);
+    assert.equal(view.visible, true);
+
+    captureResult = () => new Promise(() => {});   // 返らない
+    s.fire(entry.win, 'pleiad:preview-overlay', true);
+    assert.equal(view.visible, true);
+    s.advanceTimers(300);
+    assert.equal(view.visible, false, '遅いときはタイムアウトで絵なしのまま隠す');
+    s.fire(entry.win, 'pleiad:preview-overlay', false);
+    assert.equal(view.visible, true);
+
+    s.fire(s.mainWin, 'pleiad:preview-overlay', true);
+    assert.equal(view.visible, true, '窓の画面でない送り元からは受けない');
+    t.ok('メニューの間は直前の view の絵を敷いてから隠し、閉じたら戻してから外す。失敗・遅延でも待たせない', true);
+  }
+
+  // ---- 窓の view は窓の状態（最大化）と操作（右パネルへ・最大化・閉じる）を main とやり取りする ----
   {
     const s = setup({ connected: ['h1'] });
     const entry = s.manager.entries.get(await s.invoke(s.mainWin, 'pleiad:preview-open', { tabs: [hostFile('h1')], pinned: true }));
     s.boot(entry);
     const view = entry.views.get(entry.tabs[0].id);
-    assert.equal(view.visible, true);
-    s.fire(entry.win, 'pleiad:preview-overlay', true);
-    assert.equal(view.visible, false, 'メニューの間は隠す');
-    s.fire(entry.win, 'pleiad:preview-overlay', false);
-    assert.equal(view.visible, true, '閉じたら戻す');
-    s.fire(s.mainWin, 'pleiad:preview-overlay', true);
-    assert.equal(view.visible, true, '窓の画面でない送り元からは受けない');
-    t.ok('メニューを出している間は view を隠す（⋮ のメニューが view の裏にならない）', true);
+    let maxState = false;
+    entry.win.isMaximized = () => maxState;
+    entry.win.maximize = () => { maxState = true; entry.win.emit('maximize'); };
+    entry.win.unmaximize = () => { maxState = false; entry.win.emit('unmaximize'); };
+    s.fireView(view, 'pleiad:preview-view-window', 'hello');
+    assert.deepEqual(s.sentOf(view, 'pleiad:preview-view-window'), [{ max: false }], 'hello で今の最大化の状態を返す');
+    s.fireView(view, 'pleiad:preview-view-window', 'max');
+    assert.equal(maxState, true, 'max で窓を最大化する');
+    assert.deepEqual(s.sentOf(view, 'pleiad:preview-view-window').at(-1), { max: true }, '最大化の変化を view へ知らせる');
+    s.fireView(view, 'pleiad:preview-view-window', 'max');
+    assert.equal(maxState, false, 'もう 1 度 max で元に戻す');
+    assert.deepEqual(s.sentOf(view, 'pleiad:preview-view-window').at(-1), { max: false });
+    // 本体のフレーム以外・別の origin からは受けない
+    s.fireView(view, 'pleiad:preview-view-window', 'max', { url: page('h1') });
+    assert.equal(maxState, false, 'iframe からの窓の操作は受けない');
+    view.webContents.mainFrame.url = page('h2');
+    s.fireView(view, 'pleiad:preview-view-window', 'max');
+    assert.equal(maxState, false, '行き先の外へ動いたページからの操作は受けない');
+    view.webContents.mainFrame.url = page('h1');
+    s.fireView(view, 'pleiad:preview-view-window', 'toPanel');
+    await tick();
+    assert.equal(s.sentOf(s.mainWin, 'pleiad:preview-receive').length, 1, 'toPanel で右パネルへ戻す');
+    assert.equal(entry.win.destroyed, true, '最後のタブを戻したら窓を閉じる');
+    t.ok('別ホストの view も窓の最大化状態と toPanel / max / close をやり取りする', true);
   }
 
   // ---- view の preload: つなぎ先のファイルのページにだけ、頼みの口を出す ----
@@ -281,13 +351,20 @@ export default async function(t) {
     };
     try {
       const filePage = run(page('h1'));
-      assert.deepEqual(Object.keys(filePage.exposed).sort(), ['pleiadPage', 'pleiadPreviewView', 'plyPage']);
+      assert.deepEqual(Object.keys(filePage.exposed).sort(), ['pleiadPage', 'pleiadPreviewView', 'pleiadPreviewWindow', 'plyPage']);
       assert.equal(filePage.exposed.pleiadPreviewView, true, 'ファイルのページに、窓の view で開いている印を出す（コメントの道具の条件を、開いた画面の中継から受ける）');
       assert.equal(filePage.exposed.pleiadPage(JSON.stringify({ type: 'jump' })), undefined, '送るだけで値を返さない（ページは返事の事件を待つ）');
       filePage.exposed.plyPage('x'.repeat(70000)); filePage.exposed.pleiadPage({ type: 'jump' });
-      assert.deepEqual(filePage.sent, [['pleiad:preview-view-page', '{"type":"jump"}']], '長すぎる・文字でない頼みは送らない');
+      filePage.exposed.pleiadPreviewWindow('hello'); filePage.exposed.pleiadPreviewWindow('max'); filePage.exposed.pleiadPreviewWindow('evil');
+      assert.deepEqual(filePage.sent, [
+        ['pleiad:preview-view-page', '{"type":"jump"}'],
+        ['pleiad:preview-view-window', 'hello'],
+        ['pleiad:preview-view-window', 'max'],
+      ], '長すぎる・文字でない頼みと知らない窓の操作は送らない');
       filePage.listeners['pleiad:preview-view-result'][0]({}, { requestId: 'r1', ok: true, result: 1 });
       assert.deepEqual([filePage.events[0].type, filePage.events[0].detail], ['pleiad:page-result', { requestId: 'r1', ok: true, result: 1 }], '返事は pleiad:page-result の事件でページへ');
+      filePage.listeners['pleiad:preview-view-window'][0]({}, { max: true });
+      assert.deepEqual([filePage.events[1].type, filePage.events[1].detail], ['pleiad:preview-window', { max: true }], '窓の状態は pleiad:preview-window の事件でページへ');
       for (const url of [`http://abc.localhost:41501/f/${KEY}/x.html`, 'https://example.com/_pleiad/s/s1/file', `${HOSTS.h1.origin}/_pleiad/s/s1/api/raw`]) {
         assert.equal(Object.keys(run(url).exposed).length, 0, `${url} には何も出さない`);
       }
