@@ -202,7 +202,7 @@ jobs:
         run: |
           source tests/ci-parallel.sh
           run_shard() {
-            if [[ '${{ matrix.node }}' == 24 ]] && (( $1 % 2 == 0 )); then export TZ=Asia/Tokyo; fi
+            if (( $1 % 2 == 0 )); then export TZ=Asia/Tokyo; fi
             node tests/run.mjs --jobs 2 --retry-failed 1 --shard "$1/$2" --timings "$GITHUB_WORKSPACE/temporary/test-timings-$1.json"
           }
           parallel_shards ${{ matrix.shard }} ${{ matrix.shards }} 2
@@ -213,12 +213,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-timings-${{ matrix.os }}-node${{ matrix.node }}-shard${{ matrix.shard }}
-          path: |
-            temporary/test-timings.json
-            temporary/test-timings-1.json
-            temporary/test-timings-2.json
-            temporary/test-timings-3.json
-            temporary/test-timings-4.json
+          path: temporary/test-timings*.json
           if-no-files-found: warn
           retention-days: 30
 

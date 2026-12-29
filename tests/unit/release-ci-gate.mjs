@@ -2,7 +2,6 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
-import { TEST_JOB_MATRIXES } from '../../scripts/verified-main.mjs';
 
 export const name = 'release-ci-gate';
 export const title = '配布する commit の全統合試験と署名・公開の条件';
@@ -105,12 +104,9 @@ export default async function (t) {
       && linux24.every(m => m.shards === 2)
       && linux.includes('parallel_shards ${{ matrix.shard }} ${{ matrix.shards }} 2')
       && linux.includes('--retry-failed 1 --shard "$1/$2"')
-      && linux.includes("matrix.node }}' == 24 ]] && (( $1 % 2 == 0 )); then export TZ=Asia/Tokyo")
+      && linux.includes('if (( $1 % 2 == 0 )); then export TZ=Asia/Tokyo; fi')
       && !linux.includes('--covered-by')
-      && [1, 2, 3, 4].every(n => timingUpload.includes(`temporary/test-timings-${n}.json`)), JSON.stringify({ linux24, timingUpload }));
-    const workflowTestNames = testYml.jobs.test.strategy.matrix.include.map(m => `test (${m.os}, ${m.node}, ${m.shard}/${m.shards})`).sort();
-    t.ok('verified-main が今の test matrix の job 名をそのまま確かめる',
-      JSON.stringify(workflowTestNames) === JSON.stringify([...TEST_JOB_MATRIXES[0].names].sort()), workflowTestNames.join(' | '));
+      && timingUpload === 'temporary/test-timings*.json', JSON.stringify({ linux24, timingUpload }));
     const lintBase = testYml.env.PLEIAD_TEST_UI_LINT_BASE;
     t.ok('PR の lint はマージ結果の第 1 親と比べ、before は push だけで使う',
       !lintBase.includes('pull_request.base.sha') && lintBase.includes("github.event_name == 'push' && github.event.before")

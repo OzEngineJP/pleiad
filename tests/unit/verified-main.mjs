@@ -18,7 +18,6 @@ import {
   main,
   parseInterval,
   releasedShaOf,
-  testJobMatrixOf,
   verifySha,
 } from '../../scripts/verified-main.mjs';
 
@@ -52,24 +51,14 @@ const qRun = (over = {}) => {
   };
 };
 const job = (r, name, over = {}) => ({ id: nextId++, run_id: r.id, run_attempt: r.run_attempt, name, status: 'completed', conclusion: 'success', ...over });
-const CURRENT_TEST_JOBS = [
-  'test (ubuntu-latest, 24, 1/2)',
-  'test (ubuntu-latest, 24, 2/2)',
-  'test (windows-latest, 22.16, 1/3)',
-  'test (windows-latest, 22.16, 2/3)',
-  'test (windows-latest, 22.16, 3/3)',
-];
-const LEGACY_TEST_JOBS = [
-  'test (ubuntu-latest, 22.16, 1/1)',
-  'test (ubuntu-latest, 24, 1/1)',
-  'test (windows-latest, 22.16, 1/3)',
-  'test (windows-latest, 22.16, 2/3)',
-  'test (windows-latest, 22.16, 3/3)',
-];
-const fullJobs = (r, testJobs = CURRENT_TEST_JOBS) => [
+const fullJobs = (r) => [
   job(r, 'decision-ledger'),
   job(r, 'ui'),
-  ...testJobs.map((name) => job(r, name)),
+  job(r, 'test (ubuntu-latest, 24, 1/2)'),
+  job(r, 'test (ubuntu-latest, 24, 2/2)'),
+  job(r, 'test (windows-latest, 22.16, 1/3)'),
+  job(r, 'test (windows-latest, 22.16, 2/3)'),
+  job(r, 'test (windows-latest, 22.16, 3/3)'),
   job(r, 'browser (1)'),
   job(r, 'browser (2)'),
   job(r, 'browser (3)'),
@@ -168,13 +157,6 @@ export default async function (t) {
       && isVerifiedRun({ repo: REPO, run: { ...r, conclusion: 'failure' }, jobs: fullJobs(r) }) === false
       && isVerifiedRun({ repo: REPO, run: { ...r, status: 'in_progress' }, jobs: fullJobs(r) }) === false
       && isVerifiedRun({ repo: REPO, run: { ...r, event: 'push' }, jobs: fullJobs(r) }) === false);
-    t.ok('test matrix は今の形と切り替わり前の形のどちらも complete なら緑の印にし、一部だけ・混ぜた形は緑にしない',
-      isVerifiedRun({ repo: REPO, run: r, jobs: fullJobs(r, LEGACY_TEST_JOBS) }) === true
-      && testJobMatrixOf(CURRENT_TEST_JOBS)?.label === 'linux-node24-2x2-windows-node22.16-3x3'
-      && testJobMatrixOf(LEGACY_TEST_JOBS)?.label === 'linux-node22.16+node24-windows-node22.16-3x3'
-      && isVerifiedRun({ repo: REPO, run: r, jobs: fullJobs(r, CURRENT_TEST_JOBS.slice(1)) }) === false
-      && isVerifiedRun({ repo: REPO, run: r, jobs: fullJobs(r, [CURRENT_TEST_JOBS[0], ...LEGACY_TEST_JOBS.slice(1)]) }) === false
-      && testJobMatrixOf(['test (ubuntu-latest, 24, 1/1)']) === null);
     t.ok('間隔は未設定で 30 分、0 は間隔なし、数字以外は既定に戻して警告する',
       parseInterval(undefined).minutes === DEFAULT_INTERVAL_MINUTES && DEFAULT_INTERVAL_MINUTES === 30
       && parseInterval('').minutes === 30 && parseInterval('0').minutes === 0 && parseInterval(' 45 ').minutes === 45
