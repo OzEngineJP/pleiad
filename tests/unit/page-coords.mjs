@@ -83,6 +83,6 @@ export default async function (t) {
     t.ok('映像上のホイール操作を会話のページ座標で送る', sent?.sessionId === 'conv' && sent.input.x === 200 && sent.input.y === 100 && sent.input.dy === 30, JSON.stringify(calls));
   } finally {
     active?.onClose();
-    env.restore();
+    await env.restore();
   }
 }

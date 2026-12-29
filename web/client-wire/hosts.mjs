@@ -311,7 +311,8 @@ export function wireHosts({ protocolVersion }) {
   app.fetchHost = app.hostRouter.fetchForSession;
   // ほかのホストの会話の画像・提示の本文（/local-file・/present-body）を、その会話のホストから読む（web/host-media.mjs）
   installHostMedia(app.hostRouter);
-  addEventListener('pagehide', event => { if (!event.persisted) app.hostConnections.closeAll(); });
+  const connections = app.hostConnections;
+  addEventListener('pagehide', event => { if (!event.persisted) connections.closeAll(); });
 }
 
 /** 同じ番号の別ホストの出来事は、通知元を区別できる欄と別窓にだけ渡す。 */

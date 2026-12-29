@@ -40,6 +40,13 @@ export function onLanguageChange(listener) {
   return () => languageListeners.delete(listener);
 }
 
+// 試験の終了時に解除漏れを報告し、次の試験の言語変更に持ち越さない。
+export function takeLanguageLeaksForTest() {
+  const count = languageListeners.size;
+  languageListeners.clear();
+  return count;
+}
+
 const i18n = i18next.createInstance();
 const loaded = new Set();
 

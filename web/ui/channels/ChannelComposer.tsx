@@ -790,7 +790,13 @@ export function createThreadComposer(createRoot: MountRoot, {
   input.addEventListener('blur', leave);
   const onHidden = () => { if (document.visibilityState === 'hidden') leave(); };
   document.addEventListener('visibilitychange', onHidden);
-  addEventListener('pagehide', leave);
+  const onPageHide = (event: PageTransitionEvent) => {
+    leave();
+    // ページの破棄が確定したときだけ、許可待ちの投稿と購読を手放す。
+    if (event.persisted === false) dispose();
+  };
+  // 先に登録された wireHosts の接続終了よりも前に下書きを送る。
+  addEventListener('pagehide', onPageHide, true);
   els.cbox.addEventListener('pointerdown', (e: PointerEvent) => {
     if ((e.target as Element | null)?.closest('button, .md-b, [contenteditable], input, .clist')) return;
     e.preventDefault();
@@ -1029,28 +1035,32 @@ export function createThreadComposer(createRoot: MountRoot, {
     voiceSlot: () => c.voiceSlot(),
     destroy() {
       leave();
-      awaitingPost = null;
-      unwatchComments?.();
-      unsubscribe?.();
-      connectionRoot?.unmount();
-      commentTray?.destroy?.();
-      dictation?.destroy();
-      abortConfirm.dispose();
-      waitsBar?.destroy();
-      placePanel?.hide(false);
-      placePopView?.dispose();
-      placeChipRoot?.unmount();
-      meterRoot?.unmount();
-      statusRoot?.unmount();
-      mentionRoot.unmount();
-      mentionWrap.remove();
-      nextActions?.destroy();
-      stripWatch?.disconnect();
-      stripPhone.removeEventListener('change', onStripPhoneChange);
-      document.removeEventListener('visibilitychange', onHidden);
-      removeEventListener('pagehide', leave);
-      notices.destroy();
-      c.destroy();
+      dispose();
     },
   };
+
+  function dispose() {
+    awaitingPost = null;
+    unwatchComments?.();
+    unsubscribe?.();
+    connectionRoot?.unmount();
+    commentTray?.destroy?.();
+    dictation?.destroy();
+    abortConfirm.dispose();
+    waitsBar?.destroy();
+    placePanel?.hide(false);
+    placePopView?.dispose();
+    placeChipRoot?.unmount();
+    meterRoot?.unmount();
+    statusRoot?.unmount();
+    mentionRoot.unmount();
+    mentionWrap.remove();
+    nextActions?.destroy();
+    stripWatch?.disconnect();
+    stripPhone.removeEventListener('change', onStripPhoneChange);
+    document.removeEventListener('visibilitychange', onHidden);
+    removeEventListener('pagehide', onPageHide, true);
+    notices.destroy();
+    c.destroy();
+  }
 }

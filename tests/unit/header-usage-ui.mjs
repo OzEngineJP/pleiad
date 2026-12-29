@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { makeEnv } from '../lib/window-env.mjs';
 import { loadReactView } from '../lib/load-react-view.mjs';
-import { createRoot } from 'react-dom/client';
+import { createRoot } from '../lib/react-views.mjs';
 import { setupHeaderUsage, usagePopBounds } from '../../web/header-usage.mjs';
 import { createUsageSource } from '../../web/usage.mjs';
 import { fmt, t as tr } from '../../web/i18n.mjs';
@@ -342,7 +342,6 @@ export default async function(t) {
     t.ok('会話列・上端の帯・表示ビューポートの内側に幅と高さを収める', true);
   } finally {
     ui.dispose();
-    await tick();
-    env.restore();
+    await env.restore();
   }
 }

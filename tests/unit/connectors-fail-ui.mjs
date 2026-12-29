@@ -7,7 +7,7 @@
 //   - ［コネクターをオフにして送る］は出さない（オフのアカウントも同じ専用フォルダのログインで動き、同じ条件で止まる）
 // 制御は web/connectors-fail.mjs、描画は実際の React 部品を使う。
 import { createElement } from 'react';
-import { createRoot } from 'react-dom/client';
+import { createRoot } from '../lib/react-views.mjs';
 import { flushSync } from 'react-dom';
 import { makeEnv } from '../lib/window-env.mjs';
 import { loadReactView } from '../lib/load-react-view.mjs';
@@ -213,8 +213,7 @@ export default async function (t) {
     }
   } finally {
     for (const root of roots) flushSync(() => root.unmount());
-    await new Promise(resolve => setImmediate(resolve));
-    env.restore();
+    await env.restore();
     if (savedCss === undefined) delete globalThis.CSS; else globalThis.CSS = savedCss;
   }
 }

@@ -1,7 +1,7 @@
 // スレッドを見ているときの右パネルのブラウザー: 実物の mountConversationSideTools を通し、
 // state.current（Chats）と見ている会話（スレッドの bot）が別でも、開く会話が食い違わないこと。
 // web/ui/side-tools/panel.mjs は拡張子なしで TSX を読むので、loadReactView で束ねて実物を読む。
-import { createRoot } from 'react-dom/client';
+import { createRoot } from '../lib/react-views.mjs';
 import { loadReactView } from '../lib/load-react-view.mjs';
 import { makeEnv } from '../lib/window-env.mjs';
 import { setOwnHostSource } from '../../web/host-ref.mjs';
@@ -156,7 +156,7 @@ async function cases(t) {
         delete globalThis.plyDesktop;
         setOwnHostSource(null);
         undoGlobals();
-        env.restore();
+        await env.restore();
       },
     };
   }
