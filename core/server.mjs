@@ -121,6 +121,7 @@ import { createContextSettings } from './context-settings.mjs';
 import { CONNECTOR_TTL_MS, connectorList, createConnectorReader, readClaudePlugins } from './context-claude-extras.mjs';
 import { createClaudeConnectorsCache } from './claude-connectors.mjs';
 import { startStorageSweeps } from './storage-sweep.mjs';
+import { externalHtml, sweepExternalHtml } from './external-html.mjs';
 import { claudeLoginPresent,logoutClaudeOwnDir, macKeychainAuthFailure, sweepClaudeOwnDirArchives } from './claude-own-dir.mjs';
 import { connectorListProbe, createClaudeConnectorsWiring } from './claude-connectors-auth.mjs';
 import { shouldMarkUsageExpired } from './backends/claude-usage.mjs';
@@ -17016,7 +17017,9 @@ wss.on("connection", (ws, req) => {
             if (msg.command === 'openPath' && (directory || !OPENABLE.test(file))) return reply(false, t('files.htmlOnly'));
             if (msg.command === 'openDefault' && (directory || !defaultAppAllowed(file))) return reply(false, t('files.typeNotAllowed'));
             if (!osActionAllowed()) return reply(false, t('files.tooMany'));
-            await openOnHost({ openPath: 'open', openDefault: 'default' }[msg.command] ?? 'reveal', file, { directory });
+            // HTML の断片は、会話の中と同じ包みを付けた写しを開く（core/external-html.mjs）。返すのは元のパス
+            const target = msg.command === 'openPath' ? await externalHtml(file, { dataDir: store.dataDir, log: pagesLog }) : file;
+            await openOnHost({ openPath: 'open', openDefault: 'default' }[msg.command] ?? 'reveal', target, { directory });
             return reply(true, { path: file, cwd: resolved.cwd ?? null });
           } catch (error) {
             const failure = previewFailure(error);
@@ -17845,7 +17848,8 @@ async function announce() {
   setInterval(() => { void sweepClaudeUsageArchives(); }, 24 * 60 * 60 * 1000).unref();
   // 接続先ごとの記録の整理（sweepStorage を持つ接続先。今は Devin: 古い会話の削除と、空きのファイルからの返却）。
   // 起動直後は会話の開始と重ならないよう 5 分置き、そのあと 1 日ごと
-  startStorageSweeps({ listBackends });
+  // 外のブラウザーで開いた断片の写しも、接続先の記録と同じ間合いで片付ける
+  startStorageSweeps({ listBackends: () => [...listBackends(), { id: 'external-html', sweepStorage: () => sweepExternalHtml({ dataDir: store.dataDir }) }] });
   // Pleiad Plus: ログインの読み込みと中継の接続のあとで、登録とつながりの条件を最初に見直す
   void syncPlusLink();
   if (ROUTING_USAGE_AUTO) routingUsage.start();
