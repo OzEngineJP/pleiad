@@ -12,7 +12,12 @@ const MAC_QUIET_MS = 180;
 
 // タブの決まりは画面側（ブラウザー版の ?tabs=）と同じ 1 か所（web/preview-tab-rule.mjs）。PC 版は view（リモートの partition）も通す
 const rule = require('../web/preview-tab-rule.mjs');
-const sanitizeTab = (raw, { origin, ports = [] }) => rule.sanitizeTab(raw, { origin, ports, allowView: true, allowChrome: true });
+const { isHostId } = require('../web/host-ref.mjs');
+function sanitizeTab(raw, { origin, ports = [] }) {
+  const tab = rule.sanitizeTab(raw, { origin, ports, allowView: true, allowChrome: true });
+  if (tab?.kind !== 'chrome' || raw.hostId == null) return tab;
+  return isHostId(raw.hostId) ? { ...tab, hostId: raw.hostId } : null;
+}
 
 // ---- 窓の中のページの頼み（pleiad:page-request）。窓は未信頼の入力なので、main でも右パネルと同じ pageRequestOf で検査する ----
 const { pageRequestOf, framePoint } = require('../web/page-request.mjs');
@@ -172,7 +177,7 @@ function chromeRequest(message, entry) {
   const args = message.args ?? {};
   if (!plain(args) || sizeOf(args) > CHROME_ARGS_MAX) return null;
   const reqId = typeof message.reqId === 'string' && message.reqId.length <= 64 ? message.reqId : null;
-  return { tabId: tab.id, sessionId: tab.sessionId, method: message.method, args, reqId };
+  return { tabId: tab.id, sessionId: tab.sessionId, ...(tab.hostId ? { hostId: tab.hostId } : {}), method: message.method, args, reqId };
 }
 
 /** タブを開いた画面 → 窓の AI のブラウザーのタブへ渡してよい知らせ（無ければ null）。映像の 1 枚は大きいので上限は広め */

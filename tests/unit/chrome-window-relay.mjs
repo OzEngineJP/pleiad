@@ -39,6 +39,44 @@ function fakeOperations({ inputError = null } = {}) {
 export default async function(t) {
   assert.equal(createChromeWindowRelay({ bridge: {}, operations: fakeOperations(), describe: () => ({}) }), null, '橋が無い（ブラウザー版）なら中継しない');
 
+  {
+    const bridge = fakeBridge(), local = fakeOperations(), remote = fakeOperations();
+    const sessionId = 'same', hostId = 'b'.repeat(26), ref = { hostId, sessionId };
+    const opened = [];
+    const relay = createChromeWindowRelay({
+      bridge, held: [sessionId, ref], operationsFor: host => host ? remote : local,
+      otherHostOf: () => null, describe: () => ({ title: 'local' }), openPanel: id => opened.push(id),
+    });
+    const far = relay.forHost(hostId);
+    const frame = { sessionId, source: 'chrome', type: 'frame', data: 'remote', seq: 1 };
+    assert.equal(far.onMessage({ ...frame, sessionId: 'other' }), false);
+    far.onMessage(frame);
+    relay.onMessage({ ...frame, data: 'local' });
+    assert.deepEqual(bridge.sent.map(r => [r.hostId, r.message.data]), [[hostId, 'remote'], [undefined, 'local']]);
+    for (const method of ['start', 'input', 'navigate', 'takeOver', 'resume']) bridge.request({ ...ref, method, args: { url: 'https://example.com/' } });
+    await tick();
+    assert.deepEqual(remote.calls.map(([name]) => name), ['start', 'input', 'navigate', 'takeOver', 'resume', 'ack']);
+    assert.deepEqual(local.calls, []);
+    assert.equal(bridge.sent.some(r => r.hostId && r.message.title === 'local'), false);
+    far.disconnected();
+    assert.equal(bridge.sent.at(-1).message.type, 'ended');
+    assert.equal(bridge.sent.at(-1).hostId, hostId);
+    bridge.request({ ...ref, method: 'input' });
+    bridge.request({ sessionId, method: 'input' });
+    await tick();
+    assert.equal(remote.calls.filter(([name]) => name === 'input').length, 1);
+    assert.equal(local.calls[0][0], 'input');
+    far.reconnected();
+    await tick();
+    assert.equal(remote.calls.at(-1)[0], 'start');
+    far.release(sessionId);
+    assert.equal(remote.calls.at(-1)[0], 'stop');
+    assert.deepEqual(opened, []);
+    assert.ok(relay.holds(sessionId));
+    relay.dispose();
+    t.ok('同じ会話番号でも映像・入力・切断・再接続・戻す先はホストごと', true);
+  }
+
   const bridge = fakeBridge(), operations = fakeOperations();
   const events = [];
   const relay = createChromeWindowRelay({

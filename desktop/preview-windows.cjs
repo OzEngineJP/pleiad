@@ -308,10 +308,10 @@ function createPreviewWindows(deps) {
 
   // ---- AI のブラウザーのタブ（kind: 'chrome'）。映像はタブを開いた画面が中継する（右パネルとの行き来は移動。同じ画面の同じ会話の映像は 1 か所だけ） ----
   // 会話の印は画面ごとのもの（つなぎ先のホストの会話と手元の会話は別）なので、いつも持ち主と組で探す
-  const isChromeOf = (t, owner, sessionId) => t.kind === 'chrome' && ownerOfTab(t) === owner && t.sessionId === sessionId;
-  function chromeTabOf(owner, sessionId) {
+  const isChromeOf = (t, owner, { sessionId, hostId }) => t.kind === 'chrome' && (t.hostId ?? null) === (hostId ?? null) && ownerOfTab(t) === owner && t.sessionId === sessionId;
+  function chromeTabOf(owner, ref) {
     for (const entry of entries.values()) {
-      const tab = alive(entry) ? entry.tabs.find(t => isChromeOf(t, owner, sessionId)) : null;
+      const tab = alive(entry) ? entry.tabs.find(t => isChromeOf(t, owner, ref)) : null;
       if (tab) return { entry, tab };
     }
     return null;
@@ -320,11 +320,11 @@ function createPreviewWindows(deps) {
   function returnChrome(tab) {
     sendOwner(ownerOfTab(tab), 'pleiad:preview-receive', chromeReceive(tab));
   }
-  const chromeReceive = tab => ({ url: tab.url, title: tab.title, sessionId: tab.sessionId, kind: 'chrome' });
+  const chromeReceive = tab => ({ url: tab.url, title: tab.title, sessionId: tab.sessionId, kind: 'chrome', ...(tab.hostId ? { hostId: tab.hostId } : {}) });
   /** 同じ画面の同じ会話の AI のブラウザーのタブが別の窓にもうあれば、それを前に出す（2 つ目は作らない）。出したら true */
   function showExistingChrome(tab) {
     if (tab.kind !== 'chrome') return false;
-    const found = chromeTabOf(ownerOfTab(tab), tab.sessionId);
+    const found = chromeTabOf(ownerOfTab(tab), tab);
     if (!found) return false;
     found.entry.active = found.tab.id;
     send(found.entry, 'pleiad:preview-activate', found.tab.id);
@@ -383,7 +383,7 @@ function createPreviewWindows(deps) {
       for (const tab of entry.tabs) {
         if (ownerOfTab(tab) !== owner || typeof tab.sessionId !== 'string' || !tab.sessionId) continue;
         // 主の画面が開いた別ホストのページ: 会話の印だけでは手元の会話と見分けられないので、ホストを付けて知らせる
-        if (tab.hostPage) hostRows.set(tab.hostId + ' ' + tab.sessionId, { hostId: tab.hostId, sessionId: tab.sessionId });
+        if (tab.hostPage || (tab.kind === 'chrome' && tab.hostId)) hostRows.set(tab.hostId + ' ' + tab.sessionId, { hostId: tab.hostId, sessionId: tab.sessionId });
         else ids.add(tab.sessionId);
       }
     }
@@ -474,7 +474,7 @@ function createPreviewWindows(deps) {
     if (!tab || !w) return false;
     const message = receiveOf(src, tab);
     // 主の画面の右パネルは、別ホストのページをファイルの簡易表示でしか出せない。パスの分からないページ（HTML の隔離の URL・可視化）は窓に残す
-    if (message.hostId && !L.filePathOf(message.url)) { notice(MAIN, 'host-page'); return false; }
+    if (message.kind !== 'chrome' && message.hostId && !L.filePathOf(message.url)) { notice(MAIN, 'host-page'); return false; }
     removeTab(src, id);
     if (!src.tabs.length) src.win.close();
     w.webContents.send('pleiad:preview-receive', message);
@@ -633,7 +633,7 @@ function createPreviewWindows(deps) {
     // 別の窓にもうある AI のブラウザーのタブ（同じ画面の同じ会話）は、そちらを前に出す（同じ会話の映像は 1 か所だけ）
     const list = [];
     for (const tab of all) if (!showExistingChrome(tab)) list.push(tab);
-    if (!list.length) return [...entries.values()].find(e => e.tabs.some(t => all.some(a => a.kind === 'chrome' && isChromeOf(t, ownerOfTab(a), a.sessionId))))?.id ?? null;
+    if (!list.length) return [...entries.values()].find(e => e.tabs.some(t => all.some(a => a.kind === 'chrome' && isChromeOf(t, ownerOfTab(a), a))))?.id ?? null;
     let entry = !pinned ? [...entries.values()].find(e => !e.pinned && e.shown && alive(e)) : null;
     if (!entry) entry = claim({ bounds, pinned, owner });
     for (const tab of list) {
@@ -830,14 +830,14 @@ function createPreviewWindows(deps) {
     // 画面 → 窓（映像の 1 枚・状態・札・返事）。その画面のその会話のタブを持つ窓へだけ
     ipcMain.on('pleiad:preview-chrome-send', (event, request) => {
       const owner = ownerOf(event);
-      const found = owner && typeof request?.sessionId === 'string' ? chromeTabOf(owner, request.sessionId) : null;
+      const found = owner && typeof request?.sessionId === 'string' ? chromeTabOf(owner, request) : null;
       const message = found && L.chromeMessage(request.message);
       if (message) send(found.entry, 'pleiad:preview-chrome', { tabId: found.tab.id, message });
     });
     // 右パネルがその会話の映像を開き直した: 窓のタブを外す（移動なので、右パネルへの知らせは送らない）
     ipcMain.on('pleiad:preview-chrome-drop', (event, request) => {
       const owner = ownerOf(event);
-      const found = owner && typeof request?.sessionId === 'string' ? chromeTabOf(owner, request.sessionId) : null;
+      const found = owner && typeof request?.sessionId === 'string' ? chromeTabOf(owner, request) : null;
       if (!found) return;
       removeTab(found.entry, found.tab.id);
       if (!found.entry.tabs.length) found.entry.win.close();
@@ -855,7 +855,9 @@ function createPreviewWindows(deps) {
       const ids = [];
       for (const entry of entries.values()) {
         if (!alive(entry)) continue;
-        for (const tab of entry.tabs) if (tab.kind === 'chrome' && ownerOfTab(tab) === owner && typeof tab.sessionId === 'string' && tab.sessionId && !ids.includes(tab.sessionId)) ids.push(tab.sessionId);
+        for (const tab of entry.tabs) if (tab.kind === 'chrome' && ownerOfTab(tab) === owner && typeof tab.sessionId === 'string' && tab.sessionId) {
+          ids.push(tab.hostId ? { hostId: tab.hostId, sessionId: tab.sessionId } : tab.sessionId);
+        }
       }
       return ids;
     });
