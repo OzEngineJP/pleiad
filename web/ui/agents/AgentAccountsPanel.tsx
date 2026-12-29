@@ -41,7 +41,7 @@ function ShownForm({ shown, ...props }: { shown: boolean } & ComponentPropsWithR
 
 const status = (a: Account) => a.hasCredential ? a.label || t('conn.signedIn') : t('conn.signedOut');
 
-export function AgentAccountsPanel({ store, agentId, onAddEnd = () => {} }: { store: Store; agentId: string; onAddEnd?: () => void }) {
+export function AgentAccountsPanel({ store, agentId, canLogin = true, onAddEnd = () => {} }: { store: Store; agentId: string; canLogin?: boolean; onAddEnd?: () => void }) {
   useSyncExternalStore(store.subscribe, () => store.state.version);
   const state = store.state;
   const open = state.openAgent === agentId && Boolean(agentId);
@@ -128,7 +128,7 @@ export function AgentAccountsPanel({ store, agentId, onAddEnd = () => {} }: { st
         return <ConnCard key={a.id} name={a.name} isDefault={def} status={status(a)} warn={!a.hasCredential}
           data={{ account: a.id }} confirming={asking}
           actions={asking ? [] : [
-            !a.hasCredential && { label: t('conn.login'), quiet: true, onClick: () => store.startLogin(a) },
+            canLogin && !a.hasCredential && { label: t('conn.login'), quiet: true, onClick: () => store.startLogin(a) },
             !def && store.makeDefault && { label: t('conn.makeDefault'), onClick: () => store.makeDefault?.(backend, a.id) },
             { label: t('conn.edit'), onClick: () => store.edit(a) },
             { label: t('conn.delete'), onClick: () => store.confirm(a.id) },

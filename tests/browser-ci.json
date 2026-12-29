@@ -73,6 +73,7 @@
   "host-page-origin.mjs": 8,
   "host-parity-settings.mjs": 30,
   "host-parity-account.mjs": 20,
+  "host-parity-login.mjs": 20,
   "host-parity-browser.mjs": 25,
   "host-parity-current.mjs": 35,
   "host-parity-notice.mjs": 20,
