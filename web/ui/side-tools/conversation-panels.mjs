@@ -15,7 +15,7 @@ import { createConversationSheet, conversationMenuItems, menuMeter, contextMetri
 import { chromeAgentName as resolveChromeAgentName, routeBrowserEvent, visiblePanelSession } from './browser-windows.mjs';
 import { createPanelFrame } from '../data/frame-presentation.mjs';
 import { setShownOnChange } from '../shown-state.mjs';
-import { hostOrOwnOrNull, isOwnHost, ownHostIdOrNull } from '../../host-ref.mjs';
+import { hostIdOf, hostOrOwnOrNull, isOwnHost, ownHostIdOrNull } from '../../host-ref.mjs';
 import { previewWindowAvailable } from '../../panel-windows.mjs';
 
 export function createConversationPanels(dependencies) {
@@ -63,7 +63,6 @@ export function createConversationPanels(dependencies) {
     workingDirectory: id => (id && id !== state.current ? state.sessions.find(session => session.id === id)?.cwd : null) ?? state.cwd,
     getContext: anchor => dependencies.channelsUi.contextForPanel(anchor) ?? workContext(anchor ?? (inWorkModal() ? $('workBody') : null))
       ?? { sessionId: state.current, at: anchor?.closest('.m')?.dataset.at },
-    knownSession: id => state.sessions.some(session => session.id === id),
     useFile: (file, id, element, origin = { sessionId: id }) => {
       if (inWorkModal(element) || dependencies.dialogPanelId === id) return dependencies.workComposer?.insert({ files: [file] });
       return inputFor(origin)?.([file]) ?? false;
@@ -89,7 +88,7 @@ export function createConversationPanels(dependencies) {
       return inputFor(origin) ? undefined : false;
     },
     worktrees: {
-      ask: row => worktreeOps.ask(row), unask: sent => worktreeOps.unask(sent),
+      ask: (row, at) => worktreeOps.ask(row, at), unask: sent => worktreeOps.unask(sent),
       restore: (row, ref, id) => worktreeOps.restore(row, ref, id),
     },
     gitOptions: {
@@ -570,14 +569,15 @@ export function createConversationPanels(dependencies) {
     worktreeOps = {
       keep: sideTools.worktrees.keep,
       // 取り込みを頼む: 取り込む役（委譲の子なら依頼元、人が分けた会話ならその会話）へ依頼文を送る
-      ask: async (row) => {
+      ask: async (row, at) => {
         if (!row.mergeSessionId) return null;
-        const title = state.sessions.find((s) => s.id === row.mergeSessionId)?.title ?? '';
+        const hostId = hostIdOf(at, 'worktree');
+        const title = isOwnHost(hostId) ? state.sessions.find((s) => s.id === row.mergeSessionId)?.title ?? '' : '';
         const messageId = randomId();
-        await requestHost('sendMessage', { sessionId: row.mergeSessionId, messageId, prompt: askText(row) });
-        return { title: title === '(no title)' ? '' : title, messageId, sessionId: row.mergeSessionId };
+        await sideTools.worktrees.ask(hostId, row.mergeSessionId, messageId, askText(row));
+        return { title: title === '(no title)' ? '' : title, messageId, sessionId: row.mergeSessionId, hostId };
       },
-      unask: (sent) => requestHost('messageAction', { sessionId: sent.sessionId, messageId: sent.messageId, action: 'cancel' }).then(() => true, () => false),
+      unask: (sent) => sideTools.worktrees.unask(sent.hostId, sent.sessionId, sent.messageId).then(() => true, () => false),
       archive: sideTools.worktrees.archive,
       restore: (row, ref, sessionId = state.current) => sideTools.worktrees.restore(sessionId, ref).then(() => true, () => false),
     };

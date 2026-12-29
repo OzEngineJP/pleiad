@@ -49,6 +49,7 @@ export function wireComposer() {
     get capsOf() { return app.capsOf; },
     get captureSendSettings() { return app.captureSendSettings; },
     get channelActions() { return app.channelActions; },
+    remoteSchedules: id => app.hostActivity.forHost(id).sendEntries,
     get channelsUi() { return app.channelsUi; },
     get acceptChatMessage() { return app.chatDelivery.acceptChatMessage; },
     get chatAttach() { return app.chatAttach; },

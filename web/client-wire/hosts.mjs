@@ -38,7 +38,11 @@ export function wireHosts({ protocolVersion }) {
   app.hostActivity = createHostActivity();
   app.currentActivity = (id = app.hostRouter?.currentHostId) => activityForHost(id, app.state, app.hostActivity, ownHostId());
   app.hostActivity.subscribe((hostId, change) => {
-    if (change === 'schedules' || change === 'drop') app.channelsUi?.schedulesChanged?.();
+    if (change === 'schedules' || change === 'drop') {
+      app.channelsUi?.schedulesChanged?.();
+      if (app.schedules && app.hostRouter?.currentHostId === hostId) app.chatOutbox.paintOutbox();
+      app.workComposer?.paintOutbox();
+    }
     if (change !== 'panel') app.side?.remoteActivityChanged?.(hostId);
     if (app.channelsUi?.currentHostId?.() === hostId) app.channelsUi.workChanged();
     if (app.hostRouter?.currentHostId === hostId) {

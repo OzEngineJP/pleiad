@@ -20,7 +20,7 @@ import { createPreviewSessionRelay } from '../../panel-windows.mjs';
  * The work dialog supplies its session and calls the returned dispose on close.
  */
 export function mountConversationSideTools({
-  createRoot, mountLinkStatus, request, currentSession, visibleSession = currentSession, workingDirectory, getContext, knownSession, useFile, useText,
+  createRoot, mountLinkStatus, request, currentSession, visibleSession = currentSession, workingDirectory, getContext, useFile, useText,
   jump, showMenu, notify, getCapabilities, onLayout, onMotion, osActions, canUse, fetchForSession, hostOfSession = () => ownHostIdOrNull(),
   worktrees, browserOptions = {}, gitOptions, contextOptions, previewConfirmation, onBrowserState = () => {}, onPanelChange = () => {},
   onBrowserDestination = () => {}, commentScopes = null,
@@ -89,7 +89,7 @@ export function mountConversationSideTools({
   });
   const dispatchPageRequest = createPageRequestHandler({
     operations, currentSession: () => child?.sessionId ?? currentSession(), currentRevision: () => revision,
-    knownSession, useFile, useText, jump, worktrees: worktreeActions,
+    hostOfSession, useFile, useText, jump, worktrees: worktreeActions,
     fileMenu: preview.menu, openVisualization, mermaid: renderMermaidSource,
   });
   const handlePageRequest = (message, scope) => signal.aborted ? false : dispatchPageRequest(message, scope);

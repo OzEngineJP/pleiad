@@ -84,7 +84,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     const { invoke: _invoke, invokeOn: _invokeOn, forHost: _forHost, scheduleEnvironment: _scheduleEnvironment, ...routedActions } = bound;
     Object.assign(host, routedActions);
     const scheduleEnvironmentBase = host.scheduleEnvironment;
-    if (typeof scheduleEnvironmentBase === 'function') host.scheduleEnvironment = (hostZone) => scheduleEnvironmentBase(hostZone, viewHostId);
+    if (typeof scheduleEnvironmentBase === 'function') host.scheduleEnvironment = (hostZone, at = viewHostId) => scheduleEnvironmentBase(hostZone, at);
   }
   // 見ている面がほかのホストのチャンネル・bot・ルーティンなら、部品の操作（invoke）はそのホストの口へ送る（U-4-3）。
   // 脇の一覧の読み込みはホストごとに分けるので、元の invoke を host.invokeBase に残す（web/channels/sidebar.mjs）
