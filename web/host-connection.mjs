@@ -143,6 +143,8 @@ async function localHttp(path, { method = 'GET', headers = {}, body = null, sign
  */
 export function createHostConnections({ localHostId = '', local, plus = null, desktop = null, onOpen = null, isCloudHost = null, stoppedRead = null, fetch: send = globalThis.fetch } = {}) {
   const entries = new Map();
+  const observers = new Set();
+  const notify = (id, connection) => { for (const listener of observers) listener(id, connection); };
   // Plus のブラウザーでは、この画面の口（local）は土台のクラウドのホストそのもの。土台の実 ID も手元の別名にして 1 つの口にまとめる
   const screenIsBase = Boolean(plus && local === plus);
   const localIdNow = () => (typeof localHostId === 'function' ? localHostId() : localHostId) || '';
@@ -352,6 +354,12 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
         if (!isBaseLink()) return false;
         return plus.wakeCloud(cause);
       },
+      /** 自分の端末を外した。通信の切断を待って自動でつなぎ直さない。 */
+      removed() {
+        if (kind !== 'desktop' && kind !== 'peer') return;
+        peer?.close?.();
+        set('no-access');
+      },
       /** つなぎ直す（承認のあとや error の再試行） */
       retry() { return kind === 'peer' || kind === 'desktop' ? peer?.retry?.() : isBaseLink() ? plus.retry() : undefined; },
       approve() { if (kind === 'peer') peer?.approve?.(); else if (isBaseLink()) plus.approve(); },
@@ -375,6 +383,12 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
       const fresh = isFreshCloud(hostId);
       const key = fresh ? hostId : hostIdOf(hostId, 'hostConnection');
       let entry = entries.get(key);
+      // hello より前に別のホストとして開いた口を、画面自身の接続に使い続けない。
+      if (entry && entry.kind !== 'own' && isLocal(key)) {
+        entries.delete(key);
+        entry.close();
+        entry = null;
+      }
       if (!entry) {
         entries.set(key, entry = build(key));
         if (fresh) {
@@ -383,7 +397,10 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
             entries.delete(key);
             entry.close();
           });
-        } else onOpen?.(key, entry);
+        } else {
+          notify(key, entry);
+          onOpen?.(key, entry);
+        }
       }
       return entry;
     },
@@ -407,9 +424,12 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
     /** 開いているすべての口 */
     openHosts() { return [...entries.keys()].filter(isHostId); },
     /** 口を閉じる（状態の覚えは呼び出し側が持つ） */
+    onConnection(listener) { observers.add(listener); return () => observers.delete(listener); },
     closeHost(hostId) {
-      entries.get(hostId)?.close();
+      const entry = entries.get(hostId);
       entries.delete(hostId);
+      notify(hostId, null);
+      entry?.close();
     },
     closeAll() { for (const entry of entries.values()) entry.close(); entries.clear(); },
   };

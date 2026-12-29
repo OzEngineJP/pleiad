@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { SettingsBody } from './SettingsBody';
 import { SettingsNavigation } from './SettingsNavigation';
@@ -131,9 +131,9 @@ function Rail({ areas, route, plus, plusSections, settings, accountActions, tran
   </nav>;
 }
 
-function ListHeader({ label, translate: t, onListChange }: { label: string } & AppFrameProps) {
+function ListHeader({ label, title, translate: t, onListChange }: { label: string; title?: ReactNode } & AppFrameProps) {
   return <header>
-    <h2 id="sideAreaTitle">{label}</h2>
+    {title ?? <h2 id="sideAreaTitle">{label}</h2>}
     <Button className="btn btn-icon side-toggle" id="closeSidebar" data-shortcut="B"
       aria-label={t('app.closeSidebar')} title={t('app.closeSidebarTitle', { key: shortcutLabel('B') })} aria-controls="sidebar"
       aria-keyshortcuts={shortcutAria('B')} onClick={() => onListChange(false)}>
@@ -193,7 +193,7 @@ export function AppFrame(props: AppFrameProps) {
   const label = area?.label ?? t('app.settings');
   // 出す・出さないは、画面とホストの種類でも決まる。種類が分かった・変わったら描き直す
   useShows();
-  const pages = settingsPageList({ settings, plus: props.plus, t });
+  const pages = settingsPageList({ settings, plus: props.plus, t, hosts: (props.settingsScope ?? props.desktopSettings?.scope)?.hosts, hostId: route.area === 'settings' ? route.hostId : undefined });
   const found = route.area === 'settings' ? settingsPlace(route.path, pages) : undefined;
   const place = found && !found.page.hidden ? found : undefined;
   // 左の列で押したもの。n は同じものを押し直したときにも効かせるための通し番号
@@ -215,11 +215,12 @@ export function AppFrame(props: AppFrameProps) {
   const pageArea = area && !Object.hasOwn(nativeTabs, area.id) && !area.nativeBody;
   const List = area?.List ?? (route.area === 'chats' || route.area === 'channels' ? props.nativeLists?.[route.area] : undefined);
   const Body = area?.Body;
+  const Title = area?.ListTitle;
   const empty = t('app.frame.emptyPages');
   const areaView = useShownMotion<HTMLDivElement>(Boolean(Body) || Boolean(pageArea));
   return <>
     {createPortal(<Rail {...props} areas={areas.filter(item => (!item.requiresPlus || props.plus.connected) && (item.id !== 'pages' || props.pagesReady))} />, outlets.rail)}
-    {createPortal(<ListHeader {...props} label={label} />, outlets.header)}
+    {createPortal(<ListHeader {...props} label={label} title={Title && <Title {...section} label={label} />} />, outlets.header)}
     {createPortal(<SettingsNavigation pages={pages} current={place?.page.id} translate={t} onOpen={open} narrow={narrow} workspaceName={navWorkspaceName || undefined} />, outlets.settingsNav)}
     {createPortal((List || pageArea) && <section className="app-area-list" id={`${area?.id}List`} aria-label={label}>
       {List ? <List {...section} /> : <p>{empty}</p>}
@@ -237,7 +238,7 @@ export function AppFrame(props: AppFrameProps) {
       {place?.page.group === 'workspace' && workspaceName && <span className="settings-top-workspace">{workspaceName}</span>}
       <Button id="backToChat" className="back-chat"><BackIcon />{t('app.backToChat')}</Button>
     </div>, outlets.settingsHeader)}
-    {createPortal(<SettingsBody place={place} plus={props.plus} plusSections={props.plusSections} scopeSource={props.settingsScope ?? props.desktopSettings?.scope}
+    {createPortal(<SettingsBody hostId={props.route.hostId} place={place} plus={props.plus} plusSections={props.plusSections} scopeSource={props.settingsScope ?? props.desktopSettings?.scope}
       translate={t} onNavigate={onNavigate} onExternal={props.onExternal} onListChange={onListChange} narrow={narrow}
       currentWorkspace={currentWorkspace} field={field} jump={picked} />, outlets.settingsBody)}
     <NavHistoryOverlays />

@@ -358,9 +358,9 @@ export default async function (t) {
 
       t.ok('P2: ほかの PC の会話では、面の上に「PC-B の会話です」と案内を出す',
         nodes(remoteOn.body).some(n => has(n, 'scx-remote')) && remoteOn.body.textContent.includes('PC-B の会話です'), remoteOn.body.textContent.slice(0, 200));
-      const go = nodes(remoteOn.body).find(n => n.tagName === 'BUTTON' &&String(n.textContent).includes('設定 › リモート接続で PC-B を開く'));
+      const go = nodes(remoteOn.body).find(n => n.tagName === 'BUTTON' &&String(n.textContent).includes('PC-B のプラグインを開く'));
       go?.onclick?.();
-      t.ok('P2: 案内のボタンは 設定 › リモート接続（その PC の「開く」）を開く', Boolean(go) && remoteOn.remoteOpened === 1, remoteOn.remoteOpened);
+      t.ok('P2: 案内のボタンはフォルダーの指定なしでプラグインを開く', Boolean(go) && remoteOn.opened[0] === null);
 
       const remoteChoice = remoteOn.skillChoice();
       await remoteChoice?.options.find(o => !o.selected)?.select();
@@ -371,8 +371,7 @@ export default async function (t) {
         Boolean(remoteHooks) && !remoteHooks.add && remoteHooks.followingGroups.flatMap(g => g.rows).every(r => !r.edit), JSON.stringify(remoteHooks?.add));
       t.ok('P2: ほかの PC の会話では、MCP のログイン（手元の mcpAuthStart）を出さない', !remoteOn.mcpRow().action, JSON.stringify(remoteOn.mcpRow()));
       remoteOn.placeView.openSettings(remoteOn.placeView.cwd);
-      t.ok('S1: 「この場所の設定を開く」は、向こうのフォルダーで手元の設定の窓を開かず、設定 › リモート接続へ案内する',
-        remoteOn.opened.length === 0 && remoteOn.remoteOpened === 2, JSON.stringify({ opened: remoteOn.opened, remoteOpened: remoteOn.remoteOpened }));
+      t.ok('S1: この場所の設定は会話のフォルダーを渡す', remoteOn.opened[1] === SITE);
 
       // 手元の会話は今までどおり
       t.ok('P2: 手元の会話では案内を出さない', !nodes(localOn.body).some(n => has(n, 'scx-remote')));
@@ -385,7 +384,7 @@ export default async function (t) {
         Boolean(localHooks?.add) && localHooks.followingGroups.flatMap(g => g.rows).some(r => r.edit));
       t.ok('P2: 手元の会話では、MCP のログインを出す', Boolean(localOn.mcpRow().action?.run));
       localOn.placeView.openSettings(localOn.placeView.cwd);
-      t.ok('S1: 手元の会話では、この場所の設定の窓をそのフォルダーで開く', localOn.opened.join() === SITE && localOn.remoteOpened === 0, JSON.stringify(localOn.opened));
+      t.ok('S1: 手元の会話では、この場所の設定の窓をそのフォルダーで開く', localOn.opened.join() === SITE, JSON.stringify(localOn.opened));
 
       // 設定の窓を開く口（右の面の openContextPage）は、ほかの PC の会話なら 設定 › リモート へ向ける
     } finally {
@@ -444,7 +443,7 @@ const has = (n, cls) => String(n.className ?? '').split(/\s+/).includes(cls);
 /** コンテキストの面を、手元（remoteName が null）か、ほかの PC の会話として開く。呼ばれた口と、面に渡した中身を返す */
 async function contextPanelFor(remoteName) {
   const commands = [], opened = [], mounts = [];
-  let body = null, placeView = null, remoteOpened = 0;
+  let body = null, placeView = null;
   const kinds = Object.fromEntries(['instruction', 'skill', 'mcp'].map(kind => [kind, { value: { owner: 'ply', user: null, directory: null } }]));
   const view = { defaults: { kinds }, places: [{ current: true, saved: true, overrides: 0, kinds, roots: {} }] };
   const context = {
@@ -480,7 +479,7 @@ async function contextPanelFor(remoteName) {
     },
     mountPlace: (_host, props) => { placeView = props; return { update: next => { placeView = next; }, dispose() {} }; },
     info: () => context, refreshInfo() {}, openSettings: (place) => opened.push(place ?? null),
-    remoteHost: () => remoteName, openRemote: () => { remoteOpened++; },
+    remoteHost: () => remoteName,
   });
   panel.open();
   await settle();
@@ -490,7 +489,7 @@ async function contextPanelFor(remoteName) {
   const section = (title) => sections().find(s => s.title === title);
   return {
     commands, opened,
-    get body() { return body; }, get placeView() { return placeView; }, get remoteOpened() { return remoteOpened; },
+    get body() { return body; }, get placeView() { return placeView; },
     skillChoice: () => section('Skills')?.groups?.flatMap(g => g.rows).find(r => r.choice)?.choice ?? null,
     hookSection: () => section('Hooks') ?? null,
     mcpRow: () => section('MCP')?.groups?.[0]?.rows?.[0] ?? {},

@@ -65,7 +65,7 @@ function pause(ms) {
  * savedSettings が false の画面は、設定の保存値を読みに行かない（読めないのと同じ失敗にする）。
  */
 export function createStoppedCloudAccess({ read, wait = pause, scope = () => '', onRunning = null, now = Date.now,
-  savedSettings = () => true }) {
+  savedSettings = () => false }) {
   const lists = new Map();        // hostId -> Map(読み方 -> 読み途中・読み済みの一覧)
   const settings = new Map();     // hostId -> { scope, reading, failedAt }（設定のまとめ読み）
   const running = new Set();      // 起きていると答えられ、つなぎ直しを頼んだホスト
@@ -134,10 +134,10 @@ export function createStoppedCloudAccess({ read, wait = pause, scope = () => '',
   }
 
   /** 保存してある答えを返す。無い・読めないときは「止まっている間は使えない」の失敗（起こさない） */
-  async function readSetting(hostId, op, args) {
+  async function readSetting(hostId, op, args, options) {
     let entry = null;
     try {
-      const entries = savedSettings() ? await readSettings(hostId) : {};
+      const entries = options?.settingsPage || savedSettings(hostId) ? await readSettings(hostId) : {};
       const key = stoppedSettingKey(op, settingArgs(op, args));
       entry = Object.hasOwn(entries, key) ? entries[key] : null;
     } catch { /* 下で同じ失敗にする */ }
@@ -188,8 +188,8 @@ export function createStoppedCloudAccess({ read, wait = pause, scope = () => '',
   async function command(hostId, name, args = {}, options = {}) {
     if (name === 'invoke') return request(hostId, args.op, args.args ?? {}, options);
     // 画面の prefs は op ではない。設定のまとめ読みに入っている
-    if (name === 'prefs' && savedSettings()) return readSetting(hostId, 'prefs', {});
-    if (Object.hasOwn(STOPPED_LEGACY_OPS, name) && (name === 'backends' || savedSettings())) {
+    if (name === 'prefs' && (options.settingsPage || savedSettings(hostId))) return readSetting(hostId, 'prefs', {}, options);
+    if (Object.hasOwn(STOPPED_LEGACY_OPS, name) && (name === 'backends' || options.settingsPage || savedSettings(hostId))) {
       return request(hostId, STOPPED_LEGACY_OPS[name], args, options);
     }
     // 止まっている間は流れてくる出来事が無い。見張りは何もせずに終える
@@ -325,7 +325,7 @@ const stoppedOps = new Map([
   // 起きている時の agents.list と同じ形の一覧（web/stopped-agents.generated.mjs。正本は describeBackends）を返す。起こして本物の答えが取れたら置き換わる。
   // モデル・承認モード・思考の強さ（agents.models など）はホストに聞かないと分からないので、ここでは答えない
   ['agents.list', () => structuredClone(STOPPED_CLOUD_AGENTS)],
-  ...STOPPED_SETTING_OPS.map(op => [op, ({ readSetting }, hostId, args) => readSetting(hostId, op, args)]),
+  ...STOPPED_SETTING_OPS.map(op => [op, ({ readSetting }, hostId, args, options) => readSetting(hostId, op, args, options)]),
   // 名前を指定した認証の状態は、全部の答えから引く
   ['mcp.authStatus', async ({ readSetting }, hostId, args) => {
     const all = await readSetting(hostId, 'mcp.authStatus', {});

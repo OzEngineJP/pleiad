@@ -1,3 +1,5 @@
+import { useHostView } from '../SettingsHost';
+import { useShows } from '../../patterns/useShows';
 import { remoteBridge } from '../../../shell-bridge.mjs';
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { createRemoteSettings } from '../../../remote-settings-source.mjs';
@@ -83,6 +85,9 @@ const noWorkspaceHosts = () => false;
 const watchNothing = () => () => {};
 
 function HostRemote({ source, t, tab, focusWorkspace }: { source: RemoteSettingsSource; t: Translate; tab?: RemoteTab; focusWorkspace?: string }) {
+  const host = useHostView();
+  const shows = useShows();
+  const manage = shows('remote.manage');
   const on = (name: RemoteTab) => !tab || tab === name;
   const state = useSyncExternalStore(source.subscribe, source.getSnapshot);
   const { status, plusStatus, hostScreen, reviewMode, busy, message } = state;
@@ -143,9 +148,11 @@ function HostRemote({ source, t, tab, focusWorkspace }: { source: RemoteSettings
       : orphan ? t('settings.remote.relays.orphanState')
       : row.offline ? t('settings.remote.offline') : device.connected ? t('settings.remote.relays.online') : '';
     return <Fragment key={device.id}>
-      <SettingRow unlisted item="remote.connection" icon={<DeviceIcon name={row.icon} />} label={row.name} description={stateText} fold={foldOf(key)}>
+      <SettingRow unlisted item="remote.connection" icon={<DeviceIcon name={row.icon} />} label={device.id === source.selfDeviceId ? t('settingsHost.self') : row.name} description={stateText} fold={foldOf(key)}>
         <Button className="btn" disabled={busy || reviewMode} onClick={() => setRemoving({ kind: 'device', id: device.id })}>{t('settings.remote.relays.detach')}</Button>
       </SettingRow>
+      {host.remote && removing?.kind === 'device' && removing.id === device.id &&
+        <RemoveConfirm source={source} state={state} t={t} removing={removing} relayName={relayName} onClose={closeAll} />}
       {detail === key && <Details pairs={[
         [t('settings.remote.detail.method'), method(device.via)],
         [t('settings.remote.detail.relay'), device.via === 'plus' ? '' : relayHost(status?.relayUrl)],
@@ -163,7 +170,7 @@ function HostRemote({ source, t, tab, focusWorkspace }: { source: RemoteSettings
       <SettingRow unlisted item="remote.connection" className="hs-relay" icon={<DeviceIcon name={icon} />} label={name} description={sub}>
         {extra}
         {editable && <>
-          <Button className="btn" disabled={busy} onClick={() => setDeviceFor(which)}>{t('settings.remote.addDevice')}</Button>
+          {shows('remote.pair') && <Button className="btn" disabled={busy} onClick={() => setDeviceFor(which)}>{t('settings.remote.addDevice')}</Button>}
           {which === 'own' && <Button className="btn" disabled={busy} onClick={() => setOwnForm(true)}>{t('settings.remote.relay.edit')}</Button>}
           {removable && <Button className="btn" disabled={busy} onClick={() => setRemoving({ kind: 'relay', which })}>{t('settings.remote.relays.detach')}</Button>}
         </>}
@@ -212,6 +219,10 @@ function HostRemote({ source, t, tab, focusWorkspace }: { source: RemoteSettings
 
   return <section className="hs-section">
     {on('allow') && <>
+    {!manage && <SettingSection title={t('settings.remote.relays.devices')}>
+      {(status?.devices ?? []).map((d: Device) => renderDevice(d))}
+    </SettingSection>}
+    {manage && <>
     <SettingSection>
       <SettingRow item="remote.connection" label={t('settings.remote.allow')}
         description={<>{t('settings.remote.accessNotice')}{!enabled && <span className="hs-warn">{t('settings.remote.relays.gated')}</span>}</>}
@@ -239,6 +250,7 @@ function HostRemote({ source, t, tab, focusWorkspace }: { source: RemoteSettings
         {orphans.map(device => renderDevice(device, true))}
       </SettingSection>
     </div>}
+    </>}
     {(status?.revoked ?? []).length > 0 && <div className="hs-revoked">
       <Button className="hs-revoked-toggle" aria-expanded={revokedOpen} onClick={() => setRevokedOpen(!revokedOpen)}>
         {t('settings.remote.groups.revoked', { n: status.revoked.length })}<FoldMark />
@@ -259,6 +271,7 @@ function HostRemote({ source, t, tab, focusWorkspace }: { source: RemoteSettings
         </Fragment>;
       })}
     </div>}
+    {!manage && <p className="setting-note">{t('settingsHost.relay', { name: host.name ?? '' })}</p>}
     </>}
     {message && !adding && !ownForm && !removing && !state.pendingRemoval && <p className="setting-error" role="alert">{message}</p>}
     {on('share') && hostScreen && (hostsOpenable || thisPcId) && <div className="hs-sub">
@@ -304,7 +317,7 @@ function HostRemote({ source, t, tab, focusWorkspace }: { source: RemoteSettings
       onOwn={() => setOwnForm(true)} onClose={closeAll} />}
     {ownForm && <OwnRelayForm source={source} state={state} t={t} onClose={closeAll} />}
     {deviceFor && <AddDevice source={source} state={state} t={t} which={deviceFor} onClose={() => setDeviceFor(null)} />}
-    {removing && <RemoveConfirm source={source} state={state} t={t} removing={removing} relayName={relayName} onClose={closeAll} />}
+    {!host.remote && removing && <RemoveConfirm source={source} state={state} t={t} removing={removing} relayName={relayName} onClose={closeAll} />}
     {state.pendingRemoval && <ConfirmDialog danger
       title={formatJaSpacing(t('settings.remote.hosts.detachTitle', { host: state.pendingRemoval.name }))}
       message={formatJaSpacing(state.pendingRemoval.count == null
@@ -489,6 +502,7 @@ function RemoveConfirm({ source, state, t, removing, relayName, onClose }: {
   source: RemoteSettingsSource; state: State; t: Translate; removing: Removing; relayName: (which: 'plus' | 'own') => string; onClose: () => void;
 }) {
   const { status, busy, message } = state;
+  const host = useHostView();
   if (removing.kind === 'relay') {
     const name = relayName(removing.which);
     // 自分の中継サーバーを外すと、この PC に保存した登録用の秘密も消える（環境変数の秘密は消えない）
@@ -504,6 +518,19 @@ function RemoveConfirm({ source, state, t, removing, relayName, onClose }: {
   const chained = chainedDevices(device.id, devices) as Device[];
   const tasks = [device, ...chained].reduce((sum, d) => sum + (d.agent?.active ?? 0), 0);
   const quoted = (d: Device) => t('settings.remote.devices.quoted', { name: d.name || t('settings.remote.devices.unnamed') });
+  if (host.remote) {
+    const name = device.id === source.selfDeviceId ? t('settingsHost.self') : device.name || t('settings.remote.devices.unnamed');
+    return <div className="settings-revoke" role="group">
+      <strong>{t('settingsHost.detach', { host: host.name ?? '', device: name })}
+        {chained.length > 0 && t('settings.remote.devices.revokeChain', { names: chained.map(quoted).join('、') })}
+        {tasks > 0 && <> {t('settings.remote.devices.revokeTasks', { count: tasks })}</>}
+        {message}</strong>
+      <Button className="btn" onClick={onClose}>{t('conn.cancel')}</Button>
+      <Button className="btn btn-primary" disabled={busy} onClick={() => void source.revoke(device.id).then(() => {
+        if (!source.getSnapshot().message) onClose();
+      })}>{t('settings.remote.relays.detach')}</Button>
+    </div>;
+  }
   return <ConfirmDialog danger title={t('settings.remote.relays.removeDeviceTitle')} confirmLabel={t('settings.remote.relays.detach')} confirmDisabled={busy}
     onClose={onClose} error={message || undefined}
     message={<>

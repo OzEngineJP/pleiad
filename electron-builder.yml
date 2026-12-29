@@ -49,6 +49,8 @@ files:
   - web/ui/side-tools/panel-host.mjs
   - web/ui/data/frame-presentation.mjs
   - web/ui/data/client-settings.mjs
+  - web/ui/data/settings-hosts.mjs
+  - web/ui/data/settings-connections.mjs
   - web/ui/data-location/status.mjs
   - web/ui/shown-state.mjs
   - web/ui/composer/waits-strip.mjs

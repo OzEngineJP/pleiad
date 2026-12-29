@@ -26,6 +26,7 @@ export type ScopeHeaderBarProps = {
   scope: SettingScope;
   onScopeChange: (scope: SettingScope) => void;
   workspaceName?: string;
+  hostButton?: ReactNode;
   scopeLabels?: Partial<Record<SettingScope, string>>;
   title?: ReactNode;
   icon?: ReactNode;
@@ -83,7 +84,7 @@ export function ScopeHeaderBar({
   scope,
   onScopeChange,
   workspaceName,
-  scopeLabels,
+  hostButton, scopeLabels,
   title,
   icon,
   actions,
@@ -244,6 +245,7 @@ export function ScopeHeaderBar({
         )}
         <div className="seg scope-header-bar-seg" role="group" aria-label={t('context.scope.listAria')}>
           {scopes.map(item => {
+            if (item === 'host' && hostButton) return hostButton;
             const selected = scope === item;
             const label = scopeLabels?.[item] ?? defaultScopeLabel(item, workspaceName);
             return <Button key={item} className={selected ? 'btn on' : 'btn'} aria-pressed={selected}

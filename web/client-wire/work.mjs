@@ -168,6 +168,7 @@ export function wireWork() {
     isDelegateTool: app.isDelegateTool, clockIcon: app.clockIcon, goButton: app.goButton, watchValueWidth: app.watchValueWidth, linkDelegateCard: app.linkDelegateCard, routingNames: app.routingNames, routingLogo: app.routingLogo,
     paintDelegateCards: app.paintDelegateCards, paintDelegateStates: app.paintDelegateStates, cardNote: app.cardNote,
   } = createDelegateCards({
+    conversationHostId: () => app.hostRouter?.currentHostId,
     $: app.$, activeBackendId: app.activeBackendId, backgroundItems: app.backgroundItems, cachedVocabFor: app.cachedVocabFor, capsOf: app.capsOf, cardCtx: app.cardCtx, clockOf: app.clockOf,
     clockText: app.clockText, closeChildChromeWindow: app.closeChildChromeWindow, closingChildWindows: app.closingChildWindows, conversationSupport: app.conversationSupport, delegateRoots: app.delegateRoots, elapsedText: app.elapsedText,
     hostMark: app.hostMark, labelOf: app.labelOf, loadVocab: app.loadVocab, markOf: app.markOf, modelText: app.modelText, get onboarding() { return app.onboarding; },

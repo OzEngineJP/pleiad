@@ -13,6 +13,16 @@ test.each([true, false])('設定のホストの表示（Plus ブラウザー版 
   await setLanguage('ja');
   const host = browser ? 'クラウド' : 'この PC';
   expect(t('pattern.scope.host')).toBe(host);
+  const { settingsHosts } = await import('../../web/ui/data/settings-hosts.mjs');
+  const name = browser ? '会社の PC' : 'クラウド';
+  const hosts = settingsHosts({
+    cloud: browser, own: () => 'a', connection: {},
+    dependencies: { workspace: () => ({ localShared: true, hosts: [{ id: 'b', name, kind: browser ? 'pc' : 'cloud' }] }),
+      state: { work: { remoteHosts: { private: { name: '個人の PC' } } } },
+      plusHosts: () => [{ id: 'other', name: '別の組織の PC' }],
+      hostConnections: { hostStateIfOpen: () => 'ready' } },
+  } as any);
+  expect(hosts.list().map(row => row.name)).toEqual([host, name]);
   expect(t('settings.plugins.skillLayer.host')).toBe(host);
   expect(t('secrets.layer.host')).toBe(host);
   expect(t('contextRebuild.hostOnly')).toContain('「' + host + '」');

@@ -15,7 +15,7 @@ export interface SetupSettingsOptions {
 }
 
 /** 設定 › 接続先 › エージェント。agent は、開いたときに広げて示すエージェント。toUpdate は、その行の［更新］へ焦点を置く */
-export function SetupSettings({ options, agent, toUpdate, t }: { options: SetupSettingsOptions; agent?: string; toUpdate?: boolean; t: Translate }) {
+export function SetupSettings({ options, agent, account, toUpdate, t }: { options: SetupSettingsOptions; agent?: string; account?: string; toUpdate?: boolean; t: Translate }) {
   const checking = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -39,7 +39,7 @@ export function SetupSettings({ options, agent, toUpdate, t }: { options: SetupS
 
   return <div id="settingsAgentSlot">
     <div id="agentControls">
-      <AgentConnections source={options.connections} agent={agent} toUpdate={toUpdate} live={setLive} t={t} />
+      <AgentConnections source={options.connections} agent={agent} account={account} toUpdate={toUpdate} live={setLive} t={t} />
       <p id="authLive" className="visually-hidden" role="status" aria-live="polite">{live}</p>
       <SettingsPageActions><div className="usage-refresh">
         <Button className="btn btn-icon" id="refreshAgents" disabled={busy} title={t('settings.agents.recheck')} aria-label={t('settings.agents.recheck')}

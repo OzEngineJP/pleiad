@@ -84,16 +84,17 @@ function startClient({ changed, session, socket }) {
 function onEvent(ev, replay = false, sourceHost = app.ownHostId?.() || null) {
   if (ev.type === 'todosChanged') app.openWaits?.onTodoChanged(ev, sourceHost);
   if (handleOtherHostSessionEvent(ev, sourceHost)) return;
+  const noticeHost = app.desktopNotices ? sourceHost : undefined;
+  if (app.notificationEvents.completion(ev, replay, noticeHost)) return;
+  if (app.notificationEvents.permission(ev, replay, noticeHost)) return;
   if (ev.type === 'brainChanged') app.sessionTodo.onEvent(ev);
   if (app.conversationPanels.browserEvent(ev, sourceHost)) return;
   if (app.sessionSidebar.onChannelEvent(ev, replay, sourceHost)) return;
-  if (app.notificationEvents.inboxChanged(ev, replay)) return;
+  if (app.notificationEvents.inboxChanged(ev, replay, noticeHost)) return;
   if (ev.type === 'todosChanged' || ev.type === 'todoListChanged') { app.sessionTodo.onEvent(ev, sourceHost); return; }
   if (ev.type?.startsWith('shell.')) return app.chatShell.receiveShell(ev);
-  if (app.notificationEvents.completion(ev, replay)) return;
   if (ev.type === 'outbox') return app.chatDelivery.receiveOutbox(ev);
   app.sessionRouting.turnEnd(ev, replay, sourceHost);
-  if (app.notificationEvents.permission(ev, replay)) return;
   // 子の会話のモーダルが見ている会話の出来事なら、詳細を読み直す（間引いて）
   if (!replay) app.followDetail(ev);
   if (!replay && app.sessionLoads.capture(ev, app.state.current)) return;

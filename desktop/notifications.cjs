@@ -25,13 +25,17 @@ function createDesktopNotifications({ Notification, getWindow, icon, isInFront =
         || (notice.kind === 'device' && notice.sessionId !== 'settings:remote')
         || (reply ? typeof notice.noticeId !== 'string' || !notice.noticeId || notice.noticeId.length > 500
           : !Number.isFinite(notice.completedAt))) return false;
-    if ((reply ? seenReplies.has(notice.noticeId) : notice.completedAt <= (seen.get(notice.sessionId) ?? 0))
+    const hostId = notice.hostId ?? null;
+    if (hostId !== null && (typeof hostId !== 'string' || !hostId || hostId.length > 200)) return false;
+    const key = JSON.stringify([hostId, reply ? notice.noticeId : notice.sessionId]);
+    const collapse = notice.collapse && JSON.stringify([hostId, notice.collapse]);
+    if ((reply ? seenReplies.has(key) : notice.completedAt <= (seen.get(key) ?? 0))
         || !Notification.isSupported() || (notice.kind === 'device' && isInFront())) return false;
     try {
       const title = typeof notice.title === 'string' && notice.title.trim() ? notice.title.slice(0, 200)
         : notice.kind === 'device' ? t('notifications.deviceWaiting') : reply ? t('notifications.waitingReply')
           : notice.kind === 'failed' ? t('notifications.failed') : t('notifications.completed');
-      const previous = notice.collapse ? liveByCollapse.get(notice.collapse) : null;
+      const previous = notice.collapse ? liveByCollapse.get(collapse) : null;
       if (previous) previous.close();
       const notification = new Notification({ title, body: notice.body.slice(0, 200), icon });
       notification.on('click', () => {
@@ -40,17 +44,16 @@ function createDesktopNotifications({ Notification, getWindow, icon, isInFront =
         if (window.isMinimized()) window.restore();
         window.show(); window.focus();
         // hostId は複数のホストの画面が付ける（どのホストの通知か）。無ければ今までどおり行き先だけ
-        const hostId = typeof notice.hostId === 'string' && notice.hostId && notice.hostId.length <= 200 ? notice.hostId : null;
         window.webContents.send('pleiad:notification-click', ...(hostId ? [notice.sessionId, hostId] : [notice.sessionId]));
       });
-      const release = () => { live.delete(notification); if (notice.collapse && liveByCollapse.get(notice.collapse) === notification) liveByCollapse.delete(notice.collapse); };
+      const release = () => { live.delete(notification); if (notice.collapse && liveByCollapse.get(collapse) === notification) liveByCollapse.delete(collapse); };
       notification.on('close', release);
       notification.on('failed', release);
       live.add(notification);
-      if (notice.collapse) liveByCollapse.set(notice.collapse, notification);
+      if (notice.collapse) liveByCollapse.set(collapse, notification);
       notification.show();
-      if (reply) seenReplies.add(notice.noticeId);
-      else seen.set(notice.sessionId, notice.completedAt);
+      if (reply) seenReplies.add(key);
+      else seen.set(key, notice.completedAt);
       return true;
     } catch { return false; }
   };

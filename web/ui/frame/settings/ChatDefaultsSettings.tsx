@@ -100,7 +100,7 @@ export function ChatDefaultsSettings({ source, t }: { source: ChatDefaultsSource
   const host = scope.scope === 'host';
   const parent = host ? 'account' : scope.scope === 'folder' ? 'host' : null;
   // i18n-dynamic: pattern.scope.
-  const targetScope = parent ? t(`pattern.scope.${parent}`) : undefined;
+  const targetScope = parent === 'host' && scope.hostName ? scope.hostName : parent ? t(`pattern.scope.${parent}`) : undefined;
   const resetOf = (key: Key, backend?: string) => rows[key]?.source === scope.scope
     ? { onReset: () => void run(() => scope.reset(key, backend ? { backend } : {})), targetScope } : undefined;
   async function run(change: () => Promise<unknown>) {

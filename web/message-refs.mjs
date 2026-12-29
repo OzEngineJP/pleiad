@@ -8,7 +8,7 @@
 //   引くのに失敗した（通信・知らない答え）ときも、カードを消さずに同じ札にする
 // - ページへのリンク（AI が書く #pleiad/pages/…）も同じカードにする。中身はページの頭（題・置き場所・最初の数段・最初の画像）。
 //   読むのは画面に映ったカードだけ（描く側が待つ）で、60 秒覚える。押すとアプリの中でページを開き、ページの頭の「会話に戻る」で元の発言へ戻る。
-//   ほかの PC の会話の中のこの PC のページ（ほかの PC のページ）は、その PC から読んで見せるだけにする（開くのはまだできない）
+//   ほかの PC の個人のページはその PC で開く。会話だけの接続では、その会話の権限で読む。
 import { t } from './i18n.mjs';
 import { isHostId, isOwnHost, noHost, ownHostIdOrNull } from './host-ref.mjs';
 import { announce, writeClipboard } from './message-actions.mjs';
@@ -71,8 +71,9 @@ const ports = {
   /** @type {(hostId: string) => string | null} ほかの PC の名前 */ hostName: () => null,
   /** @type {(workspaceId: string | null) => Promise<{ place: 'pc' | 'server' | 'plus', elsewhere: boolean }>} この画面がリンクのページを読む先（web/ui/workspace-pages/page-location.ts） */
   pageTarget: async (workspaceId) => ({ place: workspaceId ? 'plus' : 'pc', elsewhere: false }),
-  /** @type {null | ((pageId: string, blockId: string | null) => void)} アプリの中でページを開く */ openPage: null,
+  /** @type {null | ((pageId: string, blockId: string | null, hostId?: string | null) => void)} アプリの中でページを開く */ openPage: null,
   /** @type {null | ((ref: object, value: object|undefined, from: Element|null, full: Promise<object>) => void)} 会話のホストから読んだページを表示する */ previewPage: null,
+  /** @type {(hostId: string) => boolean} その PC のページを編集画面で開ける接続か */ canOpenPageHost: () => false,
   /** @type {() => Promise<boolean>} 画面のワークスペースを個人に切り替える。個人のページを開ける所になれば true */ enterPersonal: async () => true,
   /** @type {null | ((route: { area: string, path: string[] }) => void)} アプリの中で今の Pleiad の場所を開く（ページ・発言以外のリンク） */
   openRoute: null,
@@ -144,6 +145,10 @@ export function parseMessageLink(href, origin = globalThis.location?.origin, sou
   const target = messageOnHost(ref, source?.hostId, ownHostIdOrNull());
   const scope = !here ? `${ref.origin}|` : loose && !target.hostId ? `${ref.host}|` : '';
   const parsed = { ...target, key: scope + target.key, place: scope + target.place, here, loose, elsewhere, writtenHostId: ref.hostId };
+  if (ref.pageHostId) {
+    const via = source?.hostId === ref.pageHostId ? source : { hostId: ref.pageHostId, sessionId: null };
+    return { ...parsed, via };
+  }
   if (ref.pageId && !ref.workspace && source?.hostId && !isOwnHost(source.hostId)) {
     return { ...parsed, via: source, key: `${source.hostId}|${parsed.key}`, place: `${source.hostId}|${parsed.place}` };
   }
@@ -191,8 +196,19 @@ function openPageRef(ref, from) {
     globalThis.location?.assign(ref.href);
     return true;
   }
-  // 保存先が「この PC」なら同じ id でも別の文書になる。会話の権限で読み直し、編集画面には渡さない。
+  // 別の PC の個人のページは、確認済みの宛先でだけ編集できる。
   if (ref.via) {
+    if (ports.canOpenPageHost?.(ref.via.hostId) && ports.openPage) {
+      const back = returnPoint(from);
+      setReturn(back);
+      ports.openPage(ref.pageId, ref.blockId ?? null, ref.via.hostId);
+      return true;
+    }
+    if (ref.pageHostId && !ref.via.sessionId && ports.openPage) {
+      setReturn(returnPoint(from));
+      ports.openPage(ref.pageId, ref.blockId ?? null, ref.pageHostId);
+      return true;
+    }
     if (!ref.via.sessionId || !ports.previewPage) return false;
     ports.previewPage(ref, cachedMessageRef(ref), from, readPageRef(ref, true));
     return true;
@@ -676,8 +692,8 @@ async function pageReadTarget(ref) {
 async function readPageRef(ref, full = false) {
   if (!ref.here) return { state: 'ext', page: true, host: ref.host };
   if (ref.elsewhere) return { state: 'elsewhere', page: true, host: ref.host };
-  // ほかの PC の会話の外（会話の id が分からない）では、その PC へ読みに行けない: カードを出さない
-  if (ref.via && !ref.via.sessionId) return { state: 'none' };
+  // 会話の外のカードは、その PC の個人のページを直接開けるときだけ読む。
+  if (ref.via && !ref.via.sessionId && !ports.canOpenPageHost?.(ref.via.hostId)) return { state: 'none' };
   if (!ports.readPage) return { state: 'none', retry: true };
   try {
     const { elsewhere, ...at } = await pageReadTarget(ref);
@@ -699,7 +715,7 @@ async function readPageRef(ref, full = false) {
     return {
       state: 'ok', page: true, kind, name, place, where,
       peek, body: body.blocks, truncated: body.truncated, imageId, imageIds,
-      image, images, view: Boolean(ref.via),
+      image, images, view: Boolean(ref.via && !ports.canOpenPageHost?.(ref.via.hostId)),
     };
   } catch (error) {
     const code = errorCode(error);

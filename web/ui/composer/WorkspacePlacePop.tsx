@@ -61,7 +61,7 @@ function Option({ on, main, sub, right, title, onPick, optionRef }: {
 }
 
 /** ブラウザー版の「フォルダーを選ぶ…」。サーバーが返す一覧を面の中で辿る */
-function FolderBrowser({ start, listFolders, onChoose, onError }: {
+export function FolderBrowser({ start, listFolders, onChoose, onError }: {
   start: string; listFolders: PlaceState['listFolders']; onChoose: (path: string) => void; onError: (text: string) => void;
 }) {
   const [req, setReq] = useState(start);

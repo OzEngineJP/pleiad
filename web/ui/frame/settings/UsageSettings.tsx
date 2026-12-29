@@ -1,3 +1,5 @@
+import { useHostView } from '../SettingsHost';
+import { useShows } from '../../patterns/useShows';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '../../components/Button';
 import { Glyph } from '../../components/Glyph';
@@ -78,9 +80,11 @@ type RowProps = {
 /** エージェントの中の接続先（OpenCode の Go・ChatGPT など）の 1 つ */
 function ConnectionRows({ connection: c, request, retry, t }: RowProps & { connection: UsageConnectionData }) {
   const again = <Button className="btn btn-quiet" disabled={request.pending} onClick={retry}>{t('usage.connection.retry')}</Button>;
+  const host = useHostView();
+  const cli = useShows()('agents.cli');
   const noLogin = c.state === 'expired' || c.state === 'no-login';
   return <>
-    {noLogin ? <Say strong={c.state === 'expired'} action={<CopyButton text={LOGIN_COMMAND} t={t} />}>
+    {noLogin && !cli ? <Say>{t('settingsHost.auth', { name: host.name ?? '' })}</Say> : noLogin ? <Say strong={c.state === 'expired'} action={<CopyButton text={LOGIN_COMMAND} t={t} />}>
         {t(c.state === 'expired' ? 'usage.connection.expired' : 'usage.connection.noLogin')} · <code className="agent-path">{LOGIN_COMMAND}</code></Say>
       : c.state === 'not-subscribed' ? <Say action={<a className="btn btn-quiet" href="https://opencode.ai/go" target="_blank" rel="noopener">
           <Glyph markup={OPEN} />{t('usage.connection.goLink')}</a>}>{t('usage.connection.notSubscribed')}</Say>
@@ -96,6 +100,8 @@ function ConnectionRows({ connection: c, request, retry, t }: RowProps & { conne
 function QuotaRows({ quota, request, retry, usageLogin, accountLogin, t }: RowProps & {
   quota: Quota; usageLogin?: UsageSettingsOptions['onUsageLogin']; accountLogin?: (account: string | null) => void;
 }) {
+  const host = useHostView();
+  const cli = useShows()('agents.cli');
   const expired = quota.windows?.some(w => isExpired(w));
   const stale = isStaleUsage(quota.staleSince) && !expired;
   const login = (quota.needsUsageLogin || quota.reauth) && quota.accountId && usageLogin
@@ -106,7 +112,9 @@ function QuotaRows({ quota, request, retry, usageLogin, accountLogin, t }: RowPr
     || (!expired && (quota.staleSince == null || stale)));
   const action = login ?? (quota.reason && <Button className="btn btn-quiet" disabled={request.pending} onClick={retry}>{t('usage.connection.retry')}</Button>);
   return <>
-    {(stale || showMessage || login) ? <Say strong={Boolean(stale || quota.reauth || quota.reason)} action={action}>
+    {!cli && (quota.needsUsageLogin || quota.reauth || quota.reason === 'no-login')
+      ? <Say>{t('settingsHost.auth', { name: host.name ?? '' })}</Say>
+      : (stale || showMessage || login) ? <Say strong={Boolean(stale || quota.reauth || quota.reason)} action={action}>
       {stale && t('usage.staleValue', { when: heldTime(quota.staleSince!) })}
       {showMessage && (stale ? <small>{quota.message}</small> : quota.message)}
       {!stale && !showMessage && t('usage.header.unauthorized')}

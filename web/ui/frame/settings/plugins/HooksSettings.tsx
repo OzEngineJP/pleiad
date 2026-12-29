@@ -202,7 +202,7 @@ export function HooksSettings({ source }: { source: PluginsSource }) {
     if (!place.folder) return;
     if (!now && row.skipHere && row.switchConfirm) { setAsk({ key: row.key, agent: null, revert: true }); return; }
     setAsk(null);
-    const from = inheritedFrom(row.from);
+    const from = inheritedFrom(row.from, place.hostName);
     void status.run(async () => {
       await source.request('revertHookRow', { cwd: place.folder, key: row.key, revision: grid.revision });
       await reload();
@@ -285,7 +285,7 @@ export function HooksSettings({ source }: { source: PluginsSource }) {
     const split = Boolean(row.on) && grid.agents.some(a => row.cells[a] && row.cells[a].mode !== 'none' && row.cells[a].state !== 'on');
     return <div key={row.key}>
       <PluginRow className="ag" data-key={row.key} saveKey={row.key} name={name} off={!row.on} open={open} onToggle={() => toggleOpen(row.key)}
-        sub={[rowSub(row), inherited ? inheritedFrom(row.from) : null].filter(Boolean).join(' · ')}
+        sub={[rowSub(row), inherited ? inheritedFrom(row.from, place.hostName) : null].filter(Boolean).join(' · ')}
         marks={<>
           {own && row.agent && <span className="cx-src" role="img" aria-label={agentName(row.agent)} title={agentName(row.agent)}>
             <span className={`sm be-${row.agent}`}><AgentMark agent={row.agent} /></span>

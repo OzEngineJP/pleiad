@@ -40,7 +40,7 @@ export function createChatVoice(ports) {
     voiceUi = setupVoice({
       token: ports.token, invoke: ports.conversationSupport.invoke,
       openChatVoiceSocket: ports.openChatVoiceSocket, chatSignal,
-      openSettings: () => ports.settingsConnection.openSettings('voice'),
+      openSettings: () => ports.settingsConnection.openSettings('voice', [], { hostId: ports.mainHostId() }),
       available: () => ports.runtime.voice === true,
     });
     return { voiceUi };

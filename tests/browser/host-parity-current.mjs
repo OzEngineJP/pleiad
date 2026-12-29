@@ -290,10 +290,15 @@ try {
     }
   });
 
+  // 発生元のない古い通知は受信箱を開く。再起動直後の ready では中継につなぐ前の ID のことがある。
+  async function openChildNotice(at) {
+    const { hostId } = await at.host.client.cmd('hostCapabilities');
+    await page.evaluate(([id, hostId]) => window.__notify(id, hostId), [at.child, hostId]);
+  }
   await scenario('33 子の会話の欄の最近の作業場所は、その子のホストの場所', async () => {
     for (const at of [A, B]) {
       await select(at, `ext-${at.side}`, `外で進めた作業 ${at.side}`);
-      await page.evaluate(([id, hostId]) => window.__notify(id, hostId ?? undefined), [at.child, at === A ? null : at.host.hostId]);
+      await openChildNotice(at);
       await page.locator('#workDialog[open]').waitFor(WAIT);
       await page.locator('#workDialog').getByText(`parity child ${at.side}`).first().waitFor(WAIT);
       await page.locator('#wkCwdChip').click();
@@ -312,7 +317,7 @@ try {
   await scenario('32 子の会話の通知は、B でも親の会話の上に重ねて開く', async () => {
     for (const at of [A, B]) {
       await select(at, `ext-${at.side}`, `外で進めた作業 ${at.side}`);
-      await page.evaluate(([id, hostId]) => window.__notify(id, hostId ?? undefined), [at.child, at === A ? null : at.host.hostId]);
+      await openChildNotice(at);
       await page.locator('#workDialog[open]').waitFor(WAIT);
       await page.locator('#workDialog').getByText(`parity child ${at.side}`).first().waitFor(WAIT);
       await titleIs(`会話 ${at.side}`);

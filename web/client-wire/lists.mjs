@@ -22,7 +22,7 @@ import { isOwnHost, ownHostIdOrNull } from '../host-ref.mjs';
 const LIST_KEEP_MAX = 18;
 
 // 関数宣言（下）は、読み込み時に app へ載せる（元の巻き上げと同じに、入口の最初の呼び出しの前に使える）
-Object.assign(app, { jumpToConversation, rowConnItems, selectedMode, commitTitle, applySessionListDelta, openNotificationSettings });
+Object.assign(app, { jumpToConversation, rowConnItems, selectedMode, commitTitle, applySessionListDelta });
 
 export function wireLists() {
   // ---------------------------------------------------------------- 添付
@@ -188,8 +188,9 @@ export function wireLists() {
     openConversation: app.openConversation, nativeNavigation: app.nativeNavigation, narrowView: app.narrowView, setDrawer: app.setDrawer, $: app.$, state: app.state,
     get conversationRows() { return app.conversationRows; }, get hostRows() { return app.hostRows; },
     requestHost: app.requestHost, get settingsConnection() { return app.settingsConnection; }, get onboarding() { return app.onboarding; },
-    // 受信箱・OS の通知のログイン切れの行（target.settings が 'conn:<backend>:<account>'）: 設定 › 接続先 のそのカードを開く
-    openConnection: (backend, account) => {
+    hostState: app.desktopNotices ? id => app.hostConnections.hostStateIfOpen(id) : null,
+    // PC 版以外では、その画面で使っている接続先の一覧を開く。
+    openConnection: app.desktopNotices ? null : (backend, account) => {
       const kind = app.capsOf?.(backend)?.accounts;
       if (kind === 'token' && account) return app.claudeAccounts?.open({ focus: account });
       if (kind === 'agent' && account) return app.agentAccounts?.open(backend, { focus: account });
@@ -231,4 +232,3 @@ function rowConnItems(...args) { return app.rowConnectionMenu.rowConnItems(...ar
 function selectedMode(...args) { return app.historySelectedMode(...args); }
 function commitTitle(...args) { return app.saveHistoryTitle(...args); }
 function applySessionListDelta(...args) { return app.clientSessionList.applySessionListDelta(...args); }
-function openNotificationSettings(...args) { return app.notificationNavigationController.openNotificationSettings(...args); }
