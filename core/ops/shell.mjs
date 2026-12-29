@@ -6,6 +6,7 @@
 //   stop は write（走っている行を止めるだけ。止めた行は「止めました」とそれまでの出力で残る）。
 //   skip は write（次の発言で渡すかの印だけ。コマンドは動かさない）。
 // AI には、終わるまで待った結果（waitMs まで。既定 30 秒）を、出力の末尾を切って返す。画面には今までどおりすぐ runId を返す（出力は shell.* の出来事で流れる）。
+import { maskExcerpt } from './host.mjs';
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import { agentT, t } from '../i18n.mjs';
@@ -28,8 +29,8 @@ const target = (ctx, given) => {
   if (!id && byAgent(ctx)) throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.sessionRequired'));
   return id;
 };
-const tail = (text) => {
-  const s = typeof text === 'string' ? text : '';
+const tail = (ctx, text, truncated) => {
+  const s = typeof text === 'string' ? maskExcerpt(ctx, text, truncated) : '';
   return s.length > SHELL_OUTPUT_CHARS ? { text: s.slice(-SHELL_OUTPUT_CHARS), cut: true } : { text: s, cut: false };
 };
 
@@ -65,7 +66,7 @@ export const shellOps = [
       if (started.duplicate || waitMs === 0) return { runId: started.runId, status: started.duplicate ? 'duplicate' : 'running' };
       const done = await ctx.shell.wait(started.runId, waitMs);
       if (!done) return { runId: started.runId, status: 'running' };
-      const out = tail(done.stdout), err = tail(done.stderr);
+      const out = tail(ctx, done.stdout, done.truncated), err = tail(ctx, done.stderr, done.truncated);
       return { runId: started.runId, status: 'done', exitCode: done.exitCode ?? null, stdout: out.text, ...(done.stderr != null ? { stderr: err.text } : {}),
         truncated: done.truncated === true || out.cut || err.cut, timedOut: done.timedOut === true, stopped: done.stopped === true, durationMs: done.durationMs ?? null,
         ...(done.error ? { error: done.error } : {}) };

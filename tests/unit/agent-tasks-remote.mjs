@@ -9,6 +9,9 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { registry } from '../../core/ops/index.mjs';
+import { createSecretMasker } from '../../core/secret-mask.mjs';
+import { setBeforeCut } from '../../web/before-cut.mjs';
 import { createAgentTasks } from '../../core/agent-tasks.mjs';
 import { createRemoteDelegation } from '../../core/remote-delegation.mjs';
 import { normalizeRequester } from '../../core/remote/agent-protocol.mjs';
@@ -149,9 +152,11 @@ export default async function (t) {
       let rd;
       const dir2 = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-task-remote2-'));
       const hooked2 = hookedTaskStorage(dir2, {});
+      const mask = createSecretMasker();
       const m2 = await createAgentTasks({
+        resultMasker: mask,
         taskStorage: hooked2.taskStorage, dataDir: dir2, log: () => {}, silenceMinutes: 0, commandMinutes: 0,
-        prepare: async () => ({ sessionId: 'x', backend: 'fake' }), execute: async () => ({ outcome: 'ok', text: 'x' }), ready: async () => true, deliver: async () => 'ok',
+        prepare: async () => ({ sessionId: 'x', backend: 'fake' }), execute: async (_row, text) => ({ outcome: 'ok', text }), ready: async () => true, deliver: async () => 'ok',
         cancelHost: row => rd.cancelHost(row),
       });
       rd = createRemoteDelegation({ bridge, tasks: () => m2, agentT: (_l, key) => key, cards, locale: () => 'ja' });
@@ -266,8 +271,61 @@ export default async function (t) {
         await sleep(100);
         t.ok('取り込み: ホストを消すと、動いていた写しは理由付きで終わる（hostUnlinked）', [6, 7].every(n => m2.get(ID(n)).status === 'failed' && /hostUnlinked/.test(m2.get(ID(n)).error) && m2.get(ID(n)).hostLost === true));
 
-        // ---- 早期記録（send の答えで先に知った指示）: 表示契約の形で持ち、読み出しへ足す。溜まり続けない
+        // 端末でだけ伏せる値がある場合も、委譲の結果は読み手によらず同じ位置で読む。
         nowHosts = [host({ view: true })];
+        const token = 'fixture-' + 'Q'.repeat(31);
+        mask.set([token]);
+        setBeforeCut(text => mask.json(text));
+        try {
+          for (const long of [false, true]) {
+            const raw = '前' + token + '中'.repeat(long ? 15950 : 3) + token + '後'.repeat(long ? 80 : 1);
+            const expected = mask.json(raw);
+            const localJob = await m2.call('conv', 'pleiad_delegate', { backend: 'fake', task: raw });
+            await m2.call('conv', 'pleiad_task_wait', { taskId: localJob.taskId });
+            const n = long ? 41 : 40;
+            await add2(n);
+            const task = { taskId: ID(n), status: 'completed', result: raw.slice(0, 16000), resultLength: raw.length, updatedAt: 10 };
+            respond = (_op, { offset = 0 }) => ({ task, taskId: task.taskId, status: task.status,
+              result: raw.slice(offset, offset + 16000), resultOffset: offset, resultLength: raw.length,
+              nextOffset: offset + 16000 < raw.length ? offset + 16000 : null });
+            if (long) {
+              await m2.mirror(task.taskId, { result: task.result, resultLength: task.resultLength });
+              const partial = m2.get(task.taskId);
+              t.ok('受信途中の写しは確定した本文までを数える', partial.result === expected.slice(0, expected.lastIndexOf('***'))
+                && partial.resultLength === partial.result.length);
+            }
+            for (const remote of [false, true]) {
+              const taskId = remote ? ID(n) : localJob.taskId;
+              const delegation = { get: (id, offset) => m2.get(id, offset), call: (owner, name, args) => remote
+                ? rd.taskCall({ owner, name, args, lng: 'ja' }) : m2.call(owner, name, args) };
+              for (const reader of [mask, createSecretMasker()]) {
+                const read = async (op, offset) => {
+                  const reply = await registry.invoke({ by: 'agent', via: 'mcp', sessionId: 'conv' },
+                    'delegation.' + op, offset == null ? { taskId } : { taskId, offset },
+                    { delegation, secretMaskForActor: async () => reader, modeOf: async () => ({ scope: 'workspace', autonomy: 'ask' }) });
+                  if (!reply.ok) throw new Error(op + ' ' + reply.code);
+                  return reply.result;
+                };
+                const matches = (page, offset) => page?.result === expected.slice(offset, offset + 16000)
+                  && page.resultOffset === offset && page.resultLength === expected.length
+                  && page.nextOffset === (offset + 16000 < expected.length ? offset + 16000 : null);
+                const first = await read('taskWait');
+                const label = [remote ? 'ホスト' : '手元', long ? '長文' : '短文', reader.size ? '全件' : '渡した値あり'].join('・');
+                t.ok('委譲の完了を待った結果の先頭と字数 ' + label, matches(first, 0));
+                for (const op of ['status', 'taskStatus']) {
+                  const middle = await read(op, 2);
+                  const rest = await read(op, first.nextOffset ?? 4);
+                  t.ok('委譲の結果の読み始めと続き ' + op + ' ' + label, matches(middle, 2) && matches(rest, first.nextOffset ?? 4));
+                }
+              }
+            }
+            nowHosts = [host({ state: 'offline' })];
+            const offline = await rd.taskCall({ owner: 'conv', name: 'pleiad_task_status', args: { taskId: ID(n), offset: 2 }, lng: 'ja' });
+            t.ok('オフラインでも写しの指定位置から読む', offline.hostOffline && offline.result === expected.slice(2, 16002));
+            nowHosts = [host({ view: true })];
+          }
+        } finally { setBeforeCut(null); respond = null; }
+        // ---- 早期記録（send の答えで先に知った指示）: 表示契約の形で持ち、読み出しへ足す。溜まり続けない
         const CONTRACT = ['id', 'at', 'state', 'text', 'deliveryId', 'nativeId', 'anchor', 'nextTurn'];
         const viewOf = id => rd.view({ taskId: id });
         await add2(30);

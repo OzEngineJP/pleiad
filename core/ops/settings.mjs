@@ -37,6 +37,7 @@ import { routingVersion } from '../routing-history.mjs';
 import { AGENTS } from '../backends/agents.mjs';
 import { ANYWHERE, DESKTOP_PC, PC_HOST } from '../../web/shows-rule.mjs';
 import { defineOp, defineSetting, OpError, stableStringify } from './registry.mjs';
+import { clipText } from './host.mjs';
 import { maxRisk } from './policy.mjs';
 
 const prefs = async (ctx) => (await ctx.prefs?.()) ?? {};
@@ -78,7 +79,7 @@ const plainPref = (key, check, { nullable = false } = {}) => ({
 
 const knownValue = (key) => async (ctx, value, { backend }) => {
   if (backend !== undefined && !ctx.host.hasBackend(backend)) throw invalid(ctx, `backend: ${backend}`, t('agents.unknown'));
-  if (!(await ctx.host.knows(key, value, backend))) throw invalid(ctx, `${key}: ${String(value).slice(0, 80)}`);
+  if (!(await ctx.host.knows(key, value, backend))) throw invalid(ctx, `${key}: ${clipText(ctx, String(value), 80).text}`);
   return value;
 };
 
@@ -129,7 +130,7 @@ export const settings = [
     ...plainPref('locale', (ctx, v) => { if (!LOCALE_SETTINGS.includes(v)) throw invalid(ctx, `locale: ${v}`, t('errors.unknownLocale', { value: v })); return v; }) }),
   defineSetting({ key: 'backend', shows: ANYWHERE, summary: S('backend'), risk: 'write', riskReason: `The default agent for new conversations. ${PICK_ABOUT}`,
     schema: z.string(), default: '', read: fromPrefs('backend'),
-    ...plainPref('backend', (ctx, v) => { if (typeof v !== 'string' || !ctx.host.hasBackend(v)) throw invalid(ctx, `backend: ${String(v).slice(0, 40)}`, t('agents.unknown')); return v; }) }),
+    ...plainPref('backend', (ctx, v) => { if (typeof v !== 'string' || !ctx.host.hasBackend(v)) throw invalid(ctx, `backend: ${clipText(ctx, String(v), 40).text}`, t('agents.unknown')); return v; }) }),
   // 範囲の層から外す（settings.reset）のは、モジュールが持つ状態と順を崩すので断る（botEnabled・memoryAutoLearn・plyInstructions の reset: false）
   defineSetting({ key: 'botEnabled', shows: ANYWHERE, summary: S('botEnabled'), risk: 'human-only', sync: false, reset: false,
     prefKeys: ['botEnablement'], schema: z.boolean(), default: false,
@@ -139,7 +140,7 @@ export const settings = [
   // 旧全体設定の 4 件（memoryLearn*・memoryAutoLearn）は bot ごとの設定へ写すために 1 回だけ読む。画面の保存は通すが、agent の操作（一覧・取得・設定）には出さない（agentHidden）
   defineSetting({ key: 'memoryLearnBackend', shows: ANYWHERE, agentHidden: true, summary: S('memoryLearnBackend'), risk: 'write', riskReason: PICK_ABOUT,
     schema: z.string(), default: '', read: fromPrefs('memoryLearnBackend'),
-    ...plainPref('memoryLearnBackend', (ctx, v) => { if (v !== '' && !ctx.host.hasBackend(v)) throw invalid(ctx, `memoryLearnBackend: ${String(v).slice(0, 40)}`); return v; }) }),
+    ...plainPref('memoryLearnBackend', (ctx, v) => { if (v !== '' && !ctx.host.hasBackend(v)) throw invalid(ctx, `memoryLearnBackend: ${clipText(ctx, String(v), 40).text}`); return v; }) }),
   defineSetting({ key: 'memoryLearnAt', shows: ANYWHERE, agentHidden: true, summary: S('memoryLearnAt'), risk: 'write', riskReason: WRITE_ABOUT,
     schema: z.string(), default: '02:00', read: fromPrefs('memoryLearnAt'),
     ...plainPref('memoryLearnAt', (ctx, v) => { if (typeof v !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) throw invalid(ctx, 'memoryLearnAt: HH:MM'); return v; }) }),
@@ -174,7 +175,7 @@ export const settings = [
     schema: z.string(), default: '', read: fromPrefs('model'), ...plainPref('model', knownValue('model')) }),
   defineSetting({ key: 'effort', shows: ANYWHERE, summary: S('effort'), risk: 'write', riskReason: `The default thinking depth for new conversations. ${PICK_ABOUT}`,
     schema: z.string(), default: '', read: fromPrefs('effort'),
-    ...plainPref('effort', (ctx, v) => { if (typeof v !== 'string' || !/^[a-z]{0,20}$/.test(v)) throw invalid(ctx, `effort: ${String(v).slice(0, 40)}`); return v; }) }),
+    ...plainPref('effort', (ctx, v) => { if (typeof v !== 'string' || !/^[a-z]{0,20}$/.test(v)) throw invalid(ctx, `effort: ${clipText(ctx, String(v), 40).text}`); return v; }) }),
   // エージェントのシェルのツール。エージェントごとに native（エージェントのもの）か ply（Pleiad の pleiad_shell だけ）。渡した分を重ねる。
   // null で全部を既定（エージェントの記述の shellDefault）に戻す。pleiad_shell も会話の承認モードで聞くので、どちらへ替えても関所は緩まない
   defineSetting({ key: 'shellTool', shows: ANYWHERE, summary: S('shellTool'), risk: 'write', riskReason: `Which shell tool each agent uses: its own, or Pleiad's pleiad_shell, which asks for approval under the same approval modes. ${PICK_ABOUT}`,
@@ -182,7 +183,7 @@ export const settings = [
     normalize: async (ctx, v) => {
       if (v === null) return { after: null };
       const rows = v && typeof v === 'object' && !Array.isArray(v) ? Object.entries(v) : null;
-      if (!rows || rows.some(([id, choice]) => !/^[a-z][a-z0-9-]{0,30}$/.test(id) || !['native', 'ply', 'pleiad'].includes(choice))) throw invalid(ctx, `shellTool: ${JSON.stringify(v)?.slice(0, 80)}`);
+      if (!rows || rows.some(([id, choice]) => !/^[a-z][a-z0-9-]{0,30}$/.test(id) || !['native', 'ply', 'pleiad'].includes(choice))) throw invalid(ctx, `shellTool: ${clipText(ctx, JSON.stringify(v), 80).text}`);
       const normalized = Object.fromEntries(rows.map(([id, choice]) => [id, acceptOwnerValueS1(choice)]));
       return { after: { ...((await prefs(ctx)).shellTool ?? {}), ...normalized } };
     },
@@ -222,7 +223,7 @@ export const settings = [
   defineSetting({ key: 'mode', shows: ANYWHERE, sync: false, summary: S('mode'), risk: 'human-only', schema: z.string(), default: '', read: fromPrefs('mode'), ...plainPref('mode', knownValue('mode')) }),
   // 既定のアカウントを替えると、新しい会話が別の契約・課金で動く。アカウントは human-only
   defineSetting({ key: 'claudeAccount', shows: PC_HOST, sync: false, summary: S('claudeAccount'), risk: 'human-only', schema: z.string().nullable(), default: null, read: fromPrefs('claudeAccount'),
-    ...plainPref('claudeAccount', async (ctx, v) => { if (!(await ctx.host.accountIds()).includes(v)) throw invalid(ctx, `claudeAccount: ${String(v).slice(0, 40)}`); return v; }, { nullable: true }) }),
+    ...plainPref('claudeAccount', async (ctx, v) => { if (!(await ctx.host.accountIds()).includes(v)) throw invalid(ctx, `claudeAccount: ${clipText(ctx, String(v), 40).text}`); return v; }, { nullable: true }) }),
   // 読むのは既定のエージェントの行（backends[backend].account）なので、出どころもその行で見る（perBackend）
   defineSetting({ key: 'account', shows: PC_HOST, sync: false, perBackend: true, summary: S('account'), risk: 'human-only', schema: z.string().nullable(), default: null,
     read: async (ctx) => { const p = await prefs(ctx); return p.backends?.[p.backend]?.account ?? null; },
@@ -266,7 +267,7 @@ export const settings = [
     riskExamples: [{ before: [], after: [siteExample], risk: 'guarded' }, { before: [siteExample], after: [], risk: 'write' }, { before: [siteExample], after: [askSiteExample], risk: 'write' },
       { before: [askSiteExample], after: [], risk: 'guarded' }],
     schema: z.array(site), default: [], read: fromPrefs(key),
-    normalize: (ctx, v) => { if (!validBrowserPref(key, v)) throw invalid(ctx, `${key}: ${JSON.stringify(v)?.slice(0, 80)}`); return { after: v }; },
+    normalize: (ctx, v) => { if (!validBrowserPref(key, v)) throw invalid(ctx, `${key}: ${clipText(ctx, JSON.stringify(v), 80).text}`); return { after: v }; },
     write: (ctx, v) => ctx.writes.browserPref(key, v) })),
   // 設定 › ブラウザーの操作（docs/specs/host.md）。権限と許可したサイトは、上の確認のスイッチ・2 つの一覧から作る（web/operation-access.mjs）。
   // 使用しないは会話にブラウザーを渡さず、AI のブラウザーの道具も断る
@@ -298,13 +299,13 @@ export const settings = [
   // どちらも選ぶ・書き添えるだけで、サイトの許可には触らない（許可の鍵はプロフィールごと）
   defineSetting({ key: 'chromeProfileNotes', shows: PC_HOST, sync: false, summary: S('chromeProfileNotes'), risk: 'write', riskReason: `Notes shown next to the Chrome profiles. ${WRITE_ABOUT}`,
     schema: z.array(z.object({ browser: z.string(), dir: z.string(), note: z.string() })), default: [], read: fromPrefs('chromeProfileNotes'),
-    ...plainPref('chromeProfileNotes', (ctx, v) => { if (!validProfileNotes(v)) throw invalid(ctx, `chromeProfileNotes: ${JSON.stringify(v)?.slice(0, 80)}`); return v; }) }),
+    ...plainPref('chromeProfileNotes', (ctx, v) => { if (!validProfileNotes(v)) throw invalid(ctx, `chromeProfileNotes: ${clipText(ctx, JSON.stringify(v), 80).text}`); return v; }) }),
   // 使ってよいプロフィールの外は選べない（足すのは chromeProfiles を人が広げる。ここで足すと AI が write で関所を緩められる）
   defineSetting({ key: 'chromeNewProfile', shows: PC_HOST, sync: false, summary: S('chromeNewProfile'), risk: 'write', riskReason: `The Chrome profile new conversations start with, among the profiles allowed in chromeProfiles. ${PICK_ABOUT}`,
     schema: z.object({ browser: z.string(), dir: z.string() }).nullable(), default: null, read: fromPrefs('chromeNewProfile'),
     ...plainPref('chromeNewProfile', async (ctx, v) => {
-      if (!validProfileRef(v)) throw invalid(ctx, `chromeNewProfile: ${JSON.stringify(v)?.slice(0, 80)}`);
-      if (chromeProfilesError((await prefs(ctx)).chromeProfiles ?? null, v)) throw invalid(ctx, `chromeNewProfile: ${JSON.stringify(v).slice(0, 80)} is not in chromeProfiles`);
+      if (!validProfileRef(v)) throw invalid(ctx, `chromeNewProfile: ${clipText(ctx, JSON.stringify(v), 80).text}`);
+      if (chromeProfilesError((await prefs(ctx)).chromeProfiles ?? null, v)) throw invalid(ctx, `chromeNewProfile: ${clipText(ctx, JSON.stringify(v), 80).text} is not in chromeProfiles`);
       return v;
     }, { nullable: true }) }),
   // 使ってよいプロフィール（null は全部）。新しい会話のプロフィールは必ず含み、空にはできない。足す・全部に戻す向きは関所を緩めるので guarded
@@ -362,7 +363,7 @@ export const settings = [
     normalize: async (ctx, v) => {
       if (v === null) return { after: withComputerAccess(computerUsePrefs({})), arg: null };   // 既定に戻す
       const current = computerUsePrefs(await prefs(ctx));
-      const bad = () => invalid(ctx, `computerUse: ${JSON.stringify(v)?.slice(0, 80)}`);
+      const bad = () => invalid(ctx, `computerUse: ${clipText(ctx, JSON.stringify(v), 80).text}`);
       let input = v;
       if (v && typeof v === 'object' && !Array.isArray(v) && v.access !== undefined) {
         const { access, ...rest } = v;

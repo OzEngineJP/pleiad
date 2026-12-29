@@ -16,7 +16,7 @@ import { setHostHtml } from '../md-decorations.mjs';
 import { fillPost, describeCall, authorInfo, selfFace, wireAttachmentZoom, whenText, vanishedTurnPost, paintActivity } from './post.mjs';
 import { createThreadComposer as defaultCreateThreadComposer, withReaction, getSelfPerson, answerTodoWait, showSendingRow } from '../generated/react.mjs';
 import { buildComposer, composerEls, createComposer } from '../composer/composer.mjs';
-import { draftStore, persistDrafts } from './ch-drafts.mjs';
+import { draftStore, persistDrafts, watchDrafts } from './ch-drafts.mjs';
 import { channelHosts, singleLocalHost } from '../workspace-hosts.mjs';
 import { shownBot } from './plain-bot.mjs';
 import { createWorkPlaces } from './work-places.mjs';
@@ -149,7 +149,7 @@ export function createThread(host) {
   const composer = (host.createThreadComposer ?? defaultCreateThreadComposer)({
     host,
     // md-editor.mjs 経由で generated/react.mjs を読む部品は、束ねる側から読めないのでここで渡す
-    kit: { buildComposer, composerEls, createComposer, draftStore, persistDrafts },
+    kit: { buildComposer, composerEls, createComposer, draftStore, persistDrafts, watchDrafts },
     place: {
       onOpen: () => {
         const sid = receiverSession()?.sessionId;

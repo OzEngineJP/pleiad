@@ -14,7 +14,7 @@ import { CHILD_LIST_PAGE, CHILD_ROWS_PER_PARENT } from '../../web/background-mod
 import { agentT, t } from '../i18n.mjs';
 import { modePosition, scopeRank, autonomyRank } from '../modes.mjs';
 import { defineOp, OpError } from './registry.mjs';
-import { clip, FAILED, pageOf, PAGE_MAX } from './host.mjs';
+import { clipText, FAILED, pageOf, PAGE_MAX } from './host.mjs';
 import { byAgent, maskTree, run } from './redact.mjs';
 
 const D = (id, key) => `agent:ops.sessions.${id}.${key}`;
@@ -43,9 +43,6 @@ function target(ctx, given, humanText = sessionRequired) {
 }
 /** 画面の読み取りは id が揃っていなければ今までの文で断る */
 const need = (ok, text) => { if (!ok) throw new OpError(FAILED, text()); };
-/** 文字列の欄を、末尾を残して切る（出力は終わりの方が大事） */
-const tailOf = (s, n) => (s.length > n ? s.slice(-n) : s);
-
 /** 切り替え先の最初の承認モードが、今のモードよりどれかの軸で緩いか（範囲が広い・聞く回数が少ない） */
 export function loosens(from, to) {
   const a = modePosition(from), b = modePosition(to);
@@ -123,8 +120,10 @@ export const sessionWorkOps = [
       if (!taskId) return maskTree({ tasks: await ctx.sessionWork.backgroundTasks(id) });
       const { task } = await ctx.sessionWork.background(id, taskId);
       if (!task) return { task: null };
-      const cut = Object.fromEntries(Object.entries(task).map(([k, v]) => [k, typeof v === 'string' && v.length > chars ? tailOf(v, chars) : v]));
-      const long = Object.values(task).some((v) => typeof v === 'string' && v.length > chars);
+      // 出力は末尾を残す。長さを判定する前に伏せる。
+      const shown = Object.entries(ctx.secretMask ? ctx.secretMask.deep(task) : task);
+      const cut = Object.fromEntries(shown.map(([k, v]) => [k, typeof v === 'string' && v.length > chars ? v.slice(-chars) : v]));
+      const long = shown.some(([, v]) => typeof v === 'string' && v.length > chars);
       return maskTree({ task: { ...cut, ...(long ? { truncated: true } : {}) } });
     }),
   }),
@@ -166,7 +165,7 @@ export const sessionWorkOps = [
     handler: (ctx, { sessionId: given, toolId, limit: n, cursor: c }) => run(ctx, async () => {
       const id = target(ctx, given, agentIdsRequired);
       if (toolId) return ctx.sessionWork.findSubagent(id, toolId);
-      const page = pageOf(ctx, await ctx.sessionWork.subagents(id), { limit: n, cursor: c });
+      const page = pageOf(ctx, await ctx.sessionWork.subagents(id, ctx.secretMask), { limit: n, cursor: c });
       return { total: page.total, subagents: maskTree(page.items), next: page.next };
     }),
   }),
@@ -218,12 +217,14 @@ export const sessionWorkOps = [
       const id = target(ctx, given, agentIdsRequired);
       const got = await ctx.sessionWork.readSubagent(id, agentId);
       const page = pageOf(ctx, got.messages ?? [], { limit: n, cursor: c });
-      const text = (s) => String(s ?? '');
       return maskTree({
         agentId: got.agentId, sessionId: got.sessionId, origin: got.origin ?? null,
-        prompt: got.prompt == null ? null : clip(got.prompt, chars), total: page.total, next: page.next,
-        messages: page.items.map((m) => ({ role: m.role, at: m.at ?? null, text: clip(m.text, chars), ...(text(m.text).length > chars ? { truncated: true } : {}),
-          ...(m.tools?.length ? { tools: m.tools } : {}), ...(m.model ? { model: m.model } : {}) })),
+        prompt: got.prompt == null ? null : clipText(ctx, got.prompt, chars).text, total: page.total, next: page.next,
+        messages: page.items.map((m) => {
+          const { text, truncated } = clipText(ctx, m.text, chars);
+          return { role: m.role, at: m.at ?? null, text, ...(truncated ? { truncated } : {}),
+            ...(m.tools?.length ? { tools: m.tools } : {}), ...(m.model ? { model: m.model } : {}) };
+        }),
       });
     }),
   }),

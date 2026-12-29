@@ -613,7 +613,7 @@ export const channelOps = [
     }),
     output: z.object({ hits: z.array(z.unknown()) }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'search'], positional: ['query'] } },
-    handler: (ctx, args) => run(ctx, () => ctx.channels.search(args, { visible: channelFilter(ctx) })),
+    handler: (ctx, args) => run(ctx, () => ctx.channels.search(args, { visible: channelFilter(ctx), masker: ctx.secretMask })),
   }),
 
   defineOp({
