@@ -40,7 +40,7 @@ function sideRow(row, homes) {
  * @param {() => void} o.onChange
  * @param {Storage} o.storage この端末の控え（個人の行だけ。200 行まで）
  */
-export function createOtherRows({ stores, hosts, connectionOf, workspaceId, workspaceReady, isHome, onChange, storage, createList }) {
+export function createOtherRows({ stores, hosts, connectionOf, workspaceId, workspaceReady, isHome, onChange, storage, createList, visible = () => true, keep = () => [], prepare }) {
   const listeners = new Set();
   function changed() {
     onChange();
@@ -126,38 +126,50 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
       if (at.details.has(id) || at.removed.has(id)) continue;
       const connection = connectionOf(id);
       if (!connection) continue;
-      const entry = { connection, list: createList?.(), rows: new Map(), bots: [] };
+      const entry = { connection, list: createList?.({ window: { active: () => false, keep: () => keep(id) } }), rows: new Map(), bots: [] };
       at.details.set(id, entry);
       if (!entry.list) continue;
       const active = () => at === now && at.details.get(id) === entry && connection.state === 'ready';
       const refresh = async () => {
-        if (!active()) return;
-        if (entry.busy) { entry.again = true; return; }
-        entry.busy = true;
+        entry.dirty = false;
+        entry.kept = keep(id)[0];
         try {
+          prepare?.(id);
           const args = entry.list.args();
           const reply = await connection.command('listSessions', { ...args, workspaceId: at.workspace }, { bulk: true });
           if (!active()) return;
           const rows = entry.list.apply(reply, args);
+          entry.failed = false;
           entry.rows = new Map(rows.map(row => [row.id, row]));
           entry.bots = rows.filter(row => row.bot);
           shapes = new WeakMap();
           seen = {};
           changed();
-        } catch { /* 古いホスト・切断時は保存先の要約を残す */ }
-        finally {
-          entry.busy = false;
-          if (entry.again) { entry.again = false; schedule(); }
-        }
+        } catch { entry.failed = true; }
       };
       const schedule = () => {
         clearTimeout(entry.timer);
-        entry.timer = setTimeout(refresh, 200);
+        entry.timer = setTimeout(() => {
+          if (entry.pending) entry.again = true;
+          else entry.load();
+        }, 200);
       };
       entry.off = connection.subscribe(frame => {
         if (frame.kind === 'event' && frame.event?.type === 'sessionsChanged') schedule();
       });
-      entry.initial = refresh();
+      entry.dirty = true;
+      entry.load = () => {
+        if (!visible()) { entry.dirty = true; return; }
+        if (entry.pending || !active()) return entry.pending;
+        clearTimeout(entry.timer);
+        entry.pending = refresh().finally(() => {
+          entry.pending = null;
+          if (active() && (entry.again || entry.kept !== keep(id)[0])) schedule();
+          entry.again = false;
+        });
+        return entry.pending;
+      };
+      entry.load();
     }
   }
 
@@ -322,8 +334,14 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
     hasOlder: () => Boolean(remaining(now).length),
     loadingOlder: () => Boolean(now?.loading),
     botSessions: hostId => now?.workspace === workspaceId() ? now?.details.get(hostId)?.bots ?? [] : [],
-    initial: hostId => now?.details.get(hostId)?.initial,
-    detail: (hostId, id) => now?.workspace === workspaceId() ? now?.details.get(hostId)?.rows.get(id) : null,
+    show() {
+      if (!now || !visible() || now.workspace !== workspaceId()) return;
+      for (const [id, entry] of now.details) {
+        if (entry.dirty || entry.kept !== keep(id)[0]) entry.load?.();
+      }
+    },
+    retry: hostId => now?.details.get(hostId)?.load?.(),
+    detail: (hostId, id) => now?.workspace === workspaceId() && !now?.details.get(hostId)?.failed ? now?.details.get(hostId)?.rows.get(id) : null,
     /** 脇に出す行と、つながっていないホスト・版が古くて読めないホスト。変わらなければ同じ物を返す */
     view: current,
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },

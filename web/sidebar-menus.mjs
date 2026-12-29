@@ -37,7 +37,7 @@ export function createSidebarMenus({
   }
 
   /** 親の会話の操作に、グループごとの状態変更を加える。 */
-  function familyMenu(root, members, x, y) {
+  function familyMenu(root, members, x, y, existing) {
     const count = members.length;
     const ungroup = t("session.menu.ungroup");
     rowMenu(root, x, y, [
@@ -51,13 +51,13 @@ export function createSidebarMenus({
         { sep: true },
         { label: t("session.menu.clearStatus"), onClick: () => moveGroup(root, "") },
       ] },
-    ]);
+    ], existing);
   }
 
   /**
    * 会話の操作のメニュー（脇の行の右クリック・「…」、701px以上のタイトル行の「…」）。lead は先頭への追加項目。
    */
-  function rowMenu(s, x, y, lead = []) {
+  function rowMenu(s, x, y, lead = [], existing) {
     let vocab = null, efforts = null, conns = null;
     let waitingVisible = false;
     const known = side.statusChoices();   // 脇の見出しと同じ候補（web/side.mjs の statusChoices）
@@ -144,7 +144,8 @@ export function createSidebarMenus({
     return items;
     };
     const title = s.title && s.title !== "(no title)" ? s.title : t("session.untitled");
-    const update = showSidebarMenu(x, y, paint(), title);
+    const update = existing ?? showSidebarMenu(x, y, paint(), title);
+    if (existing) update(paint(), title);
     const repaint = () => { if (!disposed) update(paint(), title); };
     const timer = setTimeout(() => { timers.delete(timer); waitingVisible = true; repaint(); }, 150);
     timers.add(timer);

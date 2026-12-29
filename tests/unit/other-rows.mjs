@@ -3,6 +3,7 @@
 import { setTimeout as wait } from 'node:timers/promises';
 import { sampleRow } from '../../relay/rows/conformance.mjs';
 import { setOwnHostSource } from '../../web/host-ref.mjs';
+import { createSessionListSync } from '../../web/session-list-sync.mjs';
 import { createOtherRows } from '../../web/rows/other-rows.mjs';
 import { createNoticeCarry } from '../../web/rows/notice-carry.mjs';
 import { createHostMemory } from '../../web/plus-host-memory.mjs';
@@ -58,13 +59,14 @@ function link(rows, { state = 'ready', cloud = false } = {}) {
     subscribe(listener) { frames.add(listener); return () => frames.delete(listener); },
     onState(listener) { states.add(listener); return () => states.delete(listener); },
     become(next) { at.state = next; for (const listener of states) listener(next); },
-    changed() { at.seq++; for (const listener of frames) listener({ kind: 'event', event: { type: 'rowsChanged' } }); },
+    changed(type = 'rowsChanged') { at.seq++; for (const listener of frames) listener({ kind: 'event', event: { type } }); },
   });
 }
 
-function openSide({ stores = [], links = {}, workspace = null, homes = [], disk = new Map() } = {}) {
+function openSide({ stores = [], links = {}, workspace = null, homes = [], disk = new Map(), options } = {}) {
   const env = { stores, links, workspace, homes, disk };
   env.other = createOtherRows({
+    ...options,
     stores: async () => env.unknown ? null : env.failing ? Promise.reject(new Error('ipc')) : env.stores.map(([key, s]) => ({ key, target: key, plus: key === 'plus', list: s.list, changes: s.changes, read: s.read, watch: s.watch })),
     hosts: () => [{ id: OWN, state: 'ready', askable: true }, ...Object.entries(env.links).map(([id, c]) => ({ id, state: c.state, askable: c.state === 'ready' }))],
     connectionOf: id => env.links[id],
@@ -81,6 +83,42 @@ const sorted = titles => titles.split(',').sort().join();
 
 export default async function (t) {
   setOwnHostSource(() => OWN);
+  {
+    const conn = link([]), calls = [], prepared = [];
+    let visible = false, current = 'open';
+    conn.command = async (cmd, args) => {
+      calls.push({ cmd, args });
+      if (calls.length === 1) throw new Error('retry');
+      return { full: true, seq: String(calls.length), rows: [{ id: 'open', cwd: '/demo' }] };
+    };
+    const { other } = openSide({ stores: [['server:s', shelf([row(A, 'open')])]], links: { [A]: conn },
+      options: { visible: () => visible, createList: createSessionListSync, prepare: id => prepared.push(id),
+        keep: id => id === A && current ? [current] : [] } });
+    await other.sync();
+    t.ok('一覧を閉じている間は会話の詳細もエージェントも読まない', !calls.length && !prepared.length);
+    visible = true;
+    other.show();
+    await tick();
+    t.ok('表示時に一覧用の行と開いた家族を頼む', calls[0]?.cmd === 'listSessions' && calls[0].args.listed
+      && calls[0].args.keep.join() === 'open' && prepared[0] === A);
+    await other.retry(A);
+    t.ok('失敗後は次の通知を待たずに再取得', calls.length === 2 && other.detail(A, 'open')?.cwd === '/demo');
+    for (let i = 0; i < 20; i++) conn.changed('sessionsChanged');
+    await wait(300);
+    t.ok('連続した更新を差分 1 回にまとめる', calls.length === 3 && calls[2].args.since === '2');
+    visible = false;
+    conn.changed('sessionsChanged');
+    await wait(300);
+    t.ok('非表示中の通知では読まない', calls.length === 3);
+    visible = true;
+    other.show();
+    await tick();
+    t.ok('再表示時に追いつく', calls.length === 4);
+    current = null;
+    other.show();
+    t.ok('開いた会話が別のホストへ移れば家族を外す', calls.length === 5 && !calls[4].args.keep.length);
+    other.dispose();
+  }
   {
     const store = shelf([row(A, 'new')]);
     store.olderThan = 50;

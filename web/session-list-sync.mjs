@@ -491,12 +491,14 @@ export function mountSessionSidebar(ports) {
     onMoreThreads: () => threadIndex.more(),
     onMoreExternal: () => otherRows.hasOlder() ? otherRows.more() : ports.loadMoreExternal?.(),
     visible: listVisible,
-    onVisible: () => ports.widenList?.(),
+    onVisible: () => { otherRows.show(); ports.widenList?.(); },
   });
 
   // ほかのホストの会話とスレッドの行。自分のホストの行（state.sessions・threadIndex）とは、描く時に合わせる（web/sidebar-rows.mjs）
   const otherRows = createOtherRows({
-    createList: createSessionListSync,
+    createList: createSessionListSync, visible: () => frame?.active !== false && listVisible(),
+    keep: id => ports.currentHostId?.() === id && state.current ? [state.current] : [],
+    prepare: id => ports.hostAgents?.listOn(id),
     stores: async () => {
       const items = screenItems();
       if (!items?.settled()) return null;
@@ -541,17 +543,26 @@ export function mountSessionSidebar(ports) {
     labelOf: id => ports.labelOf(id),
   });
   const writesOf = s => isOtherHost(s.hostId) ? sidebars.of(s.hostId).writes : ports.sidebarWrites;
-  async function context(s, x, y, members) {
+  function context(s, x, y, members) {
     if (!isOtherHost(s.hostId)) return members ? ports.menus.familyMenu(s, members, x, y)
       : s.thread ? threadMenu(s, x, y) : ports.rowMenu(s, x, y);
     const { hostId, id } = s;
     if (s.thread || otherRows.offline(hostId)) return otherRowActions.menu(s, x, y);
-    await otherRows.initial(hostId);
-    if (!otherRows.detail(hostId, id)) return otherRowActions.menu(s, x, y);
-    if (!ports.hostAgents.listOn(hostId)) await ports.hostAgents.reloadList(hostId);
-    if (!ports.hostAgents.listOn(hostId) || !otherRows.detail(hostId, id)) return otherRowActions.menu(s, x, y);
-    const { menus } = sidebars.of(hostId);
-    return members ? menus.familyMenu(s, members, x, y) : menus.rowMenu(otherRows.find(hostId, id) ?? s, x, y);
+    const ready = () => otherRows.detail(hostId, id) && ports.hostAgents.listOn(hostId);
+    const full = update => {
+      const row = otherRows.find(hostId, id);
+      if (!row) return;
+      const { menus } = sidebars.of(hostId);
+      if (members) menus.familyMenu(row, members, x, y, update);
+      else menus.rowMenu(row, x, y, [], update);
+    };
+    if (ready()) return full();
+    // 読み込み中も操作できる項目はすぐ出し、開いているメニューだけを差し替える。
+    const update = otherRowActions.menu(s, x, y);
+    void Promise.all([
+      otherRows.detail(hostId, id) ? null : otherRows.retry(hostId),
+      ports.hostAgents.listOn(hostId) ? null : ports.hostAgents.reloadList(hostId),
+    ]).then(() => { if (update && ready()) full(update); });
   }
   const otherRowActions = createOtherRowActions({
     carryItems: row => ports.channelsUi?.carryItems(row) ?? [],
@@ -590,6 +601,7 @@ export function mountSessionSidebar(ports) {
 
   const activityOf = hostId => activityForHost(hostId, state, ports.hostActivity, ownHostIdOrNull());
   function renderSessions() {
+    otherRows.show();
     ports.workComposer?.paintControls();
     const cloud = ports.cloudStatus;
     const freshCloud = cloud?.freshCloud;
