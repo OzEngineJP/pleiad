@@ -136,6 +136,26 @@ try {
     };
     muted.clear();
     const exercise = width === 1280 && theme === 'light';
+    // 組織と共有の同意は手元の PC に書く。別の PC（クラウドも）を選んだ状態からは操作できない。
+    const consentSwitch = toggle('メンバーにこの PC を使ってもらう');
+    const consented = async () => (await local.client.cmd('sharedHostPolicy')).consented;
+    for (const away of [remote, cloud]) {
+      await go('remote/share', away);
+      const line = lane.getByText(new RegExp('メンバーに使ってもらう設定は、' + away.name + ' ?の前で変えます'));
+      await line.or(consentSwitch).first().waitFor();
+      const offered = await consentSwitch.count();
+      if (offered) {
+        await consentSwitch.click();
+        await page.locator('dialog.confirm-dialog[open] button').last().click();
+        await until(consented, 'local consent written');
+      }
+      assert.deepEqual({ offered, consented: await consented() }, { offered: 0, consented: false });
+      assert.equal(await lane.locator('.settings-page-body').getByRole('switch').count(), 0);
+      if (away === remote) await shot('12-組織と共有-別の PC');
+    }
+    await pick(local);
+    await consentSwitch.waitFor();
+    await shot('13-組織と共有-この PC');
     await go('chat');
     await button.click();
     await page.locator('.settings-host-menu input').nth(1).waitFor();
