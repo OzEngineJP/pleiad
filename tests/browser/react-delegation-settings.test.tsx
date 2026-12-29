@@ -561,6 +561,13 @@ test('the screen warns when delegation is on without a key, and without a usable
   await mount(server);
   expect(screen.getByText(/routing\.settings\.effective\.noKey/)).toBeTruthy();
   expect(screen.getByText(/routing\.settings\.effective\.noCandidates/)).toBeTruthy();
+  // 押すと、本文ごと先頭へ戻す（一覧だけを送ると、上に残る見出しとタブの下に隠れる）
+  document.body.classList.add('settings-content');
+  const scrollTo = document.body.scrollTo = vi.fn() as any;
+  fireEvent.click(screen.getByRole('button', { name: 'routing.settings.effective.viewCandidates' }));
+  document.body.classList.remove('settings-content');
+  expect(scrollTo).toHaveBeenCalledWith({ top: 0 });
+  expect(document.activeElement).toBe(document.querySelector('.rt-candidates'));
   expect(screen.getByRole('button', { name: 'apiKeys.delegation.selectKey', description: '' } as any)).toBeTruthy();
   fireEvent.click(switchOf());
   await waitFor(() => expect(switchOf().getAttribute('aria-checked')).toBe('false'));

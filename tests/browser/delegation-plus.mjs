@@ -199,6 +199,11 @@ try {
     ok('OpenRouter を選ぶと plus の印が消える', !plusItem(await choices(page)).checked);
     const part = await line(page);
     ok('行に選んだキーの名前と、送る先と「キーを管理」が出る', await chosen(page) !== 'Pleiad Plus' && ['OpenRouter に送', 'キーを管理'].every(text => part.includes(text)), `${await chosen(page)} / ${await line(page)}`);
+    // 「キーを管理」は、キーを置いてあるページを開く
+    await page.locator('#delegationPanel').getByRole('button', { name: 'キーを管理' }).click();
+    await until(async () => await page.locator('#settingsTitle').innerText() === '秘密情報と変数', '秘密情報と変数のページ', 15_000);
+    ok('「キーを管理」で、秘密情報と変数のページが開く', true);
+    await openDelegation(page);
     // もう一度 Plus を選ぶ → OpenRouter の印が消える
     await choose(page, /^Pleiad Plus/);
     await until(async () => plusItem(await choices(page))?.checked, 'plus に印', 60_000);

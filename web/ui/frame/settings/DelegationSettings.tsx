@@ -327,14 +327,10 @@ export function DelegationSettings({ source, t, tab, openTab }: {
   const reveal = (where: DelegationTab) => {
     if (tab && tab !== where) { revealAfterMove.current = where; openTab?.(where); return; }
     revealAfterMove.current = null;
-    if (where === 'detail') {
-      const select = keySelectControl.current;
-      select?.closest('.setting-row')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-      select?.focus({ preventScroll: true }); select?.click();
-    } else {
-      candidatesArea.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-      candidatesArea.current?.focus({ preventScroll: true });
-    }
+    // どちらも本文の先頭近くにある。その場所だけを送ると、上に残る見出しとタブの下に隠れるので、本文ごと先頭へ戻す
+    root.current?.closest('.settings-content')?.scrollTo?.({ top: 0 });
+    if (where === 'detail') { keySelectControl.current?.focus(); keySelectControl.current?.click(); }
+    else candidatesArea.current?.focus({ preventScroll: true });
   };
   useEffect(() => { if (tab && revealAfterMove.current === tab) reveal(revealAfterMove.current); }, [tab]);
   const scope = settingScope?.scope ?? 'host';
