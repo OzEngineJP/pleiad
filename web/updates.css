@@ -1,12 +1,12 @@
 /* 設定 › バージョンと更新。上の枠: 版・状態の 1 行・主ボタン 1 つ。行の高さと字は SettingRow に揃える */
 .t-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 12px; min-height:48px; padding:6px 0; }
 .t-id { flex:1 1 140px; min-width:0; }
-.t-ver { margin:0; }
-.t-status { margin:0; font-size:var(--fs-s); color:var(--ink-weak); line-height:1.5; overflow-wrap:anywhere; }
+.t-id > .t-ver { margin:0; line-height:inherit; }
+.t-id > .t-status { margin:0; font-size:var(--fs-s); color:var(--ink-weak); line-height:1.5; overflow-wrap:anywhere; }
 .t-status.strong > span:first-child { font-weight:600; color:var(--ink-strong); }
 .t-last, .t-note { color:var(--ink-weak); font-size:var(--fs-s); }
 .t-last:not(:empty)::before { content:" · "; }
-.t-note { margin:0; line-height:1.5; overflow-wrap:anywhere; }
+.t-id > .t-note { margin:0; line-height:1.5; overflow-wrap:anywhere; }
 /* 更新を断ったときに止めていた会話。上の行にぶら下げ（字下げ）、押すとその会話を開く題名を 1 行ずつ並べる */
 .t-blockers { padding-left:20px; }
 .t-blockers-label { display:flex; align-items:center; min-height:30px; margin:0; font-size:var(--fs-s); font-weight:600; color:var(--ink-strong); }
@@ -58,7 +58,7 @@
 .rn-content > :last-child { margin-bottom:8px; }
 .rn-more { margin:4px 0 0 -14px; }
 @media (max-width: 700px) {
-  .rn-meta, .rn-content, .t-last, .t-note, .t-status, .t-blockers-label { font-size:var(--fs-meta); }
+  .rn-meta, .rn-content, .t-last, .t-id > :is(.t-note, .t-status), .t-blockers-label { font-size:var(--fs-meta); }
   .t-head { min-height:56px; }
   .t-blocker, .t-docs a { min-height:52px; }
 }
