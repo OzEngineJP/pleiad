@@ -26,6 +26,7 @@ export const SERVED_UI_MODULES = [
   'ui/data/connections/compat-endpoints-store.mjs',
   'ui/data/connections/connection-controller.mjs',
   'ui/data/connections/store-kit.mjs',
+  'ui/data/connections/away-login.mjs',
 ];
 
 /**
