@@ -80,7 +80,7 @@ export default async function (t) {
   t.ok('壊れていたら前の版の印へ・どちらも無ければ null', j(readAddress(memoryStorage({ [VIEW_KEY]: '{', 'pleiad-current': 's9' }))) === j({ channelId: HOME, sessionId: 's9' })
     && readAddress(memoryStorage()) === null);
 
-  const prevLoc = globalThis.location, prevLs = globalThis.localStorage;
+  const prevLoc = globalThis.location, prevLs = globalThis.localStorage, prevHistory = globalThis.history;
   globalThis.location = { hash: '' };
   globalThis.localStorage = memoryStorage();
   try {
@@ -107,6 +107,19 @@ export default async function (t) {
       panels: { browserDestinationChanged() {} },
     };
     const routes = createClientNativeRoutes(ports);
+    globalThis.history = { replaceState(_state, _title, url) { globalThis.location = url; } };
+    for (const [hash, expected] of [
+      ['#pleiad/channels/channel/c_link/root', ['host', STUDIO, 'channel', 'c_link', 'root']],
+      ['#pleiad/channels/channel/c_link/root?msg=reply', ['host', STUDIO, 'channel', 'c_link', 'root']],
+      ['#pleiad/channels/host/' + HOST_B + '/channel/c_link/root', ['host', HOST_B, 'channel', 'c_link', 'root']],
+      ['#pleiad/chats/s_link', [STUDIO, 's_link']],
+    ]) {
+      globalThis.location = new URL('https://example.test/?workspace=test&host=' + STUDIO + hash);
+      const start = createClientNativeRoutes(ports);
+      t.ok('起動時の住所にリンクのホストを含める ' + hash, j(start.initialNativeRoute.path) === j(expected)
+        && location.search === '?workspace=test' && location.hash.endsWith(expected.join('/') + (hash.includes('?') ? '?msg=reply' : '')));
+    }
+    globalThis.location = { hash: '' };
     routes.noteNativeAddress({ kind: 'channel', id: 'c_local' });
     t.ok('手元のチャンネルでは lastChannelAddress と frame.noteNative を更新する',
       ports.lastChannelAddress?.id === 'c_local' && frameNoted.length === 1 && frameNoted[0].channelId === 'c_local');
@@ -138,6 +151,7 @@ export default async function (t) {
       && frameNavigated[1].r.path.join('/') === 's_own',
       j({ frameNavigated, searched }));
   } finally {
+    if (prevHistory === undefined) delete globalThis.history; else globalThis.history = prevHistory;
     if (prevLoc === undefined) delete globalThis.location; else globalThis.location = prevLoc;
     if (prevLs === undefined) delete globalThis.localStorage; else globalThis.localStorage = prevLs;
   }

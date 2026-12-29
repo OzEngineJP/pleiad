@@ -9,7 +9,7 @@ import path from 'node:path';
 import { change, SAMPLES } from '../../relay/items/conformance.mjs';
 import { CLOSED, ERRORS, parseRead, parseWrite } from '../../relay/items/contract.mjs';
 import { openItemStore } from '../../relay/items/sqlite.mjs';
-import { storedDirectory, storedHeadingActions, hostUnreadable, storedOperation, storedRead } from '../../web/items/screen.mjs';
+import { storedRoutines, storedDirectory, storedHeadingActions, hostUnreadable, storedOperation, storedRead } from '../../web/items/screen.mjs';
 import { channelSettingsArgs } from '../../web/channels/channel-settings-model.mjs';
 import { createScreenItems, ITEMS_CACHE_KEY, storedPlaces } from '../../web/ui/data/screen-items.mjs';
 
@@ -64,6 +64,7 @@ function server(store, state = {}) {
         const items = id === 'old' || id === 'hidden' ? [] : [
           { kind: 'channel', id: 'same', rev: 2, data: { name: id, kind: 'channel' } },
           { kind: 'bot', id: 'bot', rev: 3, data: { name: id } },
+          { kind: 'routine', id: 'r1', rev: 4, data: { name: id, paused: true } },
           { kind: 'heading', id, rev: 4, data: { icon: '', order: 1 } },
         ];
         return Response.json({ epoch: id, seq: id === 'old' ? 0 : 4, items: items.filter(i => i.rev > body.since), removed: [], more: false });
@@ -382,11 +383,14 @@ export default async function (t) {
         && desk.withHeadings([])[0]?.status === 'A');
       plus.workspace = null;
       t.ok('組織への書き込みの断りをそのまま返す', await desk.addHeading('new').catch(e => e.code) === 'FORBIDDEN' && plus.workspace === 'A');
+      t.ok('組織の写しからルーティンを読む', storedRoutines(desk)[0]?.name === 'A');
       team = 'B';
       const switching = desk.sync();
       t.ok('次の組織が届く前に前の組織を隠す', !desk.current() && !desk.withHeadings([]).length);
+      t.ok('切り替え中は前の組織のルーティンを出さない', storedRoutines(desk) === null);
       await switching;
       t.ok('同じ id でも次の組織だけを出す', await until(() => names(desk, 'channel') === 'B'));
+      t.ok('同じ ID のルーティンも今の組織の写しだけを使う', storedRoutines(desk).map(r => r.name).join() === 'B');
       team = 'hidden';
       await desk.sync();
       t.ok('移行後に読める物が 0 件の組織でも元に戻らない', await until(() => names(desk, 'channel') === ''));

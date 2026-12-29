@@ -20,6 +20,7 @@ import { draftStore, persistDrafts } from './ch-drafts.mjs';
 import { channelHosts, singleLocalHost } from '../workspace-hosts.mjs';
 import { shownBot } from './plain-bot.mjs';
 import { createWorkPlaces } from './work-places.mjs';
+import { failedLoad } from './retry-load.mjs';
 import { channelSchedules, hostBlocked, unshared } from './start-host.mjs';
 import { createFeedSkills } from './feed-skills.mjs';
 import { notify } from '../file-actions.mjs';
@@ -1369,16 +1370,16 @@ export function createThread(host) {
     } catch (err) {
       probe.cancel();
       if (seq !== S.seq) return;
-      retryLoad = () => load(around);
       // 止まっているホストのスレッド: 題は行の口にある物を出す（変えられない）
-      const unavailable = unshared(host, S.hostId) ?? host.offlineText?.(err);
-      const row = unavailable ? host.otherRows?.()?.channel(S.channelId).flatMap((h) => h.rows).find((r) => r.id === S.threadId) : null;
+      const unavailable = () => unshared(host, S.hostId) ?? host.offlineText?.(err);
+      const row = unavailable() ? host.otherRows?.()?.channel(S.channelId).flatMap((h) => h.rows).find((r) => r.id === S.threadId) : null;
       if (row) {
         head.store.setState((s) => ({ current: S.threadId, header: { ...s.header, id: S.threadId, title: row.title, locked: true } }));
         composer.setPlaceholder(t('channels:thread.composer.placeholder'));
       }
-      firstPost.show({ error: { message: unavailable ?? t('channels:thread.loadFailed', { error: err?.message ?? String(err) }),
-        retryLabel: t('channels:feed.retry'), retry: retryLoad } });
+      retryLoad = failedLoad({ host, state: S, error: err, pane: firstPost, read: () => load(around),
+        loading: { loading: t('channels:thread.loading'), loadingKind: 'thread' },
+        message: () => unavailable() ?? t('channels:thread.loadFailed', { error: err?.message ?? String(err) }) });
     }
   }
 
@@ -2236,7 +2237,8 @@ export function createThread(host) {
     schedulesChanged() { composer.paintSchedules(); },
     /** 接続先の登録が変わった（ログインが済んだ・切れた）: 切れているかの印と、待っている行の送り直し */
     connChanged() { void loginExpired.connChanged(S.posts); },
-    hostReady() { retryLoad?.(); },
+    hostOffline() { retryLoad?.paint(); if (S.threadId) paintHeld(); },
+    hostReady() { retryLoad?.ready(); },
     /** 接続が戻った: ToDo を読み直す（その間の変更を取りこぼさないように） */
     reconnected() {
       // 見ていないスレッドの ToDo は読まない。見えるようになったとき（flushStaleTodo）に読み直す

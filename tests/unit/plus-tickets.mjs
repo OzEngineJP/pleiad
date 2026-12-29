@@ -2,6 +2,7 @@
 // 形・署名・aud・時刻を崩すと落ちる・公開鍵は覚えて使い、取れないときは期限の切れた覚えを使う・jti は一度きり。
 import crypto from 'node:crypto';
 import { startFakePlus } from '../lib/fake-plus.mjs';
+import { fakeClock } from '../lib/fake-clock.mjs';
 import { createTicketIssuer, createTicketVerifier, createJtiStore, issueTicket, TicketError, TICKET_MAX_BYTES } from '../../core/plus/tickets.mjs';
 import { generateKeyPair, hostIdFor } from '../../core/remote/noise.mjs';
 
@@ -147,6 +148,55 @@ export default async function (t) {
     t.ok('覚えがいっぱいで古いものを捨てられないときは unavailable（捨てて通すことはしない）', full instanceof TicketError && full.reason === 'unavailable');
     jclock += (300 + 61) * 1000;
     t.ok('exp + 60 秒を過ぎた jti は捨てて、新しい jti を覚えられる', jtis.consume('c', exp + 400) === true && jtis.size() === 1, String(jtis.size()));
+
+    // ---- 画面の側の券の頼み（plus-ticket）: main が待つ 10 秒より先に、切れた段の code を返す
+    const { answerPlusTicket, PLUS_TICKET_DEADLINE_MS } = await import('../../core/plus/ticket-bridge.mjs');
+    t.ok('期限は main の待ち（10 秒）より短い', PLUS_TICKET_DEADLINE_MS > 0 && PLUS_TICKET_DEADLINE_MS < 10_000, String(PLUS_TICKET_DEADLINE_MS));
+    const never = () => new Promise(() => {});
+    const session = { snapshot: () => ({ signedIn: true }), getIdToken: async () => 'id-token' };
+    const deps = { admission: async () => 2, session, request: async () => ({ ok: 1 }), workspaceTicket: async () => ({}) };
+    const challenge = { path: '/v1/tickets/challenge', body: {} };
+    const stages = [
+      ['config', challenge, { admission: never }],
+      ['token', challenge, { session: { ...session, getIdToken: never } }],
+      ['challenge', challenge, { request: never }],
+      ['ticket', { path: '/v1/tickets', body: {} }, { request: never }],
+      ['workspace', { ...challenge, tenantId: 'tenant' }, { workspaceTicket: never }],
+    ];
+    for (const [stage, data, override] of stages) {
+      const timers = fakeClock();
+      let reply = null;
+      void answerPlusTicket(data, { ...deps, ...override, timers }).then(r => { reply = r; });
+      await timers.flush();
+      await timers.advance(PLUS_TICKET_DEADLINE_MS - 1);
+      const early = reply;
+      await timers.advance(1);
+      t.ok(`返事が無ければ、期限で timeout_${stage} を返す`, early === null && reply?.ok === false && reply.status === null && reply.code === `timeout_${stage}` && timers.pending() === 0,
+        JSON.stringify(reply));
+    }
+    {
+      // 期限の後に前の段が返っても、次の段（api への頼み）へは進まない
+      const timers = fakeClock();
+      let release, asked = 0, reply = null;
+      const slow = { ...session, getIdToken: () => new Promise(resolve => { release = resolve; }) };
+      void answerPlusTicket(challenge, { ...deps, session: slow, request: async () => { asked++; return {}; }, timers }).then(r => { reply = r; });
+      await timers.flush();
+      await timers.advance(PLUS_TICKET_DEADLINE_MS);
+      release('id-token');
+      await timers.flush();
+      t.ok('期限の後は券の頼みを始めない', reply?.code === 'timeout_token' && asked === 0, `asked=${asked}`);
+    }
+    {
+      const timers = fakeClock();
+      const ok = await answerPlusTicket(challenge, { ...deps, timers });
+      t.ok('間に合えば中身と admission を返し、期限のタイマーを残さない', ok.ok === true && ok.body?.ok === 1 && ok.admission === 2 && timers.pending() === 0, JSON.stringify(ok));
+      const refused = await answerPlusTicket(challenge, { ...deps, request: async () => { throw Object.assign(new Error('unavailable'), { status: 503, code: 'unavailable' }); }, timers });
+      t.ok('断りは status と code のまま返す', refused.ok === false && refused.status === 503 && refused.code === 'unavailable' && refused.admission === 2, JSON.stringify(refused));
+      const badPath = await answerPlusTicket({ path: '/v1/account' }, { ...deps, timers });
+      t.ok('券の口ではない path は bad_request', badPath.status === 400 && badPath.code === 'bad_request');
+      const out = await answerPlusTicket(challenge, { ...deps, session: { ...session, snapshot: () => ({ signedIn: false }) }, timers });
+      t.ok('未ログインは not_signed_in', out.code === 'not_signed_in');
+    }
   } finally {
     await plus.close();
   }
