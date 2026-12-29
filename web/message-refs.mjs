@@ -72,6 +72,7 @@ const ports = {
   /** @type {(workspaceId: string | null) => Promise<{ place: 'pc' | 'server' | 'plus', elsewhere: boolean }>} この画面がリンクのページを読む先（web/ui/workspace-pages/page-location.ts） */
   pageTarget: async (workspaceId) => ({ place: workspaceId ? 'plus' : 'pc', elsewhere: false }),
   /** @type {null | ((pageId: string, blockId: string | null) => void)} アプリの中でページを開く */ openPage: null,
+  /** @type {null | ((ref: object, value: object, from: Element|null) => void)} 会話のホストから読んだページを表示する */ previewPage: null,
   /** @type {() => Promise<boolean>} 画面のワークスペースを個人に切り替える。個人のページを開ける所になれば true */ enterPersonal: async () => true,
   /** @type {null | ((route: { area: string, path: string[] }) => void)} アプリの中で今の Pleiad の場所を開く（ページ・発言以外のリンク） */
   openRoute: null,
@@ -190,8 +191,18 @@ function openPageRef(ref, from) {
     globalThis.location?.assign(ref.href);
     return true;
   }
-  // ほかの PC のページは、見るだけ（開く口はまだ無い）
-  if (ref.via || !ports.openPage) return false;
+  // 保存先が「この PC」なら同じ id でも別の文書になる。会話の権限で読み直し、編集画面には渡さない。
+  if (ref.via) {
+    if (!ref.via.sessionId || !ports.previewPage) return false;
+    void readPageRef(ref, true).then(value => {
+      const current = ports.viewHost();
+      if (current.hostId !== ref.via.hostId || current.sessionId !== ref.via.sessionId) return;
+      if (value.state === 'ok' && value.kind !== 'database') ports.previewPage?.(ref, value, from);
+      else announce(t(value.state === 'gone' ? 'chat.refs.pageNotFound' : 'chat.refs.pageNoAccess'));
+    });
+    return true;
+  }
+  if (!ports.openPage) return false;
   const back = returnPoint(from);
   const apart = cache.get(ref.key)?.value?.state === 'elsewhere';
   const open = (address) => { setReturn(address); ports.openPage(ref.pageId, ref.blockId ?? null); };
@@ -667,7 +678,7 @@ async function pageReadTarget(ref) {
   return ref.via ? at : { ...at, ...await ports.pageTarget(ref.workspace ?? null) };
 }
 
-async function readPageRef(ref) {
+async function readPageRef(ref, full = false) {
   if (!ref.here) return { state: 'ext', page: true, host: ref.host };
   if (ref.elsewhere) return { state: 'elsewhere', page: true, host: ref.host };
   // ほかの PC の会話の外（会話の id が分からない）では、その PC へ読みに行けない: カードを出さない
@@ -684,7 +695,7 @@ async function readPageRef(ref) {
     const kind = doc.kind === 'database' || doc.kind === 'row' ? doc.kind : 'page';
     // データベースは頭の行だけ（本文は表で、カードの数行には収まらない）
     const { peek, imageId } = kind === 'database' ? { peek: [], imageId: null } : pagePeek(doc);
-    const body = kind === 'database' ? { blocks: [], truncated: false } : pageBody(doc);
+    const body = kind === 'database' ? { blocks: [], truncated: false } : pageBody(doc, full ? Infinity : PAGE_BODY_CHARS);
     const name = String(doc.title ?? '').trim()
       || t(kind === 'database' ? 'workspacePages.database.untitled' : 'workspacePages.actions.untitled');
     const imageIds = kind === 'database' ? [] : imageIdsIn(body.blocks, doc?.references?.attachments);

@@ -14,7 +14,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { hostOf, registerRefPreview, subscribeWaits, toggleRefDetail, waitsSnapshot } from '../composer/waits-hub.mjs';
 import type { MountRoot } from '../entry';
-import { cachedMessageRef, knownPlace, pagePlaceOf, parseMessageLink, resolveMessageRef, resolvePageImage, resolvePlace, shortAddress, whenText } from '../../message-refs.mjs';
+import { cachedMessageRef, configureMessageRefs, knownPlace, pagePlaceOf, parseMessageLink, resolveMessageRef, resolvePageImage, resolvePlace, shortAddress, whenText } from '../../message-refs.mjs';
+import { Dialog, DialogClose } from '../components/Dialog';
 import { markdownPlainLine } from '../../render.mjs';
 import { pageImageMeasureTargets, paintPageImages, refFoldMeasure } from '../../md-decorations.mjs';
 import { paintPageBody, paintQuoteBody } from '../../quote-body.mjs';
@@ -52,7 +53,7 @@ export type RefValue = {
   peek?: PeekEntry[]; image?: string | null;
   /** ページの本文のブロック（4,000 字まで）と、続きがある印。imageIds は本文に出せる画像の添付、images は読み済みの data: URL（最初は右の小さな画像だけ） */
   body?: Loose[]; truncated?: boolean; imageId?: string | null; imageIds?: string[]; images?: Record<string, string>;
-  /** ほかの PC のページ（見るだけ。押しても開かない） */
+  /** ほかの PC のページ（読み取り専用） */
   view?: boolean;
   /** 違うワークスペースのページで、今の画面のまま知らせる（デスクトップ版。住所は出さない） */
   stay?: boolean;
@@ -381,10 +382,10 @@ function PageLoadingCard({ target, box }: { target: Ref; box?: (el: HTMLDivEleme
  * 読むのは開いた（・畳まずに出す）とき。読み終わるまでは同じ位置に場所を取る。
  * 画像で区切られた前後は別々に Markdown にする（表・箇条書きは画像をまたがない）
  */
-function PageBody({ value, foldKey, target }: { value: RefValue; foldKey: () => string | null; target: Ref }) {
+function PageBody({ value, foldKey, target }: { value: RefValue; foldKey?: () => string | null; target: Ref }) {
   const body = useRef<HTMLDivElement>(null);
   const [revealedFor, setRevealedFor] = useState<RefValue | null>(null);
-  const revealed = revealedFor === value;
+  const revealed = !foldKey || revealedFor === value;
   const reveal = useCallback((yes: boolean) => { if (yes) setRevealedFor(value); }, [value]);
   const baseImages = useMemo(() => {
     const first = value.imageId && value.image ? { [value.imageId]: value.image } : {};
@@ -422,6 +423,7 @@ function PageBody({ value, foldKey, target }: { value: RefValue; foldKey: () => 
     if (body.current) paintPageImages(body.current, images);
   }, [images, value]);
 
+  if (!foldKey) return <article className="md present-viewer-markdown" ref={body} />;
   return <RefFold foldKey={foldKey} onRevealChange={reveal}><div ref={body} className="ref-body md-content" /></RefFold>;
 }
 
@@ -586,6 +588,19 @@ function unmountFrom(host: HTMLElement) {
 }
 
 export function registerMessageRefs(makeRoot: MountRoot) {
+  configureMessageRefs({ previewPage(target: Ref, value: RefValue, from: Element | null) {
+    const root = makeRoot(document.createDocumentFragment());
+    const close = () => root.unmount();
+    root.render(<Dialog className="present-preview-dialog" label={value.name ?? ''} onClose={close}
+      opener={from instanceof HTMLElement ? from : undefined}>
+      <div className="present-preview-head">
+        <span className="present-preview-icon"><Glyph markup={pageGlyph(value.kind)} /></span>
+        <span className="present-preview-title"><b>{value.name}</b><span>{value.place}</span></span>
+        <DialogClose onClose={close} />
+      </div>
+      <div className="present-preview-body"><PageBody value={value} target={target} /></div>
+    </Dialog>);
+  } });
   if (!globalThis.customElements) return;
   if (!customElements.get('msg-ref-name')) {
     customElements.define('msg-ref-name', class extends HTMLElement {
