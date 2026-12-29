@@ -276,8 +276,8 @@ function statusText(st: Auth, t: Translate) {
  * 開け閉めする中身（CLI のログイン・アカウント・互換の接続先・実行ファイル）を並べる。
  * 一覧の中身は ConnectionPanels（状態は web/ui/data/connections/ の controller と store）。開け閉めはカードごとに Shown（hidden と薄れ）で切り替え、木は作り直さない
  */
-export function AgentConnections({ source, agent, toUpdate = false, live, t }: {
-  source: AgentConnectionsSource; agent?: string; toUpdate?: boolean; live: (text: string) => void; t: Translate;
+export function AgentConnections({ source, agent, account, toUpdate = false, live, t }: {
+  source: AgentConnectionsSource; agent?: string; account?: string; toUpdate?: boolean; live: (text: string) => void; t: Translate;
 }) {
   const { stopped } = useSettingChanges();
   const sec = useRef<HTMLDivElement>(null);
@@ -326,9 +326,12 @@ export function AgentConnections({ source, agent, toUpdate = false, live, t }: {
   // 外から開く（入力欄の「接続先を管理…」など）。最初に描いた後に、そのエージェントの一覧を開く（版の更新へ来たときは行へ寄せるだけ）
   useLayoutEffect(() => {
     if (!agent || !sec.current) return;
-    if (!toUpdate) source.conn.revealAgentConns(agent);
+    if (!toUpdate) {
+      if (account) source.conn.revealAgentConns(agent, account);
+      else source.conn.revealAgentConns(agent);
+    }
     cardNodes.current.get(agent)?.scrollIntoView?.({ block: 'nearest' });
-  }, [agent, toUpdate, source]);
+  }, [agent, account, toUpdate, source]);
   useLayoutEffect(() => () => source.conn.closeAgentConns(), [source]);
 
   return <Shown id="authSec" ref={sec} shown={targets.length > 0}>

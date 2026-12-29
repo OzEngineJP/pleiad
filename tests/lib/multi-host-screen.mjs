@@ -212,6 +212,11 @@ export async function startMultiHostProxy({ local, remoteHosts }) {
   return {
     origin: `http://127.0.0.1:${port}`,
     calls,
+    emitEvent(hostId, event) {
+      const peer = [...connections.keys()].find(socket => connections.get(socket) === hostId);
+      if (!peer) throw new Error('host is not connected');
+      peer.send(JSON.stringify({ kind: 'event', event }));
+    },
     answerWith(fn) { answer = fn; },
     /** main の一覧で、そのホストがつながっていることにするか（次に画面が一覧を受けた時から） */
     setOnline(hostId, online) { hosts[hostId].online = online; },
@@ -347,6 +352,7 @@ export function multiHostInitScript(fixture) {
     const tokens = ${JSON.stringify(tokens)};
     const cloud = Object.fromEntries(Object.entries(${JSON.stringify(clouds)}).map(([id, state]) => [id, { state, wakes: 0, opens: [], waiters: [] }]));
     const listeners = new Set();
+    window.revokeHost = hostId => listeners.forEach(listener => listener({ hostId, status: { state: 'revoked' } }));
     const url = hostId => location.origin + '/?token=' + encodeURIComponent(tokens[hostId]);
     const settle = (hostId, result) => { for (const resolve of cloud[hostId].waiters.splice(0)) resolve(result); };
     window.__cloudHosts = {

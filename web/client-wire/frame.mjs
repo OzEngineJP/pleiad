@@ -4,7 +4,7 @@ import { migrateLegacyStorage } from '../legacy-storage.mjs';
 import { startPerson } from '../person-storage.mjs';
 import { plusSettingsNavigation } from '../plus-settings-destination.mjs';
 import { createHostSocket } from '../remote/browser-view.mjs';
-import { remoteBridge } from '../shell-bridge.mjs';
+import { desktopBridge, remoteBridge } from '../shell-bridge.mjs';
 import { setPersonalAccess, personalAccess } from '../plus-personal-access.mjs';
 import { createMountedApprovals } from '../conversation-presentation.mjs';
 import { getSelfPerson, mountConnectionNotice } from '../generated/react.mjs';
@@ -61,18 +61,24 @@ export function wireFrame() {
   app.SERVED_BUILD = meta("pleiad-build") ?? "";
   app.notifyPc = { done: true, reply: true, failed: true };
   app.shellStopped = false;
+  app.desktopNotices = Boolean(desktopBridge(window) && !remoteBridge(window));
   ({ createAttention: app.createAttention, createPip: app.createPip, watchingNow: app.watchingNow, viewingChat: app.viewingChat, viewingChannelScope: app.viewingChannelScope, openNotificationTarget: app.openNotificationTarget, completionNotifications: app.completionNotifications } = createClientCompletionNotifications({
     get shellStopped() { return app.shellStopped; }, set shellStopped(value) { app.shellStopped = value; }, get notificationNavigation() { return app.notificationNavigation; },
-    get openNotificationSettings() { return app.openNotificationSettings; }, get notifyPc() { return app.notifyPc; },
+    openInbox: app.desktopNotices ? () => app.frame.navigate({ area: 'notifications', path: [] }) : null,
+    currentHost: () => app.hostRouter?.currentHostId ?? ownHostIdOrNull(),
+    modalHost: () => app.bg?.scope?.hostId ?? ownHostIdOrNull(),
+    hostName: id => app.side?.hostName?.(id),
+    get notifyPc() { return app.notifyPc; },
     get state() { return app.state; }, get modalWatchId() { return app.modalWatchId; },
     get channelsUi() { return app.channelsUi; },
     mainCovered: () => app.drawerOpen?.() === true || app.filePreview?.coversMain?.() === true,
   }));
   app.notificationEvents = createNotificationEvents({
-    get state() { return app.state; }, completionNotifications: app.completionNotifications, inbox: () => app.notificationInbox,
+    get conversationRows() { return app.conversationRows; }, completionNotifications: app.completionNotifications, inbox: () => app.notificationInbox,
     openWaits: () => app.openWaits,
     mobile: () => app.mobileNotify, settings: () => app.notifySettings, applyTodoWaits: event => app.applyTodoWaits(event),
-    ensureListRows: ids => app.ensureListRows?.(ids) ?? Promise.resolve(false),
+    ensureListRows: (ids, hostId) => isOwnHost(hostId) || !hostId
+      ? app.ensureListRows?.(ids) ?? Promise.resolve(false) : app.hostRows.ensure(hostId, ids),
   });
   ({
     approvals: app.approvals,
