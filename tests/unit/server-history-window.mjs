@@ -11,6 +11,8 @@ import os from "node:os";
 import path from "node:path";
 import { startServer } from "../lib/server.mjs";
 import { open } from "../lib/ws-client.mjs";
+import { hash53 } from "../../web/hash53.mjs";
+import { digestOf } from "../../web/outline.mjs";
 import { syncRequest, joinReply, joinOlder, messageSig, anchorSig, stubPresent, WINDOW_MESSAGES, WINDOW_BYTES } from "../../web/history-sync.mjs";
 import { writeConversationIndex, writeSessions } from "../lib/data-store.mjs";
 
@@ -18,6 +20,7 @@ export const name = "server-history-window";
 export const title = "loadSession の窓: 末尾だけを運び、本文は印、遡りでつなぐと全量と同じ。本文は /present-body から";
 
 const ID = "window-300";
+const sample = 'sample-"window"-value';
 const start = Date.parse("2026-09-20T09:00:00+09:00");
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const size = x => JSON.stringify(x).length;
@@ -28,9 +31,9 @@ async function seed(dir, cwd) {
   const messages = [];
   for (let i = 0; messages.length < 300; i++) {
     const at = k => new Date(start + (i * 4 + k) * 60_000).toISOString();
-    messages.push({ role: "user", text: `質問 ${i}: ${"この部分を直してください。".repeat(5)}`, uuid: `claude:${ID}:u${i}`, at: at(0), backend: "claude" });
+    messages.push({ role: "user", text: `${sample} 質問 ${i}: ${"この部分を直してください。".repeat(5)}`, uuid: `claude:${ID}:u${i}`, at: at(0), backend: "claude" });
     messages.push({ role: "assistant", text: `調べます（${i}）。`, uuid: `claude:${ID}:a${i}`, at: at(1), backend: "claude",
-      toolCalls: [{ id: `t${i}`, name: "Read", input: { file_path: `src/module${i}.mjs` }, result: { text: `行 ${i}\n`.repeat(40), isError: false, truncated: false } },
+      toolCalls: [{ id: `t${i}`, name: "Read", input: { file_path: `src/module${i}.mjs` }, result: { text: i === 90 ? sample.repeat(800) : `行 ${i}\n`.repeat(40), isError: false, truncated: false } },
         ...(i === 0 ? [{ id: "sub0", name: "Task", input: { description: "窓の外で走らせた調査\n詳しい依頼" }, result: { text: "調べ終わりました", isError: false, truncated: false } }] : [])] });
     messages.push({ role: "assistant", text: `答え ${i}\n\n${"説明の文です。".repeat(30)}`, uuid: `claude:${ID}:c${i}`, at: at(2), backend: "claude" });
   }
@@ -47,7 +50,7 @@ async function seed(dir, cwd) {
   // 提示 13 件: 12 件は大きい本文（約 20KB）・1 件は小さい本文（印にしない）。メッセージ 24 件ごと（窓の外にも中にも）に置く
   const rows = Array.from({ length: 13 }, (_, i) => JSON.stringify({
     at: messages[i * 23 + 2].at, kind: "html", caption: `図 ${i}`, path: null, by: "ai",
-    content: i === 12 ? "<p>小さい図</p>" : `<div>${`図の中身 ${i} `.repeat(1500)}</div>`,
+    content: i === 12 ? "<p>小さい図</p>" : `<div>${sample}${`図の中身 ${i} `.repeat(1500)}</div>`,
   }));
   await fs.writeFile(path.join(dir, "presents", `${ID}.jsonl`), rows.join("\n") + "\n");
 }
@@ -134,6 +137,51 @@ export default async function (t) {
     const instead = await client.cmd("loadSession", { sessionId: ID, lazy: true, tail: WINDOW_MESSAGES, tailBytes: WINDOW_BYTES, ...staleTail });
     t.ok("窓の差分: 続きが窓に収まらない頼みには差分ではなく窓を返し、応答は窓の大きさ（画面は置き換える）",
       !("from" in instead) && instead.base === win.base && same(instead.messages, win.messages) && size(instead) < fullSize * 0.2, `base ${instead.base}`);
+
+    // 画面と同じく先頭の署名が合わなければ一度だけ開き直す。全ての窓の頭に架空の値がある。
+    const read = args => client.cmd("loadSession", { sessionId: ID, lazy: true, lazyInput: true, exact: true, tail: 60, ...args });
+    async function scroll(first, label, expectedReloads = 1) {
+      let page = first, reloads = 0;
+      while (page.base > 0) {
+        const older = { before: page.base, presentBefore: page.presentBase, count: 30, exact: true, check: anchorSig(page.messages[0]) };
+        const reply = await read({ older });
+        if (reply.stale && ++reloads === 1) { page = await read(); continue; }
+        const joined = joinOlder(page, reply, older);
+        if (!joined || joined.base >= page.base) break;
+        page = joined;
+      }
+      t.ok(label, reloads === expectedReloads && page.base === 0 && page.messages[0].uuid === full.messages[0].uuid, `読み直し ${reloads} 回、先頭 ${page.base}`);
+    }
+    const plain = await read();
+    const saved = await client.cmd("invoke", { op: "secrets.save", args: { kind: "secret", label: "WINDOW_SAMPLE", value: sample, env: { name: "WINDOW_SAMPLE", scope: "all" } } });
+    await scroll(plain, "秘密を追加した後、読み直し1回で最初まで遡れる");
+    const masked = await read();
+    t.ok("窓の頭は伏せ字", masked.messages[0].text.startsWith("***") && !masked.messages.some(m => m.text?.includes(sample)));
+    await scroll(masked, "秘密を含む窓から読み直さず最初まで遡れる", 0);
+    const legacy = await client.cmd("loadSession", { sessionId: ID });
+    const legacyCheck = syncRequest(legacy.messages, legacy.presents);
+    const legacyDelta = await client.cmd("loadSession", { sessionId: ID, ...legacyCheck });
+    t.ok("窓を指定しない旧版の差分も伏せた発言で合う", legacyDelta.from === legacyCheck.from);
+    const call = masked.messages.flatMap(m => m.toolCalls ?? []).find(c => c.resultSig);
+    const index = legacy.messages.findIndex(m => m.toolCalls?.some(c => c.id === call.id));
+    const result = legacy.messages[index].toolCalls[0].result;
+    const fetched = await read({ older: { result: { index, id: call.id, sig: call.resultSig } } });
+    t.ok("ツール結果は伏せた後の署名で全文を取得できる", call.resultSig === hash53(JSON.stringify(result)) && same(fetched.result, result));
+    const outline = await read({ outline: { digest: true } });
+    t.ok("分岐の照合も伏せた本文と同じ", same(outline.messages[masked.base], digestOf(masked.messages[0])));
+    const figure = masked.presents.find(p => p.lazy);
+    const content = full.presents[figure.lazy.i].content.replace(sample, "***");
+    const response = await http(`/present-body?sessionId=${ID}&i=${figure.lazy.i}&field=content`);
+    t.ok("提示の長さと取り直した本文は伏せた後のもの", figure.lazy.content === content.length && await response.text() === content);
+    const rewritten = { ...masked.messages[0], text: "*** 別の発言" };
+    await scroll({ ...masked, messages: [rewritten, ...masked.messages.slice(1)] }, "伏せ字以外が書き換わったときも読み直す");
+    const check = syncRequest(masked.messages, masked.presents, masked);
+    const delta = await read(check);
+    t.ok("伏せた発言の差分が合う", delta.from === check.from);
+    const next = await read({ older: { after: masked.base + 1, check: anchorSig(masked.messages[0]), exact: true } });
+    t.ok("伏せた発言の次も読める", next.base === masked.base + 1);
+    await client.cmd("invoke", { op: "secrets.delete", args: { id: saved.id } });
+    await scroll(masked, "秘密を削除した後、読み直し1回で最初まで遡れる");
 
     // ---------------------------------------------------------------- 本文
     const target = bigs[0];
