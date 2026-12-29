@@ -41,6 +41,7 @@ export function createConversationPanels(dependencies) {
   });
   let modalEntry = null, browserEntry = null;
   const chromeLinks = new Map();
+  const disconnected = new Set();
   const paintBrowserEntries = () => { browserEntry?.paint(); modalEntry?.paint(); };
   const visibleSession = () => visiblePanelSession(state, dependencies.channelsUi);
   // 会話を指定しないパネル操作は、いま見ている面の接続先で判定する。
@@ -52,7 +53,7 @@ export function createConversationPanels(dependencies) {
   const capabilitiesForHost = host => hostStartup?.capabilitiesFor?.(host) ?? (host && !isOwnHost(host) ? null : runtime.hostCaps);
   const chromeAvailable = id => {
     const host = hostOfSession(id);
-    return Boolean(host && capabilitiesForHost(host)?.chromeWindow);
+    return Boolean(host && !disconnected.has(host) && capabilitiesForHost(host)?.chromeWindow);
   };
   const hasBrowser = id => chromeAvailable(id) && (chromeLinks.get(hostOfSession(id)) === 'connected' || chromeWindows.has(id) || handoffWaiting(id));
   const away = id => isOtherHost(hostOfSession(id)) || Boolean(remoteBridge(window));
@@ -444,7 +445,10 @@ export function createConversationPanels(dependencies) {
   function browserHostChanged(hostId, status, offline = false) {
     if (status) chromeLinks.set(hostId, status);
     else chromeLinks.delete(hostId);
-    if (offline) panels.browserDisconnected(hostId);
+    if (offline) {
+      disconnected.add(hostId);
+      panels.browserDisconnected(hostId);
+    } else disconnected.delete(hostId);
     paintBrowserEntries();
   }
 

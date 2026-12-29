@@ -22,6 +22,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1360, height: 860 } });
   page.setDefaultTimeout(10000); // wait: 2 台の起動と会話の読み込み
   const hosts = {}, calls = [], errors = [];
+  let localChrome = true;
   page.on('pageerror', error => errors.push(error.message));
   await page.routeWebSocket('**/ws**', socket => {
     const key = new URL(socket.url()).searchParams.get('token') === fixture.remote.server.token ? 'B' : 'A';
@@ -32,7 +33,7 @@ try {
     server.onMessage(raw => {
       const m = JSON.parse(String(raw));
       if (m.event?.type === 'waitingCards') host.waiting = m.event;
-      if (m.result && typeof m.result === 'object' && 'chromeWindow' in m.result) m.result.chromeWindow = true;
+      if (m.result && typeof m.result === 'object' && 'chromeWindow' in m.result) m.result.chromeWindow = localChrome || key === 'B';
       send(m);
     });
     socket.onMessage(raw => {
@@ -56,7 +57,11 @@ try {
   if (await later.isVisible()) await later.click();
   const entry = page.locator('#browserEntry');
   if (shots) await mkdir(shots, { recursive: true });
-  for (const key of ['A', 'B']) {
+  for (const key of ['A', 'B', 'B']) {
+    if (!localChrome) {
+      await page.reload();
+      await page.locator('html[data-agent-gate="off"]').waitFor();
+    }
     const row = key === 'A' ? '#groups .row[data-session="' + id + '"]' : '[data-remote-session="' + id + '"]';
     await page.locator(row).first().click();
     await page.locator('#thread').getByText((key === 'A' ? 'local' : 'remote-1') + ' shared conversation').first().waitFor();
@@ -68,6 +73,7 @@ try {
     host.event({ ...host.waiting, revision: host.waiting.revision + 1, cards: [card] });
     await page.getByText('確認 ' + key, { exact: true }).first().waitFor();
     await entry.locator('.entry-paused').waitFor();
+    assert.equal(await entry.getAttribute('aria-label'), 'ブラウザーを開く');
     const operate = page.getByRole('button', { name: key === 'A' ? 'Chrome で操作する' : 'この端末で操作する', exact: true }).last();
     await operate.waitFor();
     if (shots) await page.screenshot({ path: shots + '/' + key + '-card.png' });
@@ -99,16 +105,38 @@ try {
     await waitUntil(() => called('browserScreencastInput'), key + ' 入力', 5000);
     assert.ok((await img.getAttribute('src')).endsWith(data));
     if (shots) await page.screenshot({ path: shots + '/' + key + '.png' });
+    await page.locator('#filePreview').getByRole('button', { name: '再読み込み', exact: true }).first().click();
+    await waitUntil(() => called('chromeNavigate'), key + ' 再読み込み');
+    assert.equal(calls.find(c => c.command === 'chromeNavigate').args.action, 'reload');
     await page.getByRole('button', { name: 'AI に戻す', exact: true }).first().click();
     await waitUntil(() => called('chromeResume'), key + ' AI に戻す');
-    await page.locator('#filePreview .bu-panel-close:visible').first().click();
-    await waitUntil(() => called('browserScreencastStop'), key + ' 配信停止');
+    const hidden = value => page.evaluate(hide => {
+      if (hide) Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+      else delete document.hidden;
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, value);
+    await hidden(true);
+    await waitUntil(() => called('browserScreencastStop'), key + ' 非表示で停止');
+    host.send({ ...frame, seq: 5 });
+    const count = command => calls.filter(c => c.command === command).length;
+    const starts = count('browserScreencast');
+    await hidden(false);
+    await waitUntil(() => count('browserScreencast') > starts, key + ' 表示で再開');
+    const stops = count('browserScreencastStop');
+    if (!localChrome) {
+      // パネルを開いたまま、同じ番号の手元の会話へ移る。停止は移る前のホストへ送る。
+      await page.locator('#groups .row[data-session="' + id + '"]').first().click();
+      await page.locator('#thread').getByText('local shared conversation').first().waitFor();
+    } else await page.locator('#filePreview .bu-panel-close:visible').first().click();
+    await waitUntil(() => count('browserScreencastStop') > stops, key + ' 配信停止');
     host.send({ ...frame, seq: 4 });
     host.event({ ...host.waiting, revision: host.waiting.revision + 2, cards: [] });
     await page.getByText('確認 ' + key, { exact: true }).first().waitFor({ state: 'hidden' });
+    if (!localChrome) await page.locator('#browserEntry[aria-label="パネルを開く"]').waitFor();
     assert.ok(calls.every(c => c.key === key && c.args.sessionId === id && (!c.args.seq || c.args.seq === 1)));
     calls.length = 0;
-    console.log(key, 'OK');
+    console.log(key, 'OK', { localChrome });
+    if (key === 'B') localChrome = false;
   }
   assert.deepEqual(errors, []);
 } finally {

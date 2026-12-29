@@ -132,7 +132,7 @@ export function windowTab(tab, label, { chrome = false, sessionId = null, hostOf
   if (isVideo(tab)) {
     const target = tab.chromeId ?? tab.targetId, session = tab.sessionId ?? sessionId;
     // 映像の別窓の中継はまだ会話番号だけで識別する。別ホストの映像は右パネルに留める。
-    if (!chrome || hostOf(session) || target == null || typeof session !== 'string' || !session) return null;
+    if (!chrome || target == null || typeof session !== 'string' || !session || hostOf(session)) return null;
     return { kind: 'chrome', url: String(tab.url ?? ''), title: label(tab) || '', sessionId: session, target: String(target) };
   }
   // Chrome のタブとつないだ端末内のページ（ページで表示中）は、閉じると Chrome のタブも閉じるので持ち出さない（前と同じ）
@@ -208,10 +208,11 @@ export function createWindowPage({ pageRequest, notify = () => {} }) {
  * @param {() => string | null} [o.session]  帯が映している会話（映像のタブの行は会話を持たない）
  * @param {(text: string) => void} o.notify
  * @param {() => boolean} [o.phone]
+ * @param {(sessionId: string | null) => boolean} [o.canRelayChrome]  映像の持ち主がこの画面のホストと確認できたか
  * @param {(sessionId: string | null) => string | null} [o.hostOf]  会話が別ホストのものなら、そのホスト（自分のホストは null）
  * @param {() => number[]} [o.framePorts]  隔離のリスナーのポート（窓の iframe に入れてよい localhost のポート。主のポートのほかはこれだけ）
  */
-export function createPanelWindows({ strip, tabs, current, label, release, receive, notify, session = () => null, pageRequest = null, phone = () => false, framePorts = () => [], hostOf = () => null, host = globalThis }) {
+export function createPanelWindows({ strip, tabs, current, label, release, receive, notify, session = () => null, pageRequest = null, phone = () => false, framePorts = () => [], hostOf = () => null, canRelayChrome = () => true, host = globalThis }) {
   const shell = desktopBridge(host);
   const remote = Boolean(remoteBridge(host));
   const bridge = shell?.previewWindows ?? null;
@@ -219,7 +220,7 @@ export function createPanelWindows({ strip, tabs, current, label, release, recei
   const blocked = remote && !bridge;
   // 映像のタブは、この画面が映像を窓へ中継できる PC 版（橋に chromeSend がある）だけ窓へ出せる。
   // つなぎ先の画面も、PC 版が中継の口を渡していれば出せる（web/chrome-window-relay.mjs。映像はこの画面の接続から main を通って窓へ）
-  const shape = tab => windowTab(tab, label, { chrome: Boolean(bridge?.chromeSend), sessionId: session(), hostOf, origin: host.location?.origin });
+  const shape = tab => windowTab(tab, label, { chrome: Boolean(bridge?.chromeSend) && canRelayChrome(tab?.sessionId ?? session()), sessionId: session(), hostOf, origin: host.location?.origin });
   const channel = typeof BroadcastChannel === 'function' && !bridge ? new BroadcastChannel(PREVIEW_CHANNEL) : null;
   const popups = new Set();   // 開いたブラウザー版の popup（ページの頼みを受ける相手）
 

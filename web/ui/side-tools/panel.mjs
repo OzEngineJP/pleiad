@@ -9,7 +9,7 @@ import { createSideToolOperations, createPageRequestHandler, startConversationWo
 import { createFilePreviewPane, createFileTreePresentation, mountFilePreviewState, mountPreviewConfirmationNotice, mountVisualizationFrame } from './filePresentation';
 import { createBrowserDestinationMemory } from './browser-destination-memory.mjs';
 import { hostOfSessionOrNull, pageCapsForHost, panelHostKey } from './panel-host.mjs';
-import { noHost, isOtherHost, ownHostIdOrNull, parsePlaceKey } from '../../host-ref.mjs';
+import { noHost, isOtherHost, ownHostId, ownHostIdOrNull, parsePlaceKey } from '../../host-ref.mjs';
 import { renderMermaidSource } from '../../md-mermaid-browser.mjs';
 import { desktopBridge } from '../../shell-bridge.mjs';
 import { createPreviewSessionRelay } from '../../panel-windows.mjs';
@@ -144,11 +144,16 @@ export function mountConversationSideTools({
       const chrome = setupChromePanel({
         ...browserOptions.chrome, hostOfSession, session: visibleSession, preview, windows, notify,
         // 映像を窓のタブへ移した会話（web/chrome-window-relay.mjs）: 右パネルが映し直したら窓から戻し、止める頼みは送らない
-        operations: guardChromeOperations(operations.browser, () => unify?.chromeRelay ?? null),
+        operations: guardChromeOperations(operations.browser, host => host === ownHostIdOrNull() ? unify?.chromeRelay : null),
         mountSurface: views.mountChromeSurface, mountPhoneInputSheet: views.mountPhoneInputSheet,
         operateHere: id => takeOverOnDevice(id, { fromPc: true }),
       });
       unify = createBrowserUnify({
+        // 別窓での映像操作は、同じ番号の別ホストの会話を開いていても元の PC に送る。
+        canRelayChrome: id => Boolean(hostOfSession(id) && hostOfSession(id) === ownHostIdOrNull()),
+        relayOperations: createSideToolOperations({
+          request: async (command, args) => request(command, { ...args, hostId: ownHostId() }),
+        }).browser,
         ...browserOptions.unify, operations: operations.browser, preview, currentSession: visibleSession, heldChrome: heldSessions, commentScope,
         workingDirectory, showMenu, notify, osActions, chrome: () => chrome,
         windows, controlStore, holderStore, deviceOperating: id => deviceOperating.has(id),
@@ -316,7 +321,7 @@ export function mountConversationSideTools({
   function deliver(event) {
     if (event.type === 'chromeWindow') {
       // 窓のタブへ移した会話の Chrome の窓が開き直されたら、中継がその大きさで映し直す（閉じた後のカーテンから戻す）
-      browser.unify.chromeRelay?.windowEvent(event);
+      if (hostOfSession(event.sessionId) === ownHostIdOrNull()) browser.unify.chromeRelay?.windowEvent(event);
       if (browser.chrome.windowEvent(event)) browser.unify.conversationsChanged();
       browser.paintControl();
     }
@@ -335,6 +340,15 @@ export function mountConversationSideTools({
   configureHostIsolatedOrigins(hostId => isolatedOriginOf(capabilitiesForHost(hostId), hostId));
 
   const childTabs = new Map();
+  // タブ・操作状態は会話番号で引く。番号を別のホストで使う前に、前の表示を捨てる。
+  const browserHosts = new Map();
+  function clearPreviousBrowser(id, host) {
+    if (!browserHosts.has(id) || browserHosts.get(id) === host) return;
+    browserHosts.delete(id);
+    onEvent({ type: 'tab:info', sessionId: id, reset: true, tabs: [] });
+    onEvent({ type: 'chromeControl', sessionId: id, state: 'idle' });
+    windows.apply({ sessionId: id, windows: 0 });
+  }
   function onEvent(event, sourceHost) {
     if (signal.aborted) return;
     if (event.kind === 'screencast') {
@@ -344,17 +358,19 @@ export function mountConversationSideTools({
       if (sourceHost === browser.chrome.hostId && hostOfSession(event.sessionId) === sourceHost) browser.chrome.onMessage(event);
       return;
     }
-    if (sourceHost && event.sessionId && (event.type.startsWith('chrome') || event.type.startsWith('tab:'))) {
+    if (sourceHost && event.sessionId && (event.type.startsWith('chrome') || ['tab:info', 'tab:holder', 'tab:downloads'].includes(event.type))) {
       const host = hostOfSession(event.sessionId);
-      if (host && host !== sourceHost) return;
+      if (host !== sourceHost) return;
+      clearPreviousBrowser(event.sessionId, host);
+      browserHosts.set(event.sessionId, host);
     }
     if (event.type === 'tab:info' && event.reset && Array.isArray(event.children)) {
       const next = new Map(event.children.map(row => [row.sessionId, row.tabs]));
       for (const id of childTabs.get(event.sessionId) ?? []) {
-        if (!next.has(id)) onEvent({ type: 'tab:info', sessionId: id, reset: true, tabs: [] });
+        if (!next.has(id)) onEvent({ type: 'tab:info', sessionId: id, reset: true, tabs: [] }, sourceHost);
       }
       childTabs.set(event.sessionId, new Set(next.keys()));
-      for (const [sessionId, tabs] of next) onEvent({ type: 'tab:info', sessionId, reset: true, tabs });
+      for (const [sessionId, tabs] of next) onEvent({ type: 'tab:info', sessionId, reset: true, tabs }, sourceHost);
     }
     if (event.type === 'chromeControl' || event.type === 'chromeTap') {
       controlStore.event(event);
@@ -467,6 +483,7 @@ export function mountConversationSideTools({
 
   /** メイン画面の行き先が決まった。ブラウザーのパネルは画面ごとの開閉を保ち、開いている画面では映す会話をその場で替える */
   function browserDestinationChanged(id) {
+    if (id) clearPreviousBrowser(id, hostOfSession(id));
     const plan = browserDestinationMemory.change(panelKey(id), browser?.chrome.isOpen() === true);
     if (!plan.changed) return;
     revision++;
@@ -543,6 +560,7 @@ export function mountConversationSideTools({
     conversationsChanged: () => browser?.unify.conversationsChanged(),
     browserDisconnected(hostId) {
       if (browser?.chrome.hostId === hostId) browser.chrome.close();
+      for (const [id, host] of browserHosts) if (host === hostId) clearPreviousBrowser(id, null);
     },
     reconnected() { connected = true; browser?.chrome.reconnected(); browser?.unify.chromeRelay?.reconnected(); },
     refreshPreviewConfirmation: () => refreshPreviewConfirmation(),

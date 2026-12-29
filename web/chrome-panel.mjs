@@ -213,8 +213,23 @@ export function setupChromePanel({ operations, hostOfSession = () => null, mount
     lastShown = shown;
   }
 
+  function visibilityChanged() {
+    if (!isOpen() || !sessionId || pagePaused || ended) return;
+    if (!globalThis.document?.hidden) {
+      if (windows.has(sessionId)) watch(sessionId);
+      return;
+    }
+    watchGeneration++;
+    connecting = false;
+    clearTimeout(resizeTimer);
+    unifiedInput?.reset();
+    parts.sink.reset();
+    operations.stopScreencast({ ...destination(), sessionId, source: 'chrome' }).catch(() => {});
+  }
+  globalThis.document?.addEventListener?.('visibilitychange', visibilityChanged);
+
   async function start() {
-    if (!sessionId || pagePaused) return;
+    if (!sessionId || pagePaused || globalThis.document?.hidden || hostId !== hostOfSession(sessionId)) return;
     const previousGeneration = watchGeneration;
     const id = sessionId, generation = ++watchGeneration, version = stateVersion;
     for (const pin of inFlightPins) if (pin.generation === previousGeneration && pin.sessionId === id) pin.generation = generation;
@@ -372,6 +387,7 @@ export function setupChromePanel({ operations, hostOfSession = () => null, mount
     open, toggle, close, isOpen,
     get hostId() { return hostId; },
     dispose() {
+      globalThis.document?.removeEventListener?.('visibilitychange', visibilityChanged);
       if (isOpen()) close();
       else stopWatching();
       unifiedInput?.destroy();
@@ -536,7 +552,7 @@ export function setupChromePanel({ operations, hostOfSession = () => null, mount
     },
     /** WS の screencast メッセージ（source: 'chrome'）。ほかは無視 */
     onMessage(message) {
-      if (message.source !== 'chrome' || pagePaused || !isOpen() || message.sessionId !== sessionId) return;
+      if (message.source !== 'chrome' || globalThis.document?.hidden || pagePaused || !isOpen() || message.sessionId !== sessionId) return;
       if (message.type === 'frame' && typeof message.data === 'string' && hold) {
         // 閉じたウィンドウを薄く残している間は、新しい絵を映さない（届いたことだけ返して、次を止めない）
         operations.acknowledgeScreencast({ ...destination(), sessionId, source: 'chrome', seq: message.seq }).catch(() => {});

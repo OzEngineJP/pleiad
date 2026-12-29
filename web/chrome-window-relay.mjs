@@ -204,17 +204,17 @@ function relay({ bridge, operations, describe, refused = () => {}, onHold = () =
  * 右パネル（web/chrome-panel.mjs）に渡す映像の操作。窓が持っている会話を右パネルが映し始めたら、窓のタブを外して右パネルへ戻す。
  * 窓へ移した後の右パネルの「映像を止める」は送らない（窓のタブが同じ接続で受けている）
  * @param {object} operations
- * @param {() => ReturnType<typeof createChromeWindowRelay>} getRelay
+ * @param {(hostId?: string) => ReturnType<typeof createChromeWindowRelay> | null} getRelay
  */
 export function guardChromeOperations(operations, getRelay) {
   const guarded = Object.create(operations);
   guarded.startScreencast = args => {
-    const current = getRelay();
+    const current = getRelay(args?.hostId);
     if (args?.source === SOURCE && current?.holds(args.sessionId)) current.drop(args.sessionId);
     return operations.startScreencast(args);
   };
   guarded.stopScreencast = args => {
-    if (args?.source === SOURCE && getRelay()?.holds(args.sessionId)) return Promise.resolve(null);
+    if (args?.source === SOURCE && getRelay(args?.hostId)?.holds(args.sessionId)) return Promise.resolve(null);
     return operations.stopScreencast(args);
   };
   return guarded;

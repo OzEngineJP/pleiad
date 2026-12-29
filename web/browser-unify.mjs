@@ -272,7 +272,9 @@ export function createBrowserUnify(deps = {}) {
   // AI のブラウザーの映像を OS の窓のタブへ移した会話（web/chrome-window-relay.mjs。PC 版だけ）。移した間は映像のタブを列に出さない（移動。複製ではない）
   // 端末内のページを Chrome で映していたタブは、移した間はページの表示に戻す（vacate）
   let relay = null;
-  const allTabs = id => { const local = pages.list(id), linked = new Set(local.map(tab => tab.chromeId).filter(Boolean)); const merged = [...local, ...(relay?.holds(id) ? [] : (rows.get(id) ?? []).filter(tab => !linked.has(tab.targetId)))];
+  const canRelayChrome = id => deps.canRelayChrome?.(id) ?? !deps.otherHostOf?.(id);
+  const heldInWindow = id => canRelayChrome(id) && relay?.holds(id);
+  const allTabs = id => { const local = pages.list(id), linked = new Set(local.map(tab => tab.chromeId).filter(Boolean)); const merged = [...local, ...(heldInWindow(id) ? [] : (rows.get(id) ?? []).filter(tab => !linked.has(tab.targetId)))];
     for (const tab of merged) { const key = `${id}:${tab.targetId}`; if (!orders.has(key)) orders.set(key, ++order); }
     return merged.sort((a,b) => orders.get(`${id}:${a.targetId}`) - orders.get(`${id}:${b.targetId}`)); };
   // タブの列は選んだ会話の窓全部のタブ（承認済み 2026-11-08。窓番号は出さない）。子を選んだら子の分だけ
@@ -562,10 +564,12 @@ export function createBrowserUnify(deps = {}) {
   /** [引き継ぐ]: 映像の AI のタブを、窓を出さずにこの画面の人の操作にする。スマホは映像の箱の大きさを添える。押したら入力を映像へ移す */
   async function takeOver() {
     const sessionId = session(); if (!sessionId) return;
+    const hostId = chrome()?.hostId;
     const size = phone() ? await chrome()?.measure?.().catch(() => null) : null;
+    if (sessionId !== session() || hostId !== chrome()?.hostId) return;
     // 画面が映している AI のタブを添える。サーバーの AI のタブと違えば（入れ違い）引き継がず、届く状態で描き直す
     const tabId = control().agentTab ?? undefined;
-    await operations.takeOver({ sessionId, by:'screen', tabId, ...(size ?? {}) }).catch(failed);
+    await operations.takeOver({ sessionId, ...(hostId ? { hostId } : {}), by:'screen', tabId, ...(size ?? {}) }).catch(failed);
     paint();
     chrome()?.focusScreen?.();
   }
@@ -664,7 +668,7 @@ export function createBrowserUnify(deps = {}) {
   const panelWindows = createPanelWindows({
     strip:strip.root, tabs, current, label:tabLabel, notify, phone, session,
     framePorts:() => { const port = deps.ownIsolatedPort ? deps.ownIsolatedPort() : isolatedPort; return Number.isInteger(port) ? [port] : []; },   // 窓の iframe に入れてよい隔離のリスナーのポート（手元のホストのもの）
-    hostOf:id => deps.otherHostOf?.(id) ?? null,
+    hostOf:id => deps.otherHostOf?.(id) ?? null, canRelayChrome,
     pageRequest:deps.onPageRequest ? (request, scope) => deps.onPageRequest(request, scope) : null,   // 窓の中のページの頼み（右パネルの iframe と同じ処理へ）
     release:async tab => {
       // AI のブラウザーのタブ: 会話の Chrome のタブは閉じず、映像を窓へ移す（右パネルの列から外れる）
@@ -698,11 +702,12 @@ export function createBrowserUnify(deps = {}) {
     },
   });
   relay = createChromeWindowRelay({
-    bridge:desktopBridge(globalThis)?.previewWindows, operations, describe:describeHeld, refused:refusedHeld,
+    bridge:desktopBridge(globalThis)?.previewWindows, operations:deps.relayOperations ?? operations, describe:describeHeld, refused:refusedHeld,
     onHold:vacate, onChange:() => { if (enabled) paint(); }, openPanel:reopenVideo, held:deps.heldChrome,
   });
   /** 窓のタブの見出し（右パネルの札と同じ決まり。paintControl）。state は窓が見ている映像の状態 */
   function describeHeld(sessionId, live) {
+    if (!canRelayChrome(sessionId)) return { viewOnly:true, badge:{ visible:false }, url:'', title:'' };
     const agentTab = live?.agentTabId ?? null, videoTab = live?.tabId ?? null;
     const viewOnly = agentTab != null && videoTab === agentTab && holderOf(sessionId, agentTab).holder !== 'human';
     const store = deps.controlStore?.get?.(sessionId)?.state ?? 'idle';
@@ -712,12 +717,14 @@ export function createBrowserUnify(deps = {}) {
   }
   /** 窓のタブの入力・行き先をサーバーが「見るだけ」と断った: 持ち手を AI に戻して描き直す（窓の札は sync で [引き継ぐ] になる） */
   function refusedHeld(sessionId, tabId) {
+    if (!canRelayChrome(sessionId)) return;
     if (tabId) holderStore.event({ type:'tab:holder', sessionId, targetId:tabId, holder:'ai' });
     if (enabled) paint();
     relay?.sync(sessionId);
   }
   /** 映像を窓へ移した: 右パネルがその会話の映像を映していたら、端末内のページへ替えるか、ほかに無ければ閉じる */
   function vacate(sessionId) {
+    if (!canRelayChrome(sessionId)) return;
     for (const tab of pages.list(sessionId)) if (tab.mode === 'chrome') tab.mode = 'page';
     const chosen = activeOf(sessionId);
     if (chosen && !pages.list(sessionId).some(tab => tab.targetId === chosen.targetId)) activeTabs.delete(sessionId);
@@ -727,6 +734,7 @@ export function createBrowserUnify(deps = {}) {
   }
   /** 窓から戻ってきた: 右パネルでその会話の映像を開き、窓が見ていたタブを選ぶ（別の会話を見ているときは欄を開かず、開いている欄の会話も替えない） */
   function reopenVideo(sessionId, live) {
+    if (!canRelayChrome(sessionId)) return;
     activeTabs.delete(sessionId);
     const shown = chrome()?.isOpen?.() && session() === sessionId;
     if (!shown && !commentScopeOf(sessionId)) return;
@@ -863,7 +871,7 @@ export function createBrowserUnify(deps = {}) {
     pageStatus.updatePending(updateShown);
     paintFrameVisibility();
     // 映像を窓へ移した会話で、出す端末内のページが無くなった（最後のページを閉じた）: 映像を映し直すと窓から奪うので、パネルを閉じる
-    if (!tab && relay?.holds(sessionId) && chrome()?.isOpen?.()) { local = null; chrome().close(); return; }
+    if (!tab && heldInWindow(sessionId) && chrome()?.isOpen?.()) { local = null; chrome().close(); return; }
     if (!tab && !pagesFor(sessionId) && !windowsTbl?.has?.(sessionId)) {
       local = null; chrome()?.mountPage?.(pageHost); pageHost.setAttribute('aria-busy', 'false');
       pageStatus.updatePlane({ loading:false, failed:true, message:t('tabs:strip.remotePagesUnavailable') }); return;
@@ -1191,7 +1199,7 @@ export function createBrowserUnify(deps = {}) {
      */
     async openEntry(sessionId, anchor = null, stillCurrent = () => true) {
       // 映像を窓へ移した会話で、右パネルに出す端末内のページが無い: 右パネルが映像を開き直す（窓のタブは外れる。移動）
-      if (relay?.holds(sessionId) && !pages.list(sessionId).length) relay.drop(sessionId);
+      if (heldInWindow(sessionId) && !pages.list(sessionId).length) relay.drop(sessionId);
       const list = allTabs(sessionId), same = sessionId === session();
       const held = list.find(item => holderOf(sessionId, item.chromeId ?? item.targetId).holder === 'human');
       const row = deps.controlStore?.get?.(sessionId) ?? {};
