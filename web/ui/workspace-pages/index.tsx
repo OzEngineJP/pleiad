@@ -32,6 +32,8 @@ import './pages.css';
 export type PagesSectionProps = FrameSectionProps;
 export type PageHostTarget = {
   status: 'ready' | 'checking' | 'offline' | 'blocked';
+  keep?: import('./keep').PageKeep;
+  recovery?: boolean;
   freeze?: () => void;
   dirty?: () => boolean;
   id: string; place: { id: string; kind: import('./pages-store').KeptOn };
@@ -121,7 +123,7 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
       heading={{ title: pendingTitle ?? page.title, parentId: page.parentId, parent: client.pageHost
         ? [client.pageHost.name, parent && pageName(parent)].filter(Boolean).join(' / ')
         : parent ? pageName(parent) : t('workspacePages.pages.title'), autoFocus: naming,
-        onBlur: () => { if (naming) store.setState({ focusTitle: undefined }); }, rename: title => store.rename(id, title) }}
+        onBlur: () => { if (naming) store.setState({ focusTitle: undefined }); }, onDraft: text => store.draftTitle(id, text), rename: title => store.rename(id, title) }}
       onBack={() => navigate(page.parentId ? [page.parentId] : [])} renderRowPage={renderRowPage} listOpener={listOpener}
       onCopyLink={() => copyLink(id)} onCopyRowLink={rowId => copyLink(rowId)}
       banner={<>{host && error && <p role="alert" className="wp-error">{error}</p>}{trash && !host?.offline && !host?.blocked && <TrashBanner store={store} deletion={trash} open={navigate} notify={options.notify} />}{options.storage && <StorageBanner client={options.storage.client} openStorage={options.storage.open} />}</>}
@@ -140,6 +142,7 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
 
 export function createPagesArea(options: PagesAreaOptions): {
   id: 'pages'; label: string; icon: React.ReactNode; providesHeader: true;
+  recover: (target: PageHostTarget) => Promise<void>;
   List: ComponentType<PagesSectionProps>; Body: ComponentType<PagesSectionProps>;
 } {
   const { client } = options;
@@ -205,6 +208,12 @@ export function createPagesArea(options: PagesAreaOptions): {
   function usePages(client: WorkspaceClient, target: PageHostTarget | null) {
     const scope = client.scope;
     const snapshot = useSyncExternalStore(scope?.subscribe ?? noSubscription, scope?.getSnapshot ?? noScope);
+    const current = pagesFor(client, target, snapshot);
+    useLocationRefresh(current.store, client, target);
+    return current;
+  }
+  function pagesFor(client: WorkspaceClient, target: PageHostTarget | null, snapshot: unknown) {
+    const scope = client.scope;
     let current = stores.get(client);
     if (!current || !Object.is(snapshot, current.snapshot)) {
       const scoped: WorkspaceClient = {
@@ -214,7 +223,7 @@ export function createPagesArea(options: PagesAreaOptions): {
         ...(client.places ? { places: true } : {}),
         ...(client.live ? { live: client.live } : {}),
         ...(target && { pageHost: {
-          id: target.id,
+          id: target.id, keep: target.keep,
           get offline() { return target.status === 'offline'; },
           get blocked() { return target.status === 'blocked'; },
           get name() { return directory?.nameOf(target.id) ?? target.id; },
@@ -244,7 +253,9 @@ export function createPagesArea(options: PagesAreaOptions): {
         };
       }
     }
-    const { store } = current;
+    return current;
+  }
+  function useLocationRefresh(store: PagesStore, client: WorkspaceClient, target: PageHostTarget | null) {
     useEffect(() => {
       if (!client.places || target) return;
       const refresh = () => { void store.refreshLocation(); };
@@ -257,7 +268,6 @@ export function createPagesArea(options: PagesAreaOptions): {
         document.removeEventListener('pleiad:workspace-switched', refresh);
       };
     }, [store]);
-    return current;
   }
   function Unavailable({ listOpener, navigate }: Pick<PagesSectionProps, 'listOpener' | 'navigate'>) {
     return <>{listOpener && <header className="wp-top">{listOpener}<BackToChat /></header>}
@@ -380,6 +390,10 @@ export function createPagesArea(options: PagesAreaOptions): {
     id: 'pages',
     get label() { return options.translate?.('app.frame.pages') ?? t('workspacePages.pages.title'); },
     icon: <SolidRailIcon name="pages" />, List, Body, providesHeader: true,
+    async recover(target) {
+      const client = await options.loadHostClient?.(target);
+      if (client && target.status === 'ready') pagesFor(client, target, client.scope?.getSnapshot());
+    },
   };
 }
 

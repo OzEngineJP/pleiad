@@ -16,19 +16,39 @@ const canUse = connection => connection.state === 'ready'
   && (connection.kind === 'own' || (connection.kind === 'desktop' && !connection.ready?.browserAccess));
 
 /** The directory owns one set of listeners per connection. A page target also pins the storage identity. */
-export function createPageHosts({ localId, directory, connect }) {
+export function createPageHosts({ localId, directory, connect, records = undefined }) {
   const entries = new Map();
   const listeners = new Set();
   // Keep an unsent draft reachable at its original address. Never give its client a new destination.
   const stranded = new Map();
   let snapshot = { items: [] };
   let here;
+  let keep, checkedDirectory;
+  let starting = Boolean(records);
+  records?.then(result => {
+    keep = result;
+    starting = false;
+    reconcile();
+  });
+
+  function attach(entry, place) {
+    const data = keep?.bind(localId(), entry.id, place);
+    entry.target = { id: entry.id, name: entry.name, place, status: 'offline', epoch: 0,
+      keep: data, seen: data?.seen, recovery: Boolean(data?.restored.length) };
+  }
+
+  function offlineCopy(entry) {
+    if (entry.target || entry.local) return;
+    const place = pagePlace(keep?.last(localId(), entry.id));
+    if (place) attach(entry, place);
+  }
 
   function retire(entry) {
     const target = entry.target;
     if (!target) return;
     target.freeze?.();
     target.status = 'blocked';
+    target.keep?.revoke();
     if (target.dirty?.()) stranded.set(entry.id, target);
     entry.target = null;
   }
@@ -64,7 +84,10 @@ export function createPageHosts({ localId, directory, connect }) {
     entry.checking = connected;
     // A placeChanged notice gates requests, but doesn't take the editor or picker off screen.
     if (!recheck || !connected) entry.place = null;
-    if (hostAccessLost(entry.connection.state) || entry.connection.ready?.browserAccess) retire(entry);
+    if (hostAccessLost(entry.connection.state) || entry.connection.ready?.browserAccess) {
+      retire(entry);
+      keep?.forget(localId(), entry.id);
+    } else if (!entry.online || entry.connection.state === 'offline') offlineCopy(entry);
     publish();
     if (entry.reading || !connected) return;
     void read(entry);
@@ -92,7 +115,8 @@ export function createPageHosts({ localId, directory, connect }) {
         entry.place = (entry.local || status?.current?.link === 'ok') ? place : null;
         if (entry.target && place && entry.target.place.id !== place.id) retire(entry);
         if (!entry.local && entry.place && !entry.target) {
-          entry.target = { id: entry.id, name: entry.name, place: entry.place, status: 'offline', epoch: 0 };
+          keep?.forget(localId(), entry.id, place.id);
+          attach(entry, place);
         }
         publish();
         return;
@@ -103,13 +127,20 @@ export function createPageHosts({ localId, directory, connect }) {
   }
 
   function reconcile() {
+    if (starting) return;
     const own = localId();
+    const hosts = directory();
     const rows = new Map();
     if (isHostId(own)) rows.set(own, { name: '', online: true });
-    for (const [id, row] of Object.entries(directory())) {
+    for (const [id, row] of Object.entries(hosts ?? {})) {
       if (id !== own && isHostId(id) && row && !row.cloud && row.mine !== false) {
         rows.set(id, { name: row.name || id, online: Boolean(row.online) });
       }
+    }
+    // The initial empty frame is not a pairing directory. Prune only after the host supplied it.
+    if (hosts && isHostId(own) && checkedDirectory !== own) {
+      checkedDirectory = own;
+      keep?.prune(own, rows);
     }
     const replaced = new Map();
     let changed = false;
@@ -118,7 +149,10 @@ export function createPageHosts({ localId, directory, connect }) {
       // A reset can replace the connection without changing the host list.
       if (row && entry.local === (id === own) && (!row.online || connect(id) === entry.connection)) continue;
       if (row && !entry.local && id !== own) replaced.set(id, entry.target);
-      else retire(entry);
+      else {
+        retire(entry);
+        if (!row) keep?.forget(own, id);
+      }
       entries.delete(id);
       entry.dispose();
       if (entry === here) here = undefined;
@@ -135,7 +169,12 @@ export function createPageHosts({ localId, directory, connect }) {
         }
         continue;
       }
-      if (!online) continue;
+      if (!online) {
+        const entry = { id, name, online, local: false, target: replaced.get(id), dispose() {} };
+        offlineCopy(entry);
+        if (entry.target) { entries.set(id, entry); changed = true; }
+        continue;
+      }
       const connection = connect(id);
       const entry = { id, name, online, local: id === own, connection, place: null, target: replaced.get(id), revision: 0, reading: false };
       entries.set(id, entry);

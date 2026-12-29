@@ -1047,6 +1047,18 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
   const List = lazy(() => load().then(area => ({ default: area.List })));
   const Body = lazy(() => load().then(area => ({ default: area.Body })));
   const directory = remotePages?.directory;
+  // Resume pending writes even if the window reopens in a conversation.
+  function recover() {
+    if (!directory) return;
+    for (const { id } of directory.getState().items) {
+      const target = directory.getTarget(id);
+      if (!target?.recovery || target.status !== 'ready') continue;
+      target.recovery = false;
+      void load().then(area => area.recover(target)).catch(() => { target.recovery = true; });
+    }
+  }
+  const stopRecovery = directory?.subscribe(recover);
+  recover();
   const Title = lazy(() => import('./workspace-pages/PagesHostTitle').then(module => ({ default: module.PagesHostTitle })));
   // requiresPlus: false: ログインしていなくても、この PC のページを開ける（Plus のブラウザー版は入口の画面が覆うので変わらない）
   const remove = registerAppArea(pagesArea(translate, {
@@ -1062,7 +1074,7 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
   // ブラウザー版は Plus を直接読む。デスクトップ版は、ホストが Plus へ中継する（core/plus/workspace-pages.mjs）。
   // どちらもこの画面からページへ届くので、左の列に出してよい（ログインしていないときは枠が閉じる）
   store.setState(({ frame }) => ({ frame: { ...frame, pagesReady: true } }));
-  return remove;
+  return () => { stopRecovery?.(); remove(); };
 }
 
 /**

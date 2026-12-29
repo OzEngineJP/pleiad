@@ -29,6 +29,7 @@ import { app } from '../client-app.mjs';
 import { currentWorkspaceId, enterWorkspace } from '../current-workspace.mjs';
 import { isOwnHost, ownHostIdOrNull } from '../host-ref.mjs';
 import { makeResponse } from '../host-router.mjs';
+import { openPageKeep } from '../page-keep.mjs';
 import { createPageHosts, pageRequests } from '../page-hosts.mjs';
 import { pageRoutePath } from '../frame-routes.mjs';
 import { mountPcAppHandoff } from '../pc-app-handoff.mjs';
@@ -127,8 +128,9 @@ export function wireFrame() {
   };
   // この口は既存のデスクトップのペアリング接続だけで使える。ブラウザーの会話接続は HTTP のページ操作を持たない。
   const pageHosts = desktopHost() && !app.plusBrowser ? createPageHosts({
+    records: openPageKeep(pageRoot().dataset.person),
     localId: ownHostIdOrNull,
-    directory: () => app.state?.work?.remoteHosts ?? {},
+    directory: () => app.state?.work?.remoteHosts,
     connect: id => app.hostConnections.hostConnection(id),
   }) : undefined;
   app.pageHosts = pageHosts;

@@ -271,10 +271,10 @@ export function PageTree({ store, path, open, onDelete, personalCleanup = false,
             <span className="wp-tree-glyph">{glyph}</span><span className="wp-tree-chevron"><Icon name={isOpen(page.id) ? 'down' : 'right'} /></span>
           </Button> : <span className="wp-tree-leaf">{glyph}</span>}
           {!frozen && renaming?.id === page.id ? <Input className="wp-tree-rename" aria-label={t('workspacePages.actions.rename')} value={renaming.draft} autoFocus
-            onChange={event => setRenaming({ id: page.id, draft: event.target.value })} onBlur={commitRename}
+            onChange={event => { store.draftTitle(page.id, event.target.value); setRenaming({ id: page.id, draft: event.target.value }); }} onBlur={commitRename}
             onKeyDown={event => {
               if (event.key === 'Enter') { event.preventDefault(); commitRename(); }
-              if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setRenaming(null); }
+              if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); store.draftTitle(page.id, null); setRenaming(null); }
             }} />
             : <Button type="button" tabIndex={-1} className="wp-tree-open" onClick={() => open([page.id])}>{label}</Button>}
           {renaming?.id !== page.id && (canDelete() || canShare(page)) && <Button type="button" className="wp-tree-more" aria-haspopup="menu" aria-expanded={menu?.id === page.id}

@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vitest';
+import { pageRecords } from '../../web/page-keep.mjs';
 import { createPageHosts, pageRequests } from '../../web/page-hosts.mjs';
 
 const a = 'a'.repeat(26);
@@ -131,6 +132,33 @@ test.each(['moved', 'no-access', 'approval-required', 'sign-in-required', 'remov
   expect(hosts.canOpen(b)).toBe(false);
   expect(hosts.getState().items).toEqual([]);
   expect(http.requestWorkspace).toHaveBeenCalledOnce();
+});
+
+test.each(['removed', 'conversation', 'moved'])('offline restart keeps the draft but drops copies for %s', async reason => {
+  const { own, peer, rows } = setup('pc', 'pc');
+  const records = pageRecords(undefined, [], []);
+  const place = { id: 'pc', kind: 'this-pc' };
+  const store = records.bind(a, b, place);
+  store.draft({ field: 'title', requestId: 'original' });
+  store.copy('tree', ['first']);
+  rows[b].online = false;
+  const hosts = createPageHosts({ localId: () => a, directory: () => rows,
+    connect: (id: string) => id === a ? own : peer, records: Promise.resolve(records) });
+  hosts.reconcile();
+  await vi.waitFor(() => expect(hosts.getState().items).toEqual([{ id: b, name: 'B', offline: true }]));
+  expect(peer.request).not.toHaveBeenCalled();
+  expect(hosts.getTarget(b).keep.read('tree')).toEqual(['first']);
+  if (reason === 'removed') delete rows[b];
+  else {
+    rows[b].online = true;
+    if (reason === 'conversation') peer.ready.browserAccess = 'conversation';
+    else peer.request.mockResolvedValue(status('server:other'));
+  }
+  hosts.reconcile();
+  await vi.waitFor(() => expect(records.last(a, b)).toBeUndefined());
+  expect(store.restored).toHaveLength(1);
+  if (reason === 'moved') expect(hosts.getTarget(b).keep.restored).toEqual([]);
+  else expect(hosts.getTarget(b)).toBeNull();
 });
 
 test('a late read from before the disconnect cannot replace the new copy', async () => {

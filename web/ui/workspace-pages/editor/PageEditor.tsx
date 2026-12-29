@@ -1030,7 +1030,13 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         </div>;
       }
       case 'horizontalRule': return <hr />;
-      case 'markdownTable': return <MarkdownTable attrs={attrs} write={readOnly ? undefined : patch => attributes(patch, blockId + ':table', blockId + ':table')} />;
+      case 'markdownTable': {
+        const draft = host?.keep?.restored.find(item => item.kind === 'page' && item.id === id && item.table === blockId);
+        const key = blockId + ':table';
+        return <MarkdownTable attrs={draft?.kind === 'page' ? { ...attrs, ...JSON.parse(draft.value) } : attrs}
+          frozen={keepSpacing} write={readOnly ? undefined : patch => void store.writeTable(id, blockId, patch,
+            () => run(() => [{ type: 'attributes', blockId, attributes: patch }], key, key))} />;
+      }
       // the notetaker's own writes (a recording's progress and results) are not a person's edits: Ctrl+Z leaves them alone
       case 'notetaker': return <Notetaker attrs={attrs} write={readOnly ? undefined : (patch, key) => {
         void store.edit(id, () => [{ type: 'attributes', blockId, attributes: patch as Block['attrs'] }], key ? `${blockId}:${key}` : undefined);
@@ -1151,7 +1157,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
           <PageTitleField readOnly={readOnly} inputRef={pageTitle}
             label={doc.kind === 'database' ? t('workspacePages.database.name') : t('workspacePages.editor.pageTitle')}
             placeholder={pageName({ ...doc, title: '' })} value={pendingTitle ?? doc.title}
-            onCommit={next => store.rename(id, next)}
+            onDraft={text => store.draftTitle(id, text)} onCommit={next => store.rename(id, next)}
             onEnter={() => {
               if (editor.current && doc.blocks.length) {
                 const field = elements(editor.current, element => element.isContentEditable || element.classList.contains('wp-page-link')).next().value;

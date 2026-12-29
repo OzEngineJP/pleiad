@@ -20,7 +20,7 @@ export interface WorkspaceClient {
    */
   attachmentUrls?: boolean;
   /** Name of the PC whose pages this client reads and writes (only a remote PC). */
-  pageHost?: { id: string; name: string; offline?: boolean; blocked?: boolean; saveFailed: () => void };
+  pageHost?: { keep?: import('./keep').PageKeep; id: string; name: string; offline?: boolean; blocked?: boolean; saveFailed: () => void };
 }
 
 const clients = new WeakMap<object, WeakMap<WorkspaceTransport, WorkspaceClient>>();

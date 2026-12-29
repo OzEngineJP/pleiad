@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { createStore } from 'zustand/vanilla';
 import { useStore } from 'zustand';
+import type { RowDraft } from '../keep';
 import type { RowPatch, ViewRow } from './model';
 
 export type DatabaseClient = {
@@ -64,7 +65,12 @@ export function useDatabaseQuery<T>(client: DatabaseClient, operation: string, i
     const controller = new AbortController();
     client.request(operation, JSON.parse(serialized), { signal: controller.signal }).then(data => {
       if (controller.signal.aborted) return;
-      if (client.pageHost) workspace.cached.set(key, data);
+      if (client.pageHost) {
+        workspace.cached.set(key, data);
+        if (['getDatabase', 'getPage', 'getView', 'resolveView', 'getRow'].includes(operation)) {
+          client.pageHost.keep?.copy('query:' + key, data);
+        }
+      }
       setResult({ client, key, data: data as T });
     }, error => {
       if (!controller.signal.aborted) setResult({ client, key, error });
@@ -72,7 +78,7 @@ export function useDatabaseQuery<T>(client: DatabaseClient, operation: string, i
     return () => controller.abort();
   }, [client, operation, serialized, key, revision, frozen]);
   const selected = result?.client === client && result.key === key ? result : undefined;
-  return { data: frozen ? workspace.cached.get(key) as T | undefined : selected?.data, error: selected?.error, retry: workspace.invalidate };
+  return { data: frozen ? (workspace.cached.get(key) ?? client.pageHost?.keep?.read('query:' + key)) as T | undefined : selected?.data, error: selected?.error, retry: workspace.invalidate };
 }
 
 // A pending cell belongs to this PC even if the table is closed and reopened while disconnected.
@@ -82,14 +88,52 @@ export function hasRowDrafts(client: DatabaseClient) {
 
 export function withRowDrafts(client: DatabaseClient, rows: ViewRow[]) {
   const drafts = states.get(client)?.drafts;
-  if (!drafts?.size) return rows;
+  const waiting = client.pageHost?.keep?.restored.filter((draft): draft is RowDraft => draft.kind === 'row');
+  if (!drafts?.size && !waiting?.length) return rows;
   return rows.map(row => {
-    const patch = drafts.get(row.id);
-    if (!patch) return row;
+    const changes = waiting?.filter(item => item.id === row.id).map(item => item.patch) ?? [];
+    const current = drafts?.get(row.id);
+    if (!changes.length && current) changes.push(current);
+    if (!changes.length) return row;
     const values = { ...row.values };
-    for (const [id, value] of Object.entries(patch.cells ?? {})) values[id] = { value };
-    return { ...row, title: patch.title ?? row.title, values };
+    let title = row.title;
+    for (const patch of changes) {
+      title = patch.title ?? title;
+      for (const [id, value] of Object.entries(patch.cells ?? {})) values[id] = { value };
+    }
+    return { ...row, title, values };
   });
+}
+
+const rowField = (id: string, columns: string[]) => JSON.stringify(['row', id, ...columns]);
+
+export function draftCell(client: DatabaseClient | undefined, row: ViewRow, patch: RowPatch | null, column?: string) {
+  const keep = client?.pageHost?.keep;
+  if (!keep) return;
+  const field = rowField(row.id, column ? [column] : []);
+  if (!patch) {
+    const old = keep.restored.find(item => item.field === field);
+    if (old) keep.finish(old);
+    return;
+  }
+  keep.draft({ kind: 'row', id: row.id, field, requestId: crypto.randomUUID(), ifVersion: row.version, patch });
+}
+
+export async function recoverRow(client: DatabaseClient, draft: RowDraft) {
+  const { id, ifVersion, requestId, patch } = draft;
+  const current = await client.request('getRow', { id, includeValues: true }) as ViewRow;
+  if (current.version === ifVersion) {
+    const result = await client.request('updateRow', { id, ifVersion, ...patch, requestId }) as ViewRow;
+    for (const next of client.pageHost?.keep?.restored ?? []) {
+      if (next.kind !== 'row' || next.id !== id || next === draft || next.ifVersion !== ifVersion) continue;
+      next.ifVersion = result.version;
+      client.pageHost?.keep?.draft(next);
+    }
+  } else if ((patch.title !== undefined && current.title !== patch.title) ||
+      Object.entries(patch.cells ?? {}).some(([key, value]) => JSON.stringify(current.values[key]?.value) !== JSON.stringify(value))) {
+    throw Object.assign(new Error('Row changed'), { code: 'CONFLICT' });
+  }
+  client.pageHost?.keep?.finish(draft);
 }
 
 export async function writeDatabase<T>(client: DatabaseClient, operation: string, input: Record<string, unknown>,
@@ -99,8 +143,16 @@ export async function writeDatabase<T>(client: DatabaseClient, operation: string
   const row = client.pageHost && operation === 'updateRow' && typeof input.id === 'string' ? input.id : undefined;
   if (row) state.drafts.set(row, input);
   const requestId = idempotent ? state.uncertain.get(key) ?? crypto.randomUUID() : undefined;
+  const keep = client.pageHost?.keep;
+  const draft: RowDraft | undefined = row && keep && requestId && typeof input.ifVersion === 'number' &&
+    (input.cells || input.title !== undefined) ? {
+      kind: 'row', field: rowField(row, Object.keys(input.cells ?? {})), id: row, ifVersion: input.ifVersion, requestId,
+      patch: { title: input.title as string | undefined, cells: input.cells as RowPatch['cells'] },
+    } : undefined;
+  if (draft) keep?.draft(draft);
   try {
     const result = await client.request(operation, requestId ? { ...input, requestId } : input);
+    if (draft) keep?.finish(draft);
     if (row && state.drafts.get(row) === input) state.drafts.delete(row);
     state.uncertain.delete(key);
     state.invalidate();

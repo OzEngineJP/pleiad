@@ -18,7 +18,7 @@ import {
 } from './model';
 import { newOption, optionEdits, OptionRow } from './Options';
 import { buildTree, flatten, parentOf, progressOf, statusField, subItemsField, type Progress, type TreeNode } from './hierarchy';
-import type { DatabaseClient } from './queries';
+import { draftCell, type DatabaseClient } from './queries';
 
 type RowAction = (row: ViewRow, event: MouseEvent<HTMLElement>) => void;
 // 'enter' / 'escape' hand the focus back to the toolbar; 'blur' leaves it where the user clicked.
@@ -249,13 +249,14 @@ function subscribeTouch(listener: () => void) {
 }
 const touchSnapshot = () => matchMedia(touchQuery).matches;
 
-function RowTitle({ edit, finish, inTable = false, readOnly = false, tree, ...link }: Parameters<typeof RowLink>[0] & {
-  edit?: string; finish: LayoutProps['finishTitle']; inTable?: boolean; readOnly?: boolean; tree?: TreeInfo;
+function RowTitle({ client, edit, finish, inTable = false, readOnly = false, tree, ...link }: Parameters<typeof RowLink>[0] & {
+  client?: DatabaseClient; edit?: string; finish: LayoutProps['finishTitle']; inTable?: boolean; readOnly?: boolean; tree?: TreeInfo;
 }) {
   const row = link.row;
   const input = (autoFocus: boolean) => <PageTitleField heading="div" compact value={row.title} label={t('workspacePages.database.rowName')}
     placeholder={t('workspacePages.actions.untitled')} autoFocus={autoFocus} readOnly={readOnly}
     inputRef={autoFocus ? node => node?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) : undefined}
+    onDraft={title => draftCell(client, row, title === null || title.trim() === row.title ? null : { title: title.trim() })}
     onCommit={(title, end) => finish(row, title, end)} onCancel={() => finish(row, null, 'escape')} />;
   const touch = useSyncExternalStore(subscribeTouch, touchSnapshot);
   // In the table the title itself is the place to type; "開く", shown while the row is pointed at, opens the detail.
@@ -494,7 +495,7 @@ function Table({ client, onOrder, data, selected, readOnly, titleEdit, finishTit
           </th></tr>}
           {open && (section.label ? treeRows(data, section.rows, closed.closed)
             : withLeaving(treeRows(data, section.rows, closed.closed), node => node.row.id, rowMotion.leaving, row => ({ row, level: 0, children: [] }))
-          ).map((node, index) => <TableRow key={node.row.id} row={node.row} count={count}
+          ).map((node, index) => <TableRow client={client} key={node.row.id} row={node.row} count={count}
             insert={insert && index > 0 && liveRows.has(node.row.id)} stripe={index % 2 === 1} tree={treeInfo(data, node, closed, readOnly, createRow)}
             motion={!liveRows.has(node.row.id) ? 'leaving' : rowMotion.entering.has(node.row.id) ? 'entering' : undefined} columnState={columnState}
             properties={columns} hasTitle={hasTitle} selected={selected} titles={data.relatedTitles} readOnly={readOnly}
@@ -578,7 +579,8 @@ type Grid = {
   focus: (rowId: string, propertyId: string) => void;
   move: (rowId: string, propertyId: string, rows: number, columns: number) => void;
 };
-function InlineCellInput({ row, property, initial, grid, onSave, onDone }: {
+function InlineCellInput({ client, row, property, initial, grid, onSave, onDone }: {
+  client: DatabaseClient;
   row: ViewRow; property: Property; initial?: string; grid: Grid; onSave: (value: Value) => Promise<unknown>; onDone: (end: 'enter' | 'escape' | 'blur') => void;
 }) {
   const original = textCellValue(row.values[property.id]?.value);
@@ -595,16 +597,21 @@ function InlineCellInput({ row, property, initial, grid, onSave, onDone }: {
   }
   return <DatabaseInput className="workspace-db-cell-input" ref={element => grid.register(row.id, property.id, element)} autoFocus value={draft}
     type={property.kind === 'number' ? 'number' : 'text'} aria-label={`${rowTitle(row.title)}、${property.name}`}
-    onChange={event => setDraft(event.currentTarget.value)} onBlur={() => void commit('blur')}
+    onChange={event => {
+      const text = event.currentTarget.value.trim();
+      setDraft(event.currentTarget.value);
+      const value = property.kind === 'number' && text ? Number(text) : text || null;
+      draftCell(client, row, text === original ? null : { cells: { [property.id]: value } }, property.id);
+    }} onBlur={() => void commit('blur')}
     onKeyDown={event => {
       if (isComposingKey(event.nativeEvent)) return;
-      if (event.key === 'Escape') { event.preventDefault(); onDone('escape'); }
+      if (event.key === 'Escape') { event.preventDefault(); draftCell(client, row, null, property.id); onDone('escape'); }
       if (event.key === 'Enter') { event.preventDefault(); void commit('enter'); }
       if (event.key === 'Tab') { event.preventDefault(); void commit('blur').then(() => grid.move(row.id, property.id, 0, event.shiftKey ? -1 : 1)); }
     }} />;
 }
 
-function TableRow({ row, count, insert, stripe, tree, properties, hasTitle, selected, titles, readOnly, onRowMenu, rowMenuOpen, titleEdit, finishTitle, openRow, openCell, createRow, updateRow, reorderHandle, last, grid, motion, columnState }: {
+function TableRow({ client, row, count, insert, stripe, tree, properties, hasTitle, selected, titles, readOnly, onRowMenu, rowMenuOpen, titleEdit, finishTitle, openRow, openCell, createRow, updateRow, reorderHandle, last, grid, motion, columnState }: {
   row: ViewRow; count: number; insert: boolean; stripe: boolean; tree?: TreeInfo; properties: Property[]; hasTitle: boolean;
   /** A deleted row shrinks away ('leaving'); a restored one grows back ('entering') */
   motion?: 'leaving' | 'entering'; columnState: Record<string, 'leaving' | 'entering'>;
@@ -612,7 +619,7 @@ function TableRow({ row, count, insert, stripe, tree, properties, hasTitle, sele
   last?: boolean; rowMenuOpen?: boolean; grid: Grid;
   /** Opens the row's menu (the ⠿ handle and right-click) */
   onRowMenu?: (anchor: PageMenuState['anchor'], opener: HTMLElement | null) => void;
-} & Pick<LayoutProps, 'readOnly' | 'titleEdit' | 'finishTitle' | 'openRow' | 'openCell' | 'createRow' | 'updateRow'>) {
+} & Pick<LayoutProps, 'client' | 'readOnly' | 'titleEdit' | 'finishTitle' | 'openRow' | 'openCell' | 'createRow' | 'updateRow'>) {
   const [editing, setEditing] = useState<{ property: string; initial?: string }>();
   // Right-click and the touch long press (web/long-press.mjs turns it into a contextmenu) open the same menu as the ⠿ handle
   const menuOf = contextMenuOf(row, onRowMenu && { open: (_row, anchor, opener) => onRowMenu(anchor, opener) });
@@ -635,8 +642,8 @@ function TableRow({ row, count, insert, stripe, tree, properties, hasTitle, sele
       {reorderHandle && <td className="workspace-db-row-order">{reorderHandle}</td>}
       {!hasTitle && <td><Action icon="open" label={t('workspacePages.actions.openNamed', { name: rowTitle(row.title) })} onClick={event => openRow(row, event)} /></td>}
       {properties.map(property => columnState[property.id] === 'leaving' ? <td key={property.id} aria-hidden="true" data-motion="leaving" /> : <td key={property.id} data-column-id={property.id} data-motion={columnState[property.id]}>
-        {property.id === 'title' ? <RowTitle row={row} open={openRow} selected={selected} edit={titleEdit} finish={finishTitle} inTable readOnly={readOnly} tree={tree} /> :
-          editing?.property === property.id && textCellKinds.has(property.kind) ? <InlineCellInput row={row} property={property} initial={editing.initial} grid={grid}
+        {property.id === 'title' ? <RowTitle client={client} row={row} open={openRow} selected={selected} edit={titleEdit} finish={finishTitle} inTable readOnly={readOnly} tree={tree} /> :
+          editing?.property === property.id && textCellKinds.has(property.kind) ? <InlineCellInput client={client} row={row} property={property} initial={editing.initial} grid={grid}
             onSave={value => updateRow(row, { cells: { [property.id]: value } })} onDone={finishEdit} /> :
           !readOnly && property.kind === 'boolean' ? <Checkbox className="workspace-db-cell-check" ref={element => grid.register(row.id, property.id, element)}
             aria-label={`${rowTitle(row.title)}、${property.name}、${row.values[property.id]?.error

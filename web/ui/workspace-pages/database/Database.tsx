@@ -163,7 +163,7 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
   const loaded = canReuse ? resolved : query.data;
   const data = useMemo(() => {
     if (!loaded) return loaded;
-    return withFileNames(frozen ? { ...loaded, rows: withRowDrafts(client, loaded.rows) } : loaded);
+    return withFileNames(client.pageHost ? { ...loaded, rows: withRowDrafts(client, loaded.rows) } : loaded);
   }, [client, loaded, frozen]);
   // A view has the title and cells already. Start opening the body while refreshing the row.
   const rowData = useMemo(() => {
@@ -613,7 +613,7 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
             {title === undefined ? <LoadState error={page.error} retry={page.retry} /> :
               <PageTitleField heading={display === 'full' ? 'h1' : 'h2'} value={title}
                 autoFocus={focusTitle || heading?.autoFocus} undoPage={Boolean(focusTitle)} onBlur={heading?.onBlur} label={t('workspacePages.database.name')}
-                placeholder={databaseTitle('')} readOnly={client.readOnly}
+                placeholder={databaseTitle('')} readOnly={client.readOnly} onDraft={heading?.onDraft}
                 onCommit={async title => {
                   setFailure('');
                   try { await saveDatabaseTitle(title); }

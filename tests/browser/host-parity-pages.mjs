@@ -96,6 +96,22 @@ try {
   await page.locator('#facePages').click();
   const picker = page.locator('.wp-host-current');
   const title = page.getByRole('textbox', { name: 'ページの題' });
+  // Only count records belonging to B. Never copy the stored page contents to the test log.
+  const records = table => page.evaluate(async ({ table, id }) => {
+    const name = (await indexedDB.databases()).find(item => item.name?.endsWith('pleiad-page-keep'))?.name;
+    if (!name) return 0;
+    return new Promise((resolve, reject) => {
+      const open = indexedDB.open(name);
+      open.onerror = reject;
+      open.onsuccess = () => {
+        const db = open.result;
+        const read = db.transaction(table).objectStore(table).getAll();
+        read.onsuccess = () => resolve(read.result.filter(row => row.id === id).length);
+        read.onerror = reject;
+        db.close();
+      };
+    });
+  }, { table, id: remote.hostId });
   const tree = name => page.locator('.wp-tree-open').filter({ hasText: name });
   async function choose(name) {
     await picker.click();
@@ -214,6 +230,16 @@ try {
     await page.setViewportSize({ width: 1280, height: 800 });
   }
   await checkPositions('.workspace-db-main tr');
+  const beforeReload = updates();
+  await rowTitle.fill('閉じる前の行');
+  await proxy.whileDisconnected(remote.hostId, async () => {
+    await page.locator('.workspace-db-main[inert]').waitFor();
+    await page.reload();
+    await page.locator('.workspace-db-main[inert]').waitFor();
+    assert.equal(await rowTitle.inputValue(), '閉じる前の行');
+  });
+  await page.getByRole('button', { name: '閉じる前の行を開く' }).waitFor();
+  await until(() => updates() === beforeReload + 1);
   const route = hash => page.evaluate(hash => { location.hash = hash; }, '#pleiad/' + hash);
   await route('pages/' + id);
   await titleIs('今週の予定');
@@ -342,8 +368,21 @@ try {
   assert.ok(JSON.stringify((await read(remote)).blocks).includes('駅の出口'));
 
   await checkPositions('.wp-blocks > .wp-block');
+
+  // A title is still focused when the window goes away. No blur or explicit save.
+  const other = await request(remote, 'createPage', { id: randomUUID(), title: '旅の持ち物' });
+  await route('pages/host/' + remote.hostId + '/' + other.id);
+  await titleIs('旅の持ち物');
+  await title.fill('旅の持ち物リスト');
+  await page.reload();
+  await titleIs('旅の持ち物リスト');
+  await until(async () => (await request(remote, 'getPage', { id: other.id })).title === '旅の持ち物リスト');
+  await until(async () => await records('drafts') === 0);
+  assert.equal((await request(remote, 'getPage', { id: other.id })).revision, other.revision + 1);
+  await route(remotePage);
+  await titleIs('旅行の行程');
   // Hold a save across a real socket disconnect, both before delivery and after the host committed it.
-  async function interrupted(text, delivered, during) {
+  async function interrupted(text, delivered, during, restart = false) {
     const before = await read(remote);
     const start = proxy.calls.httpRemote.length;
     const mark = proxy.mark();
@@ -383,31 +422,59 @@ try {
           assert.ok((await field.innerText()).includes(text));
           await page.locator('.wp-blocks img').first().evaluate(image => image.decode());
         }
+        if (restart) {
+          assert.equal(await records('drafts'), 1);
+          if (!delivered && !during) {
+            // Another signed-in person in the same browser profile must not see B's offline copy.
+            const root = url => url.pathname === '/';
+            await page.route(root, async route => {
+              const response = await route.fetch();
+              const body = (await response.text()).replace('<head>', '<head><meta name="pleiad-person" content="second">');
+              await route.fulfill({ response, body });
+            });
+            await page.reload();
+            await page.locator('html[data-person="second"]').waitFor();
+            await page.locator('#appAreaBodies .wp-empty [role=alert]').waitFor();
+            assert.equal(await field.count(), 0);
+            await page.waitForFunction(async () => (await indexedDB.databases()).some(item =>
+              item.name === 'pleiad-person:second:pleiad-page-keep'));
+            assert.equal(await tree('旅行の行程').count(), 0);
+            await page.unroute(root);
+          }
+          await page.reload();
+          await page.locator('.wp-host-crumbs .wp-offline').waitFor();
+          await tree('旅行の行程').first().waitFor();
+          assert.ok((await field.innerText()).includes(text));
+          assert.equal(await field.evaluate(node => node.isContentEditable), false);
+        }
         await during?.(before);
       });
       await titleIs('旅行の行程');
       if (during) await page.locator('.wp-editor .wp-error').waitFor();
       else await saved();
       assert.ok((await field.innerText()).includes(text));
+      if (restart) await until(async () => await records('drafts') === (during ? 1 : 0));
       const after = await read(remote);
       assert.equal(after.revision, before.revision + 1);
       assert.equal(JSON.stringify(after.blocks).includes(text), !during);
       const writes = proxy.calls.httpRemote.slice(start).filter(call => call.path.startsWith('/workspace-data/editBlocks?'));
       assert.equal(writes.length, during ? 0 : 1);
-      assert.deepEqual(proxy.since(mark).httpLocal.filter(call => call.path.startsWith('/workspace-data/')), []);
+      // A full application boot also reads the local workspace directory.
+      assert.deepEqual(proxy.since(mark).httpLocal.filter(call => call.path.startsWith('/workspace-data/') &&
+        !(restart && call.path === '/workspace-data/workspaces')), []);
     } finally {
       release.resolve();
       await page.unrouteAll({ behavior: 'wait' });
     }
   }
   await saved();
-  await interrupted('集合時刻', false);
-  await interrupted('宿の場所', true);
+  await interrupted('集合時刻', false, undefined, true);
+  await interrupted('宿の場所', true, undefined, true);
   await interrupted('当日の連絡先', false, async before => {
     const blockId = before.blocks[0].attrs.blockId;
     await request(remote, 'editBlocks', { id, ifRevision: before.revision,
       edits: [{ type: 'text', blockId, path: [], segment: 0, at: 0, remove: 0, insert: '現地からの追記' }] });
-  });
+  }, true);
   assert.ok((await page.locator('.wp-editor .wp-error').innerText()).includes('ほかの変更'));
   assert.ok(JSON.stringify((await read(remote)).blocks).includes('現地からの追記'));
   for (const bad of ['invalid', '', '%', 'z'.repeat(26)]) {
@@ -453,6 +520,14 @@ try {
   assert.ok((await page.locator('.wp-document .wp-title-field').innerText()).includes('未送信の題'));
   assert.equal(proxy.calls.httpRemote.slice(beforeMove).filter(call => call.path.startsWith('/workspace-data/updatePage?')).length, 0);
   assert.equal((await request(remote, 'getPage', { id: moving.id })).title, '移動前の題');
+
+  assert.equal(await records('drafts'), 2);
+  await page.reload();
+  await page.locator('html[data-agent-gate="off"]').waitFor();
+  await page.locator('.wp-host-current').waitFor();
+  await until(async () => await records('copies') === 0);
+  assert.equal(await records('drafts'), 2);
+  assert.equal(proxy.calls.httpRemote.slice(beforeMove).filter(call => call.path.startsWith('/workspace-data/updatePage?')).length, 0);
 
   // Re-open B with a conversation-only connection. The relay's permission checks have separate server tests.
   conversationOnly = true;
