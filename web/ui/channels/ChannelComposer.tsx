@@ -184,7 +184,8 @@ export type ThreadComposerOptions = {
   stopMark?: () => Record<string, number>;
   /**
    * 確かめを開いた時に、走っている応答の印をその場で読み直す（ほかのホストのスレッドは画面の状態が古くなるため）。
-   * 読み直さない（手元のスレッド）なら null を返す。resolve した印で止め、reject したら印なしで今の応答を止める（今までの動き）。stopMark() が読み直した印を返すようになってから resolve する
+   * 読み直さない（手元のスレッド）なら null を返す。resolve した印で止め、reject したら止めずに「確かめられなかった」と出す
+   * （印なしで止めると、確かめている間に始まった次の応答まで止まる）。stopMark() が読み直した印を返すようになってから resolve する
    */
   readStopMark?: () => Promise<Record<string, number>> | null;
   /** 「中断」の確かめに出す、一緒に止まる動いている委譲の子の数（開いている間は描くたびに呼ぶ） */
@@ -273,7 +274,7 @@ export function createThreadComposer(createRoot: MountRoot, {
   // 「中断」は押してすぐ止めず、確かめてから止める（押し間違いで止めない）。チャットの入力欄と同じ部品
   const abortConfirm = createAbortConfirmation(createRoot);
   // 確かめを開いた時に走っていた応答の印。確かめている間に応答が替わったら閉じ、押したときはこの印で止める（新しい応答を止めない）
-  // null = 印が取れなかった（読み直しが失敗した）。確かめは閉じず、止めるときは印なしで今の応答を止める（黙って何もしないよりよい）
+  // null = 印が取れなかった（読み直しが失敗した）。確かめは閉じず、「中断」を押しても止めずに、もう一度押すように出す
   let askedMark: Record<string, number> | null = {};
   let askTicket = 0;                           // 前の確かめの読み直しの結果が、今の確かめの印を書き換えないように
   const markReplaced = () => {
@@ -298,9 +299,9 @@ export function createThreadComposer(createRoot: MountRoot, {
         opener: els.abort,
         children: liveChildren,
         watch: watchChildren,
-        // 読み直しの途中で押されたら、その結果（新しい印・取れなければ印なし）を待ってから止める
+        // 読み直しの途中で押されたら、その結果（新しい印・取れたかどうか）を待つ
         confirm: () => {
-          const stop = () => onStop(askedMark ?? undefined);
+          const stop = () => { if (askedMark) onStop(askedMark); else say(t('ui:interrupt.confirm.failed')); };
           if (fresh) void fresh.then(stop); else stop();   // 読み直さない（手元のスレッド）なら、今までどおりすぐ止める
         },
       });
