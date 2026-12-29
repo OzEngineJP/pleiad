@@ -169,7 +169,7 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
             <WholeSwitch state={on ? 'true' : 'false'} next={on ? 'off' : 'on'}
               name={item.name} disabledReason={readOnly ? t('settings.plugins.pcWide') : null}
               onToggle={() => change({ action: 'toggle', id: item.id, on: !on })} />
-            <AgentStrip name={item.name}>
+            <AgentStrip name={item.name} split={on && data.agents.some(a => !item.agents.includes(a.id))}>
               {data.agents.map(a => {
                 if (!on) return <AgentChip key={a.id} agent={a.id} cell={null} name={item.name} />;
                 const has = item.agents.includes(a.id);

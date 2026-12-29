@@ -164,11 +164,15 @@ async function readNativePleiadAgentMessages({ agentDir, nativeId }) {
 }
 
 /** 起きているホストの loadSession と同じ順で行を整えてから切り出す（番号も total も、整えた後の行で数える） */
-async function historyPage({ sessionId, sidecar, backend, locale }, messages, limit, before) {
-  const { messages: prepared } = await transcriptRows(sessionId, presentedRows(structuredClone(messages), { locale }), sidecar);
+async function historyPage({ sessionId, sidecar, backend, locale, hide }, messages, limit, before) {
+  // 秘密の値は切り詰める前に伏せる（切れ目で値の前半が残らないように）。ツール結果は presentedRows が、残りは sanitize が切る。
+  // 本文をここで伏せると、本文のハッシュで結ぶ送り主などの印が外れるので、ここではツール結果だけ
+  const rowsToShow = structuredClone(messages);
+  for (const row of rowsToShow) for (const call of row.toolCalls ?? []) if (call.result) call.result = hide(call.result);
+  const { messages: prepared } = await transcriptRows(sessionId, presentedRows(rowsToShow, { locale }), sidecar);
   const decorated = decorateRows(sessionId, prepared, sidecar, { backend: backend === pleiadAgent.id ? pleiadAgent : null, shellRuns });
   const { rows, total, nextBefore } = paged(decorated, limit, before);
-  return { state: 'ready', messages: rows.map(sanitizeChatMessage), total, nextBefore };
+  return { state: 'ready', messages: rows.map(row => sanitizeChatMessage(hide(row))), total, nextBefore };
 }
 
 function executionMessageIds(record, backend) {
@@ -184,7 +188,7 @@ function executionMessageIds(record, backend) {
  * pleiad-agent の snapshot.json（+ events.jsonl）と Pleiad の conversations/<id>.json の両方を読み、
  * メモリ上で重ね合わせてページングする。暗号化・大きすぎ・保存なし等は理由つきで返す。
  */
-export async function readSessionHistory({ st, dataDir, agentDir, who, sessionId, limit = 50, before = null }) {
+export async function readSessionHistory({ st, dataDir, agentDir, who, sessionId, limit = 50, before = null, hide }) {
   const { db } = st;
   if (!db || !mayReadWorkspace(who)) {
     return { state: 'ready', reason: 'not_found' };
@@ -216,7 +220,7 @@ export async function readSessionHistory({ st, dataDir, agentDir, who, sessionId
 
   if (stored.encrypted) return { state: 'ready', reason: 'encrypted' };
   const nativeId = record?.nativeId ?? null;
-  const page = rows => historyPage({ sessionId, sidecar: fields, backend, locale: who.locale }, rows, limit, before);
+  const page = rows => historyPage({ sessionId, sidecar: fields, backend, locale: who.locale, hide }, rows, limit, before);
 
   if (backend !== pleiadAgent.id) {
     // pleiad-agent 以外でも、nativeId が無く conversations/<id>.json に本文が保存されていれば読める

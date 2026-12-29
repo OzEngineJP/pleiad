@@ -109,6 +109,23 @@ test('他のエージェントの設定の MCP を持たないエージェント
   expect(container.querySelector('.cx-ask')).toBeNull();
 });
 
+test('列が 1 つの表（クラウドの Pleiad Agent）: 1 列の幅にし、出どころが列に無い名前を行のスイッチでつなぐときは 1 回確かめる', async () => {
+  band.current = HOST;
+  const other = ownRow('shared', { on: false, rowSwitchOn: false, rowChangeableOn: false, rowRestore: 'default', origins: ['claude'], cells: { 'pleiad-agent': cell('off') } });
+  const { source, calls } = makeSource({
+    mcpMatrix: () => ({ agents: ['pleiad-agent'], rows: [other] }), listPlyMcp: () => registryOf(), setMcpRow: () => ({}), setMcpAgent: () => ({}),
+  });
+  const { container } = render(<McpSettings source={source} />);
+  await waitFor(() => expect(container.querySelector('[data-key="shared"]')).not.toBeNull());
+  expect(container.querySelector('[data-key="shared"] .cx-ags.one.solo')).not.toBeNull();
+  fireEvent.click(container.querySelector('[data-key="shared"] .cx-sw') as HTMLElement);
+  const ok = await waitFor(() => { const a = container.querySelector('.cx-ask .btn-primary'); expect(a).not.toBeNull(); return a as HTMLElement; });
+  expect(calls('setMcpRow')).toHaveLength(0);
+  expect(calls('setMcpAgent')).toHaveLength(0);
+  fireEvent.click(ok);
+  await waitFor(() => expect(calls('setMcpAgent')).toEqual([{ name: 'shared', agent: 'pleiad-agent', on: true, place: null }]));
+});
+
 test('行の保存に失敗したら理由を出す（読み直しはしない）', async () => {
   band.current = HOST;
   const { source, calls } = makeSource({
