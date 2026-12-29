@@ -50,7 +50,35 @@ try {
     });
   });
   await desktop.attach(page);
-  await page.addInitScript(multiHostInitScript(fixture));
+  // Electron の橋だけを置き換え、窓の中は実際のプレビュー画面を使う。
+  const initPreview = () => {
+    if (location.pathname !== '/preview-window.html') return;
+    const handlers = {};
+    const tab = window.opener.videoTab;
+    window.previewWindow = new Proxy({
+      platform: 'win32',
+      ready() {
+        window.deliver = message => handlers.onChrome({ tabId: tab.id, message });
+        handlers.onAddTab({ tab, activate: true });
+      },
+      chrome: args => window.opener.videoRequest({ ...args, sessionId: tab.sessionId, hostId: tab.hostId }),
+      toPanel: () => window.opener.videoReturn(tab),
+    }, { get: (obj, key) => obj[key] ?? (fn => { handlers[key] = fn; }) });
+  };
+  await page.addInitScript(`${multiHostInitScript(fixture)}
+    window.plyDesktop.previewWindows = {
+      panelStrip() {},
+      onChromeRequest(fn) { window.videoRequest = fn; },
+      onReceive(fn) { window.videoReturn = fn; },
+      open: async ({ tabs }) => {
+        window.videoTab = { ...tabs[0], id: 'video' };
+        window.videoWindow = window.open('about:blank');
+        return !!window.videoWindow;
+      },
+      chromeSend({ sessionId, hostId, message }) {
+        if (sessionId === window.videoTab.sessionId && hostId === window.videoTab.hostId) window.videoWindow.deliver?.(message);
+      },
+    };`);
   await page.goto(fixture.url);
   await page.locator('html[data-agent-gate="off"]').waitFor();
   const later = page.getByRole('button', { name: 'あとで', exact: true });
@@ -67,8 +95,11 @@ try {
     await page.locator('#thread').getByText((key === 'A' ? 'local' : 'remote-1') + ' shared conversation').first().waitFor();
     const host = hosts[key];
     const called = command => calls.some(c => c.command === command && c.key === key && c.args.sessionId === id);
-    host.event({ type: 'chromeWindow', sessionId: id, windows: 1, operating: true });
-    host.event({ type: 'tab:info', sessionId: id, reset: true, tabs: [{ sessionId: id, targetId: 'T', windowId: 1, title: key, url: 'https://example.test/' + key }] });
+    const announce = () => {
+      hosts[key].event({ type: 'chromeWindow', sessionId: id, windows: 1, operating: true });
+      hosts[key].event({ type: 'tab:info', sessionId: id, reset: true, tabs: [{ sessionId: id, targetId: 'T', windowId: 1, title: key, url: 'https://example.test/' + key }] });
+    };
+    announce();
     const card = { id: 'card-' + key, sessionId: id, kind: 'tool', browserHandoff: { reason: 'login', state: 'waiting', message: '確認 ' + key } };
     host.event({ ...host.waiting, revision: host.waiting.revision + 1, cards: [card] });
     await page.getByText('確認 ' + key, { exact: true }).first().waitFor();
@@ -109,7 +140,7 @@ try {
     await waitUntil(() => called('chromeNavigate'), key + ' 再読み込み');
     assert.equal(calls.find(c => c.command === 'chromeNavigate').args.action, 'reload');
 
-    const hidden = value => page.evaluate(hide => {
+    const hidden = (value, viewer = page) => viewer.evaluate(hide => {
       if (hide) Object.defineProperty(document, 'hidden', { configurable: true, value: true });
       else delete document.hidden;
       document.dispatchEvent(new Event('visibilitychange'));
@@ -130,6 +161,61 @@ try {
     assert.equal(count('chromeResume'), 0);
     await page.getByRole('button', { name: 'AI に戻す', exact: true }).first().click();
     await waitUntil(() => called('chromeResume'), key + ' AI に戻す');
+    if (localChrome) {
+      const popup = page.waitForEvent('popup');
+      const started = count('browserScreencast');
+      await page.locator('.bu-open-window:visible').first().click();
+      const win = await popup;
+      win.on('pageerror', error => errors.push(error.message));
+      win.setDefaultTimeout(10000); // wait: プレビュー画面の起動
+      assert.equal(await page.evaluate(() => window.videoTab.hostId), key === 'A' ? undefined : fixture.remote.hostId);
+      await win.addInitScript(initPreview);
+      await win.goto(fixture.url.replace('/?', '/preview-window.html?'));
+      await waitUntil(() => count('browserScreencast') > started, key + ' 別窓で開始', 4000);
+      host.send(frame);
+      const screen = win.locator('.pw-chrome-screen');
+      await screen.locator('img[src]').waitFor();
+      hosts[key === 'A' ? 'B' : 'A'].send({ ...frame, seq: 3, data: 'invalid' });
+      if (key === 'B') {
+        await page.locator('#groups .row[data-session="' + id + '"]').first().click();
+        await page.locator('#thread').getByText('local shared conversation').first().waitFor();
+        hosts.A.event({ type: 'tab:holder', sessionId: id, targetId: 'T', holder: 'human' });
+        hosts.A.event({ type: 'tab:info', sessionId: id, targetId: 'T', title: 'A', url: 'https://example.test/A' });
+      }
+      await win.locator('.b2-control[data-mode="ai"] button:visible').first().click();
+      await waitUntil(() => count('chromeTakeOver') === 2, key + ' 窓で引き継ぎ');
+      await win.locator('.b2-control[data-mode="human"]').waitFor({ state: 'attached' });
+      assert.ok((await screen.locator('img').first().getAttribute('src')).endsWith(data));
+      if (shots) await win.screenshot({ path: shots + '/' + key + '-window.png' });
+      const paused = count('browserScreencastStop'), watching = count('browserScreencast');
+      await hidden(true, win);
+      await waitUntil(() => count('browserScreencastStop') > paused, key + ' 窓を隠したら停止');
+      await hidden(false, win);
+      await waitUntil(() => count('browserScreencast') > watching, key + ' 窓の映像を再開');
+      assert.ok((await screen.locator('img').first().getAttribute('src')).endsWith(data));
+      const before = count('browserScreencastInput');
+      await screen.click();
+      await waitUntil(() => count('browserScreencastInput') > before, key + ' 窓で入力');
+      if (key === 'B') {
+        await page.locator(row).first().click();
+        await page.locator('#thread').getByText('remote-1 shared conversation').first().waitFor();
+        const watching = count('browserScreencast');
+        await fixture.proxy.whileDisconnected(fixture.remote.hostId, async () => {
+          await win.locator('.pw-chrome-screen[data-ended]').waitFor();
+          if (shots) await win.screenshot({ path: shots + '/B-disconnected.png' });
+        });
+        await waitUntil(() => count('browserScreencast') > watching, 'B 再接続', 15000);
+        announce();
+        hosts.B.send(frame);
+        await win.locator('.pw-chrome-screen[data-ended]').waitFor({ state: 'hidden' });
+      }
+      const moved = count('browserScreencast');
+      await win.evaluate(() => window.previewWindow.toPanel('video'));
+      await win.close();
+      await waitUntil(() => count('browserScreencast') > moved, key + ' パネルに戻す', 5000);
+      hosts[key].send(frame);
+      await page.locator('.cp-screen:visible img[src]').first().waitFor();
+    }
     const stops = count('browserScreencastStop');
     if (!localChrome) {
       // パネルを開いたまま、同じ番号の手元の会話へ移る。停止は移る前のホストへ送る。
@@ -137,8 +223,8 @@ try {
       await page.locator('#thread').getByText('local shared conversation').first().waitFor();
     } else await page.locator('#filePreview .bu-panel-close:visible').first().click();
     await waitUntil(() => count('browserScreencastStop') > stops, key + ' 配信停止');
-    host.send({ ...frame, seq: 4 });
-    host.event({ ...host.waiting, revision: host.waiting.revision + 2, cards: [] });
+    hosts[key].send({ ...frame, seq: 4 });
+    hosts[key].event({ ...host.waiting, revision: host.waiting.revision + 2, cards: [] });
     await page.getByText('確認 ' + key, { exact: true }).first().waitFor({ state: 'hidden' });
     if (!localChrome) await page.locator('#browserEntry[aria-label="パネルを開く"]').waitFor();
     assert.ok(calls.every(c => c.key === key && c.args.sessionId === id && (!c.args.seq || c.args.seq === 1)));

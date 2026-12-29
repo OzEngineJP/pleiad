@@ -66,7 +66,13 @@ export default async function(t) {
     await tick();
     assert.equal(remote.calls.filter(([name]) => name === 'input').length, 1);
     assert.equal(local.calls[0][0], 'input');
+    bridge.request({ ...ref, method: 'stop' });
+    await tick();
+    const n = remote.calls.length;
     far.reconnected();
+    await tick();
+    assert.equal(remote.calls.length, n, '切断中に隠れたタブは再接続だけでは配信しない');
+    bridge.request({ ...ref, method: 'start' });
     await tick();
     assert.equal(remote.calls.at(-1)[0], 'start');
     far.release(sessionId);

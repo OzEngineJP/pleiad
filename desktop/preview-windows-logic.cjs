@@ -158,7 +158,7 @@ function viewResult(reply) {
 }
 
 // ---- AI のブラウザーのタブ（kind: 'chrome'）。映像と入力は、そのタブを開いた画面（主の画面か、つなぎ先の画面）が中継する（その画面がそのサーバーにつながっている） ----
-const CHROME_METHODS = new Set(['start', 'ack', 'input', 'navigate', 'takeOver', 'resume']);
+const CHROME_METHODS = new Set(['start', 'stop', 'ack', 'input', 'navigate', 'takeOver', 'resume']);
 const CHROME_MESSAGES = new Set(['frame', 'mark', 'video', 'interaction', 'state', 'ended', 'control', 'reply', 'restart']);
 const CHROME_ARGS_MAX = 16384, CHROME_MESSAGE_MAX = 8 * 1024 * 1024;
 const plain = value => value != null && typeof value === 'object' && !Array.isArray(value);
