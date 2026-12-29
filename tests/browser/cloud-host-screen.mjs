@@ -1,4 +1,4 @@
-// 組織のクラウドのホストの形（止まっている → 起きている途中 → つながった）を実際の画面で通す、軽い 4 場面（PR の CI で流す）。
+// 組織のクラウドのホストの形（止まっている → 起きている途中 → つながった）を実際の画面で通す、軽い 5 場面（PR の CI で流す）。
 // 土台は tests/lib/cloud-host-screen.mjs（PC 版の画面 1 つ・手元のサーバー・本番と同じ構成のクラウドのホスト）。
 // 画面を開き直すたびにクラウドは止まった状態から始まる。止まっている間の読み取りは偽の Plus の stopped-read がクラウドのホストの今のデータから答え、
 // 起こす・起きたは画面の橋（cloudControl）で動かす。残りの場面（別ホストの bot の返事・人の @・ルーティンの時刻・ブラウザー版）は cloud-host-screen-flows.mjs（main に入った後の CI）。
@@ -7,6 +7,7 @@
 //   - 止まったクラウドに、チャンネルと bot を作る（#1070）: 入口を開くだけでは起こさず、名前を決めて確定したときに 1 回だけ起こして作る
 //   - チャンネルの設定と @ の候補（#1072）: 止まっていても @ に bot が出る。設定は起こして開き、起きたらメンバーが出る
 //   - 下書き → 開き直し → 送る（#1073）: 開き直しても下書きは捨てず、クラウドの会話へ送る（手元へは何も届かない）
+//   - エージェントの欄を開くだけでは起こさず、起動を押したときだけ起こす
 //   - 止まっている間の下書き: 保存の失敗を出さず起こさない。端末に残し、起きたら保存する。送った後は戻らない
 import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
@@ -194,6 +195,22 @@ try {
       await cloud.ready();
       await until(async () => JSON.stringify((await cloudChat(id)).messages).includes(text), `message reached: ${text}`);
     };
+
+    await reopen();
+    const chip = page.locator('#modelChip');
+    const start = page.locator('#modelPop [data-key="start-cloud"]');
+    await chip.click();
+    await quiet('エージェントの欄を開く');
+    await start.click(WAIT);
+    await until(async () => (await cloud.wakes()) === 1, 'wake once without sending');
+    await chip.click();
+    await page.locator('#modelPop').waitFor(WAIT);
+    assert.equal(await start.count(), 0, '起動中は押し直せない');
+    await cloud.ready();
+    await page.locator('#modelPop [data-key="nav:model"]').waitFor(WAIT);
+    assert.equal(await start.count(), 0, '起動後は起動操作を出さない');
+    assert.equal(await cloud.wakes(), 1);
+    results.push('PASS  エージェントの欄から発言を送らずにクラウドを一度だけ起動する');
 
     await reopen();
     await page.locator('#prompt').fill('held draft');

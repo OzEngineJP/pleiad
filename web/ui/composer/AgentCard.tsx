@@ -217,12 +217,13 @@ function navigation(state: CardState) {
 
 function TopView({ state, render }: { state: CardState; render: () => void }) {
   const d = state.target, autoValue = t('composer.autoPick.value');
+  const startCloud = d.startCloud && <LinkRow key="start-cloud" k="start-cloud" text={t('channels:bot.hosts.start')} onClick={() => {
+    state.hide();
+    void d.startCloud();
+  }} />;
   if (d.cloudStopped) return <>
     <p className="pnote" role="status">{t('composer.model.cloudStopped')}</p>
-    {d.startCloud && <LinkRow k="start-cloud" text={t('channels:bot.hosts.start')} onClick={() => {
-      state.hide();
-      void d.startCloud();
-    }} />}
+    {startCloud}
   </>;
   const { automatic, conn, mode, canOpen } = navigation(state);
   const open = (view: Exclude<View, 'top'>) => canOpen[view] ? () => {
@@ -258,6 +259,7 @@ function TopView({ state, render }: { state: CardState; render: () => void }) {
     rows.push(<NavRow key="mode" k="nav:mode" icon={<Glyph paths={danger ? WARN : [SHIELD]} />} label={t('chat.composer.mode')} value={d.modesPending ? '…' : m?.label ?? d.mode} danger={danger}
       title={d.modeDisabled ? d.lockedNote : danger ? t('composer.mode.dangerTitle') : undefined} onClick={open('mode')} />);
   }
+  if (startCloud) rows.push(startCloud);
   return <PList rows={rows} />;
 }
 
