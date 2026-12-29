@@ -3,6 +3,7 @@
   "visible-pages.mjs": 100,
   "abort-confirm.mjs": 25,
   "agent-conn-panel.mjs": 98,
+  "host-parity-flow.mjs": 45,
   "api-keys.mjs": 27,
   "approval-options.cjs": {"seconds": 32, "env": {"PLEIAD_BACKENDS": "fake,codex", "PLEIAD_CODEX_BIN": "node tests/lib/fake-codex.mjs"}},
   "attachment-undo.mjs": 68,

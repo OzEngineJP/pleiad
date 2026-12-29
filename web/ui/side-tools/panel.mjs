@@ -68,7 +68,7 @@ export function mountConversationSideTools({
   // OS の操作（エクスプローラーで表示・既定のアプリで開く）は、その会話のホストの PC の画面だけ。ほかのホストは断るので項目を出さない
   const osActionsFor = id => osActions?.() === true && !isOtherHost(hostOfSessionOrNull(hostOfSession, id));
   const previewOptions = {
-    getContext, useFile: (file, element) => useFile(file, getContext(element)?.sessionId, element),
+    getContext, useFile: (file, element, origin) => useFile(file, origin?.sessionId, element, origin),
     canUse, onLayout, onMotion, showMenu, fileOperations: operations.files, osActions: osActionsFor, fetchForSession,
     createPane: (actions, translate) => createFilePreviewPane(createRoot, actions, translate),
     createFileTreePresentation: createTreeViews,
