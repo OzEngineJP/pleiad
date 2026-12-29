@@ -299,6 +299,8 @@ export function handleOtherHostSessionEvent(ev, sourceHost) {
   if (!ev.sessionId || ev.sessionId !== app.state.current || !app.hostRouter) return false;
   if (app.hostRouter.matchesCurrent(sourceHost, ev.sessionId)) return false;
   if (ev.type === 'todosChanged' && ev.scopeKind !== 'bot') app.sessionTodo.onEvent(ev, sourceHost);
+  // 主の画面で同じ番号の会話を見ていても、別窓の映像の見出し・持ち手は元の接続で更新する。
+  app.panels?.windowBrowserEvent?.(ev, sourceHost);
   return true;
 }
 

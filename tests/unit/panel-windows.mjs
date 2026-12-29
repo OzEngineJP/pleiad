@@ -25,7 +25,8 @@ export default async function(t) {
     { kind: 'chrome', url: 'https://example.com/', title: 'Ex', sessionId: 's1', target: 't1' });
   assert.equal(windowTab({ local: true, mode: 'chrome', chromeId: 'c7', url: '/x', title: 'X' }, label, chrome).target, 'c7', '端末内のページを映像で見ているタブも映像として渡す');
   assert.equal(windowTab({ local: true, mode: 'chrome', chromeId: 'c7', url: '/x', title: 'X' }, label, chrome).sessionId, 's9', '会話はタブに無ければ今の会話');
-  assert.equal(windowTab({ local: false, targetId: 't1', sessionId: 's1' }, label, { ...chrome, hostOf: () => 'far' }), null, '別ホストの映像は手元の中継に渡さない');
+  assert.equal(windowTab({ local: false, targetId: 't1', sessionId: 's1' }, label, { ...chrome, hostOf: () => undefined }), null, 'ホストが分からない映像は手元に送らない');
+  assert.equal(windowTab({ local: false, targetId: 't1', sessionId: 's1' }, label, { ...chrome, hostOf: () => 'far' }).hostId, 'far', '別ホストの映像はホストを付けて渡す');
   assert.equal(windowTab({ local: false, url: 'https://example.com/', title: 'Ex', sessionId: 's1' }, label, chrome), null, 'タブの印が無い映像は渡さない');
   assert.equal(windowTab({ local: false, targetId: 't1', url: 'https://example.com/', title: 'Ex' }, label, { chrome: true }), null, '会話の分からない映像は渡さない');
   assert.equal(windowTab({ local: false, targetId: 't1', url: 'https://example.com/', title: 'Ex', sessionId: 's1' }, label), null, '中継が無ければ映像は渡さない');

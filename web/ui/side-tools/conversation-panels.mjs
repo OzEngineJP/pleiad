@@ -464,7 +464,7 @@ export function createConversationPanels(dependencies) {
     if (offline) {
       disconnected.add(hostId);
       panels.browserDisconnected(hostId);
-    } else disconnected.delete(hostId);
+    } else if (disconnected.delete(hostId)) panels.browserReconnected(hostId);
     paintBrowserEntries();
   }
 

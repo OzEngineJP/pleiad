@@ -50,6 +50,8 @@ export function mountConversationSideTools({
   let connected = true;
   let environment;
   const early = new Map();
+  // 読み直し時、別窓の宣言への返事は中継の準備より先に届く。同じ会話番号のほかのホストも送信元ごと残す。
+  let restoringWindows = null;
   const PANEL_MEMORY_SESSIONS = 8;   // 右パネルをメモリに持つ直近の会話の数（読み直しはまたがない）
   const panelMemory = new Map();     // placeKey(hostId, sessionId) -> 開いていたパネルの印
   const panelKey = id => id ? panelHostKey(hostOfSession(id), id) : null;
@@ -144,22 +146,21 @@ export function mountConversationSideTools({
       const chrome = setupChromePanel({
         ...browserOptions.chrome, hostOfSession, session: visibleSession, preview, windows, notify,
         // 映像を窓のタブへ移した会話（web/chrome-window-relay.mjs）: 右パネルが映し直したら窓から戻し、止める頼みは送らない
-        operations: guardChromeOperations(operations.browser, host => host === ownHostIdOrNull() ? unify?.chromeRelay : null),
+        operations: guardChromeOperations(operations.browser, host => unify?.chromeRelay?.forHost(isOtherHost(host) ? host : null)),
         mountSurface: views.mountChromeSurface, mountPhoneInputSheet: views.mountPhoneInputSheet,
         operateHere: id => takeOverOnDevice(id, { fromPc: true }),
       });
       unify = createBrowserUnify({
         // 別窓での映像操作は、同じ番号の別ホストの会話を開いていても元の PC に送る。
-        canRelayChrome: id => Boolean(hostOfSession(id) && hostOfSession(id) === ownHostIdOrNull()),
-        relayOperations: createSideToolOperations({
-          request: async (command, args) => request(command, { ...args, hostId: ownHostId() }),
+        relayOperations: hostId => createSideToolOperations({
+          request: async (command, args) => request(command, { ...args, hostId: hostId ?? ownHostId() }),
         }).browser,
         ...browserOptions.unify, operations: operations.browser, preview, currentSession: visibleSession, heldChrome: heldSessions, commentScope,
         workingDirectory, showMenu, notify, osActions, chrome: () => chrome,
         windows, controlStore, holderStore, deviceOperating: id => deviceOperating.has(id),
         pagesFor,
         // 窓へ渡すタブに付けるホスト（自分のホストの会話は null）と、窓から戻った別ホストのファイルの出し方（右パネルの簡易表示）
-        otherHostOf: id => { const host = hostOfSessionOrNull(hostOfSession, id); return isOtherHost(host) ? host : null; },
+        otherHostOf: id => { const host = hostOfSessionOrNull(hostOfSession, id); return host ? (isOtherHost(host) ? host : null) : undefined; },
         receiveHostFile,
         ownIsolatedPort: () => ownCapabilities()?.browserUnify?.isolated ?? null,
         onPageRequest: handlePageRequest, sessionWatchOwnedByConversation: true,
@@ -223,6 +224,8 @@ export function mountConversationSideTools({
       paintControl();
       unify.capsChanged(getCapabilities(currentSession()));
       if (environment) unify.envChanged(environment);
+      for (const [event, source] of restoringWindows ?? []) windowBrowserEvent(event, source);
+      restoringWindows = null;
       for (const event of early.values()) deliver(event);
       early.clear();
       preview.configureBrowserUnify({
@@ -320,8 +323,6 @@ export function mountConversationSideTools({
 
   function deliver(event) {
     if (event.type === 'chromeWindow') {
-      // 窓のタブへ移した会話の Chrome の窓が開き直されたら、中継がその大きさで映し直す（閉じた後のカーテンから戻す）
-      if (hostOfSession(event.sessionId) === ownHostIdOrNull()) browser.unify.chromeRelay?.windowEvent(event);
       if (browser.chrome.windowEvent(event)) browser.unify.conversationsChanged();
       browser.paintControl();
     }
@@ -349,17 +350,26 @@ export function mountConversationSideTools({
     onEvent({ type: 'chromeControl', sessionId: id, state: 'idle' });
     windows.apply({ sessionId: id, windows: 0 });
   }
+  const windowRelay = host => browser?.unify.chromeRelay?.forHost(isOtherHost(host) ? host : null);
+  function windowBrowserEvent(event, sourceHost) {
+    if (!sourceHost || signal.aborted) return;
+    if (event.type === 'chromeWindow') windowRelay(sourceHost)?.windowEvent(event);
+    else if (['tab:info', 'tab:holder', 'chromeControl'].includes(event.type)) {
+      if (!browser) restoringWindows?.push([event, sourceHost]);
+      else windowRelay(sourceHost)?.update(event);
+    }
+  }
   function onEvent(event, sourceHost) {
     if (signal.aborted) return;
     if (event.kind === 'screencast') {
       if (!browser || !sourceHost || event.source !== 'chrome') return;
-      // 別窓はこの画面を配ったホストの映像だけ。右パネルは接続・会話の両方を照合する。
-      if (sourceHost === ownHostIdOrNull() && browser.unify.chromeRelay?.onMessage(event)) return;
+      if (windowRelay(sourceHost)?.onMessage(event)) return;
       if (sourceHost === browser.chrome.hostId && hostOfSession(event.sessionId) === sourceHost) browser.chrome.onMessage(event);
       return;
     }
     if (sourceHost && event.sessionId && (event.type.startsWith('chrome') || ['tab:info', 'tab:holder', 'tab:downloads'].includes(event.type))) {
-      const host = hostOfSession(event.sessionId);
+      windowBrowserEvent(event, sourceHost);
+      const host = hostOfSessionOrNull(hostOfSession, event.sessionId);
       if (host !== sourceHost) return;
       clearPreviousBrowser(event.sessionId, host);
       browserHosts.set(event.sessionId, host);
@@ -511,15 +521,16 @@ export function mountConversationSideTools({
   {
     const bridge = desktopBridge(globalThis)?.previewWindows;
     if (typeof bridge?.chromeHeld === 'function') {
+      restoringWindows = [];
       void Promise.resolve(bridge.chromeHeld()).then(ids => {
         if (!signal.aborted && Array.isArray(ids) && ids.length) return loadBrowserUnify();
         return null;
-      }).catch(fail);
+      }).finally(() => { restoringWindows = null; }).catch(fail);
     }
   }
 
   return {
-    operations, onEvent, mountChild, openBrowser, toggleBrowser, openGit, openPage, handlePageRequest,
+    operations, onEvent, windowBrowserEvent, mountChild, openBrowser, toggleBrowser, openGit, openPage, handlePageRequest,
     takeOverOnDevice, openBrowserScreen, browserDestinationChanged,
     closeBrowser: () => browser?.chrome.close(),
     isGitOpen: () => Boolean(git?.isOpen()),
@@ -558,7 +569,9 @@ export function mountConversationSideTools({
       browser?.unify.capsChanged(caps);
     },
     conversationsChanged: () => browser?.unify.conversationsChanged(),
+    browserReconnected(hostId) { windowRelay(hostId)?.reconnected(); },
     browserDisconnected(hostId) {
+      windowRelay(hostId)?.disconnected();
       if (browser?.chrome.hostId === hostId) browser.chrome.close();
       for (const [id, host] of browserHosts) if (host === hostId) clearPreviousBrowser(id, null);
     },
@@ -567,6 +580,7 @@ export function mountConversationSideTools({
     environmentChanged(env) { environment = env; browser?.unify.envChanged(env); },
     disconnected() {
       connected = false;
+      browser?.unify.chromeRelay?.disconnected();
       revision++;
       early.clear();
       deviceOperating.clear();

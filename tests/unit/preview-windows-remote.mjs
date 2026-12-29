@@ -395,6 +395,36 @@ export default async function(t) {
   }
 
   // ---- AI のブラウザーのタブ（chrome）: 映像と入力は、そのタブを開いた画面とだけやり取りする ----
+  {
+    const s = setup();
+    const video = (sessionId, extra = {}) => ({ kind: 'chrome', url: 'https://example.com/', title: 'v', sessionId, target: 't1', ...extra });
+    const openFrom = async (sender, tabs) => s.manager.entries.get(await s.invoke(sender, 'pleiad:preview-open', { tabs, pinned: true }));
+    const b = await openFrom(s.mainWin, [video('s1'), video('m2')]);
+    s.boot(b);
+    const asked = w => s.sentOf(w, 'pleiad:preview-chrome-request');
+    const shown = e => s.sentOf(e.win, 'pleiad:preview-chrome');
+    const frame = seq => ({ type: 'frame', seq, data: 'AAA' });
+    // 同じ主の画面から、同じ会話番号の別ホストの映像も出せる。
+    const hostId = 'b'.repeat(26), ref = { hostId, sessionId: 's1' };
+    const far = await openFrom(s.mainWin, [video('s1', { hostId })]);
+    assert.notEqual(far, b);
+    s.boot(far);
+    const tabId = far.tabs[0].id;
+    assert.deepEqual(await s.invoke(s.mainWin, 'pleiad:preview-chrome-held'), ['s1', 'm2', ref]);
+    s.fire(far.win, 'pleiad:preview-chrome', { tabId, method: 'input', hostId: 'forged', sessionId: 'm2' });
+    assert.equal(asked(s.mainWin).at(-1).hostId, hostId);
+    assert.equal(asked(s.mainWin).at(-1).sessionId, 's1');
+    s.fire(s.mainWin, 'pleiad:preview-chrome-send', { ...ref, message: frame(7) });
+    assert.deepEqual(shown(far), [{ tabId, message: frame(7) }]);
+    assert.equal(shown(b).length, 0);
+    s.fire(far.win, 'pleiad:preview-to-panel', tabId);
+    assert.equal(s.sentOf(s.mainWin, 'pleiad:preview-receive').at(-1).hostId, hostId);
+    assert.equal(b.tabs.length, 2);
+    assert.deepEqual(await s.invoke(s.mainWin, 'pleiad:preview-chrome-held'), ['s1', 'm2']);
+
+    t.ok('主の画面で手元と別ホストの同じ会話番号の映像・入力・戻す先を分ける', true);
+  }
+
   // 会話の印は画面ごと。つなぎ先 h1・h2 と手元の主の画面が、同じ会話の印 s1 のタブを持っても混ざらない・触れない
   {
     const s = setup();

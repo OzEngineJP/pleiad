@@ -52,6 +52,7 @@ const desktopBridge = {
     chromeSend: request => ipcRenderer.send('pleiad:preview-chrome-send', request),
     chromeDrop: request => ipcRenderer.send('pleiad:preview-chrome-drop', request),
     chromeSync: () => ipcRenderer.send('pleiad:preview-chrome-sync'),
+    // 手元の会話番号、または主の画面から開いた別ホストの { hostId, sessionId }。
     chromeHeld: () => ipcRenderer.invoke('pleiad:preview-chrome-held'),
     // 窓のタブの会話の一覧（サーバーの windows の枠へ宣言する。web/panel-windows.mjs の createWindowSessionWatch）
     sessions: () => ipcRenderer.invoke('pleiad:preview-sessions'),
