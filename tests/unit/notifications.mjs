@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import { EventEmitter } from 'node:events';
-import { createCompletionNotifications } from '../../web/notifications.mjs';
+import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
+import { createCompletionNotifications, mountNotificationNavigation } from '../../web/notifications.mjs';
 import { createCompletionNotices, hasPendingChild } from '../../core/completion-notices.mjs';
 import { channelNoticeAddress, channelNoticeId } from '../../web/view-address.mjs';
 const { createDesktopNotifications, windowInFront } = createRequire(import.meta.url)('../../desktop/notifications.cjs');
@@ -15,6 +16,24 @@ export default async function(t) {
     && ['pending', 'delivering'].every(notification => hasPendingChild([{ status: 'completed', notification }]))
     && hasPendingChild([{ status: 'completed', notification: 'none' }])
     && !hasPendingChild([{ status: 'cancelled', notification: 'suppressed' }]));
+  const previous = globalThis.document;
+  globalThis.document = { addEventListener() {} };
+  try {
+    for (const hostId of [undefined, HOST_B]) {
+      const steps = [];
+      const state = { status: 'ready', current: 'first', items: [{ id: 'first' }, { id: 'second' }] };
+      const off = watchCurrentWorkspace({ getState: () => state, select(id) { steps.push(id); state.current = id; } });
+      const request = async (_, args) => { steps.push(args.hostId, args.op); return { workspaceId: 'second' }; };
+      try {
+        const { notificationNavigation } = mountNotificationNavigation({
+          transport: { request }, requestHost: request, narrowView: { matches: false },
+          nativeNavigation: { open(target) { steps.push(target.threadId); return true; } },
+        });
+        await notificationNavigation.open({ channelId: 'channel', threadId: 'thread', hostId });
+        t.ok('通知元で所有先を確かめ、切り替えてからスレッドを開く', steps[0] === hostId && steps.slice(1).join() === 'channels.get,second,thread', JSON.stringify(steps));
+      } finally { off(); }
+    }
+  } finally { globalThis.document = previous; }
   const events = [];
   const busy = { turn: false, preparing: false, child: false, delivery: false, background: false, connected: true };
   const completions = createCompletionNotices({

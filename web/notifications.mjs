@@ -209,6 +209,12 @@ export function createNotificationNavigation({ openSession, jumpToMessage, openS
       }
     }
     if (!target.settings && !target.channelId && !target.sessionId) return Promise.resolve(false);
+    // ほかのホストの設定を指す行（端末の承認待ち・接続先のログイン切れなど）。この窓からそのホストの設定は開けないので、
+    // この PC の同じ名前の面へ倒さず、開けなかったと知らせる
+    if (target.settings && isOtherHost(hostId)) {
+      openFailed();
+      return Promise.resolve(false);
+    }
     const key = JSON.stringify([target.hostId ?? null, target.settings, target.channelId, target.threadId, target.postId, target.sessionId, target.uuid]);
     if (active?.key === key) return active.promise;
     const visit = { key, promise: null };
@@ -362,13 +368,11 @@ export function mountNotificationNavigation(ports) {
     },
     ensureSession: id => !ports.ensureListRows || ports.state.sessions.some(session => session.id === id) ? null : ports.ensureListRows([id]),
     openFailed: () => notify(t('notify.openFailed')),
-    // このホストのチャンネルの持ち主（channels.get はワークスペースで絞らない。DM は bot の持ち主）へ画面の選択を合わせる。
-    // ほかのホストの行と、読めなかったときは今までどおり開く（書けなければ、書いたときにサーバーが断る）
+    // 通知元でチャンネルの持ち主を確かめる。照会できないときは従来どおり開き、書き込みの可否は送信先が判定する。
     enterWorkspaceOf: async target => {
-      if (isOtherHost(target.hostId)) return true;
       let channel;
       try {
-        channel = await ports.transport.request('invoke', { op: 'channels.get', args: { channelId: target.channelId } });
+        channel = await ports.requestHost('invoke', { hostId: target.hostId, op: 'channels.get', args: { channelId: target.channelId } });
       } catch { return true; }
       if (!channel || channel.home) return true;
       return enterWorkspace(storedWorkspace(channel.workspaceId));

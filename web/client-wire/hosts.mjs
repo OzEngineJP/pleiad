@@ -123,13 +123,12 @@ export function wireHosts({ protocolVersion }) {
   const isCloudHost = hostId => app.state?.work?.remoteHosts?.[hostId]?.cloud === true
     || app.mainControls?.plusHosts?.()?.some(h => h.id === hostId && h.kind === 'cloud') === true;
   /**
-   * 受信箱・あなた待ちが、手元のほかに読むホスト: 今つながっている（ready）クラウドのホスト（組織の共有ホストなど）。
-   * 組織のホストで起きた bot の完了・@ の知らせ・承認待ちは、そのホストの受信箱にある。手元の受信箱だけでは見えない
+   * 受信箱・あなた待ちが、手元のほかに読むホスト: 今つながっている（ready）ホストの全部（ほかの PC もクラウドも）。
+   * そのホストで起きた bot の完了・@ の知らせ・承認待ちは、そのホストの受信箱にある。つながっていない口は読まない
+   * （数えない。止まったクラウドも起こさない）
    */
   app.notificationHosts = () => (app.hostConnections?.openHosts?.() ?? [])
-    .filter(id => id && id !== ownHostId()
-      && (isCloudHost(id) || (app.plusHost?.status?.hosts ?? []).some(h => h?.id === id && h.kind === 'cloud'))
-      && app.hostConnections.hostConnection(id).state === 'ready');
+    .filter(id => id && id !== ownHostId() && app.hostConnections.hostConnection(id).state === 'ready');
   app.hostConnections = createHostConnections({
     localHostId: ownHostId, local: app.transport, plus: app.plusHost ?? null, desktop: desktopHostBridge,
     // デスクトップの口がクラウドかは、main が一覧に付けた印で分かる（止まったクラウドは送るときに起こす）
@@ -163,7 +162,7 @@ export function wireHosts({ protocolVersion }) {
           // つなぎ直したホストのエージェントの一覧は読み直す（入れた・直したエージェントを入力欄に出す。web/host-agents.mjs）
           app.hostAgents?.forget(hostId);
           app.openRemote?.retry(hostId);
-          // つながったクラウドのホストの受信箱・あなた待ちを、手元の分と合わせて読み直す（切れている間の分も拾う）
+          // つながったホストの受信箱・あなた待ちを、手元の分と合わせて読み直す（切れている間の分も拾う）
           void app.notificationInbox?.reconnected();
           void app.openWaits?.reconnected();
           void app.drafts?.flush();   // このホストの会話の保存前の下書きを送り直す
@@ -176,6 +175,9 @@ export function wireHosts({ protocolVersion }) {
           app.approvals?.disconnectHost?.(hostId);
           // 口が切れたホストの稼働状況は残さない（ワークスペースの切り替えでも ready → 接続し直しになる）
           app.hostActivity?.drop(hostId);
+          // 切れたホストの知らせは、ベル・受信箱・あなた待ちから外す（読むホストの一覧から外れた形で読み直す）
+          void app.notificationInbox?.reconnected();
+          void app.openWaits?.reconnected();
         }
         prevState = state;
         app.controls?.paint?.();
