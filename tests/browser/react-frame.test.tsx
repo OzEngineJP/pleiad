@@ -1365,7 +1365,7 @@ test('input reads changes while closed, shows rejected writes, and keeps one set
     await act(() => reject(Object.assign(new Error('server rejected write'), { commandRejected: true })));
     expect(control.getAttribute('aria-checked')).toBe('false');
     const panel = screen.getByRole('region', { name: 'settings.nav.general' });
-    expect(within(panel).getByRole('status').textContent).toBe('settings.input.saveFailed');
+    expect(within(panel).getByRole('alert').textContent).toBe('settings.input.saveFailed');
   } finally {
     input.dispose();
     host.connection.dispose();

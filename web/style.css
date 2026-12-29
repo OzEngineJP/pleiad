@@ -424,8 +424,6 @@ body.frame-list-replaced > #sidebar > .groups{display:none}
 .settings-content{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0 0 48px;scrollbar-gutter:stable both-edges}
 .settings-content h3{margin:20px 0 8px;font-size:var(--fs-l)}
 .settings-content p{line-height:1.8}
-/* 外観 › 言語の「今は 日本語 で表示しています」。選択肢の下に補足として小さく */
-.settings-content .locale-now{margin:6px 0 0;color:var(--ink-weak);font-size:var(--fs-s)}
 
 /* 一覧を畳むとアイコンの列が残る。列の中身の幅は開閉の途中も一定 */
 #openSidebar,#settingsOpener,#appAreaOpener{display:none}

@@ -273,10 +273,44 @@
   font-size: var(--fs-s);
 }
 
+/* 節の中の一行の補足（行の無いときの文・出典など） */
+.setting-note {
+  margin: 6px 0 0;
+  font-size: var(--fs-s);
+  line-height: 1.5;
+  color: var(--ink-weak);
+  overflow-wrap: anywhere;
+}
+
+/* 見出しのすぐ下に出す理由は、下の行ではなく見出しに付ける */
+.setting-section-head + .setting-error {
+  margin-top: 8px;
+}
+
 @media (max-width: 700px) {
-  .setting-section-head > h4 {
+  .setting-section-head > h4,
+  .setting-note,
+  .setting-section > .setting-error {
     font-size: var(--fs-meta);
   }
+
+  .setting-section-actions > .btn:where(:not(.btn-icon)) {
+    min-height: 40px;
+  }
+}
+
+/* 節の中の設定の保存に失敗したときの一行 */
+.setting-error {
+  margin: 0;
+  font-size: var(--fs-s);
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--ink-strong);
+  overflow-wrap: anywhere;
+}
+
+.setting-error:empty {
+  display: none;
 }
 
 /* 節の中の設定の保存に失敗したときの一行 */

@@ -208,8 +208,8 @@
     "appearance": {
       "language": {
         "title": "Language",
-        "auto": "Match OS",
-        "autoResolved": "Match OS ({{lang}})",
+        "auto": "Auto",
+        "autoResolved": "Auto ({{lang}})",
         "saveFailed": "Couldn't save the language: {{error}}"
       },
       "theme": {
@@ -217,7 +217,8 @@
         "auto": "Auto",
         "light": "Light",
         "dark": "Dark"
-      }
+      },
+      "title": "Appearance"
     },
     "plugins": {
       "noFolder": "There is no folder to set up",
@@ -378,17 +379,16 @@
     },
     "input": {
       "historyRecall": {
-        "title": "Recall sent messages with the Up key",
-        "description": "Press Up at the start of the message box to bring back a message you sent before."
+        "title": "Press ↑ to recall earlier messages"
       },
       "suggestions": {
-        "title": "Suggest the next message",
-        "description": "After a reply, a suggestion appears in the empty message box. Press Tab to use it ({{agents}}).{{covered}}{{stopped}}",
-        "descriptionNoAgents": "No agent can offer suggestions.{{stopped}}",
-        "coveredNote": " Generating a suggestion spends a little usage on {{agents}}.",
-        "stoppedNote": " {{agents}} cannot offer suggestions because internal calls cannot run isolated from conversations."
+        "title": "Next message suggestions",
+        "description": "Suggestions appear in the empty message box after a reply. Press Tab to insert one.",
+        "descriptionNoAgents": "No agents can suggest messages.",
+        "coveredNote": "Suggestions use a small amount of your allowance."
       },
-      "saveFailed": "Couldn't save: {{error}}"
+      "saveFailed": "Couldn't save: {{error}}",
+      "title": "Input"
     },
     "usage": {
       "refresh": "Refresh usage",
@@ -396,7 +396,7 @@
       "unavailable": "Usage can't be shown here"
     },
     "memory": {
-      "botEnabled": "Turn on bots",
+      "botEnabled": "Use bots",
       "botOffNote": "Bots are off, so memory is unavailable.",
       "botOffLink": "Turn bots on in Settings › General",
       "enableTitle": "Turn on bots?",
@@ -507,20 +507,18 @@
       "blockers": "Conversations holding the update",
       "blockerUntitled": "Untitled conversation",
       "switchNow": "Switch now",
-      "channel": "Release channel",
+      "channel": "Update channel",
       "channelStable": "Stable",
       "channelBeta": "Beta",
-      "experimental": "Experimental",
-      "alpha": "Get alpha versions",
       "alphaConfirm": {
         "title": "Get alpha versions?",
         "unstable": "Alpha versions include unfinished screens and may be unstable.",
-        "leave": "If you turn this off later, Pleiad moves to a beta or stable version once one newer than your alpha is released. It never goes back to an older version.",
+        "leave": "If you switch channels, you’ll move to the next release newer than your current alpha. You won’t go back to an earlier version.",
         "data": "When Pleiad moves to a newer beta or stable version, your data carries over as is.",
         "report": "If you find a problem, please let us know.",
         "accept": "Get alpha versions"
       },
-      "releaseNotes": "Release notes",
+      "releaseNotes": "What’s new",
       "docs": "User guide",
       "mcpMigration": "Replace any config you registered before with the one copied here. The old config can get in the way of updates",
       "copyMcpJson": "Copy MCP config",
@@ -529,13 +527,14 @@
       "copyFailed": "Couldn't copy",
       "resident": {
         "launchAtLogin": "Start at login",
-        "launchAtLoginNote": "Starts without opening the window",
+        "launchAtLoginNote": "Pleiad starts without opening a window.",
         "launchAtLoginBlockedWin": "It is turned off in Windows Settings or the Startup tab of Task Manager. Turn it on there and Pleiad will start.",
         "launchAtLoginBlockedMac": "Allow it in System Settings under Login Items and Pleiad will start.",
-        "sleep": "Sleep",
-        "sleepWorking": "Prevent only while working",
-        "sleepOff": "Do not prevent"
-      }
+        "sleep": "Prevent sleep while working"
+      },
+      "channelAlpha": "Alpha",
+      "channelHelp": "Beta gives you early access to the next stable release. Alpha includes unfinished features and may be unstable.",
+      "license": "License"
     },
     "notify": {
       "pc": {
@@ -543,19 +542,18 @@
         "done": "When a task finishes",
         "reply": "When a reply is needed (approval or question)",
         "failed": "When a task fails",
-        "viewing": "Not shown while you're viewing that conversation.",
+        "viewing": "Notifications are hidden while you’re viewing that conversation.",
         "switch": "This PC: {{label}}"
       },
       "phone": {
         "title": "Phones",
-        "empty": "No phones are paired. Add one in Settings › Remote access.",
-        "lastSent": "Last sent {{when}}",
+        "empty": "No phones connected yet.",
+        "lastSent": "Last notification at {{when}}",
         "never": "Nothing sent yet",
-        "on": "On",
-        "off": "Off",
-        "offOnPhone": "Off on the phone",
+        "offOnPhone": "Notifications are off on this phone.",
         "noRelay": "Not connected to the relay. Phones won't be notified until it is.",
-        "switch": "{{name}}: notifications"
+        "switch": "{{name}}: notifications",
+        "add": "Add a phone"
       }
     },
       "plus": {
@@ -4243,6 +4241,7 @@
       "installing": "Preparing to apply the update…",
       "saving": "Saving conversations and drafts…",
       "downloading": "Downloading…",
+      "downloadingTarget": "Downloading {{target}}",
       "downloadingPercent": "Downloading · {{percent}}%"
     },
     "hint": {
@@ -4279,7 +4278,6 @@
       "hint": "Pleiad switches automatically once the running work finishes. To switch sooner, press Switch now."
     },
     "lastChecked": "Last checked: {{when}}",
-    "retry": "Retry",
     "settingsHasUpdate": "Settings · update available",
     "updated": "Updated to Pleiad {{version}}",
     "promptReady": "Pleiad {{target}} is ready to install",
@@ -4789,9 +4787,9 @@
   "apiKeys": {
     "call": {
       "title": "Key for call replies and dictation",
-      "missing": "No key is available for bot replies in calls.",
-      "limit": "Plus monthly limit reached. The bot can’t reply in calls until {{date}}.",
-      "choose": "Choose a key",
+      "missing": "Your bot needs an AI to reply on calls.",
+      "limit": "You’ve reached your monthly Pleiad Plus limit. Your bot can’t reply on calls until {{date}}.",
+      "choose": "Choose AI",
       "nextMonth": "next month"
     },
     "unnamed": "Unnamed key",
@@ -4961,7 +4959,7 @@
       "register": "Register a key…",
       "toPerplexity": "OpenRouter (Perplexity)",
       "what": {
-        "call": "bot instructions, recent posts, and the call transcript",
+        "call": "bot settings, recent posts, excerpts from relevant memories, and call transcripts",
         "screen": "the captured screen",
         "delegation": "the request text and the kind of work"
       }
@@ -5955,19 +5953,18 @@
       "saved": "Saved",
       "failed": "Could not save: {{error}}",
       "polishDictation": "Clean up dictated text",
-      "polishDictationHint": "When you stop speaking, fixes mishearings, filler words and self-corrections. Your dictated text, recent messages in that conversation and names your bots remember are sent to OpenRouter.",
-      "polishDictationNoKey": "Choose a key to use this.",
-      "callPages": "Keep ended calls as pages",
+      "polishDictationHint": "your transcript, recent messages and conversation title, channel and folder names, bot names, and names your bot remembers",
+      "polishDictationNoKey": "Choose an AI to use this feature.",
+      "callPages": "Keep call records",
       "callPagesHint": "Save transcripts in “This PC › Call records”. When this PC hosts the call, also post a recap in the thread.",
       "callSummary": "Post a recap of ended calls in the thread",
       "callSummaryHint": "When a call ends, post its recap in that thread.",
       "models": {
-        "engine": "Text to speech",
-        "standard": "Supertonic 3 (default)",
-        "download": "Qwen3-TTS 1.7B (about 2.3 GB on first use)",
-        "extra": "The Supertonic 3 fallback needs another {{mb}} MB.",
+        "engine": "Playback quality",
+        "standard": "Standard (Supertonic 3)",
+        "extra": "High quality also downloads about {{mb}} MB for Supertonic 3 as a fallback.",
         "progress": "Downloading {{model}} · {{percent}}%",
-        "fallback": "Using Supertonic 3 for now.",
+        "fallback": "Using standard playback for now.",
         "unavailable": "No compatible GPU found. Check your drivers.",
         "recheck": "Check again",
         "space": "Free up disk space and try again.",
@@ -5976,20 +5973,25 @@
         "network": "Download failed. Check your connection.",
         "fallbackFailed": "Supertonic 3 is unavailable. Check your connection and disk space. You can still read the transcript.",
         "startFailed": "Could not prepare Qwen3-TTS.",
-        "tts": "Speech · Supertonic 3 · BigScience OpenRAIL-M",
+        "ttsHelp": "Standard uses Supertonic 3. High uses Qwen3-TTS 1.7B on your GPU.",
+        "tts": "Playback models:",
         "restrictions": "Use restrictions (Attachment A)",
-        "sttEngine": "Speech recognition model",
-        "sttStandard": "Standard (Nano)",
-        "sttHigh": "High accuracy (2B, GPU)",
-        "sttDownload": "High accuracy (2B, GPU) (about {{size}} on first use)",
-        "sttFallback": "Using the standard model (Nano) for now.",
+        "sttEngine": "Recognition accuracy",
+        "sttHelp": "Standard uses Nano. High uses the 2B model on your GPU.",
+        "sttStandard": "Standard",
+        "sttFallback": "Using standard recognition for now.",
         "sttStartFailed": "Could not prepare the high-accuracy (2B) model.",
         "voice": "Voice",
-        "language": "Listening and speech language",
+        "language": "Language",
         "auto": "Auto (the display language)",
         "ja": "Japanese",
-        "en": "English"
-      }
+        "en": "English",
+        "high": "High",
+        "highDownload": "High (~{{size}} on first use)"
+      },
+      "modelSection": "Speech recognition and playback",
+      "callSection": "Calls and dictation",
+      "polishHelp": "Corrects transcription errors and removes fillers and false starts."
     }
   },
   "storage": {

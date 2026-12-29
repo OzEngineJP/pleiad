@@ -38,6 +38,7 @@ export const ITEM_SHOWS = Object.freeze({
   // エージェントの実行ファイルの場所。選べるのは、選び方を持つエージェントだけ
   'agents.executable': ANYWHERE,
   // PC のアプリのページの行
+  'appearance': ANYWHERE,
   'general.sleep': DESKTOP_SCREEN,
   'remote.connection': DESKTOP_SCREEN,
   'sharing': DESKTOP_SCREEN,
