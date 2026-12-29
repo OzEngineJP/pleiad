@@ -3,6 +3,7 @@
 // HTTP は GET/HEAD を端末内プロキシから直接の stream で読み、それ以外は main の橋（hostConnections.http）で取る。
 
 import { createLink as createVoiceLink } from './voice/link.mjs';
+import { isHostMediaUrl } from './host-media.mjs';
 
 const BULK_PATH = /^\/bulk\/[0-9a-f]{32}$/;
 const RETRY_BASE_MS = 1000;
@@ -276,7 +277,7 @@ export function createDesktopHostConnection(hostId, {
     http,
     /** 画像や保存に <img>/<a> から直接読ませる URL（stream を blob にしない）。原本の口だけ */
     mediaUrl(path) {
-      if (!/^\/(?:local-file|present-body)\?/.test(path)) return null;
+      if (!isHostMediaUrl(path)) return null;
       return directHttpUrl(endpoint, path);
     },
     retry: () => start({ reset: true }),

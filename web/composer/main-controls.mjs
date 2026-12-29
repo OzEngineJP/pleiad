@@ -534,7 +534,10 @@ export function createMainControls(ports) {
         const hostConn = host ? connections.hostConnection(host) : null;
         const cloudStopped = !modelsReady && hostConn?.state === 'cloud-stopped' && hostConn.cloud === true;
         return {
-          ...(cloudStopped ? { cloudStopped: true } : {}),
+          ...(cloudStopped ? { cloudStopped: true, async startCloud() {
+            if (place.mainHostId !== host || hostConn.state !== 'cloud-stopped') return;
+            if (await hostConn.wake('notice').catch(() => false) === false) ports.notify?.(t('app.noReply'));
+          } } : {}),
           cwd: ports.cwd, recent: placeView.mainHostId === placeView.localHostId ? ports.cwdOptions() : [],
           // ホストの口を持つ欄（チップは「ホスト名 / フォルダー名」、ポップの先頭にホストの一覧）
           place: placeView,

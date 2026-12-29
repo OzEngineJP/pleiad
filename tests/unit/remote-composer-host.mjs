@@ -474,8 +474,9 @@ async function mainControlsOnRemoteHost(t) {
     } });
     // host-b の状態は試験の最後で止まっているクラウドに変える
     let hostBState = 'ready';
+    const wakes = [];
     const ready = (id, homeDir) => ({ hostId: id, get state() { return id === 'hostbzzzzzzzzzzzzzzq4kuqxt' ? hostBState : 'ready'; }, cloud: id === 'hostbzzzzzzzzzzzzzzq4kuqxt' && hostBState !== 'ready',
-      generation: 1, ready: { homeDir }, capabilities: {}, onState() {} });
+      generation: 1, ready: { homeDir }, capabilities: {}, onState() {}, async wake() { wakes.push(id); } });
     const hostConnections = {
       hasTransport: () => true, hostStateIfOpen: () => 'ready',
       hostConnection: (id) => (id === 'hostbzzzzzzzzzzzzzzq4kuqxt' ? ready('hostbzzzzzzzzzzzzzzq4kuqxt', '/home/b') : ready('hostownzzzzzzzzzzzzl56od73', 'C:/home')),
@@ -557,6 +558,9 @@ async function mainControlsOnRemoteHost(t) {
     ports.draft.changes = [];
     controls.presetDraftHost('hostbzzzzzzzzzzzzzzq4kuqxt');
     const stoppedBefore = mounted.get();
+    t.ok('表示だけでは起こさない', wakes.length === 0);
+    stoppedBefore.startCloud?.();
+    t.ok('発言を送らずに選択中のクラウドだけを起こせる', wakes.join() === 'hostbzzzzzzzzzzzzzzq4kuqxt');
     t.ok('止まっているクラウドでは、一覧が未取得でもモデル・エフォート・モードを読み込み中にしない',
       stoppedBefore.cloudStopped === true && stoppedBefore.modelsPending === false && stoppedBefore.effortsPending === false && stoppedBefore.modesPending === false,
       JSON.stringify({ cloudStopped: stoppedBefore.cloudStopped, m: stoppedBefore.modelsPending, e: stoppedBefore.effortsPending, d: stoppedBefore.modesPending }));
@@ -565,6 +569,7 @@ async function mainControlsOnRemoteHost(t) {
     await controls.syncTopbar({ list: false });
     await settle();
     const readyAgain = mounted.get();
+    t.ok('起動後は起動操作を出さない', !readyAgain.startCloud);
     t.ok('ready になったら止まっている印を外し、そのホストのエージェントの一覧に戻る',
       readyAgain.cloudStopped === undefined && readyAgain.backends.map(b => b.id).join() === 'codex', JSON.stringify({ c: readyAgain.cloudStopped, b: readyAgain.backends }));
   } finally {

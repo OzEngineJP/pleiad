@@ -3,6 +3,8 @@ import { Button } from '../components/Button';
 import { Popover, type OverlayAnchor } from '../components/Popover';
 import { RunningMark } from '../components/RunningMark';
 import { t } from './history-text';
+import { useHostMediaSrc } from './useHostMedia';
+import { hostMediaTarget } from '../../host-media.mjs';
 
 export type HeadingPart = {
   tag: 'a' | 'code' | 'span';
@@ -73,15 +75,17 @@ function ToolScreenshot({ shot, open }: {
   shot: NonNullable<StatusProps['shot']>; open: NonNullable<StatusProps['openShot']>;
 }) {
   const [gone, setGone] = useState(false);
-  if (gone) return <span className="tc-shot-gone">{t('timeline.computer.shot.gone')}</span>;
+  const hostId = hostMediaTarget(shot.url);
+  const media = useHostMediaSrc(shot.url, { hostId });
+  if (gone || media.failed) return <span className="tc-shot-gone">{t('timeline.computer.shot.gone')}</span>;
   return <Button className="tc-shot" aria-label={t('timeline.computer.shot.open', { title: shot.title })}
-    ref={node => { if (node) Object.assign(node, { shot }); }}
+    ref={node => { if (node) Object.assign(node, { shot: { ...shot, hostId } }); }}
     onClick={event => {
       event.preventDefault();
       event.stopPropagation();
       open(event.currentTarget);
     }}>
-    <img src={shot.url} alt="" loading="lazy" decoding="async" onError={() => setGone(true)} />
+    <img src={media.src} alt="" loading="lazy" decoding="async" onError={() => setGone(true)} />
   </Button>;
 }
 

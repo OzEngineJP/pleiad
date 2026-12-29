@@ -56,6 +56,10 @@ export default withReactHistory(async function (t) {
 
     // ---- 読むホストの決め方
     const target = media.hostMediaTarget ?? (() => undefined);
+    const capture = '/computer-shot/' + 'b'.repeat(32) + '.jpg';
+    t.ok('操作画像は会話のホストから読み、不正なパスは通さない',
+      target(capture, { hostId: OWN }) === null && target(capture, { hostId: HOST_B }) === HOST_B
+      && target(capture + '/extra', { hostId: HOST_B }) === null);
     t.ok('URL の sessionId の会話がほかのホストなら、そのホストから読む',
       target('/present-body?sessionId=s-remote&i=0&field=dataUri') === HOST_B);
     t.ok('描く面が明示したホストが先（チャンネルの投稿など）',

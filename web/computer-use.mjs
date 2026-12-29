@@ -2,6 +2,7 @@
 // イベントの形（tool.start / tool.result の `images`・`computer`、`computer.state`、permission の `computerApp`）を読んで、
 // 履歴の React 部品へ表示データを渡し、撮った画面の拡大と、別の会話を待つ行を扱う。
 import { el } from "./dom.mjs";
+import { COMPUTER_SHOT } from "./host-media.mjs";
 import { t } from "./i18n.mjs";
 import { loadReactEntry } from "./react-entry.mjs";
 
@@ -191,12 +192,10 @@ export function approvalSaid(scope, ok, approval) {
   return scope === "always" ? t("chat.approval.allowedAlways") : t("chat.computerApproval.allowedSession");
 }
 
-const SHOT_URL = /^\/computer-shot\/[0-9a-f]{32}\.jpg$/;
-
 /** 配信の URL（/computer-shot/<id>.jpg）だけを通す。ほかの URL・data: は出さない */
 export function shotUrl(u) {
   const raw = String(u ?? "").trim();
-  return SHOT_URL.test(raw) ? raw : null;
+  return COMPUTER_SHOT.test(raw) ? raw : null;
 }
 
 /** 結果の images から、表示に使える撮った画面を読む */
