@@ -24,7 +24,7 @@ import { sideChannels } from './side-model.mjs';
 import { getRoutineStore, invokeRoutineHost, normalizeRoutineHost, routineHostState, routineStoreEvent } from './routine-store.mjs';
 import { glyph, CLOCK, whenText, stateText, botBlock } from './routine-entry.mjs';
 import * as M from './routine-model.mjs';
-import { isOwnHost } from '../host-ref.mjs';
+import { hostOrOwnOrNull, isOwnHost } from '../host-ref.mjs';
 
 const SHIELD = 'M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z';
 const WARN = ['M12 3.5l9.5 16.5h-19z', 'M12 10v4.5M12 17.2v.3'];
@@ -101,7 +101,8 @@ export function createRoutineSheet(host, { onClose }) {
       sheet?.onEvent?.(ev);
     },
     show(view) {
-      if (view?.kind === 'bot' && view.id && view.id !== 'new') mountBlock(view.id, view.hostId);
+      const at = hostOrOwnOrNull(view?.hostId);
+      if (view?.kind === 'bot' && view.id && view.id !== 'new' && at && !host.blockedHost?.(at)) mountBlock(view.id, at);
       else { blockRevision++; block.setBot(null); }
     },
     open,

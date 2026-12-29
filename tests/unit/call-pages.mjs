@@ -188,7 +188,8 @@ async function journalTests(t, dir) {
     const info = (await pages.info(['dm']))[0];
     t.ok('DMの出所と分割した全文がページに残る', info.room.kind === 'dm' && info.threadId === null &&
       block.attrs.origin.dm === true && block.attrs.origin.thread === call.startId && block.attrs.transcript.rows.map(r => r.text).join('') === 'あ'.repeat(TEXT_LIMIT - 1) + '🌸');
-    // 画面の同期は自分のホストの ID（hello で分かる）で自分の PC の操作を呼ぶ
+    // 組織に共有していない PC でも、通話のページは手元の個人の保存先に残す。
+    const remote = 'cloud'.padEnd(26, 'z');
     const previousOwn = ownHostIdOrNull();
     setOwnHostSource(() => 'hostownzzzzzzzzzzzzl56od73');
     for (const [kind, place] of [['channel', 'channel'], ['thread', 'channel'], ['channel', 'dm'], ['thread', 'direct'], ['dm', 'dm']]) {
@@ -199,17 +200,21 @@ async function journalTests(t, dir) {
         conversationCalls: { contract, selfName: () => 'Me' },
         openPage(id) { opened = id; },
         async invokeOn(at, op, args) {
+          if (at !== remote) throw new Error('unshared');
           if (op === 'call.ended') return { calls: [record] };
           if (op === 'channels.get') return { id: args.channelId, kind: place };
           if (op === 'call.transcript') return { callId: record.callId, selfId: chunk.selfId,
             posts: args.offset ? tail.posts : chunk.posts, nextOffset: args.offset ? null : 1 };
+          throw new Error(op);
+        },
+        async invokeBase(op, args) {
           const response = await registry.invoke(HUMAN, op, args, { callPages: pages, locale: 'ja' });
           assert.equal(response.ok, true, op + ' ' + response.code);
           return registry.get(op).output.parse(response.result);
         },
       }, { setTimeout: () => null, setInterval: () => null });
-      await sync.sync('host');
-      const page = sync.saved(record.callId, 'host');
+      await sync.sync(remote);
+      const page = sync.saved(record.callId, remote);
       await page?.open();
       t.ok(kind + '（' + place + '）の保存・照会の操作を通して分割記録を開く', page?.room?.kind === kind &&
         blockOf(dir, opened).attrs.origin.dm === (place === 'channel' ? undefined : true) &&

@@ -21,7 +21,7 @@ import { getRoutineStore, reloadWorkspaceRoutines, routineHostUnavailable } from
 import { sortForSide, lastFailed } from './routine-model.mjs';
 import { whenText, stateText } from './routine-entry.mjs';
 import { mergeHostScoped } from '../host-scoped-merge.mjs';
-import { storedDirectory } from '../items/screen.mjs';
+import { storedDefinition, storedDirectory } from '../items/screen.mjs';
 import { channelHosts, creationGate } from '../workspace-hosts.mjs';
 import { requestBotAccess } from '../bot-enablement.mjs';
 import { currentWorkspaceId, currentWorkspaceReady, onCurrentWorkspace } from '../current-workspace.mjs';
@@ -346,7 +346,8 @@ export function createSidebar(host, getTabs) {
   function publishDirectory() {
     const answers = S.hosts.map(h => answersByHost.get(h.id)).filter(Boolean);
     // Firefox のリモート画面では navigator.language が文字列 "undefined" になることがあるため、Intl の既定の言語で並べる。
-    const merged = host.items?.pending?.() ? { channels: [], bots: [] } : storedDirectory(host.items, mergeHostScoped(answers.map(a => (a.previous ? { ...a.previous, away: true } : a))));
+    const merged = host.items?.pending?.() ? { channels: [], bots: [] } : storedDirectory(host.items, mergeHostScoped(answers.map(a => (a.previous ? { ...a.previous, away: true } : a))),
+      defaultHost);
     // 保存先のチャンネルと bot は、どのホストからも開ける。まだ作っていないクラウドの仮の行は ID を持たないので数えない
     const everywhere = host.items?.current() ? S.hosts.map(h => h.id).filter(isHostId) : [];
     if (everywhere.length) for (const row of [...merged.channels, ...merged.bots]) row.hosts = everywhere;
@@ -853,10 +854,15 @@ export function createSidebar(host, getTabs) {
   // bot の面で、まだ何も開いていない: 最初の bot の DM、bot が 0 なら初めての bot の段
   let wantDefault = false;
   function defaultHost() {
-    return currentWorkspaceId() ? host.defaultHost?.() : ownHostIdOrNull();
+    if (!currentWorkspaceId()) return ownHostIdOrNull();
+    const id = host.defaultHost?.();
+    return isHostId(id) && !host.blockedHost?.(id) ? id : null;
   }
-  // 既定の行き先に選ぶ行。自分のホストが無い画面では、どのホストの物でも、開く先のホストが分かる行を選ぶ
-  const inDefault = (row, at) => (!at && hasNoOwnHost() ? isHostId(row.hostId) : onHost(row, at));
+  // 保存先の行はホストがなくても開ける。ほかの行は読み先が分かるものから選ぶ。
+  function inDefault(row, at) {
+    if (!at && row.fromPlace) return true;
+    return !at && hasNoOwnHost() ? isHostId(row.hostId) : onHost(row, at);
+  }
   function defaultChannel(at) {
     const local = row => inDefault(row, at);
     return S.channels.find(c => local(c) && c.kind === 'channel' && !c.home && !c.archivedAt)
@@ -907,7 +913,13 @@ export function createSidebar(host, getTabs) {
     navigate(destination);
   }
 
+  // スレッドの本文には共有済みのホストが要る。
+  function storedView(view) {
+    return !view?.threadId && Boolean(storedDefinition(host.items, view?.kind, view?.id));
+  }
+
   async function validView(view) {
+    if (storedView(view)) return true;
     if (!view || view.id === 'new') return false;
     const at = hostOrOwnOrNull(view.hostId);
     if (currentWorkspaceId() && !hostList().some(h => h.id === at)) return false;
@@ -949,6 +961,7 @@ export function createSidebar(host, getTabs) {
    */
   function inWorkspace(view) {
     const at = hostOrOwnOrNull(view?.hostId);
+    if (storedView(view)) return true;
     if (host.blockedHost?.(at)) return false;
     if (view?.kind === 'bot') return S.bots.some(bot => onHost(bot, at) && bot.id === view.id);
     if (view?.kind === 'channel') return S.channels.some(channel => onHost(channel, at) && channel.id === view.id);
@@ -998,7 +1011,7 @@ export function createSidebar(host, getTabs) {
     hide() { S.view = null; useRoutineStores(); paint(); },
     sideTabChanged(tab) { side?.setFace?.(tab, tab === 'chats' && host.repaintChats ? { repaint: host.repaintChats } : undefined); if (tab === 'channels') more(true); paintDots(); if (S.stale) load(takeWanted()); },
     /** bot の面へ切り替えたが、その面で開いたものが無い（web/channels/index.mjs） */
-    reloadSoon, defaultView, openDefault, validView, inWorkspace, inCurrentWorkspace,
+    reloadSoon, defaultView, openDefault, defaultHost, storedView, validView, inWorkspace, inCurrentWorkspace,
     callChannel: (at, id) => lookup(hostOrOwnOrNull(at), id),
     hasChannel: (at, id) => Boolean(cached(hostOrOwnOrNull(at), id)),
     dmBot: (at, id) => S.bots.find(b => onHost(b, at) && b.dmChannelId && b.dmChannelId === id),
@@ -1021,6 +1034,7 @@ export function createSidebar(host, getTabs) {
       if (view.kind === 'channel' && view.id === 'home') return true;
       // 共有先の読み込み中にも一時的に blockedHost になる。確定後の一覧で判断する。
       const fresh = await loadFresh();
+      if (storedView(view)) return true;
       if (host.blockedHost?.(ownHostIdOrNull())) return false;
       if (!fresh) return null;
       // ほかのホストの成功や前回の一覧では、手元の場所の所属は判定できない。

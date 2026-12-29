@@ -395,7 +395,7 @@ export function createFeed(services) {
     // チャンネルとダイレクトメッセージの通話
     if (calls) x(updateCall());
     const at = hostOrOwnOrNull(S.hostId);   // 自分のホストが無い画面で PC が全部止まっていれば、ルーティンを聞く相手が無い
-    if (at && ch.kind !== 'direct' && !ch.archivedAt) x(headingButton(host, ch, at));   // ［ルーティン n］（W5）
+    if (at && !host.blockedHost?.(at) && ch.kind !== 'direct' && !ch.archivedAt) x(headingButton(host, ch, at));   // ［ルーティン n］（W5）
     paintPlaceholder();
     composer.setDisabled(Boolean(ch.archivedAt), t('channels:feed.archived'));
   }
@@ -491,11 +491,11 @@ export function createFeed(services) {
     S.personOf = null;
     posts.show({ loading: t('channels:feed.loading') });
     // 読み元のホストから読めない時は、定義を保存先から読み（web/items/screen.mjs の storedRead）、そのホストのスレッドも行から並べる
-    const stored = host.readsStored?.(S.hostId) ?? false;
-    others.open(id, stored ? null : S.hostId);
     try {
       const [channel] = await Promise.all([host.invoke('channels.get', { channelId: id }), loadBots()]);
       if (seq !== S.seq) return;
+      const stored = channel?.fromPlace || host.readsStored?.(S.hostId);
+      others.open(id, stored ? null : S.hostId);
       if (around) viewPref = { ...viewPref, view: 'posts' };
       // ボードを見ているなら投稿の本文は読まない。カードは目次（channels.threads）の要約から描き、投稿へ戻したときに読む
       const board = !around && channel?.kind === 'channel' && Array.isArray(channel.threadStatuses) && viewPref.view === 'board';

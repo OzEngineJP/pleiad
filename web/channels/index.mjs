@@ -93,16 +93,34 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   host.invokeBase = invokeBase;
   // extra: 送り先の接続に渡す外側の欄（状態の操作の workspaceId）。host の口が受けない形（hostConnections の request）には載せない
   const hostRows = () => channelHosts(host);
-  host.invokeOn = (hostId, op, args = {}, extra = {}, options) => {
-    // 届かないホストのチャンネル・bot は、定義を保存先から読み、名前などは保存先へ直接書く
-    const stored = storedOperation(host.items, hostRows, hostId, op, args) ?? storedRead(host.items, hostRows, hostId, op, args);
-    if (stored) return stored;
+  const blocked = hostId => host.blockedHost?.(hostOrOwnOrNull(hostId));
+  // 共有一覧を再取得している間は全ホストが候補から外れる。指定済みの宛先は一覧が確定してから判定する。
+  const unshared = hostId => Boolean(host.workspace?.()?.id) && blocked(hostId);
+  const request = (hostId, op, args, extra, options) => {
     if (hostId == null || isOwnHost(hostId)) return invokeBase(op, args, { ...extra, hostId: hostId ?? localHostId() }, options);
     if (invokeOnBase) return invokeOnBase(hostId, op, args, extra, options);
     if (host.hostConnections) return host.hostConnections.hostConnection(hostId).request(op, args, options);
     throw new Error(`No remote transport for host "${hostId}"`);
   };
-  host.invoke = (op, args = {}, options) => host.invokeOn(viewHostId, op, args, {}, options);
+  host.invokeOn = async (hostId, op, args = {}, extra = {}, options) => {
+    const outside = unshared(hostId);
+    const read = unavailable => storedRead(host.items, hostRows, hostId, op, args, unavailable);
+    const stored = storedOperation(host.items, hostRows, hostId, op, args) ?? read(outside);
+    if (stored) return stored;
+    // 定義だけで開いたページからも、下書きなどを未共有の PC に送らない。
+    if (outside) throw new Error(t('session.menu.carryUnshared'));
+    if (op !== 'channels.get' || !host.items?.current()) return request(hostId, op, args, extra, options);
+    // 停止中の一覧にない定義は null、操作の口では CHANNEL_NOT_FOUND。通信失敗は隠さない。
+    try {
+      return await request(hostId, op, args, extra, options) ?? read(true);
+    } catch (error) {
+      const fallback = (error?.code === 'CHANNEL_NOT_FOUND' || error?.message === 'CHANNEL_NOT_FOUND') && read(true);
+      if (fallback) return fallback;
+      throw error;
+    }
+  };
+  // bot の設定と記憶の自動読み込みは、通常の invoke と同じ第 4 引数に background を渡す。
+  host.invoke = (op, args = {}, options, transport = options) => host.invokeOn(viewHostId, op, args, {}, transport);
   // 今見ている面がほかのホストのものなら、そのホストの id（手元なら null）。部品が「手元の索引・手元の状態を読んでよいか」を決めるのに使う
   host.viewHostId = () => viewHostId;
   host.hostName = (hostId) => host.side?.hostName?.(hostId) ?? null;
@@ -187,9 +205,9 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     return (ready.find(h => sidebar.hasChannel?.(h.id, channelId)) ?? ready[0])?.id ?? (isOtherHost(hostId) ? hostId : null);
   };
   host.channelHost = (channelId, hostId) => (hasNoOwnHost() ? channelReader(channelId, hostId)
-    : isOtherHost(hostId) && !sidebar.hasChannel?.(null, channelId) ? hostId : null);
+    : isOtherHost(hostId) && (blocked(null) || !sidebar.hasChannel?.(null, channelId)) ? hostId : null);
   // 保存先の定義だけで開いている面か（web/channels/feed.mjs。行は全部のホストの分を並べ、ホストが戻ったら読み直す）
-  host.readsStored = (hostId) => Boolean(host.items?.current()) && hostUnreadable(hostRows, hostId);
+  host.readsStored = hostId => Boolean(host.items?.current()) && (unshared(hostId) || hostUnreadable(hostRows, hostId));
 
   if (host.callOptions) {
     host.conversationCalls = createChannelCall(host, conversationCallUI, createConversationCalls, sidebar);
@@ -388,19 +406,22 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
       // 別ホストへの直接の移動は行き先に、URL を通る移動は第 2 引数に投稿の ID を持つ。表示履歴には残さない。
       let { postId: targetPostId, ...view } = target ?? {};
       postId ??= targetPostId ?? null;
-      if (view.id && view.id !== 'new' && view.id !== 'home' && host.blockedHost?.(hostOrOwnOrNull(view.hostId))) {
+      if (view.id && view.id !== 'new' && view.id !== 'home' && blocked(view.hostId)) {
         // 切り替え直後のリンクや通知は、共有先が確定してから判定する。後の移動を上書きしない。
         const revision = ++displayRevision;
         await host.workspaceHostsSettled?.();
         if (revision !== displayRevision || signal.aborted) return false;
-        if (host.blockedHost?.(hostOrOwnOrNull(view.hostId))) {
-          if (view.threadId) notify(t('session.menu.carryUnshared'));
-          return false;
+        if (view.threadId ? blocked(view.hostId) : unshared(view.hostId)) {
+          if (!sidebar.storedView(view)) {
+            notify(t(view.threadId ? 'session.menu.carryUnshared' : 'channels:bot.hostUnavailable'));
+            return false;
+          }
+          view.hostId = sidebar.defaultHost() ?? undefined;
         }
       }
       // 自分のホストにそのチャンネルがあれば、そちらから読む。自分のホストが無い画面では聞かない（宛先が無い）
       if (view.kind === 'channel' && view.id && isOtherHost(view.hostId) && ownHostIdOrNull()) {
-        if (sidebar.hasChannel?.(null, view.id) === false) {
+        if (!blocked(null) && sidebar.hasChannel?.(null, view.id) === false) {
           const revision = ++displayRevision;
           await sidebar.callChannel(null, view.id);
           if (revision !== displayRevision || signal.aborted) return false;
