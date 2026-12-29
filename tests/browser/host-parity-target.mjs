@@ -271,8 +271,12 @@ try {
   await chooseOrganization(page, cloud.orgName);
 
   await scenario('3 ほかのホストの設定の「最近」と一覧はそのホストのもの。手元の OS のフォルダー選択は開かない', async () => {
+    const recentMark = cloud.proxy.mark();
     const pop = await openSettings(page.locator(`[data-key^="c:${C.hostId}"][data-key$="${channel.id}"]`));
     await pop.locator(`button[title="${C.cwd}"]`).waitFor(WAIT);
+    const recent = commands(cloud.proxy.since(recentMark).remote, ['listSessions']);
+    assert.ok(recent.length && recent.every(({ args }) => args.delta && args.paged && args.window > 0),
+      'B の「最近」は会話一覧の先頭ページだけを頼む');
     assert.equal(await pop.locator(`button[title="${cloud.local.cwd}"]`).count(), 0, 'B の設定の「最近」に A のフォルダーが出る');
     await shot('3-recent-b');
     const dialogs = await folderDialogs();
