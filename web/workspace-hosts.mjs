@@ -23,7 +23,10 @@ const STATUS_KEY = Object.freeze({
 /** メインに選べない状態（選ぶと送れない・開けない）。承認待ちと停止中は、人が選んだときに始める（一覧では選べる） */
 const NOT_MAINABLE = new Set(['offline', 'no-access', 'update-required', 'error', 'sign-in-required']);
 
-/** 状態 → 行の下の一言 */
+/** 状態 → 行の下の一言
+ * @param {string} state
+ * @param {{ local?: boolean, noTransport?: boolean, reason?: string, host?: string, compact?: boolean }} [options]
+ */
 export function hostStatusText(state, { local = false, noTransport = false, reason, host, compact = false } = {}) {
   if (state === 'offline') {
     if (reason === 'blocked') return t('app.remoteStop.blocked.title');
