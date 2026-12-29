@@ -16,6 +16,7 @@ import { PageTitleField } from '../PageTitleField';
 import { RightPanePortal, RightPaneProvider, useRightPane, type RightPaneSpec } from '../right-pane';
 import { RowShareRegisterContext } from '../row-share';
 import { BackToChat } from '../BackToChat';
+import { Icon as PageIcon } from '../Icon';
 import { CapabilitiesContext, changeAllowed, usePagesCapabilities } from './capabilities';
 import { Action, EditorForm, Icon } from './controls';
 import { ProgressCount, ViewLayout, type RowMenu, type TitleEnd } from './Layouts';
@@ -37,10 +38,10 @@ import './database.css';
 type RenderRowPage = (input: { pageId: string }) => ReactNode;
 
 /** Names offered by a user cell: the saved local history first, then names already visible in this database. */
-function peopleSuggestions(database: Database, data?: ViewData) {
+function peopleSuggestions(database: Database, historyKey: string, data?: ViewData) {
   const people = database.properties.filter(property => property.kind === 'person').map(property => property.id);
   const visible = data?.rows.flatMap(row => people.map(id => row.values[id]?.value)) ?? [];
-  return [...readPeople(database.id), ...visible].filter((name, index, all): name is string =>
+  return [...readPeople(historyKey), ...visible].filter((name, index, all): name is string =>
     typeof name === 'string' && !!name.trim() && all.indexOf(name) === index);
 }
 
@@ -480,15 +481,16 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
       // The column as it is now: an option created or edited from this cell (or by someone else) shows at once
       const property = database.properties.find(item => item.id === open.property.id) ?? open.property;
       const choices = property.kind === 'select' || property.kind === 'multi_select';
+      const historyKey = client.pageHost ? client.pageHost.id + '/' + database.id : database.id;
       return <CellEditor client={client} pageId={target.id} database={database} property={property} cell={target.values[property.id]}
-        titles={target === rowData ? rowData.relatedTitles : data?.relatedTitles ?? {}} people={peopleSuggestions(database, data ?? undefined)}
+        titles={target === rowData ? rowData.relatedTitles : data?.relatedTitles ?? {}} people={peopleSuggestions(database, historyKey, data ?? undefined)}
         instant={property.kind === 'select' || property.kind === 'multi_select' || property.kind === 'relation'} onInstantClose={() => closeEditor()}
         onSave={async value => {
           const plusPerson = property.kind === 'person' && capabilities.propertyKinds !== undefined;
           if (!plusPerson || value !== (target.values[property.id]?.value ?? null)) {
             await updateRow(target, { cells: { [property.id]: value } });
           }
-          if (property.kind === 'person' && !plusPerson) rememberPerson(database.id, value);
+          if (property.kind === 'person' && !plusPerson) rememberPerson(historyKey, value);
           // A list of several picks stays open (each pick is saved at once); Esc or a click outside closes it
           if (!(property.kind === 'multi_select' || property.kind === 'relation' && property.multiple)) closeEditor();
         }} onOptions={choices && changeAllowed(capabilities) ? options => saveDefinition(
@@ -574,7 +576,9 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
 
   return <CapabilitiesContext.Provider value={capabilities}><section className="workspace-db" data-display={display} aria-label={name}>
     {display === 'full' && <header className="wp-top" inert={Boolean(overlay)}>
-      {listOpener}{onBack && <Action icon="back" label={t('workspacePages.actions.previousPage')} onClick={onBack} />}<strong>{heading?.parent ?? name}</strong><BackToChat />
+      {listOpener}{onBack && <Action icon="back" label={t('workspacePages.actions.previousPage')} onClick={onBack} />}
+      <strong className={client.pageHost ? 'wp-host-location' : undefined}>{client.pageHost && <PageIcon name="monitor" />}{heading?.parent ?? client.pageHost?.name ?? name}</strong>
+      <BackToChat />
       {onShare && <Button type="button" className="btn" onClick={onShare}>{t('workspacePages.sharing.title')}</Button>}
       {(onDelete || onShare || onCopyLink) && <Action icon="more" label={t('workspacePages.pages.pageActions')} aria-haspopup="menu" aria-expanded={Boolean(pageMenu)}
         onClick={event => setPageMenu({ anchor: below(event.currentTarget), opener: event.currentTarget })} />}

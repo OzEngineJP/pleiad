@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { LazySettingBody } from './LazySettingBody';
 import { SettingsNavigation } from './SettingsNavigation';
@@ -134,9 +134,9 @@ function Rail({ areas, route, plus, plusSections, settings, accountActions, tran
   </nav>;
 }
 
-function ListHeader({ label, translate: t, onListChange }: { label: string } & AppFrameProps) {
+function ListHeader({ label, title, translate: t, onListChange }: { label: string; title?: ReactNode } & AppFrameProps) {
   return <header>
-    <h2 id="sideAreaTitle">{label}</h2>
+    {title ?? <h2 id="sideAreaTitle">{label}</h2>}
     <Button className="btn btn-icon side-toggle" id="closeSidebar" data-shortcut="B"
       aria-label={t('app.closeSidebar')} title={t('app.closeSidebarTitle', { key: shortcutLabel('B') })} aria-controls="sidebar"
       aria-keyshortcuts={shortcutAria('B')} onClick={() => onListChange(false)}>
@@ -437,11 +437,12 @@ export function AppFrame(props: AppFrameProps) {
   const pageArea = area && !Object.hasOwn(nativeTabs, area.id) && !area.nativeBody;
   const List = area?.List ?? (route.area === 'chats' || route.area === 'channels' ? props.nativeLists?.[route.area] : undefined);
   const Body = area?.Body;
+  const Title = area?.ListTitle;
   const empty = t('app.frame.emptyPages');
   const areaView = useShownMotion<HTMLDivElement>(Boolean(Body) || Boolean(pageArea));
   return <>
     {createPortal(<Rail {...props} areas={areas.filter(item => (!item.requiresPlus || props.plus.connected) && (item.id !== 'pages' || props.pagesReady))} />, outlets.rail)}
-    {createPortal(<ListHeader {...props} label={label} />, outlets.header)}
+    {createPortal(<ListHeader {...props} label={label} title={Title && <Title {...section} label={label} />} />, outlets.header)}
     {createPortal(<SettingsNavigation {...props} settings={settings} current={current} onJump={onJump} workspaceName={navWorkspaceName || undefined} />, outlets.settingsNav)}
     {createPortal((List || pageArea) && <section className="app-area-list" id={`${area?.id}List`} aria-label={label}>
       {List ? <List {...section} /> : <p>{empty}</p>}

@@ -108,6 +108,9 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     if (plusBrowser) firstScreen.remember(route);
     const leaving = frame().route;
     if (frameHash(route) !== frameHash(leaving)) {
+      // A field that saves on blur must finish in the editor that owns it, including on back/forward.
+      const focused = document.activeElement;
+      if (leaving.area === 'pages' && focused instanceof HTMLElement && (outlets.body.contains(focused) || outlets.list.contains(focused))) focused.blur();
       if (captureLeaving) navHistory.captureScroll(leaving);
       update({ route });
     }

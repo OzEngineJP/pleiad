@@ -9,7 +9,7 @@ import { wholeUrl } from '../../../url-detect.mjs';
 import { type Block, type Comment, type Edit, type Page, type PageDocument, type Segment, type Selection,
   hiddenReference, isKnownBlock, newId, pageName, paragraph, segments, staleChildPages, textSplice, withText } from '../model';
 import type { PagePeer } from '../../data/workspace-http';
-import { retryable, type PagesStore } from '../pages-store';
+import { retryable, textFieldKey, type PagesStore } from '../pages-store';
 import type { WorkspaceClient } from '../workspace-client';
 import { CommentPopover, CommentsPanel, type CommentTarget } from '../comments/Comments';
 import { PageTitleField } from '../PageTitleField';
@@ -148,6 +148,8 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   const { id } = doc;
   // The page is read and written through the client bound to the place it is kept in. A page kept on this PC has no comments (Plus's only)
   const keptOn = useStore(store, state => state.keptOn);
+  const pendingText = useStore(store, state => state.pendingText[id]);
+  const pendingTitle = useStore(store, state => store.client.pageHost ? state.titles[id] : undefined);
   const client = store.screenClient();
   const place = keptOn === 'this-pc' || keptOn === 'server' ? 'pc' : keptOn;
   const canComment = place !== 'pc';
@@ -221,9 +223,9 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     lineage.unshift(item);
     at = item.parentId;
   }
-  const home = team ? options.workspaceName ?? team : undefined;
+  const home = store.client.pageHost?.name ?? (team ? options.workspaceName ?? team : undefined);
   const crumbs = [
-    ...(home ? [{ id: '', label: home, icon: null }] : []),
+    ...(home ? [{ id: '', label: home, icon: store.client.pageHost ? <Icon name="monitor" /> : null }] : []),
     ...lineage.map(page => ({ id: page.id, label: pageName(page), icon: <Icon name={page.kind === 'database' ? 'table' : 'page'} /> })),
     { id, label: pageName(doc), icon: <Icon name={doc.kind === 'database' ? 'table' : 'page'} /> },
   ];
@@ -231,7 +233,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     ? [crumbs[0], { id: 'more', label: '…', icon: null }, ...crumbs.slice(-2)] : crumbs;
 
   function copyLinkOf(pageId: string) {
-    void copyPageLink(pageId, place === 'pc' ? undefined : workspace?.current).then(copied => {
+    void copyPageLink(pageId, place === 'pc' ? undefined : workspace?.current, store.client.pageHost?.id).then(copied => {
       if (copied) options.notify?.(t('chat.message.linkCopied'));
     }).catch(() => {});
   }
@@ -375,9 +377,8 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
 
   // how many saves of this field's text are still out: keep the draft (the typed characters) until all of them return
   const [writing, setWriting] = useState<Record<string, number>>({});
-  const fieldKey = (field: Segment) => `${field.blockId}:${field.path.join('.')}:${field.segment}`;
   function write(field: TextField, value: string) {
-    const key = fieldKey(field);
+    const key = textFieldKey(field);
     setWriting(state => ({ ...state, [key]: (state[key] ?? 0) + 1 }));
     return store.writeText(id, field, value).finally(() => setWriting(state => {
       const count = (state[key] ?? 1) - 1;
@@ -900,7 +901,8 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   function openLink(href: string) {
     const action = textLinkAction(href, { href: window.location.href, origin: window.location.origin });
     if (action?.kind === 'app') {
-      if (action.route.area === 'pages' && action.route.path.length) open(action.route.path);
+      // Only unqualified page links inherit this editor's PC.
+      if (action.route.area === 'pages' && action.route.path.length && action.route.path[0] !== 'host') open(action.route.path);
       else window.location.hash = action.hash;
     } else if (action?.kind === 'external') openExternalLink(action.url);
     else if (action?.kind === 'mail') openMailLink(action.url);
@@ -967,13 +969,15 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     }
     function field(placeholder?: string) {
       return segments(block).map((parts, segment) => {
+        const key = textFieldKey({ blockId, path, segment });
+        const draft = pendingText?.[key];
         const leaf = cursor.leaf;
         if (parts.length) cursor.leaf++;
         const focus = focusBlock === blockId && !cursor.focused;
         cursor.focused = true;
         return <Fragment key={segment}>{segment > 0 && <br />}
-          <EditableText target={{ blockId, path, segment }} leaf={leaf} parts={parts} focus={focus}
-            label={blockLabel(type, attrs.level)} placeholder={placeholder} multiline={type === 'codeBlock' || type === 'mermaid'} readOnly={readOnly} live={Boolean(access)} saving={(writing[fieldKey({ blockId, path, segment })] ?? 0) > 0}
+          <EditableText target={{ blockId, path, segment }} leaf={leaf} parts={draft ? [{ type: 'text', text: draft.value }] : parts} focus={focus}
+            label={blockLabel(type, attrs.level)} placeholder={placeholder} multiline={type === 'codeBlock' || type === 'mermaid'} readOnly={readOnly} live={Boolean(access)} saving={(writing[key] ?? 0) > 0}
             highlights={highlights(blockId, leaf, parts.reduce((length, part) => length + (part.text?.length ?? 0), 0))}
             menuId={menu?.field?.blockId === blockId && menu.field.segment === segment && menu.field.path.join('.') === path.join('.') ? menuId : undefined}
             onValue={onText} onKey={textKey} onThread={openThread} onPage={pageId => open([pageId])} onLink={openLink} onUrl={linkText} />
@@ -1102,7 +1106,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   return <PageRightPaneFrame row={row}><div className={trash ? 'wp-editor in-trash' : 'wp-editor'}>
     {!row && <header className="wp-top">
       {listOpener}
-      <nav className="wp-crumbs" aria-label={t('workspacePages.pages.breadcrumb')}>
+      <nav className={store.client.pageHost ? 'wp-crumbs wp-host-crumbs' : 'wp-crumbs'} aria-label={t('workspacePages.pages.breadcrumb')}>
         {compactCrumbs.map((crumb, index) => <Fragment key={crumb.id || 'home'}>
           {index > 0 && <span className="wp-crumb-sep" aria-hidden="true">/</span>}
           {crumb.id === 'more'
@@ -1111,7 +1115,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
               ? <span className="wp-crumb" aria-current="page">{crumb.icon}{crumb.label}</span>
               : crumb.id
                 ? <Button type="button" className="wp-crumb" onClick={() => open([crumb.id])}>{crumb.icon}{crumb.label}</Button>
-                : <span className="wp-crumb wp-crumb-home">{crumb.icon}{crumb.label}</span>}
+                : <span className="wp-crumb wp-crumb-home">{crumb.icon}{store.client.pageHost ? <span>{crumb.label}</span> : crumb.label}</span>}
         </Fragment>)}
       </nav>
       <BackToChat />
@@ -1140,7 +1144,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         {!row && <>
           <PageTitleField readOnly={readOnly} inputRef={pageTitle}
             label={doc.kind === 'database' ? t('workspacePages.database.name') : t('workspacePages.editor.pageTitle')}
-            placeholder={pageName({ ...doc, title: '' })} value={doc.title}
+            placeholder={pageName({ ...doc, title: '' })} value={pendingTitle ?? doc.title}
             onCommit={next => store.rename(id, next)}
             onEnter={() => {
               if (editor.current && doc.blocks.length) {

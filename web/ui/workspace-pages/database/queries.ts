@@ -3,6 +3,7 @@ import { createStore } from 'zustand/vanilla';
 import { useStore } from 'zustand';
 
 export type DatabaseClient = {
+  pageHost?: import('../workspace-client').WorkspaceClient['pageHost'];
   readOnly?: boolean;
   request(operation: string, input: Record<string, unknown>, options?: { signal?: AbortSignal }): Promise<unknown>;
   // The workspace host can advance the scope on reconnect or on an access change.
@@ -81,6 +82,8 @@ export async function writeDatabase<T>(client: DatabaseClient, operation: string
     state.invalidate();
     return result as T;
   } catch (error) {
+    // A failed write can finish after the person has switched PCs and closed this table.
+    client.pageHost?.saveFailed();
     const rejected = error instanceof Error && 'code' in error
       && (!('status' in error) || (Number(error.status) >= 400 && Number(error.status) < 500));
     if (requestId && !rejected) state.uncertain.set(key, requestId);

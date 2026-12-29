@@ -24,10 +24,18 @@ import { pageName, type Page } from './model';
 import type { WorkspaceClient } from './workspace-client';
 import { readableUntil } from './workspaces';
 import { isPersonalKind } from '../../workspace-key.mjs';
+import { pageRoutePath, readPageRoute } from '../../frame-routes.mjs';
 import './pages.css';
 
 // Structural contract shared with AppFrame. The fixture uses the same entry points.
 export type PagesSectionProps = FrameSectionProps;
+export type PageHostTarget = { id: string; place: { id: string; kind: import('./pages-store').KeptOn } };
+export type PageHosts = {
+  subscribe: (listener: () => void) => () => void;
+  getState: () => { items: { id: string; name: string }[] };
+  getTarget: (id: string) => PageHostTarget | null;
+  nameOf: (id: string) => string | undefined;
+};
 export type PagesAreaOptions = EditorOptions & {
   client: WorkspaceClient;
   subscribeSync?: (pageId: string, onState: (state: SyncState) => void) => (() => void) | void;
@@ -38,6 +46,8 @@ export type PagesAreaOptions = EditorOptions & {
   /** The guide of what Plus adds opens the sign-in and the payment page through these. Absent: the guide only explains. */
   plusEntrance?: { billing?: () => void };
   location?: import('./pages-store').PageLocation;
+  loadHostClient?: (target: PageHostTarget) => Promise<WorkspaceClient>;
+  pageHosts?: PageHosts;
 };
 const noScope = () => undefined;
 const noSubscription = () => () => {};
@@ -47,6 +57,7 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
   renderRowPage: RowPage; routeBlock?: string; row?: boolean; listOpener?: ReactNode; onDelete?: (id: string) => void; active?: boolean; sharing?: boolean;
 }) {
   const doc = useStore(store, state => state.docs[id]);
+  const pendingTitle = useStore(store, state => store.client.pageHost ? state.titles[id] : undefined);
   const creating = useStore(store, state => state.creatingUnder[id]);
   const error = useStore(store, state => state.errors[id] ?? state.errors[creating ?? '']);
   const canRetry = useStore(store, state => retryable(state, id, creating));
@@ -85,17 +96,19 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
   if (row && !doc && !error) return null;
   if (!page || (creating && page.kind === 'database' && Database)) return error
     ? <>{listOpener && <header className="wp-top">{listOpener}<BackToChat /></header>}<div className="wp-empty" role="alert">{error} {canRetry && <Button type="button" onClick={() => store.retry(id)}>{t('workspacePages.actions.retry')}</Button>}</div></>
-    : <PageLoading listOpener={listOpener} title={listed ? pageName(listed) : undefined} storage={options.storage} />;
+    : <PageLoading listOpener={listOpener} hostName={client.pageHost?.name} title={listed ? pageName(listed) : undefined} storage={options.storage} />;
   // Everyone who can open the page can open the dialog: with full access it changes the sharing, otherwise it shows their own permission
   const onShare = sharing && !onPc && !expiredPersonal && (page.access ?? 0) >= 1 ? () => setShare(true) : undefined;
   // A row is a page kept in the place of its database
-  const copyLink = (pageId: string) => void copyPageLink(pageId, onPc ? undefined : workspace?.current).then(copied => {
+  const copyLink = (pageId: string) => void copyPageLink(pageId, onPc ? undefined : workspace?.current, client.pageHost?.id).then(copied => {
     if (copied) options.notify?.(t('chat.message.linkCopied'));
   }).catch(() => {});
   const dialog = share && onShare && <ShareDialog page={page} client={client} openPolicy={options.openPolicy} onClose={() => setShare(false)} />;
   if (!row && page.kind === 'database' && Database) {
     return <><Database onShare={onShare} client={client} databaseId={id} viewId={routeBlock}
-      heading={{ title: page.title, parentId: page.parentId, parent: parent ? pageName(parent) : t('workspacePages.pages.title'), autoFocus: naming,
+      heading={{ title: pendingTitle ?? page.title, parentId: page.parentId, parent: client.pageHost
+        ? [client.pageHost.name, parent && pageName(parent)].filter(Boolean).join(' / ')
+        : parent ? pageName(parent) : t('workspacePages.pages.title'), autoFocus: naming,
         onBlur: () => { if (naming) store.setState({ focusTitle: undefined }); }, rename: title => store.rename(id, title) }}
       onBack={() => navigate(page.parentId ? [page.parentId] : [])} renderRowPage={renderRowPage} listOpener={listOpener}
       onCopyLink={() => copyLink(id)} onCopyRowLink={rowId => copyLink(rowId)}
@@ -118,26 +131,35 @@ export function createPagesArea(options: PagesAreaOptions): {
   List: ComponentType<PagesSectionProps>; Body: ComponentType<PagesSectionProps>;
 } {
   const { client } = options;
-  const scope = client.scope;
+  const directory = options.pageHosts;
+  // Remote editors never read the local capacity banner, plan, or sharing settings.
+  const remoteOptions = { ...options, storage: undefined, plusEntrance: undefined, subscribeSync: undefined };
   const paletteRequests = createWorkspaceUiStore<{ count: number; opener: HTMLElement | null }>({ count: 0, opener: null });
   const askPalette = (opener?: HTMLElement | null) => paletteRequests.setState(state => ({
     count: state.count + 1, opener: opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null),
   }));
-  let current: { snapshot: unknown; store: PagesStore; version: number } | undefined;
+  const stores = new WeakMap<WorkspaceClient, { snapshot: unknown; store: PagesStore; version: number }>();
   // The route on screen right now: a delete finishes later, and where to go (or come back to) depends on where the person is by then.
-  const route: { path: readonly string[] } = { path: [] };
-  const useFollow = (path: readonly string[]) => useEffect(() => { route.path = path; });
+  const route: { store?: PagesStore; path: readonly string[] } = { path: [] };
+  function useFollow(store: PagesStore, path: readonly string[]) {
+    useEffect(() => {
+      Object.assign(route, { store, path });
+      return () => { if (route.store === store && route.path === path) Object.assign(route, { store: undefined, path: [] }); };
+    }, [store, path]);
+  }
   // The page on screen belongs to the workspace it was opened in: when the workspace changes (the person chose another one, or
   // the account behind the host changed) it is closed, and the new workspace's list shows instead. The old page is never drawn
   // against the new workspace, even for the moment before the address changes (it is not there, and would show as missing).
   // Both the list and the body watch, because either may be the one on screen.
   const opened = { page: '', version: 0, closed: 0 };
   /** The path to draw: the one asked for, or none while a page opened in an earlier workspace is still in the address. */
-  function useOpenPath(version: number, path: readonly string[], navigate: (path: string[]) => void) {
+  function useOpenPath(version: number, path: readonly string[], navigate: (path: string[]) => void, target: PageHostTarget | null) {
     let stale = false;
-    if (!client.workspaces || !path.length) opened.page = '';
-    else if (path[0] !== opened.page) Object.assign(opened, { page: path[0], version });
-    else stale = opened.version !== version;
+    if (!target) {
+      if (!client.workspaces || !path.length) opened.page = '';
+      else if (path[0] !== opened.page) Object.assign(opened, { page: path[0], version });
+      else stale = opened.version !== version;
+    }
     useEffect(() => {
       if (!stale || opened.closed === version) return;
       opened.closed = version;
@@ -147,10 +169,30 @@ export function createPagesArea(options: PagesAreaOptions): {
   }
   // Only the tree offers confirmed cleanup during personal billing grace.
   const remove = (store: PagesStore, navigate: (path: string[]) => void, structure: boolean) => !structure ? undefined : (id: string) => {
-    void deleteWithUndo({ store, id, getPath: () => route.path, open: navigate, notify: options.notify });
+    void deleteWithUndo({ store, id, getPath: () => route.store === store ? route.path : [],
+      open: path => { if (route.store === store) navigate(path); }, notify: options.notify });
   };
-  function usePages() {
+  function useHostRoute(path: readonly string[]) {
+    const parsed = readPageRoute(path);
+    const id = parsed?.hostId;
+    const target = useSyncExternalStore(directory?.subscribe ?? noSubscription, () => id ? directory?.getTarget(id) ?? null : null);
+    const [loaded, setLoaded] = useState<{ target: PageHostTarget; client: WorkspaceClient | null }>();
+    useEffect(() => {
+      if (!target || !options.loadHostClient) return;
+      let current = true;
+      void options.loadHostClient(target).then(
+        client => { if (current) setLoaded({ target, client }); },
+        () => { if (current) setLoaded({ target, client: null }); },
+      );
+      return () => { current = false; };
+    }, [target]);
+    const resolved = !parsed || (id && !target) ? null : !target ? client : loaded?.target === target ? loaded.client : undefined;
+    return { client: resolved, path: parsed?.path ?? [], target, key: target ? target.id + '/' + target.place.id : undefined };
+  }
+  function usePages(client: WorkspaceClient, target: PageHostTarget | null) {
+    const scope = client.scope;
     const snapshot = useSyncExternalStore(scope?.subscribe ?? noSubscription, scope?.getSnapshot ?? noScope);
+    let current = stores.get(client);
     if (!current || !Object.is(snapshot, current.snapshot)) {
       const scoped: WorkspaceClient = {
         scope,
@@ -158,6 +200,12 @@ export function createPagesArea(options: PagesAreaOptions): {
         readOnly: client.readOnly,
         ...(client.places ? { places: true } : {}),
         ...(client.live ? { live: client.live } : {}),
+        ...(target && { pageHost: {
+          id: target.id,
+          get name() { return directory?.nameOf(target.id) ?? target.id; },
+          saveFailed: () => options.notify?.(t('workspacePages.pages.saveFailed')),
+        } }),
+        liveDatabases: client.liveDatabases,
         request(operation, input, requestOptions) {
           if (!Object.is(snapshot, scope?.getSnapshot())) {
             return Promise.reject(new DOMException('Workspace scope changed', 'AbortError'));
@@ -165,11 +213,13 @@ export function createPagesArea(options: PagesAreaOptions): {
           return client.request(operation, input, requestOptions);
         },
       };
-      current = { snapshot, store: createPagesStore(scoped, options.location), version: (current?.version ?? 0) + 1 };
+      const location = target ? async () => ({ current: target.place }) : options.location;
+      current = { snapshot, store: createPagesStore(scoped, location), version: (current?.version ?? 0) + 1 };
+      stores.set(client, current);
     }
     const { store } = current;
     useEffect(() => {
-      if (!client.places) return;
+      if (!client.places || target) return;
       const refresh = () => { void store.refreshLocation(); };
       if (store.getState().keptOn || store.getState().treeError) refresh();
       window.addEventListener('pleiad:place-changed', refresh);
@@ -182,24 +232,48 @@ export function createPagesArea(options: PagesAreaOptions): {
     }, [store]);
     return current;
   }
-  function List({ path, navigate, closeList }: PagesSectionProps) {
-    const { store, version } = usePages();
+  function Unavailable({ listOpener, navigate }: Pick<PagesSectionProps, 'listOpener' | 'navigate'>) {
+    return <>{listOpener && <header className="wp-top">{listOpener}<BackToChat /></header>}
+      <div className="wp-empty"><p role="alert">{t('workspacePages.pages.unavailable')}</p>
+        <Button type="button" onClick={() => navigate([])}>{t('workspacePages.pages.thisPc')}</Button>
+      </div></>;
+  }
+  type HostSection = PagesSectionProps & { target: PageHostTarget | null; client: WorkspaceClient };
+  function List(props: PagesSectionProps) {
+    const { client, key, ...route } = useHostRoute(props.path);
+    if (client === null) return null;
+    if (!client) return <PageLoading />;
+    return <ListOnHost key={key} {...props} {...route} client={client} />;
+  }
+  function ListOnHost({ target, client, path, navigate, closeList }: HostSection) {
+    const { store, version } = usePages(client, target);
     const capabilities = usePagesCapabilities(store.client);
     const structure = structureAllowed(capabilities);
-    useFollow(path);
-    const shown = useOpenPath(version, path, navigate);
+    const go = (next: readonly string[]) => navigate(pageRoutePath(target?.id ?? null, next));
+    useFollow(store, path);
+    const shown = useOpenPath(version, path, go, target);
     const [share, setShare] = useState<{ version: number; page: Page }>();
     return <><PageTree key={version}
-      onShare={capabilities.sharing ? page => setShare({ version, page }) : undefined} store={store} path={shown} open={next => { navigate(next); closeList(); }}
-      personalCleanup={Boolean(client.readOnly && personalAccess()?.readOnly)}
-      onDelete={remove(store, navigate, structure)} onOpenSearch={() => askPalette()} notify={options.notify} />
+      onShare={!target && capabilities.sharing ? page => setShare({ version, page }) : undefined} store={store} path={shown} open={next => { go(next); closeList(); }}
+      personalCleanup={Boolean(!target && client.readOnly && personalAccess()?.readOnly)}
+      onDelete={remove(store, go, structure)} onOpenSearch={() => askPalette()} notify={options.notify} />
       {share?.version === version && capabilities.sharing && <ShareDialog page={share.page} client={store.client} openPolicy={options.openPolicy} onClose={() => setShare(undefined)} />}</>;
   }
-  function Body({ path, navigate, active, listOpener, closeList }: PagesSectionProps) {
+  function Body(props: PagesSectionProps) {
+    const { client, key, ...route } = useHostRoute(props.path);
+    if (client === null) return <Unavailable listOpener={props.listOpener} navigate={props.navigate} />;
+    if (!client) return <PageLoading listOpener={props.listOpener} hostName={route.target ? directory?.nameOf(route.target.id) : undefined} />;
+    return <BodyOnHost key={key} {...props} {...route} client={client} />;
+  }
+  function BodyOnHost({ path, navigate, active, listOpener, closeList, target, client }: HostSection) {
+    const screenOptions = target ? remoteOptions : options;
     const paletteRequest = useStore(paletteRequests, state => state.count);
     const paletteOpener = useStore(paletteRequests, state => state.opener);
     const [palette, setPalette] = useState(false);
-    useEffect(() => { if (paletteRequest) setPalette(true); }, [paletteRequest]);
+    const [previousRequest, setPreviousRequest] = useState(paletteRequest);
+    useEffect(() => {
+      if (paletteRequest > previousRequest) { setPreviousRequest(paletteRequest); setPalette(true); }
+    }, [paletteRequest, previousRequest]);
     useEffect(() => {
       if (active === false) return;
       function keys(event: globalThis.KeyboardEvent) {
@@ -215,11 +289,13 @@ export function createPagesArea(options: PagesAreaOptions): {
       document.addEventListener('keydown', keys);
       return () => document.removeEventListener('keydown', keys);
     }, [active]);
-    const { store, version } = usePages();
+    const { store, version } = usePages(client, target);
+    const go = (next: readonly string[], settings?: { replace?: boolean }) => navigate(pageRoutePath(target?.id ?? null, next), settings);
     useEffect(() => {
       function undoKey(event: KeyboardEvent) {
         if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.key.toLowerCase() !== 'z') return;
         if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable]')) return;
+        if (route.store !== store) return;
         const screen = route.path[0] ?? null;
         if (!hasRowDeletion(store, screen)) return;
         event.preventDefault();
@@ -232,8 +308,8 @@ export function createPagesArea(options: PagesAreaOptions): {
     }, [store]);
     // Only while on the screen the row was deleted from
     useEffect(() => forgetRowDeletion(store, path[0] ?? null), [store, path[0]]);
-    useFollow(path);
-    const shown = useOpenPath(version, path, navigate);
+    useFollow(store, path);
+    const shown = useOpenPath(version, path, go, target);
     // Only an expansion from the current screen keeps that screen mounted. A later history visit opens the row directly.
     const [panel, setPanel] = useState<{ version: number; from: readonly string[]; row: string; side?: boolean }>();
     const currentPanel = panel?.version === version && shown.length === 1 &&
@@ -243,32 +319,32 @@ export function createPagesArea(options: PagesAreaOptions): {
     const [id, block] = origin;
     const capabilities = usePagesCapabilities(store.client);
     const structure = structureAllowed(capabilities);
-    const onDelete = client.readOnly ? undefined : remove(store, navigate, structure);
+    const onDelete = client.readOnly ? undefined : remove(store, go, structure);
     // A row's page carries no heading menu of its own, but a database inside it still deletes its rows.
     const renderRowPage: RowPage = ({ pageId }) => <Document key={pageId} id={pageId}
-      store={store} options={options} navigate={navigate} renderRowPage={renderRowPage} onDelete={onDelete} sharing={capabilities.sharing} row />;
+      store={store} options={screenOptions} navigate={go} renderRowPage={renderRowPage} onDelete={onDelete} sharing={!target && capabilities.sharing} row />;
     const search = palette && <SearchPalette store={store} opener={paletteOpener} onClose={() => setPalette(false)}
-      open={next => { navigate(next); closeList(); }} />;
+      open={next => { go(next); closeList(); }} />;
     if (id) return <><RowRoute.Provider value={{
       expanded: currentPanel?.side ? undefined : currentPanel?.row,
       side: currentPanel?.side ? currentPanel.row : undefined,
       open(row, direct) {
         setPanel(direct ? undefined : { version, from: origin, row });
-        navigate([row]);
+        go([row]);
       },
       toSide(database, row) {
         setPanel({ version, from: [database], row, side: true });
-        navigate([database]);
+        go([database]);
       },
-      back() { setPanel(undefined); navigate([...origin]); },
-    }}><Document key={version + ':' + id} id={id} store={store} options={options}
-      navigate={navigate} renderRowPage={renderRowPage} routeBlock={block} active={active} listOpener={listOpener}
-      sharing={capabilities.sharing} onDelete={onDelete} /></RowRoute.Provider>{search}</>;
-    return <>{listOpener && <header className="wp-top">{listOpener}<strong>{options.translate?.('app.frame.pages') ?? t('workspacePages.pages.title')}</strong></header>}
+      back() { setPanel(undefined); go([...origin]); },
+    }}><Document key={version + ':' + id} id={id} store={store} options={screenOptions}
+      navigate={go} renderRowPage={renderRowPage} routeBlock={block} active={active} listOpener={listOpener}
+      sharing={!target && capabilities.sharing} onDelete={onDelete} /></RowRoute.Provider>{search}</>;
+    return <>{listOpener && <header className="wp-top">{listOpener}<strong className={target ? 'wp-host-location' : undefined}>{target && <Icon name="monitor" />}{store.client.pageHost?.name ?? (options.translate?.('app.frame.pages') ?? t('workspacePages.pages.title'))}</strong></header>}
 
-      {options.storage && <StorageBanner client={options.storage.client} openStorage={options.storage.open} />}
+      {screenOptions.storage && <StorageBanner client={screenOptions.storage.client} openStorage={screenOptions.storage.open} />}
       <div className="wp-empty">
-        {store.client.readOnly || !structure ? <p>{t('app.frame.selectPage')}</p> : <Button type="button" onClick={() => navigate([store.create(null).id])}>
+        {store.client.readOnly || !structure ? <p>{t('app.frame.selectPage')}</p> : <Button type="button" onClick={() => go([store.create(null).id])}>
           <Icon name="plus" />{t('workspacePages.pages.create')}
         </Button>}
       </div>{search}</>;

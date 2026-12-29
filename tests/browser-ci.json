@@ -75,6 +75,7 @@
   "host-parity-browser.mjs": 25,
   "host-parity-current.mjs": 35,
   "host-parity-notice.mjs": 20,
+  "host-parity-pages.mjs": 40,
   "host-parity-panel.mjs": 27,
   "host-parity-rows-load.mjs": 45,
   "host-parity-target.mjs": 40,

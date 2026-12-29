@@ -496,7 +496,11 @@ async function pageLinks(t) {
   t.ok('同じワークスペースなら Plus のページとして読む', plusCard.state === 'ok' && plusCard.where === 'plus' && pageReads.length === before + 1
     && pageReads.at(-1).place === 'plus', JSON.stringify(plusCard));
 
-  // ---- ほかの PC の会話の中のページのリンク（その PC から読み、見るだけ）
+  // ---- PC が住所にあるリンクと、会話だけの権限で開くリンク
+  const explicitPage = parseMessageLink(ORIGIN + '/#pleiad/pages/host/hostbzzzzzzzzzzzzzzq4kuqxt/pg-1/blk-2', ORIGIN);
+  t.ok('PC を明記したページのリンクは、手元の同じ id のカードと混ぜずに段落まで読む',
+    explicitPage?.via?.hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt' && explicitPage.pageId === 'pg-1' &&
+    explicitPage.blockId === 'blk-2' && explicitPage.key !== pageRef.key);
   const opened = [];
   configureMessageRefs({ viewHost: () => ({ hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt', sessionId: 'sess-b' }),
     hostName: (id) => (id === 'hostbzzzzzzzzzzzzzzq4kuqxt' ? '家の PC' : null), openPage: (id, block) => opened.push([id, block]) });

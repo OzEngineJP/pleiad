@@ -19,6 +19,8 @@ export interface WorkspaceClient {
    * origin (the Plus-served browser version: CSP `img-src 'self'`, no blob:). Absent: the bytes come with `getAttachment`.
    */
   attachmentUrls?: boolean;
+  /** Name of the PC whose pages this client reads and writes (only a remote PC). */
+  pageHost?: { id: string; name: string; saveFailed: () => void };
 }
 
 const clients = new WeakMap<object, WeakMap<WorkspaceTransport, WorkspaceClient>>();

@@ -4405,6 +4405,9 @@ let latestWorkspaceSwitch = null;
 let switchOwner;
 const workspaceFeeds = new WeakMap();
 const bufferedSelection = new WeakMap();
+// 共同編集は PC のホストが Plus の collab を聞き、画面に知らせる。
+const connectPagesCollab = () => new CollabSocket(process.env.PLEIAD_PLUS_COLLAB_URL || 'wss://collab.pleiad.dev/collab',
+  { headers: { origin: BOOT_ENV.PLEIAD_REMOTE_BROWSER_ORIGIN || 'https://app.pleiad.dev' }, perMessageDeflate: false });
 const workspacePagesBackend = createPlusWorkspacePages({ session: plusSession, dataDir: store.dataDir, onWrite: pinVoicesForPlus,
   // ページが Plus に届かなかったら、保存先の写しにも確かめさせる。戻ったことは写しの合図で画面に伝わる
   onUnreachable: () => places.check(null),
@@ -4425,10 +4428,22 @@ const workspacePagesBackend = createPlusWorkspacePages({ session: plusSession, d
     relearnWorkspaceKind();
     placeHost?.teamsChanged();
   },
-  // 共同編集の知らせ: ホストが Plus の collab を聞き、画面へ SSE で流す。接続先はブラウザー版と同じ collab.pleiad.dev
-  // （app.pleiad.dev は WebSocket を受けない）。Origin もブラウザー版と同じ（collab が許す所）
-  connectCollab: () => new CollabSocket(process.env.PLEIAD_PLUS_COLLAB_URL || 'wss://collab.pleiad.dev/collab',
-    { headers: { origin: BOOT_ENV.PLEIAD_REMOTE_BROWSER_ORIGIN || 'https://app.pleiad.dev' }, perMessageDeflate: false }) });
+  connectCollab: connectPagesCollab });
+let personalPagesBackend;
+async function personalPlusPages(target) {
+  const uid = plusSession.snapshot().uid;
+  if (!uid || target !== 'plus:' + uid) return null;
+  const row = await ownPlusTenant();
+  const tenantId = row && personalTenantId([row]);
+  if (!tenantId || uid !== plusSession.snapshot().uid || target !== placeHost?.rowTarget) return null;
+  if (personalPagesBackend?.uid !== uid || personalPagesBackend?.tenantId !== tenantId) {
+    personalPagesBackend = { uid, tenantId, backend: createPlusWorkspacePages({
+      session: plusSession, dataDir: store.dataDir, fixed: { uid, tenantId }, connectCollab: connectPagesCollab,
+      onWrite: pinVoicesForPlus, onUnreachable: () => places.check(null),
+    }) };
+  }
+  return personalPagesBackend.backend;
+}
 /**
  * この PC の画面（とその画面から作る会話・bot）が今いるワークスペース。会話・bot の workspaceId の値（個人は null）。
  * クラウドのホスト・Plus に入っていない・個人を選んでいる・種類がまだ分からないときは null。
@@ -4503,6 +4518,7 @@ const workspaceDataHttp = makeWorkspaceDataHttp(store.dataDir, {
   log: message => console.warn('[workspace-data] ' + message),
   local: localPages ?? undefined, ownPages,
   backend: workspacePagesBackend,
+  personalTarget: () => placeHost?.rowTarget, personalPlusPages,
 });
 const browserConnections = new WeakMap();
 
@@ -16973,6 +16989,7 @@ wss.on("connection", (ws, req) => {
           const childHosts = (!browserScope || browserRemote)
             && Boolean(opsRegistry.get('sessions.childHosts')?.surfaces?.ui && opsRegistry.get('sessions.setChildHosts')?.surfaces?.ui);
           return reply(true, { osActions: local, hostName: remote.hostInfo()?.hostName ?? os.hostname(), ...(ownHostId ? { hostId: ownHostId } : {}), ...(isReviewMode() ? { reviewMode: true } : {}), chromeWindow: Boolean(chromeScreencast),
+            ...(!browserScope && localPages && placeHost && !isReviewMode() ? { personalPageTarget: true } : {}),
             ...(childHosts ? { features: { childHosts: true } } : {}),
             // エージェントのブラウザー（PC の Chrome）への接続の入口。ホストの PC の画面だけ。Electron の無いホストは false、OS の層が使えなければ 'unsupported'
             chromeBrowser: local && chromeConnection ? (chromeConnection.state().state === 'unsupported' ? 'unsupported' : 'available') : false,

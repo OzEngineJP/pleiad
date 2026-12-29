@@ -13,6 +13,7 @@ export type SyncState = {
 };
 /** Comments, sharing and co-editing exist only for pages kept on Plus. */
 export type KeptOn = 'this-pc' | 'server' | 'plus';
+export const textFieldKey = ({ blockId, path, segment }: Segment) => JSON.stringify([blockId, path, segment]);
 type State = {
   pages: Page[]; treeReady: boolean; treeError?: string;
   /** Where the pages of the list are kept (place.status for personal workspaces). */
@@ -24,6 +25,8 @@ type State = {
   trashed: Record<string, Deletion | undefined>;
   errors: Record<string, string | undefined>; pending: Record<string, number>;
   creatingUnder: Record<string, string | undefined>;
+  /** Text still in this PC's save queue, also shown if the editor reopens before the save succeeds. */
+  pendingText: Record<string, Record<string, { value: string }> | undefined>;
   titles: Record<string, string | undefined>; sync: Record<string, SyncState>;
   focusTitle?: string;
   /**
@@ -58,7 +61,7 @@ export type PageLocation = () => Promise<{ current: { kind: KeptOn; id?: string 
 
 export function createPagesStore(base: WorkspaceClient, location?: PageLocation) {
   const store = createWorkspaceUiStore<State>({
-    pages: [], treeReady: false, docs: {}, moved: {}, comments: {}, trashed: {}, errors: {}, pending: {}, creatingUnder: {}, titles: {}, sync: {}, final: {}, live: {}, presence: {},
+    pages: [], treeReady: false, docs: {}, moved: {}, comments: {}, trashed: {}, errors: {}, pending: {}, pendingText: {}, creatingUnder: {}, titles: {}, sync: {}, final: {}, live: {}, presence: {},
   });
   // Bind all operations, including direct links, search and trash, to the same workspace.
   // A failed status read must never redirect a write to a different store.
@@ -265,8 +268,21 @@ export function createPagesStore(base: WorkspaceClient, location?: PageLocation)
     if (!entry || --entry.refs > 0) return;
     entry.closeTimer = setTimeout(() => {
       if (entry.refs > 0 || lives.get(id) !== entry) return;
-      lives.delete(id);
-      endLive(id, entry);
+      if (!base.pageHost || !entry.page) {
+        lives.delete(id);
+        endLive(id, entry);
+        return;
+      }
+      // The remote copy owns its pending operations even after the editor is off screen.
+      const page = entry.page;
+      void page.flush().then(() => {
+        if (entry.refs || lives.get(id) !== entry) return;
+        lives.delete(id);
+        endLive(id, entry);
+      }, error => {
+        fail(id, error);
+        base.pageHost?.saveFailed();
+      });
     }, 1_000);
   }
 
@@ -392,6 +408,7 @@ export function createPagesStore(base: WorkspaceClient, location?: PageLocation)
           });
         }
         fail(id, error);
+        base.pageHost?.saveFailed();
       } finally {
         running.delete(id);
       }
@@ -502,18 +519,29 @@ export function createPagesStore(base: WorkspaceClient, location?: PageLocation)
   function writeText(id: string, target: Segment, value: string) {
     if (typeText(id, target, value) !== undefined) return Promise.resolve();
     const { blockId, path, segment } = target;
-    return edit(id, doc => {
+    const key = textFieldKey(target);
+    const saved = edit(id, doc => {
       let block = doc.blocks.find(candidate => candidate.attrs?.blockId === blockId);
       for (const index of path) block = block?.content?.[index];
       if (!block) return [];
       const before = segments(block)[segment]?.map(part => part.text ?? '').join('') ?? '';
       return before === value ? [] : [{ type: 'text', blockId, path, segment, ...textSplice(before, value) }];
-    }, JSON.stringify([blockId, path, segment]));
+    }, key);
+    if (!base.pageHost) return saved;
+    const draft = { value };
+    set(state => ({ pendingText: { ...state.pendingText, [id]: { ...state.pendingText[id], [key]: draft } } }));
+    return saved.then(() => set(state => {
+      if (state.pendingText[id]?.[key] !== draft) return state;
+      const fields = { ...state.pendingText[id] };
+      delete fields[key];
+      return { pendingText: { ...state.pendingText, [id]: Object.keys(fields).length ? fields : undefined } };
+    }));
   }
 
   function rename(id: string, title: string) {
     const state = store.getState();
-    const revision = creating.has(id) ? undefined : (state.docs[id] ?? state.pages.find(page => page.id === id))?.revision;
+    let revision = creating.has(id) ? undefined : (state.docs[id] ?? state.pages.find(page => page.id === id))?.revision;
+    const keepDraft = Boolean(base.pageHost);
     set(state => ({ titles: { ...state.titles, [id]: title } }));
     return enqueue(id, async () => {
       try {
@@ -523,13 +551,21 @@ export function createPagesStore(base: WorkspaceClient, location?: PageLocation)
           { id, title, ifRevision: revision ?? current.revision });
         receivePage(page);
       } catch (error) {
-        // Another title or body edit won: read the page back instead of writing over it. The typed text stays in the field.
-        if ((error as { code?: string })?.code === 'CONFLICT') await loadPage(id).catch(() => {});
+        // After a conflict, an explicit retry uses the refreshed revision.
+        if ((error as { code?: string })?.code === 'CONFLICT') {
+          const latest = await loadPage(id).catch(() => undefined);
+          if (keepDraft && latest) revision = latest.revision;
+        }
+        if (keepDraft) throw error;
+        clearTitle();
         throw error;
-      } finally {
-        set(state => state.titles[id] === title ? { titles: { ...state.titles, [id]: undefined } } : state);
       }
-    }, 'title', false);
+      clearTitle();
+    }, 'title', keepDraft);
+
+    function clearTitle() {
+      set(state => state.titles[id] === title ? { titles: { ...state.titles, [id]: undefined } } : state);
+    }
   }
 
   function create(parentId: string | null, database = false, inline = false, before?: string) {
@@ -633,7 +669,7 @@ export function createPagesStore(base: WorkspaceClient, location?: PageLocation)
       pages: state.pages.filter(page => !gone.has(page.id)),
       docs: keep(state.docs), comments: keep(state.comments), errors: keep(state.errors), pending: keep(state.pending),
       creatingUnder: keep(state.creatingUnder), titles: keep(state.titles), sync: keep(state.sync), live: keep(state.live),
-      presence: keep(state.presence),
+      presence: keep(state.presence), pendingText: keep(state.pendingText),
       focusTitle: state.focusTitle && state.focusTitle !== keepOpen && gone.has(state.focusTitle) ? undefined : state.focusTitle,
     }));
   }

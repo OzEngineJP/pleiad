@@ -110,6 +110,9 @@ export default async function (t) {
 
   // ---- HTTP
   {
+    t.ok('会話だけの接続は、ページと表の読み書きや変更の購読を断る',
+      ['getPage', 'editBlocks', 'updateRow', 'pageEvents', 'databaseEvents'].every(operation =>
+        browserHttpResource('/workspace-data/' + operation, 'conversation') === null));
     t.ok('会話だけの接続は、ファイルのプレビューとスクリーンショットを断る',
       browserHttpResource('/file-preview') === null && browserHttpResource('/computer-shot/' + 'a'.repeat(32) + '.jpg') === null);
     t.ok('リモートと同じ接続は、ファイルのプレビュー（会話を確かめる）とスクリーンショットを通す',

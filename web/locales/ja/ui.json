@@ -6293,6 +6293,8 @@
       "deleted": "「{{page}}」をゴミ箱に移しました",
       "deletedWithChildren": "「{{page}}」と下の {{count}} ページをゴミ箱に移しました",
       "inTrash": "このページはゴミ箱にあります",
+      "thisPc": "この PC",
+      "choosePc": "ページのある PC",
       "breadcrumb": "ページの場所",
       "showFullPath": "すべての場所を表示",
       "restore": "元に戻す",

@@ -69,7 +69,7 @@ export function PageTree({ store, path, open, onDelete, personalCleanup = false,
   const currentWorkspace = switched.items.find(item => item.id === switched.current);
   // 削除予定の組織・契約の切れた Plus は、読めるが書けない（この PC などに置いたページは、その間も書ける）
   const scheduled = onPlus && Boolean(currentWorkspace?.deleteAt);
-  const personal = currentWorkspace?.group === 'personal';
+  const personal = Boolean(store.client.pageHost) || currentWorkspace?.group === 'personal';
   const readOnly = Boolean(store.client.readOnly);
   const locked = readOnly || scheduled || !structure;
   const pages = useStore(store, state => state.pages);
@@ -208,7 +208,7 @@ export function PageTree({ store, path, open, onDelete, personalCleanup = false,
     setRenaming(null);
   }
   function copyLink(page: Page) {
-    void copyPageLink(page.id, onPlus ? switched.current : undefined).then(copied => {
+    void copyPageLink(page.id, onPlus ? switched.current : undefined, store.client.pageHost?.id).then(copied => {
       if (copied) notify?.(t('chat.message.linkCopied'));
     }).catch(() => {});
   }
