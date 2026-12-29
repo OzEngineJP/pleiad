@@ -163,17 +163,18 @@ export function wirePanels() {
   // 手元のほかに、つながっているホスト（ほかの PC・クラウド）の受信箱・あなた待ちも読む。送り先は外側の hostId でルーターが振り分ける
   const notificationHosts = () => app.notificationHosts?.() ?? [];
   const invokeOnHost = (hostId, op, args = {}) => app.requestHost('invoke', { op, args, hostId });
+  const invokeOwn = (op, args) => invokeOnHost(hostOrOwn(null), op, args);
   ({ notificationInbox: app.notificationInbox } = mountClientNotificationInbox({
-    uiStore: app.uiStore, conversationSupport: app.conversationSupport, openNotificationTarget: app.openNotificationTarget, state: app.state,
+    uiStore: app.uiStore, invoke: invokeOwn, openNotificationTarget: app.openNotificationTarget, state: app.state,
     narrowView: app.narrowView, createNotificationInbox, registerNotificationArea, hosts: notificationHosts, invokeOn: invokeOnHost,
     // ほかのホストの行に出す名前は、脇の一覧のホスト名と同じもの
     hostName: (hostId) => app.side?.hostName?.(hostId) ?? null,
   }));
   // 開いたあなた待ちの 1 つの元（入力欄の上の「あなた待ち」・脇の ◆・ToDo の ◆。web/ui/data/open-waits.mjs）
-  app.openWaits = createOpenWaits({ store: app.uiStore, invoke: app.conversationSupport.invoke, hosts: notificationHosts, invokeOn: invokeOnHost,
+  app.openWaits = createOpenWaits({ store: app.uiStore, invoke: invokeOwn, hosts: notificationHosts, invokeOn: invokeOnHost,
     onChange: () => app.applyOpenWaits(app.uiStore.getState().openWaits.items) });
   configureWaitsHub({
-    store: app.uiStore, invoke: app.conversationSupport.invoke, invokeOn: invokeOnHost,
+    store: app.uiStore, invoke: invokeOwn, invokeOn: invokeOnHost,
     open: (target) => app.openNotificationTarget(target),
     send: (hostId, args) => app.requestHost('sendMessage', { ...args, hostId }),
     drop: (id, outcome) => app.openWaits.drop(id, outcome),

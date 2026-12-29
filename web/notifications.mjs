@@ -1,6 +1,6 @@
 // Live completions only: replayed history must never produce desktop alerts.
 import { desktopBridge } from './shell-bridge.mjs';
-import { isOtherHost } from './host-ref.mjs';
+import { isOtherHost, ownHostIdOrNull } from './host-ref.mjs';
 import { t } from './i18n.mjs';
 import { savedTitle } from './saved-text.mjs';
 import { approvalApps, approvalNotice } from './computer-use.mjs';
@@ -372,7 +372,7 @@ export function mountNotificationNavigation(ports) {
     enterWorkspaceOf: async target => {
       let channel;
       try {
-        channel = await ports.requestHost('invoke', { hostId: target.hostId, op: 'channels.get', args: { channelId: target.channelId } });
+        channel = await ports.requestHost('invoke', { hostId: target.hostId ?? ownHostIdOrNull() ?? undefined, op: 'channels.get', args: { channelId: target.channelId } });
       } catch { return true; }
       if (!channel || channel.home) return true;
       return enterWorkspace(storedWorkspace(channel.workspaceId));

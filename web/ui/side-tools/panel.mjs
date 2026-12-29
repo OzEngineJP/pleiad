@@ -327,7 +327,7 @@ export function mountConversationSideTools({
   function ownCapabilities() {
     return isOtherHost(hostOfSessionOrNull(hostOfSession, currentSession())) ? capabilitiesForHost(ownHostIdOrNull()) : getCapabilities(currentSession());
   }
-  function isolatedOriginOf(caps, hostId = null) {
+  function isolatedOriginOf(caps, hostId = ownHostIdOrNull()) {
     return caps?.browserUnify?.isolated && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
       ? { port: caps.browserUnify.isolated, mintOnce: origins => operations.visualizationToken(origins, hostId) } : null;
   }

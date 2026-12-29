@@ -25,7 +25,7 @@ export function normalizeRoutineHost(_host, hostId) {
 /** routines.* と、その一覧に必要な channels/bots の読み込みを、指定したホストへ送る */
 export function invokeRoutineHost(host, hostId, op, args = {}) {
   const at = normalizeRoutineHost(host, hostId);
-  if (isOwnHost(at)) return (host.invokeBase ?? host.invoke)(op, args);
+  if (isOwnHost(at)) return (host.invokeBase ?? host.invoke)(op, args, { hostId: at });
   if (typeof host.invokeOn === 'function') return host.invokeOn(at, op, args);
   if (host.hostConnections) return host.hostConnections.hostConnection(at).request(op, args);
   return Promise.reject(new Error(`No remote transport for host "${at}"`));

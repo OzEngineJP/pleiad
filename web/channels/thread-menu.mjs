@@ -19,8 +19,8 @@ export const UNDO_MS = 12_000;
  * @param {(threadId: string, statusId: string) => void} [o.local] 画面を先に動かす
  * @param {(channel: object) => void} [o.statuses] 状態を作った後のチャンネル（threadStatuses 付き）
  */
-export function threadWrites({ invoke, channelId, t, notify, statusOf = () => '', local = () => {}, statuses = () => {} }) {
-  const organize = (args, threadId) => invoke('channels.organizeThreads', { channelId: channelId(), ...args }, threadId);
+export function threadWrites({ invoke: invokeForThread, channelId, t, notify, statusOf = () => '', local = () => {}, statuses = () => {} }) {
+  const organize = (args, threadId) => invokeForThread('channels.organizeThreads', { channelId: channelId(), ...args }, threadId);
   const error = (err) => err?.message ?? String(err);
   const failed = (err) => notify(t('channels:feed.statusFailed', { error: error(err) }));
   async function move(threadId, statusId) {
@@ -50,7 +50,7 @@ export function threadWrites({ invoke, channelId, t, notify, statusOf = () => ''
     if (undoable) notify(t('channels:feed.threadUnarchived'), { label: t('channels:feed.undo'), onClick: () => void archive(threadId) }, { ms: UNDO_MS });
   }
   async function rename(threadId, title) {
-    try { await invoke('channels.setThreadTitle', { channelId: channelId(), threadId, title }); }
+    try { await invokeForThread('channels.setThreadTitle', { channelId: channelId(), threadId, title }, threadId); }
     catch (err) { notify(t('channels:thread.renameFailed', { error: error(err) })); }
   }
   return { organize, move, create, archive, restore, rename };

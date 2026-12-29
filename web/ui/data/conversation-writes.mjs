@@ -163,6 +163,7 @@ export function createConversationSchedules({ invoke, generation, changed = () =
   let disposed = false;
   const armed = new Map();
   const key = id => JSON.stringify([hostFor?.(id), id ?? '']);
+  const invokeOn = (hostId, op, args) => invoke(op, args, undefined, hostId);
 
   function publish(next) {
     entries = next ?? [];
@@ -173,7 +174,7 @@ export function createConversationSchedules({ invoke, generation, changed = () =
     async refresh() {
       const ticket = ++revision;
       const opened = generation();
-      const next = await invoke('sessions.schedules');
+      const next = await invokeOn(ownHostIdOrNull(), 'sessions.schedules');
       if (!disposed && ticket === revision && generation() === opened) publish(next);
       return entries;
     },
@@ -195,8 +196,8 @@ export function createConversationSchedules({ invoke, generation, changed = () =
     arm: (id, at) => armed.set(key(id), at),
     armed: id => armed.get(key(id)),
     disarm: id => armed.delete(key(id)),
-    sendNow: (id, hostId) => invoke('sessions.sendScheduledNow', { id }, undefined, hostId),
-    cancel: (id, hostId) => invoke('sessions.cancelSchedule', { id }, undefined, hostId),
+    sendNow: (id, hostId) => invokeOn(hostId, 'sessions.sendScheduledNow', { id }),
+    cancel: (id, hostId) => invokeOn(hostId, 'sessions.cancelSchedule', { id }),
     dispose() { disposed = true; armed.clear(); },
   };
 }

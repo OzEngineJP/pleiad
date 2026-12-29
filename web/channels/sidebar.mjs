@@ -830,7 +830,7 @@ export function createSidebar(host, getTabs) {
         const page = await invokeAt(at, 'channels.search', args).catch(() => null);
         return postRows(page?.hits, whoOf).map(row => ({ ...row, id: at + ':' + row.id, hostId: at }));
       });
-      const own = await invokeBase('channels.search', args);
+      const own = await invokeAt(ownHostIdOrNull(), 'channels.search', args);
       return [postRows(own?.hits, whoOf), ...await Promise.all(others)].flat();
     },
     open: (row) => navigate({ ...showDetail(row), ...(row.hostId ? { hostId: row.hostId } : {}) }),

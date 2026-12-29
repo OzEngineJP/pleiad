@@ -41,7 +41,7 @@ export function createChannelActions(request, { hostId, zoneFor, pageSize } = {}
     // 大きい応答が WebSocket の後ろの返事（子のモーダルの読み込みなど）を待たせないよう、HTTP で受け取れる形（bulk）で頼む
     loadToolSession: (sessionId, args = {}) => request('loadSession', withHost({ sessionId, live: true, lazy: true, ...args }), { bulk: true }),
     setThreadStatus: ({ channelId, threadId, hostId }, status) => invokeOn(hostId, 'channels.setThreadStatus', { channelId, threadId, status }),
-    loadThreadIndex: (offset = 0) => invoke('channels.threads', {
+    loadThreadIndex: (offset = 0) => invokeOn(hostNow() ?? null, 'channels.threads', {
       homeOnly: true, offset, perChannel: Math.min(50, Math.ceil((globalThis.innerHeight || 720) / 40) + 2),
     }),
     organizeThreads: ({ hostId, ...args }) => invokeOn(hostId, 'channels.organizeThreads', args),
