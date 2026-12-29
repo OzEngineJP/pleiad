@@ -614,7 +614,11 @@ async function mainControlsOnRemoteHost(t) {
       connect() { requests.push('connect'); },
       async request(name) { requests.push(name); },
     };
-    const stoppedRead = createStoppedCloudAccess({ read: async (_, kind) => { requests.push(kind); } });
+    // 手元の PC から別のホストを選ぶ画面。ブラウザー版だけが読む停止中の設定は、実際の PC 版と同じく読まない。
+    const stoppedRead = createStoppedCloudAccess({
+      savedSettings: () => false,
+      read: async (_, kind) => { requests.push(kind); },
+    });
     const stopped = createHostConnections({ plus, local: plus, stoppedRead });
     const previous = { ...hostConnections };
     hostConnections.hostConnection = id => id === 'hostownzzzzzzzzzzzzl56od73' ? previous.hostConnection(id) : stopped.hostConnection(id);
