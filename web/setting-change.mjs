@@ -18,16 +18,17 @@ export function changeWord(change, field) {
   return t(`chat.opApproval.${set}.${field}`, { agent: change?.agent ?? "", name: change?.name ?? "" });
 }
 
-// 設定画面の節の名前（設定 › {節}）。辞書から引くので、画面と同じ言い方になる
+// 設定画面での場所（設定 › {ページ}・{ページ} › {タブ}）。辞書から引くので、画面と同じ言い方になる
+const inTab = (page, tab) => `${page} › ${tab}`;
 const SECTIONS = {
-  browser: () => t("settings.nav.browser"),
-  computer: () => t("settings.nav.computer"),
+  browser: () => inTab(t("settings.nav.access"), t("settings.tab.browser")),
+  computer: () => inTab(t("settings.nav.access"), t("settings.tab.computer")),
   delegation: () => t("settings.nav.delegation"),
-  context: () => t("settings.nav.context"),
-  instructions: () => t("settings.nav.instructions"),
-  skills: () => t("settings.nav.skills"),
-  mcp: () => t("settings.nav.mcp"),
-  hooks: () => t("settings.nav.hooks"),
+  context: () => t("settings.nav.plugins"),
+  instructions: () => inTab(t("settings.nav.plugins"), t("settings.tab.instructions")),
+  skills: () => inTab(t("settings.nav.plugins"), t("settings.tab.skills")),
+  mcp: () => inTab(t("settings.nav.plugins"), t("settings.tab.mcp")),
+  hooks: () => inTab(t("settings.nav.plugins"), t("settings.tab.hooks")),
 };
 // 設定のキー（computerUse.enabled のような項目の path）→ 設定画面での名前・節・値の種類
 // （flag: オン/オフ、access: 常に許可/確認する/使用しない、sites・apps・profiles: 一覧。profiles の null は「すべて」）

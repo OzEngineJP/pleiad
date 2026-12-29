@@ -157,9 +157,6 @@
     "web/ui/entry.tsx": {
       "hidden": 1
     },
-    "web/ui/frame/AppFrame.tsx": {
-      "reduced": 1
-    },
     "web/ui/frame/PlusSettingsEntry.tsx": {
       "reduced": 1
     },

@@ -10,9 +10,6 @@
       }
     },
     "settings": {
-      "scopeTitle": {
-        "host": "{{name}} · Cloud"
-      },
       "plugins": {
         "fromHost": "Cloud setting",
         "pcWide": "This applies across the cloud host. It cannot be changed per folder",
@@ -26,9 +23,6 @@
         "skillLayer": {
           "host": "Cloud"
         }
-      },
-      "nav": {
-        "remote": "Connections to the cloud"
       },
       "shell": {
         "hostNote": "This setting applies in the cloud and is chosen per agent."
@@ -44,18 +38,13 @@
           "switch": "Cloud: {{label}}"
         },
         "phone": {
-          "empty": "No phones are paired. Add one under Hosts and devices › Connections to the cloud."
+          "empty": "No phones are paired. Add one in Settings › Remote access."
         }
       },
       "plus": {
         "syncWhatItem": {
           "settings": "Settings (account-wide values only, excluding cloud and folder overrides)"
         }
-      }
-    },
-    "app": {
-      "frame": {
-        "settingsAccountGroup": "Account and Cloud"
       }
     },
     "secrets": {
@@ -228,20 +217,6 @@
         "dark": "Dark"
       }
     },
-    "category": {
-      "general": "General",
-      "agents": "Agents",
-      "plugins": "Plugins",
-      "secrets": "Secrets and variables",
-      "hosts": "Hosts and devices",
-      "account": "Account",
-      "workspace": "Workspace"
-    },
-    "scopeTitle": {
-      "account": "{{name}} · Account",
-      "host": "{{name}} · This PC",
-      "folder": "{{name}} · Folder"
-    },
     "plugins": {
       "noFolder": "There is no folder to set up",
       "fromHost": "This PC's setting",
@@ -323,31 +298,21 @@
       "openInPlus": "Manage in Pleiad Plus"
     },
     "nav": {
-      "chatDefaults": "Chat defaults",
       "connections": "Connections",
-      "apiKeys": "Secrets and variables",
-      "apiKeysUnencrypted": "Secrets and variables (stored unencrypted)",
-      "usage": "Usage",
-      "appearance": "Appearance and language",
-      "sync": "Data location",
-      "input": "Input",
-      "instructions": "Instructions",
-      "skills": "Skills",
-      "mcp": "External MCP",
-      "hooks": "Hooks",
-      "services": "External services",
-      "context": "Plugins",
       "notify": "Notifications",
-      "voice": "Calls",
-      "remote": "Connections to this PC",
-      "plus": "Pleiad Plus",      "about": "About Pleiad",
+      "voice": "Voice",
+      "remote": "Remote access",
+      "about": "About",
       "delegation": "Delegation",
-      "memory": "Bots",
-      "autoCompaction": "Auto compaction",
-      "browser": "Browser",
-      "computer": "Computer use",
-      "operationAccess": "Permissions",
-      "sharing": "Sharing"
+      "general": "General",
+      "chat": "Chat",
+      "access": "Permissions",
+      "plugins": "Plugins",
+      "secrets": "Secrets and variables",
+      "secretsUnencrypted": "Secrets and variables (stored unencrypted)",
+      "profile": "Profile",
+      "links": "Linked accounts",
+      "data": "Data location"
     },
     "sharing": {
       "consent": "Let members use this PC",
@@ -411,7 +376,7 @@
     "memory": {
       "botEnabled": "Turn on bots",
       "botOffNote": "Bots are off, so memory is unavailable.",
-      "botOffLink": "Turn bots on in Settings › Hosts and devices › Bots",
+      "botOffLink": "Turn bots on in Settings › General",
       "enableTitle": "Turn on bots?",
       "enableTitleHost": "Turn on bots on {{host}}?",
       "enable": "Turn on",
@@ -562,7 +527,7 @@
       },
       "phone": {
         "title": "Phones",
-        "empty": "No phones are paired. Add one under Hosts and devices › Connect to this PC.",
+        "empty": "No phones are paired. Add one in Settings › Remote access.",
         "lastSent": "Last sent {{when}}",
         "never": "Nothing sent yet",
         "on": "On",
@@ -1085,6 +1050,69 @@
         "native": "The component that operates the screen couldn’t be loaded on this PC. Reinstalling Pleiad may fix it."
       },
       "saveFailed": "Could not save: {{error}}"
+    },
+    "group": {
+      "app": "Pleiad",
+      "agents": "Agents",
+      "account": "Account",
+      "workspace": "Workspace"
+    },
+    "tab": {
+      "agents": "Agents",
+      "usage": "Usage",
+      "candidates": "Candidates",
+      "kinds": "Work kinds",
+      "detail": "Details",
+      "browser": "Browser",
+      "computer": "Computer",
+      "shell": "Shell",
+      "instructions": "Instructions",
+      "skills": "Skills",
+      "mcp": "External MCP",
+      "hooks": "Hooks",
+      "outside": "Use from other AI tools",
+      "allow": "Connect to this PC",
+      "hosts": "Other PCs",
+      "share": "Share with organization"
+    },
+    "search": {
+      "clear": "Clear search",
+      "count": "Results: {{count}}",
+      "none": "No results for \"{{query}}\""
+    },
+    "searchWords": {
+      "general": "appearance language input app",
+      "about": "about pleiad update version",
+      "voice": "calls speech dictation",
+      "connections": "agent settings account sign in cli executable path",
+      "usage": "tokens cost quota limits",
+      "chat": "chat defaults",
+      "access": "approval allow",
+      "computer": "computer use screen control",
+      "browser": "chrome browser control",
+      "plugins": "context",
+      "instructions": "claude.md agents.md rules",
+      "mcp": "external services oauth",
+      "outside": "external services mcp config",
+      "secrets": "api key environment variable token password",
+      "profile": "pleiad plus account",
+      "remote": "hosts and devices connections phone",
+      "allow": "pairing phone device",
+      "share": "sharing team",
+      "data": "sync backup move",
+      "workspace": "organization members billing storage",
+      "theme": "appearance dark mode light",
+      "language": "japanese english",
+      "sleep": "sleep power",
+      "launch": "startup autostart",
+      "channel": "alpha beta experimental release channel",
+      "releaseNotes": "release notes changelog",
+      "compaction": "auto compaction context compact",
+      "ai": "openrouter key",
+      "screenWait": "wait_until decision model",
+      "routing": "routing auto select",
+      "pairing": "pairing hosts and devices",
+      "sync": "settings sync other pcs"
     }
   },
   "time": {
@@ -1653,7 +1681,7 @@
     "remote": {
       "title": "This conversation is on {{host}}",
       "hint": "Skill choices, hooks, MCP sign-ins and plugin settings belong to {{host}} and can't be changed from this PC. To change them, open {{host}}'s screen.",
-      "open": "Open {{host}} in Settings › Remote",
+      "open": "Open {{host}} in Settings › Remote access",
       "otherPc": "another PC"
     },
     "guarded": {
@@ -3023,12 +3051,12 @@
     },
     "account": {
       "chooseAgain": "Choose again",
-      "noTokenWarning": "Connection \"{{name}}\" isn’t signed in. Sign in from Connections in Settings › Agent settings."
+      "noTokenWarning": "Connection \"{{name}}\" isn’t signed in. Sign in from Settings › Connections."
     },
     "endpoint": {
       "deleted": "Deleted connection",
       "deletedWarning": "The selected connection was deleted. Choose another connection from the model chip.",
-      "failedWarning": "The last check of the connection \"{{name}}\" failed. Check it again under Connections in Settings › Agent settings.",
+      "failedWarning": "The last check of the connection \"{{name}}\" failed. Check it again under Settings › Connections.",
       "noWebSearch": "Web search isn't available with this connection ({{name}}).",
       "details": "Connection details",
       "failedNote": "⚠ Check failed"
@@ -3269,7 +3297,6 @@
       "readOnlyPage": "Read only",
       "viewCode": "View source",
       "searchSettings": "Search settings",
-      "settingsAccountGroup": "Account and this PC",
       "consumption": "Usage and billing",
       "storage": "Storage",
       "organization": "Organization",
@@ -3317,7 +3344,7 @@
       "back": "Back to hosts",
       "revoked": { "title": "The host revoked this device", "body": "Go back to the host list to ask for approval again." },
       "reapprove": { "title": "The host needs to approve this device again", "body": "Go back to the host list, pick this PC, and approve on the PC's screen." },
-      "removed": { "title": "This PC was removed from the Pleiad Plus account", "body": "On that PC, open Settings › Pleiad Plus and press \"Register this PC again\" to connect again." },
+      "removed": { "title": "This PC was removed from the Pleiad Plus account", "body": "On that PC, open Settings › Profile and press \"Register this PC again\" to connect again." },
       "blocked": { "title": "This account can't use the official relay", "body": "Check the state of your Pleiad Plus account." },
       "limit": { "title": "This account has reached its limit", "body": "Remove a device or PC you no longer use to connect again." },
       "update": { "title": "This version of Pleiad can't use the official relay", "body": "Update Pleiad." },
@@ -3866,7 +3893,7 @@
         "updateRequired": "Update required",
         "error": "Cannot connect",
         "noTransport": "Not available from here yet",
-        "reapproveTip": "Needs to be allowed again · Ask for approval in Settings › To other PCs",
+        "reapproveTip": "Needs to be allowed again · Ask for approval in Settings › Remote access › Other PCs",
         "notInWorkspace": "Not connected to this workspace",
         "pcNotAllowed": "This organization doesn't allow personal PCs"
       }
@@ -4438,9 +4465,9 @@
       "thread": "#{{channel}} › {{thread}}",
       "channel": "#{{channel}}",
       "chat": "Chats › {{title}}",
-      "remote": "Settings › Remote",
-      "sync": "Settings › Pleiad Plus",
-      "memory": "Settings › Bots › Memory agent"
+      "remote": "Settings › Remote access",
+      "sync": "Settings › Profile",
+      "memory": "Settings › General"
     },
     "outcome": {
       "allowed": "Approved",
@@ -5106,7 +5133,7 @@
       "noCandidates": "There are no candidates to try. Add candidates in Settings › Delegation.",
       "tried_one": "Tried {{count}} candidate",
       "tried_other": "Tried {{count}} candidates",
-      "openAgents": "Open Agents",
+      "openAgents": "Open Connections",
       "openDelegation": "Open Delegation settings",
       "openUsage": "Open Usage"
     },
@@ -5163,7 +5190,7 @@
       "accountLogin": "CLI login",
       "accountLoginSame": "CLI login ({{name}})",
       "relogin": "Sign in again",
-      "reloginLabel": "Sign in to {{account}} again (Settings › Agent settings)",
+      "reloginLabel": "Sign in to {{account}} again (Settings › Connections)",
       "endpointNoUsage": "usage not reported",
       "recheck": "Check again",
       "recheckLabel": "Check {{name}} again",

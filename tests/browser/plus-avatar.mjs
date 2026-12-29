@@ -1,5 +1,5 @@
 // プロフィール画像（設定・変更・削除）。実ブラウザーでログイン → アカウントのメニューから画像を選び、位置を合わせて保存 →
-// 丸に出る → 設定 › Pleiad Plus の行・削除の確かめ・Google の写真、までを偽の Plus（tests/lib/fake-plus.mjs）だけと話して通す。
+// 丸に出る → 設定 › プロフィールの行・削除の確かめ・Google の写真、までを偽の Plus（tests/lib/fake-plus.mjs）だけと話して通す。
 // 実行: node tests/browser/plus-avatar.mjs   （PLUS_SHOTS=<ディレクトリ> で場面ごとの画像を撮る。明暗 × 1280/360）
 import '../lib/source-read-guard.cjs';
 import fs from 'node:fs';
@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { startServer } from '../lib/server.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
 import { open as openWs } from '../lib/ws-client.mjs';
+import { openSettingsPage } from '../lib/settings-page.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PW_CORE || 'playwright-core');
@@ -60,9 +61,8 @@ try {
     plus.state.accounts['user-1'] = { ...ACCOUNT };
     await page.locator('#settings').click();
     await page.waitForSelector('#settingsView:not([hidden])');
-    await page.locator('#settings-category-account').click();
-    await page.waitForSelector('#plusPanel:not([hidden])');
-    await page.locator('#plusPanel button:has-text("ログイン")').first().click();
+    await openSettingsPage(page, 'profile');
+    await page.locator('#profilePanel button:has-text("ログイン")').first().click();
     const deadline = Date.now() + 10_000;
     let loginUrl;
     while (!loginUrl && Date.now() < deadline) {
@@ -71,9 +71,9 @@ try {
     }
     const ext = await ctx.newPage();
     await ext.goto(loginUrl);
-    await page.waitForSelector('#plusPanel button:has-text("ログアウト")', { timeout: 15_000 });
+    await page.waitForSelector('#profilePanel button:has-text("ログアウト")', { timeout: 15_000 });
     await ext.close();
-    await page.waitForSelector('#plusPanel :text("user@example.com")', { timeout: 15_000 });
+    await page.waitForSelector('#profilePanel :text("user@example.com")', { timeout: 15_000 });
   }
   const shot = async name => {
     if (!SHOTS) return;
@@ -146,13 +146,12 @@ try {
     await closeMenu();
   }
 
-  // ---- 3. 設定 › Pleiad Plus の行 ----
+  // ---- 3. 設定 › プロフィールの行 ----
   {
     await page.locator('#settings').click();
     await page.waitForSelector('#settingsView:not([hidden])');
-    await page.locator('#settings-category-account').click();
-    await page.waitForSelector('#plusPanel:not([hidden])');
-    const row = page.locator('#plusPanel');
+    await openSettingsPage(page, 'profile');
+    const row = page.locator('#profilePanel');
     await row.locator('[data-fk="avatarChange"]').waitFor();
     ok('設定の行: 画像を変える・削除が並ぶ', await row.locator('[data-fk="avatarChange"]').count() === 1 && await row.locator('[data-fk="avatarDelete"]').count() === 1);
     ok('設定の行: 丸に画像が出ている', await row.locator('img.account-face-img:not([data-pending])').count() >= 1);
@@ -161,7 +160,7 @@ try {
 
   // ---- 4. 削除: 確かめ → 削除 → 1 字に戻る ----
   {
-    await page.locator('#plusPanel [data-fk="avatarDelete"]').click();
+    await page.locator('#profilePanel [data-fk="avatarDelete"]').click();
     const dialog = page.getByRole('dialog', { name: 'プロフィール画像を削除しますか？' });
     await dialog.waitFor();
     ok('削除の確かめ: 押すまで消えない', Boolean(plus.state.avatars['user-1']) && await dialog.locator('.account-face').count() === 2);
@@ -169,13 +168,13 @@ try {
     await dialog.getByRole('button', { name: '削除' }).click();
     await page.waitForFunction(() => document.querySelectorAll('#sideAvatar img.account-face-img').length === 0, null, { timeout: 10_000 });
     ok('削除: Plus の画像が消え、丸は 1 字に戻る', !plus.state.avatars['user-1'] && plus.state.accounts['user-1'].avatarVersion === null && await railImage() === 0);
-    ok('削除: 設定の行から削除ボタンが消える', await page.locator('#plusPanel [data-fk="avatarDelete"]').count() === 0);
+    ok('削除: 設定の行から削除ボタンが消える', await page.locator('#profilePanel [data-fk="avatarDelete"]').count() === 0);
     await shots('settings-none');
   }
 
   // ---- 5. Google の写真を使う ----
   {
-    await page.locator('#plusPanel [data-fk="avatarChange"]').click();
+    await page.locator('#profilePanel [data-fk="avatarChange"]').click();
     await page.getByRole('menuitem', { name: 'Google の写真を使う' }).click();
     await page.waitForSelector('#sideAvatar img.account-face-img:not([data-pending])', { timeout: 10_000 });
     ok('Google の写真: 写した画像が丸に出る', Boolean(plus.state.avatars['user-1']) && plus.state.avatars['user-1'].type === 'image/jpeg');

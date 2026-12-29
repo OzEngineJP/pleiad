@@ -221,7 +221,7 @@ export function CliExecutableRow({ exe, fallbackPath, title, t }: { exe: CliExec
   }
 
   return <>
-    <SettingRow item="agents.executable" label={t('cliSelection.executable')} description={description} strong={missing || unreadable} wide locked={locked} className="agent-exe">
+    <SettingRow item="agents.executable" unlisted label={t('cliSelection.executable')} description={description} strong={missing || unreadable} wide locked={locked} className="agent-exe">
       {status && !locked && <SelectMenu label={tr('aria')} value={current} items={items} disabled={status.switching} buttonRef={button} />}
     </SettingRow>
     {editing && status && <div className="agent-exe-path">

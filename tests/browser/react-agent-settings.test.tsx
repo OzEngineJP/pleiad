@@ -289,13 +289,12 @@ test('auto compaction: rebuilding from records (this PC) holds the switch still 
   expect(await screen.findByRole('group', { name: 'compaction.agents' })).toBeTruthy();
 });
 
-test('the settings entries register their bands only when a scope source exists', () => {
+test('the chat page has scopes only when a scope source exists', () => {
   const { source } = chatSource();
   const without = desktopSettingsEntries({ chatDefaults: source, autoCompaction: compactionSource() }, t);
-  expect(without.map(entry => entry.scopes)).toEqual([undefined, undefined]);
+  expect(without.map(entry => [entry.id, entry.scopes])).toEqual([['chat', undefined]]);
   const withScope = desktopSettingsEntries({ chatDefaults: source, autoCompaction: compactionSource(), scope: { invoke: vi.fn() } }, t);
-  expect(withScope.find(entry => entry.id === 'chatDefaults')!.scopes).toEqual(['account', 'host', 'folder']);
-  expect(withScope.find(entry => entry.id === 'autoCompaction')!.scopes).toEqual(['account', 'host']);
+  expect(withScope.map(entry => [entry.id, entry.scopes])).toEqual([['chat', ['account', 'host', 'folder']]]);
 });
 
 test('shell method: only agents that can turn their shell off are listed, and a change writes only the host layer', async () => {

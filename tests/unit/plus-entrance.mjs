@@ -193,6 +193,28 @@ export default async function (t) {
   assert.equal(logins(lost)[0].returnTo, path);
   t.ok('組織の指定が無い設定の URL の sso は権限なし。設定の確認中に 401 なら、設定の URL を returnTo にして黙ってログインする', true);
 
+  // 支払いのタブの指定（tab=pay）: 知らない Plus は 400 で断るので、外して聞き直す。ログインの戻り先も同じ
+  const payUrl = `/settings/billing?tenant=${tenant}&tab=pay`;
+  const plainUrl = `/settings/billing?tenant=${tenant}`;
+  const askedPaths = run_ => run_.calls.filter(call => call.path.startsWith('/session/navigation')).map(call => new URL(call.path, origin).searchParams.get('path'));
+  const tabKnown = await run({ url: payUrl });
+  assert.equal(tabKnown.result.session, signedIn);
+  assert.deepEqual(askedPaths(tabKnown), [payUrl]);
+  const oldPlus = await run({ url: payUrl, routes: { '/session/navigation': (_body, asked) => new URL(asked, origin).searchParams.get('path').includes('tab=') ? json(400, {}) : empty() } });
+  assert.equal(oldPlus.result.session, signedIn);
+  assert.deepEqual(askedPaths(oldPlus), [payUrl, plainUrl]);
+  const payDenied = await run({ url: payUrl, routes: { '/session/navigation': () => json(403, { error: { code: 'forbidden' } }) } });
+  assert.equal(payDenied.last.kind, 'denied');
+  assert.deepEqual(askedPaths(payDenied), [payUrl]);
+  assert.deepEqual(logins(await run({ url: payUrl, outcome: fail(401) })), [{ passive: true, returnTo: payUrl }]);
+  const oldLogin = await run({ url: payUrl, outcome: fail(401), routes: { '/session/login': body => body.returnTo.includes('tab=') ? json(400, {}) : json(200, { redirect: loginUrl }) } });
+  assert.deepEqual(logins(oldLogin), [{ passive: true, returnTo: payUrl }, { passive: true, returnTo: plainUrl }]);
+  assert.deepEqual(oldLogin.location.calls.replace, [loginUrl]);
+  assert.equal(appReturn(payUrl), payUrl);
+  assert.equal(appReturn(`/settings/billing?tenant=${tenant}&tab=../x`), null);
+  assert.equal(appReturn('/?tab=pay'), null);
+  t.ok('設定の URL の tab は、権限の確認にもログインの戻り先にも付け、知らない Plus が断ったら外して頼み直す', true);
+
   // 招待のリンク（?tenant=）: ログアウト中は SSO の画面。入っている組織なら通常どおり
   const join = await run({ url: `/?tenant=${tenant.toUpperCase()}`, outcome: fail(401) });
   assert.equal(join.last.kind, 'join');

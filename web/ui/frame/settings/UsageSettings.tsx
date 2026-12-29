@@ -7,6 +7,8 @@ import { WarnMark } from '../../patterns/WarnMark';
 import { fmt } from '../../../i18n.mjs';
 import { compactNumber, connectionLabel, connectionName, expiredText, heldGuess, heldTexts, heldTime, isExpired, isStaleUsage, quotaText, windowName } from '../../../usage.mjs';
 import { REFRESH_MS } from '../../../usage-timing.mjs';
+import { resendIcon as REFRESH } from '../../../icons.mjs';
+import { SettingsPageActions } from '../settings-page-slots';
 import type { createUsageSource } from '../../../usage-source.mjs';
 import type { Translate } from '../types';
 import { BackendLogo } from './AgentConnections';
@@ -38,7 +40,6 @@ export type UsageSettingsOptions = {
   current?: { backend?: string; model?: string };
 };
 
-const REFRESH = '<svg class="i" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5" /></svg>';
 const OPEN = '<svg class="i" viewBox="0 0 24 24"><path d="M14 5h5v5M19 5l-8 8M10 6H6.5A1.5 1.5 0 0 0 5 7.5v10A1.5 1.5 0 0 0 6.5 19h10a1.5 1.5 0 0 0 1.5-1.5V14" /></svg>';
 const LOGIN_COMMAND = 'opencode auth login';
 
@@ -267,11 +268,11 @@ export function UsageSettings({ source, backends, endpoints, onUsageLogin, onAcc
   });
   const fetched = agents.map(({ result }) => new Date(result?.quota.checkedAt ?? NaN).getTime()).filter(Number.isFinite);
   return <>
-    <div className="usage-refresh">
+    <SettingsPageActions><div className="usage-refresh">
       {fetched.length > 0 && <small>{t('settings.usage.fetched', { when: heldTime(Math.max(...fetched)) })}</small>}
       <Button className="btn btn-icon" id="refreshUsage" disabled={refreshing} title={t('settings.usage.refresh')} aria-label={t('settings.usage.refresh')}
         onClick={() => void refresh.current(true)}><Glyph markup={REFRESH} /></Button>
-    </div>
+    </div></SettingsPageActions>
     <div id="usageCards" aria-live="polite">
       {!agents.length && <Say>{t('usage.waiting')}</Say>}
       {agents.map(({ backend, result, request }) => <AgentUsage key={backend.id} {...{ backend, result, request, t }}

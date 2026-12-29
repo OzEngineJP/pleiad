@@ -547,13 +547,6 @@
   padding-left: 8px;
 }
 
-/* 全部のエージェントを確かめ直すボタンと、その失敗 */
-#agentControls > #refreshAgents {
-  display: flex;
-  width: fit-content;
-  margin: 14px 0 0 auto;
-}
-
 @media (max-width: 700px) {
   .agent-row,
   .agent-note {

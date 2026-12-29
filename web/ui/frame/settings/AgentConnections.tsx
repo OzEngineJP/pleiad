@@ -10,6 +10,7 @@ import type { Translate } from '../types';
 import { settleFocus } from '../../data/agent-connection-island.mjs';
 import { isLoginUrl } from '../../../auth-link-utils.mjs';
 import { agentBrand } from '../../../agent-brands.mjs';
+import { resendIcon as RECHECK } from '../../../icons.mjs';
 import { brandLogoUrl, ensureBrandMark } from '../../../brand-marks.mjs';
 import { formatBytes } from '../../../folder-upload.mjs';
 import { bodyAction, sdkFailedText, sdkFolded, sdkKey } from '../../../agent-row-core.mjs';
@@ -96,7 +97,6 @@ function bodyLine(body: string, remote: boolean, t: Translate): Line {
   }
 }
 
-const RECHECK = '<svg class="i" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5" /></svg>';
 const CHEVRON = '<svg class="i" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" /></svg>';
 const HOST = '<svg class="i" viewBox="0 0 24 24"><path d="M4 8h13l-3-3M20 16H7l3 3" /></svg>';
 

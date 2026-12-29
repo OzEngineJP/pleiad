@@ -23,7 +23,7 @@ function frame(desktopSettings: AppFrameProps['desktopSettings']) {
     translate: key => key, onNavigate: vi.fn(), onExternal: vi.fn(), onListChange: vi.fn(),
   };
   const view = render(<AppFrame {...props} />);
-  return (page?: string) => view.rerender(<AppFrame {...props} route={page ? { area: 'settings', path: [page] } : props.route} />);
+  return (page?: string) => view.rerender(<AppFrame {...props} route={page ? { area: 'settings', path: page.split('/') } : props.route} />);
 }
 
 test('device settings read on entry and preserve resident, appearance, computer and voice operations', async () => {
@@ -57,13 +57,12 @@ test('device settings read on entry and preserve resident, appearance, computer 
   const remoteSource = createRemoteSettings({ request });
   const route = frame({ device, remote: remoteSource });
   expect(request.mock.calls.map(([name]) => name)).toEqual(['remoteStatus']);
-  route('remote');
+  route('general');
   const launch = await screen.findByRole('switch', { name: 'settings.updates.resident.launchAtLogin' }, { timeout: 5000 });
   // 窓を閉じても続けるかは設定にしない（スイッチを出さない）
   expect(screen.queryByRole('switch', { name: 'settings.updates.resident.keepRunning' })).toBeNull();
   fireEvent.click(launch);
   expect(setLogin).toHaveBeenCalledWith(true);
-  route('appearance');
   fireEvent.click(await screen.findByRole('button', { name: 'settings.appearance.theme.dark' }));
   expect(applyTheme).toHaveBeenCalledWith('dark');
   fireEvent.click(document.querySelector('[data-locale="en"]')!);
@@ -71,7 +70,7 @@ test('device settings read on entry and preserve resident, appearance, computer 
   emit({ type: 'prefs', locale: { setting: 'en', lang: 'en' }, prefs: { computerUse: {
     alwaysAllowed: [{ id: 'exe:a.exe', kind: 'exe', name: 'A' }, { id: 'exe:b.exe', kind: 'exe', name: 'B' }],
   } } });
-  route('computer');
+  route('access/computer');
   const list = await screen.findByRole('list', { name: 'settings.computer.allowedTitle' }, { timeout: 5000 });
   within(list).getAllByRole('button').forEach(button => fireEvent.click(button));
   await waitFor(() => expect(within(list).queryAllByRole('listitem')).toHaveLength(0));
@@ -110,7 +109,7 @@ test('updater preserves release notes and confirms or cancels a restart from the
   });
   const route = frame({ updates: source });
   await waitFor(() => expect(presentNotices.mock.lastCall?.[0].prompt.visible).toBe(true));
-  route('updates');
+  route('about');
   const install = await screen.findByRole('button', { name: 'settings.updates.install' }, { timeout: 5000 });
   await waitFor(() => expect(presentNotices.mock.lastCall?.[0].prompt.visible).toBe(false));
   fireEvent.click(install);
@@ -120,7 +119,7 @@ test('updater preserves release notes and confirms or cancels a restart from the
   expect(document.activeElement).toBe(install);
   fireEvent.click(screen.getByRole('button', { name: /Current release/ }));
   route();
-  route('updates');
+  route('about');
   expect((await screen.findByRole('button', { name: /Current release/ })).getAttribute('aria-expanded')).toBe('true');
   fireEvent.click(screen.getByRole('button', { name: 'settings.updates.install' }));
   fireEvent.click(screen.getByRole('button', { name: 'settings.updates.confirmInstall' }));

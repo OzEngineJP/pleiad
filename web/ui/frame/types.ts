@@ -9,6 +9,10 @@ export interface AppRoute {
 
 export interface FrameSectionProps {
   path: readonly string[];
+  /** 設定のページで開いているタブ（タブを持つページだけ）。path はタブの後ろの残り */
+  tab?: string;
+  /** Plus の設定の契約の項目で、開いた節（1 節 = 1 ページのときだけ） */
+  section?: string;
   active: boolean;
   /** 左の一覧の面（'chats' か 'channels'）。一覧の部品を面の間で共有するため、どちらの面かを渡す */
   face?: 'chats' | 'channels';
@@ -36,15 +40,49 @@ export interface FrameArea {
 }
 
 /**
- * 登録された項目の出どころ。左の列の分類（SettingsCategory）は、固定の行（web/frame-settings.mjs）に無い項目だけこれで決める:
- * 運営者は運営者、organization はワークスペース、application は一般、hosts はホストと端末、ほか（plus・profile・account）はアカウント
- * （web/ui/frame/settings-categories.ts）。Plus 側が古い名前（profile・account・organization）で登録した項目も、型は受け付ける。
+ * 登録された項目の出どころ。左の列のまとまり（SettingsCategory）は、固定のページ（web/frame-settings.mjs）に無い項目だけこれで決める:
+ * 運営者は運営者、organization はワークスペース、application は Pleiad、ほか（plus・profile・account）はアカウント
+ * （web/settings-pages.mjs の registeredCategory）。Plus 側が古い名前（profile・account・organization）で登録した項目も、型は受け付ける。
  */
 export type LegacySettingsGroup = 'profile' | 'account' | 'organization';
-export type SettingsGroup = 'plus' | 'operator' | 'application' | 'hosts' | LegacySettingsGroup;
-/** 設定の左の列の 1 段目。運営者は、Plus の設定の契約が運営者の項目を返したときだけ出る */
-export type SettingsCategory = 'general' | 'agents' | 'plugins' | 'secrets' | 'hosts' | 'account' | 'workspace' | 'operator';
+export type SettingsGroup = 'plus' | 'operator' | 'application' | LegacySettingsGroup;
+/** 設定の左の列のまとまり（見出し）。運営者は、Plus の設定の契約が運営者の項目を返したときだけ出る */
+export type SettingsCategory = 'app' | 'agents' | 'account' | 'workspace' | 'operator';
 export type Translate = (key: string, values?: Record<string, string | number>) => string;
+
+export interface SettingsTab { id: string; label: string }
+
+/** 設定の左の列の 1 行 = 本文の 1 ページ（web/settings-pages.mjs が、固定の表と登録された項目から作る） */
+export interface SettingsPage {
+  /** 固定のページは表の ID、Plus の節は <項目>/<節> */
+  id: string;
+  entryId: string;
+  sectionId?: string;
+  group: SettingsCategory;
+  /** 左の列の行のボタンの id と、本文の id */
+  button: string;
+  panel: string;
+  /** 左の列の名前 */
+  label: string;
+  /** 本文の見出し（古い Plus の節だけ、名前と違う） */
+  title: string;
+  icon: string;
+  sub?: string;
+  /** 行の右に ⚠ を出す。読み上げる名前（状態を含める） */
+  warning?: string;
+  hidden: boolean;
+  /** 出せるタブ。1 つだけなら、枠はタブの列を出さない */
+  tabs: readonly SettingsTab[];
+  /** 今は出せないものも含めた、このページのタブの ID */
+  tabIds: readonly string[];
+  scopes?: readonly SettingScope[];
+  entry?: SettingsEntry;
+  /** 本文に全部の節が並ぶ（1 節 = 1 ページでない、古い Plus） */
+  stacked?: boolean;
+}
+
+/** 検索に載る欄の名前（web/settings-index.generated.mjs と、Plus の契約の fields） */
+export interface SettingsField { label: string; section: string; tab?: string; words?: string }
 
 export interface SettingsEntry {
   id: string;
@@ -60,18 +98,21 @@ export interface SettingsEntry {
   sub?: string;
   /** Plus の設定の契約が指定した分類。古い Plus は付けない */
   category?: 'account' | 'workspace';
-  /** Plus の設定の契約が返した、分類の中の節。左の列は項目自身ではなく節を並べる */
-  sections?: ReadonlyArray<{ id: string; label: string }>;
+  /** Plus の設定の契約が返した節。左の列は項目自身ではなく節を並べる。layout: 2 なら 1 節が 1 ページで、節はタブを持てる */
+  sections?: ReadonlyArray<{ id: string; label: string; tabs?: readonly SettingsTab[] }>;
+  layout?: 2;
+  /** Plus の本文の欄の名前（検索に載せる） */
+  fields?: readonly SettingsField[];
+  /** タブを出すか（中身が無いときに消すもの）。画面とホストの種類で決まるものは web/frame-settings.mjs に書く */
+  tabVisible?: (tab: string) => boolean;
   /** 行の右に ⚠ を出す（色だけにしない）。warningLabel は読み上げる名前（状態を含める） */
   warning?: boolean;
   warningLabel?: string;
   /**
-   * 値を範囲（アカウント・この PC・フォルダー）ごとに持てる項目。本文が useSettingScope で選んだ範囲の値を読み書きするときだけ書く。
-   * 本文が useSettingScope を呼ぶと、見出しが範囲を切り替える帯になる（呼ばない本文には帯を出さない。web/ui/frame/settings-scope.tsx）。
+   * 値を範囲（アカウント・この PC・フォルダー）ごとに持つページ。書くと、見出しの右に範囲の切り替えが 1 つ出る。
+   * 本文は useSettingScope で選んだ範囲の値を読み書きする（web/ui/frame/settings-scope.tsx）。
    */
   scopes?: readonly SettingScope[];
-  /** 帯の右に出すもの（今の範囲と、フォルダーならその絶対パスが渡る）。帯を出す項目のものだけが使われる */
-  bandActions?: (current: { scope: SettingScope; folder?: string }) => ReactNode;
 }
 
 export type NativeLists = Record<'chats' | 'channels', ComponentType<FrameSectionProps>>;
@@ -86,9 +127,10 @@ export interface PlusSettingsNavigation {
 
 /**
  * Plus の組織・請求・ストレージの画面を開く（ブラウザー版は Plus が配る別の画面へ移る）。
+ * payment は請求の画面の支払いのタブ（分かれていない古い Plus では請求と同じ画面）。
  * tenantId は、画面が今開いているワークスペース（ストレージのように、開く先をその場の所に合わせたいときに渡す）。
  */
-export type PlusSectionOpen = (section: 'organization' | 'billing' | 'storage', kind: 'personal' | 'organization' | undefined,
+export type PlusSectionOpen = (section: 'organization' | 'billing' | 'payment' | 'storage', kind: 'personal' | 'organization' | undefined,
   tenantId?: string) => Promise<unknown>;
 
 /**
