@@ -8,6 +8,7 @@ import { RunningMark } from '../components/RunningMark';
 import './patterns.css';
 
 export type HostPickerItem = {
+  cloud?: boolean;
   id: string;
   name: string;
   status: string;
@@ -54,7 +55,10 @@ export type HostPickerListProps = {
   className?: string;
 };
 
-function MonitorIcon() {
+export function HostIcon({ cloud }: { cloud?: boolean }) {
+  if (cloud) return <svg className="i" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.3">
+    <path d="M1.5 2.5h13v4h-13zM1.5 9.5h13v4h-13zM4 4v1m0 6v1" />
+  </svg>;
   return <svg className="i" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
     <rect x="1.75" y="2.5" width="12.5" height="8.5" rx="1.2" />
     <path d="M6 14h4M8 11v3" />
@@ -165,7 +169,7 @@ export function HostPickerList({
     return <div className={className ? `host-picker plist ${className}` : 'host-picker plist'}>
       <Button ref={summaryRef} className="prow host-picker-summary" aria-expanded={false}
         onClick={() => setOpen(true)}>
-        <span className="ic"><MonitorIcon /></span>
+        <span className="ic"><HostIcon /></span>
         <span className="lb">{t('pattern.hostPicker.host')}</span>
         <span className="val">
           <span className="nm">{mainHost?.name ?? ''}</span>
@@ -201,6 +205,7 @@ export function HostPickerList({
           const describedBy = mainFixed && explanation ? noteId : (!permitted || !available) ? statusId : undefined;
 
           const caption = <>
+            {item.cloud !== undefined && <HostIcon cloud={item.cloud} />}
             <span className="tick" aria-hidden="true">{isMain ? '✓' : ''}</span>
             <span className="cbody">
               <span className="main">{item.name}</span>

@@ -1,3 +1,4 @@
+import { useHostView } from '../SettingsHost';
 import { SettingSection } from '../../patterns/SettingSection';
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { createDeviceSettings } from '../../data/device-settings.mjs';
@@ -20,19 +21,23 @@ export function GeneralSettings({ source, t, children }: { source: ReturnType<ty
     catch (error) { setError(String((error as Error).message)); }
     finally { setBusy(false); }
   }
-  if (!resident?.available && !children) return null;
-  return <SettingSection title={t('settings.notify.pc.title')}>
-    {resident?.available && view.visible && <SettingRow item="launchAtLogin" label={t('settings.updates.resident.launchAtLogin')}
-      help={t('settings.updates.resident.launchAtLoginNote')}
-      description={view.blocked
-        ? (source.platform === 'darwin' ? t('settings.updates.resident.launchAtLoginBlockedMac') : t('settings.updates.resident.launchAtLoginBlockedWin'))
-        : undefined}
-      strong={view.blocked}
-      toggle={{ checked: view.checked, disabled: busy, onChange: () => void change(() => source.setLogin(!view.checked)) }} />}
-    {resident?.available && <SettingRow item="general.sleep" label={t('settings.updates.resident.sleep')}
-      toggle={{ checked: resident.sleep === 'working', disabled: busy,
-        onChange: () => void change(() => source.saveResident({ sleep: resident.sleep === 'working' ? 'off' : 'working' })) }} />}
-    {error && <p className="setting-error" role="alert">{error}</p>}
-    {children}
+  const host = useHostView();
+  if (!resident?.available && !children && !host.button) return null;
+  return <SettingSection title={t('settings.notify.pc.title')} heading={host.button}>
+    {host.status}
+    {!host.remote && <>
+      {resident?.available && view.visible && <SettingRow item="launchAtLogin" label={t('settings.updates.resident.launchAtLogin')}
+        help={t('settings.updates.resident.launchAtLoginNote')}
+        description={view.blocked
+          ? (source.platform === 'darwin' ? t('settings.updates.resident.launchAtLoginBlockedMac') : t('settings.updates.resident.launchAtLoginBlockedWin'))
+          : undefined}
+        strong={view.blocked}
+        toggle={{ checked: view.checked, disabled: busy, onChange: () => void change(() => source.setLogin(!view.checked)) }} />}
+      {resident?.available && <SettingRow item="general.sleep" label={t('settings.updates.resident.sleep')}
+        toggle={{ checked: resident.sleep === 'working', disabled: busy,
+          onChange: () => void change(() => source.saveResident({ sleep: resident.sleep === 'working' ? 'off' : 'working' })) }} />}
+      {error && <p className="setting-error" role="alert">{error}</p>}
+    </>}
+    {host.frozen ? <div inert>{children}</div> : children}
   </SettingSection>;
 }

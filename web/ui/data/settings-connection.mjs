@@ -106,6 +106,7 @@ export function createSettingsConnection({ transport, accounts, navigate, hostCo
       tellStopped();
     },
     target: () => selectedTarget(),
+    pendingJobs: targets.pendingJobs,
     pendingCounts: targets.pendingCounts,
     subscribePending: targets.subscribePending,
     operations: {
@@ -116,8 +117,8 @@ export function createSettingsConnection({ transport, accounts, navigate, hostCo
       setPreference: (key, value) => requestFor(key === 'locale' ? 'appearance' : 'input')('setPref', { key, value }),
     },
     /** 設定のページを開く。page は 'ページ' か 'ページ/タブ'、path はその後ろの道筋（エージェントの ID など） */
-    openSettings(page = 'connections', path = []) {
-      return navigate({ area: 'settings', path: [...page.split('/'), ...path] });
+    openSettings(page = 'connections', path = [], { hostId = undefined } = {}) {
+      return navigate({ area: 'settings', ...(hostId && { hostId }), path: [...page.split('/'), ...path] });
     },
     listClaudeAccounts: (options = {}) => selected(() => activeAccounts.claude.get(CLAUDE_ACCOUNTS_KEY, options)),
     listAgentAccounts: (backend, options = {}) => selected(() => activeAccounts.accounts.get(backend, options)),

@@ -794,10 +794,10 @@ export function mountClientChannels(ports) {
     recentCwds: (rows) => cwdOptions(rows),   // チャンネルの設定の作業フォルダーの「最近」（入力欄の作業フォルダーと同じ一覧。rows はほかのホストの会話の行）
     onUsage: (fn) => usageSource.onResult(fn),
     openSharing: ports.plusBrowser || remoteBridge(globalThis) ? undefined : () => ports.settingsConnection.openSettings('remote', ['share']),
-    openReplySettings: () => ports.settingsConnection.openSettings('voice', ['reply']),
+    openReplySettings: () => ports.settingsConnection.openSettings('voice', ['reply'], { hostId: mediaHost() }),
     openUsage: () => { void ports.settingsConnection.openSettings('connections', ['usage']); },
     // bot の記憶欄の「自動整理: …」から、全 bot 共通の設定（設定 › 一般）へ
-    openMemory: () => openMemorySettings(),
+    openMemory: () => openMemorySettings(mediaHost()),
     // bot のページの記憶の欄（その bot があるホスト全体の整理）。手元の bot は memoryOps、ほかのホストの bot は memoryOpsFor
     memoryOps: createMemoryPageOperations({ request: (op, args) => transport.request(op, args), subscribe: transport.subscribe }, botEnablement),
     memoryOpsFor: (hostId) => {

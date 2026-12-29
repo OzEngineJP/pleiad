@@ -124,6 +124,11 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   }
 
   function commit(route, { replace = false, captureLeaving = true } = {}) {
+    if (route.area === 'settings' && !route.hostId && !restoring) {
+      const current = frame().route;
+      const hostId = current.area === 'settings' ? current.hostId : nativeViewForRoute(selectedNative)?.hostId;
+      if (hostId) route = { ...route, hostId };
+    }
     if (plusBrowser) firstScreen.remember(route);
     const leaving = frame().route;
     if (frameHash(route) !== frameHash(leaving)) {

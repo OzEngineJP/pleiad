@@ -237,7 +237,7 @@ export function AppFrame(props: AppFrameProps) {
       {place?.page.group === 'workspace' && workspaceName && <span className="settings-top-workspace">{workspaceName}</span>}
       <Button id="backToChat" className="back-chat"><BackIcon />{t('app.backToChat')}</Button>
     </div>, outlets.settingsHeader)}
-    {createPortal(<SettingsBody place={place} plus={props.plus} plusSections={props.plusSections} scopeSource={props.settingsScope ?? props.desktopSettings?.scope}
+    {createPortal(<SettingsBody key={props.route.hostId} hostId={props.route.hostId} place={place} plus={props.plus} plusSections={props.plusSections} scopeSource={props.settingsScope ?? props.desktopSettings?.scope}
       translate={t} onNavigate={onNavigate} onExternal={props.onExternal} onListChange={onListChange} narrow={narrow}
       currentWorkspace={currentWorkspace} field={field} jump={picked} />, outlets.settingsBody)}
     <NavHistoryOverlays />

@@ -14,6 +14,10 @@ import { SETTING_SHOWS } from './setting-shows.generated.mjs';
 import { ANYWHERE, CLOUD_HOST, DESKTOP_PC, DESKTOP_SCREEN, PC_HOST } from './shows-rule.mjs';
 import { settingsPages } from './frame-settings.mjs';
 
+export const nearbyOnly = new Map([
+  ['notify.addPhone', 'remotePairingStart'], ['ai.plusLogin', 'plusLogin'],
+]);
+
 export const ITEM_SHOWS = Object.freeze({
   // 通話: 聞き取りと読み上げのモデル（選択・取得の状態・出典・利用制限）は PC だけ。クラウドのモデルは 1 つずつ
   'voice.localModels': PC_HOST,
@@ -23,6 +27,7 @@ export const ITEM_SHOWS = Object.freeze({
   'updates.autoStatus': DESKTOP_SCREEN,
   // 端末を足す画面は PC の「この PC への接続」だけ。出ない所では、端末がある時だけ「スマホ」を出す
   'notify.addPhone': DESKTOP_PC,
+  'ai.plusLogin': ANYWHERE,
   'notify.phones': ANYWHERE,
   // Pleiad Agent は使用枠を持たないので、使用量の方針が効く相手が無い
   'delegation.usagePolicy': PC_HOST,
@@ -87,10 +92,11 @@ export function hostKindOf(plusStatus, capabilities) {
 }
 
 /** その名前の設定・項目・ページを、今（または渡した）画面とホストで出すか */
+/** @param {{screen: string, host: string, remote?: boolean}} at */
 export function shows(name, at = current) {
   const rule = RULES.get(name);
   if (!rule) throw new Error(`setting-shows: no rule for "${name}"`);
-  return rule.screens.includes(at.screen) && rule.hosts.includes(at.host);
+  return !(at.remote && nearbyOnly.has(name)) && rule.screens.includes(at.screen) && rule.hosts.includes(at.host);
 }
 
 /** 左の列の ID で引く。固定のページに無い ID（登録された項目・Plus の契約の項目）は、この判定では隠さない */

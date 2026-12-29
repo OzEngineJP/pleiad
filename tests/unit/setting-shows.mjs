@@ -6,13 +6,33 @@ import { validShows } from '../../web/shows-rule.mjs';
 import { settingsPages } from '../../web/frame-settings.mjs';
 import { defineSetting } from '../../core/ops/registry.mjs';
 import { registry } from '../../core/ops/index.mjs';
-import { hostKindOf, ITEM_SHOWS, shows } from '../../web/setting-shows.mjs';
+import { HOST_ONLY_COMMANDS } from '../../core/ops/policy.mjs';
+import { settingsDestination } from '../../web/ui/data/settings-hosts.mjs';
+import { frameHash, readFrameRoute } from '../../web/frame-routes.mjs';
+import { nearbyOnly, hostKindOf, ITEM_SHOWS, shows } from '../../web/setting-shows.mjs';
 
 export const name = 'setting-shows';
 export const traits = ['snapshot'];
 export const title = '設定の項目の出し分け: 行は欄のある設定・項目を指し、画面とホストの種類で shows() が決める';
 
 export default async function (t) {
+  const pc = { screen: 'desktop', host: 'pc' };
+  for (const [item, command] of [['notify.addPhone', 'remotePairingStart'], ['ai.plusLogin', 'plusLogin'],
+    ['notify.phones', 'setNotifyDevice'], ['voice', 'invoke']]) {
+    t.ok(item + ' の遠隔操作はサーバーの許可と一致する', shows(item, pc) &&
+      shows(item, { ...pc, remote: true }) === !HOST_ONLY_COMMANDS.has(command)
+      && (!HOST_ONLY_COMMANDS.has(command) || nearbyOnly.get(item) === command));
+  }
+  const hostId = 'b'.repeat(26);
+  for (const [page] of settingsPages) {
+    const supported = ['general', 'notify', 'voice', 'chat', 'delegation'].includes(page);
+    t.ok(page + ' の宛先を対応済みのページだけ替える',
+      settingsDestination(page, 'host', hostId, 'a').id === (supported ? hostId : 'a')
+      && settingsDestination(page, 'account', hostId, 'a').id === 'a');
+  }
+  const hash = frameHash({ area: 'settings', path: ['chat'], hostId });
+  t.ok('設定の住所のホストと古い住所', hash === '#pleiad/settings/host/' + hostId + '/chat' &&
+    readFrameRoute(hash).hostId === hostId && !readFrameRoute('#pleiad/settings/chat').hostId);
   for (const [name, rule] of Object.entries(ITEM_SHOWS)) {
     t.ok(`${name}: 設定のキーやページの名前と重ならない`, !Object.hasOwn(SETTING_SHOWS, name) && !name.startsWith('page.'));
     t.ok(`${name}: 項目の表示条件が正しい`, validShows(rule));

@@ -840,7 +840,11 @@ test('a page with scopes has one switch beside its title, and its body reads and
     { id: 'notify', label: 'Notify', group: 'application', Body: () => <p>notify body</p> },
   ];
   const { props, update } = renderFrame({ route: { area: 'settings', path: ['chat'] }, settings,
-    desktopSettings: { scope: { invoke, recentFolders: () => [{ value: 'D:/work/recent', hint: 'today' }] } } });
+    desktopSettings: { scope: { invoke, hosts: {
+      own: () => 'one', list: () => [{ id: 'one', name: 'PC', status: 'ready' }], open: vi.fn(), target: vi.fn(),
+      jobs: () => [], counts: () => ({ byHost: {} }), subscribe: () => () => {},
+    }, recentFolders: () => [{ value: 'D:/work/recent', hint: 'today' }] } } });
+  expect(document.querySelector('.settings-host, .settings-host-menu, .settings-host-state')).toBeNull();
   // 本文は開いたページだけ。範囲の切り替えは名前の右に 1 つ
   expect([...document.querySelectorAll<HTMLElement>('.settings-page-body')].map(body => body.dataset.page)).toEqual(['chat']);
   expect(screen.getByRole('heading', { level: 3 }).textContent).toBe('Chat');

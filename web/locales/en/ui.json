@@ -1,4 +1,22 @@
 {
+  "settingsHost": {
+    "login": "Sign in to Pleiad Plus on the selected host.",
+    "cloud": "Cloud",
+    "missing": "Unregistered host",
+    "count": "Pending ({{n}})",
+    "denied": "This PC was removed from {{name}}",
+    "approve": "Request access again",
+    "offline": "{{name}} is offline",
+    "failed": "Could not read settings from {{name}}",
+    "last": "Last connected {{date}}",
+    "update": "Update Pleiad on {{name}} to use this feature",
+    "checked": "Stopped · Last checked {{date}}",
+    "wake": "Start",
+    "saving": "Saving changes on {{name}} ({{n}})",
+    "saveFailed": "Could not save changes on {{name}} ({{n}})",
+    "view": "View",
+    "addPhone": "Add a phone on the selected PC."
+  },
   "stopped": {
     "retry": "Try again",
     "fetch": "Refresh",

@@ -45,7 +45,7 @@ export function createSettingsTargets({ hostConnections, send, settle, reason, i
       if (!targetHostId) return Promise.reject(noHost('settings'));
       if (connection === unavailableHost) hostConnections.hostConnection(hostId);
       if (hostAccessLost(connection.state)) return Promise.reject(noHost('settings'));
-      return send(command, { ...args, hostId: targetHostId }, options);
+      return send(command, { ...args, hostId: targetHostId }, connection.state === 'cloud-stopped' ? { ...options, settingsPage: true } : options);
     };
     const pending = createStoppedSettings({
       host: valid ? connection : null,
@@ -58,6 +58,9 @@ export function createSettingsTargets({ hostConnections, send, settle, reason, i
     pending.subscribe(tellAggregate);
     const target = {
       hostId: targetHostId,
+      retry: () => connection.retry?.(),
+      wake: () => connection.wake?.('settings'),
+      approve: () => connection.approve?.(),
       get name() { return connection.ready?.hostName ?? connection.ready?.name ?? targetHostId ?? ''; },
       get kind() { return connection.cloud ? 'cloud' : 'pc'; },
       get state() { return connection.state; },
@@ -92,6 +95,7 @@ export function createSettingsTargets({ hostConnections, send, settle, reason, i
       else if (key) target.connect(hostConnections.hostConnection(key));
       return target.target;
     },
+    pendingJobs(id) { return targets.get(id)?.pending.getSnapshot().jobs ?? []; },
     /** 全ホストの保存待ちの数。エラーで残っているものも、再試行できる限り待ちとして数える */
     pendingCounts() {
       const byHost = {};

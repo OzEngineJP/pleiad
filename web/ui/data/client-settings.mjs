@@ -1,3 +1,4 @@
+import { settingsHosts } from './settings-hosts.mjs';
 import { createBotEnablement } from '../../bot-enablement.mjs';
 import { readPlaceStatus } from '../data-location/status.mjs';
 import { noticeOf } from '../../plus-host-link.mjs';
@@ -153,8 +154,8 @@ export function createClientSettings(dependencies) {
   });
   // bot の入切（設定 › 一般。web/ui/frame/settings/MemorySettings.tsx）
 
-  function openMemorySettings() {
-    return settingsConnection.openSettings('general');
+  function openMemorySettings(hostId) {
+    return settingsConnection.openSettings('general', [], { hostId });
   }
 
   // bot のページの記憶の整理の［ログイン］（元の MemorySettings と同じ動き: ログインを始め、設定の案内を開く）。
@@ -564,6 +565,9 @@ export function createClientSettings(dependencies) {
       browser: { available: desktopHost(), source: browserSettings, getAgentLabel: labelOf },
       // 範囲を切り替える帯: 範囲つきの読み書き（settings.get・settings.set・settings.reset）と、フォルダーの候補（最近の会話の場所）
       scope: {
+        hosts: settingsHosts({ connection: settingsConnection, dependencies, own: ownHostIdOrNull, cloud: plusBrowser, admit: desktopBridge(window)?.hosts?.admit,
+          createDeviceSettings, createNotificationSettings, createDelegationPageOperations, createAutoCompactionSettings,
+          delegation: delegationSettings, chat: chatDefaults }),
         stopped: settingsConnection.stopped, invoke: settingsConnection.operations.invoke, subscribe: settingsConnection.subscribe, recentFolders: () => cwdOptions(),
         // デスクトップ版だけ、パス入力の面から OS のフォルダー選択ダイアログを開ける
         chooseFolder: desktopBridge(window)?.chooseFolder ? async () => {

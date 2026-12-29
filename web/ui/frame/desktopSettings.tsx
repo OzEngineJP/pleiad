@@ -1,3 +1,4 @@
+import { useHostView } from './SettingsHost';
 import { useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
 import { shows } from '../../setting-shows.mjs';
 import { SettingSaves } from '../patterns/SettingSave';
@@ -76,19 +77,25 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
       { label: { enumerable: true, get: () => t(`settings.nav.${id}`) }, ...Object.getOwnPropertyDescriptors(more) }));
 
   // 1 ページに、保存の口（requestFor の名前）が違う本文が並ぶ。クラウドが止まっているときの待ち・失敗・取り直すは、口ごとに出す
-  const saves = (id: string, body: ReactNode) => <SettingSaves connection={scope?.stopped} id={id}>{body}</SettingSaves>;
+  const saves = (id: string, body: ReactNode, source = scope) => <SettingSaves connection={source?.stopped} id={id}>{body}</SettingSaves>;
   const pluginSource = (section: string): PluginsSource => context?.requestFor ? { ...context, request: context.requestFor(section) } : context!;
 
   if (device || input || memory) page('general', async () => {
     const [{ AppearanceSettings }, { InputSettings }, { GeneralSettings }, { MemorySettings }] = await Promise.all([
       import('./settings/AppearanceSettings'), import('./settings/InputSettings'), import('./settings/GeneralSettings'), import('./settings/MemorySettings'),
     ]);
-    return () => <>
-      {device && saves('appearance', <AppearanceSettings source={device.appearance} t={t} />)}
-      {input && saves('input', <InputSettings source={input} t={t} />)}
-      {saves('general', device ? <GeneralSettings source={device.general} t={t}>{memory && <MemorySettings source={memory} t={t} />}</GeneralSettings>
-        : memory && <MemorySettings source={memory} t={t} />)}
-    </>;
+    return () => {
+      const host = useHostView();
+      const power = host.remote ? host.sources?.memory : memory;
+      const bot = power && !host.blocked && <MemorySettings source={power} t={t} />;
+      return <>
+        {device && saves('appearance', <AppearanceSettings source={device.appearance} t={t} />)}
+        {input && saves('input', <InputSettings source={input} t={t} />)}
+        {host.remote && device
+          ? <GeneralSettings source={device.general} t={t}>{bot && saves('general', bot, host.sources?.scope)}</GeneralSettings>
+          : saves('general', device ? <GeneralSettings source={device.general} t={t}>{bot}</GeneralSettings> : bot)}
+      </>;
+    };
   });
   if (notifications) page('notify', async () => {
     const { NotificationSettings } = await import('./settings/NotificationSettings');
@@ -96,7 +103,10 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
   });
   if (device) page('voice', async () => {
     const { VoiceSettings } = await import('./settings/VoiceSettings');
-    return ({ path }) => saves('voice', <VoiceSettings source={device.voice} t={t} focusReply={path[0] === 'reply'} />);
+    return ({ path }) => {
+      const { sources } = useHostView();
+      return saves('voice', <VoiceSettings source={(sources?.device ?? device).voice} t={t} focusReply={path[0] === 'reply'} />, sources?.scope);
+    };
   });
   if (updates) page('about', async () => {
     const { UpdateSettings } = await import('./settings/UpdateSettings');
@@ -119,16 +129,20 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
     ]);
     return () => {
       const place = useSettingScope();
+      const { sources } = useHostView();
       return <>
-        {chatDefaults && saves('chatDefaults', <ChatDefaultsSettings source={chatDefaults} t={t} />)}
+        {chatDefaults && saves('chatDefaults', <ChatDefaultsSettings source={sources?.chatDefaults ?? chatDefaults} t={t} />, sources?.scope)}
         {/* 自動の圧縮は、フォルダーごとには持てない */}
-        {autoCompaction && place?.scope !== 'folder' && saves('autoCompaction', <AutoCompactionSettings source={autoCompaction} t={t} />)}
+        {autoCompaction && place?.scope !== 'folder' && saves('autoCompaction', <AutoCompactionSettings source={sources?.autoCompaction ?? autoCompaction} t={t} />, sources?.scope)}
       </>;
     };
   }, scope ? { scopes: ['account', 'host', 'folder'] } : {});
   if (delegation) page('delegation', async () => {
     const { DelegationSettings } = await import('./settings/DelegationSettings');
-    return ({ tab, navigate }) => saves('delegation', <DelegationSettings source={delegation} tab={tab} openTab={next => navigate([next])} t={t} />);
+    return ({ tab, navigate }) => {
+      const { sources } = useHostView();
+      return saves('delegation', <DelegationSettings source={sources?.delegation ?? delegation} tab={tab} openTab={next => navigate([next])} t={t} />, sources?.scope);
+    };
     // 委譲の候補は、この PC のエージェントと、この PC に登録した接続先を指す。アカウントの範囲では持たない
   }, {
     ...(scope && { scopes: ['host', 'folder'] }),

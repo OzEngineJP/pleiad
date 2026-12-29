@@ -3,6 +3,8 @@ import { ScopeHeaderBar, type ScopeFolderItem, type SettingScope } from '../patt
 
 /** 範囲つきの設定の読み書きの口（#336 の settings.get・settings.set・settings.reset）と、フォルダーの候補 */
 export interface SettingsScopeSource {
+  hostName?: string;
+  hosts?: import('./SettingsHost').SettingsHosts;
   /** クラウドが止まっている間も読み書きする口（ブラウザー版のクラウドだけ）。invoke の代わりに、節ごとの口へ通す */
   stopped?: ReturnType<typeof import('../data/stopped-settings.mjs').createStoppedSettings> | null;
   invoke: (op: string, args?: Record<string, unknown>) => Promise<any>;
@@ -19,6 +21,7 @@ export interface SettingsScopeSource {
 type WriteOptions = { backend?: string; reason?: string; item?: string; version?: string };
 
 export interface SettingScopeValue {
+  hostName?: string;
   scope: SettingScope;
   /** この項目で選べる範囲（上から）。scopedReset が「親の値に戻す」か「既定値に戻す」かを決めるのに使う */
   scopes: readonly SettingScope[];
@@ -88,7 +91,8 @@ export const scopeOfPage = (scopes: readonly SettingScope[], choice: ScopeChoice
  * 範囲を持つページ。範囲の切り替え（ScopeHeaderBar）を 1 つだけ作って head に渡し、本文へ選んだ範囲を渡す。
  * 選んだ範囲（choice）は設定の画面に 1 つで、ページやタブを替えても保つ。そのページに無い範囲なら「この PC」（無ければ先頭）
  */
-export function ScopedSection({ scopes, source, folders, choice, onChoose, head = bar => bar, children }: {
+export function ScopedSection({ hostButton, scopes, source, folders, choice, onChoose, head = bar => bar, children }: {
+  hostButton?: ReactNode;
   scopes: readonly SettingScope[];
   source?: SettingsScopeSource;
   folders: ReturnType<typeof useScopeFolders>;
@@ -116,7 +120,7 @@ export function ScopedSection({ scopes, source, folders, choice, onChoose, head 
         request ? request('invoke', { op, args: { ...args, ...where } })
           : source ? source.invoke(op, { ...args, ...where }) : Promise.reject(new Error('settings scope is not available'));
       return {
-        scope, folder, scopes: group.split(',') as SettingScope[], forSection: inSection,
+        scope, folder, hostName: source?.hostName, scopes: group.split(',') as SettingScope[], forSection: inSection,
         get: key => invoke('settings.get', { key }),
         set: (key, next, options = {}) => invoke('settings.set', { key, value: next, ...options }),
         reset: (key, options = {}) => invoke('settings.reset', { key, ...options }),
@@ -126,7 +130,7 @@ export function ScopedSection({ scopes, source, folders, choice, onChoose, head 
     return inSection('');
   }, [scope, folder, source, group]);
   const addFolder = (path: string) => { folders.add(path); choose({ folderId: path }); };
-  const bar = <ScopeHeaderBar className="settings-scope-bar" scopes={scopes} scope={scope} onScopeChange={next => choose({ scope: next })}
+  const bar = <ScopeHeaderBar hostButton={hostButton} className="settings-scope-bar" scopes={scopes} scope={scope} onScopeChange={next => choose({ scope: next })}
     folders={folders.folders} selectedFolderId={folder}
     onSelectFolder={next => choose({ folderId: next })}
     onAddFolderPath={addFolder}
