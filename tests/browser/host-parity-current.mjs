@@ -265,14 +265,29 @@ try {
     }
   });
 
-  await scenario('31 会話から作る新しいチャットは、同じホストの同じ作業場所で始まる', async () => {
+  await scenario('31 新しい会話の欄は、選んだホストの前の作業場所で始まり、最近の場所が出る', async () => {
+    // #newSession は脇の絞り込みの既定のホストで欄を開く。手元の会話から欄を 1 回開き、手元で確かめた後に欄のホストを切り替える
+    await select(A);
+    await page.locator('#newSession').click();
+    await until(async () => !(await headerTitle()).startsWith('会話 '), '新しいチャットの欄になる');
     for (const at of [A, B]) {
-      await select(at);
-      await page.locator('#newSession').click();
-      await until(async () => !(await headerTitle()).startsWith(`会話 ${at.side}`), `${at.side}: 新しいチャットの欄になる`);
-      const composer = page.locator('#composer, .composer').first();
-      await until(async () => /\/ work\b/.test(await composer.innerText()), `${at.side}: 作業場所が work（ホームに戻らない）`);
+      if (at === B) {
+        await page.locator('#cwdChip').click();
+        await page.locator('#cwdPop .host-picker-summary').click();
+        await page.locator(`#cwdPop .host-picker-option input[value="${B.host.hostId}"]`).check();
+        await page.keyboard.press('Escape');
+        if (await page.locator('#cwdPop').isVisible()) await page.locator('#cwdChip').click();
+      }
+      await until(async () => /\/ work\b/.test(await page.locator('#cwdChip').innerText()), `${at.side}: 作業場所は work（ホームではない）`);
+      assert.equal((await page.locator('#cwdChip').innerText()).includes(B.host.name), at === B, `${at.side}: 欄のホスト`);
+      await page.locator('#cwdChip').click();
+      const recent = page.locator('#cwdPop [role="listbox"]').filter({ hasText: 'work' });
+      if (!await recent.count()) await page.locator('#cwdPop .host-picker-back').click();
+      await recent.first().waitFor(WAIT);
+      const listed = (await recent.first().innerText()).split(path.win32.sep).join('/');
+      assert.ok(listed.includes(`/${at === B ? B.host.name : 'local'}/work`), `${at.side}: 最近の場所はそのホストのもの（${listed}）`);
       await shot(`31-${at.side}`);
+      await page.locator('#cwdChip').click(); // 閉じる
     }
   });
 
