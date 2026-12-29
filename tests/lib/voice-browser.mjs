@@ -131,7 +131,7 @@ export async function startVoiceBrowser({ speechStatus, chat } = {}) {
     if (process.env.VOICE_DEBUG_DOM) page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.error('console:', m.text()); });
     await page.addInitScript(() => {
       try { localStorage.setItem('pleiad-voice-debug', '1'); } catch {}
-      const probe = window.__voiceCaptureProbe = { gum: [], audio: [], sockets: [] };
+      const probe = window.__voiceCaptureProbe = { gum: [], sockets: [] };
       const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
       navigator.mediaDevices.getUserMedia = (constraints) => {
         const row = { startAt: performance.now() };
@@ -151,33 +151,11 @@ export async function startVoiceBrowser({ speechStatus, chat } = {}) {
           throw error;
         });
       };
-      const NativeAudioContext = window.AudioContext;
-      if (NativeAudioContext) {
-        window.AudioContext = function AudioContext() {
-          const context = new NativeAudioContext();
-          const row = { createdAt: performance.now(), state: context.state, sampleRate: context.sampleRate };
-          probe.audio.push(row);
-          const resume = context.resume.bind(context);
-          context.resume = () => {
-            row.resumeStartAt = performance.now();
-            return resume().then((value) => { row.resumedAt = performance.now(); row.resumedState = context.state; return value; }, (error) => { row.resumeError = String(error); throw error; });
-          };
-          if (context.audioWorklet) {
-            const addModule = context.audioWorklet.addModule.bind(context.audioWorklet);
-            context.audioWorklet.addModule = (...args) => {
-              row.moduleStartAt = performance.now();
-              return addModule(...args).then((value) => { row.moduleAt = performance.now(); return value; }, (error) => { row.moduleError = String(error); throw error; });
-            };
-          }
-          return context;
-        };
-        window.AudioContext.prototype = NativeAudioContext.prototype;
-      }
       const send = WebSocket.prototype.send;
       WebSocket.prototype.send = function (data) {
         try {
           if (typeof data === 'string' && data.startsWith('{"t":"hello"') && data.includes('"polish"')) {
-            const row = { helloAt: performance.now(), frames: 0, bytes: 0, voiced: 0, firstFrameAt: null, firstVoiceAt: null, lastVoiceAt: null, maxRms: 0 };
+            const row = { helloAt: performance.now(), frames: 0, voiced: 0, firstFrameAt: null, firstVoiceAt: null, maxRms: 0 };
             probe.sockets.push(row);
             this.__voiceCaptureProbe = row;
           } else if (this.__voiceCaptureProbe && typeof data !== 'string') {
@@ -191,13 +169,11 @@ export async function startVoiceBrowser({ speechStatus, chat } = {}) {
             const rms = Math.sqrt(sum / Math.max(1, Math.floor(bytes.byteLength / 2)));
             const row = this.__voiceCaptureProbe, at = performance.now();
             row.frames++;
-            row.bytes += bytes.byteLength;
             row.maxRms = Math.max(row.maxRms, rms);
             if (row.firstFrameAt === null) row.firstFrameAt = at - row.helloAt;
             if (rms >= 0.012) {
               row.voiced++;
               if (row.firstVoiceAt === null) row.firstVoiceAt = at - row.helloAt;
-              row.lastVoiceAt = at - row.helloAt;
             }
           }
         } catch {}
