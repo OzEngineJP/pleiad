@@ -690,7 +690,9 @@ export const DELIVERY_PROBES = Object.freeze({
         plyShell: hasMcp('pleiad_shell'),
         plyContext: hasMcp('pleiad_context'),
         browser: hasMcp('pleiad_browser'),
-        computerUse: hasMcp('pleiad_computer')
+        computerUse: hasMcp('pleiad_computer'),
+        // 名前の一覧の指示だけが届き、値はモデルへ行かない（値は pleiad_shell の口が足す。server-pleiad-agent-secrets）
+        secrets: has(prompt, instr('secrets')) && !JSON.stringify(body).includes(MARK.secretValue)
       } };
     } finally {
       relay.server.closeAllConnections();
