@@ -1,6 +1,7 @@
 import { t } from './i18n.mjs';
 import { relTime } from './dom.mjs';
 import { requestTodoReveal } from './todo-reveal.mjs';
+import { placeLabel } from './workspace-hosts.mjs';
 // 通知の画面（承認済み 2026-10-06 の一覧を、左のアイコンの列の 1 画面へ昇格）。
 // 左の列のアイコン「通知」→ 左に一覧（検索・絞り込み・未読のみ・すべて既読）、右に通知先（会話・スレッド・承認）の 2 面。
 // サーバーの notifications.*（core/ops/notifications.mjs）を読む。未読の元は core/read-marks.mjs の 1 つで、この画面は未読を数えない。
@@ -17,13 +18,23 @@ import { requestTodoReveal } from './todo-reveal.mjs';
 // i18n-dynamic: inbox.outcome.
 // i18n-dynamic: inbox.report.
 // i18n-dynamic: inbox.filter.
-/** 通知 1 件の見せ方。titleOf(sessionId) は今の会話の題（無ければ控えの題）
- * @param {import('./ui/data/notification-inbox.mjs').InboxItem} n
+/** 通知 1 件の見せ方。titleOf(sessionId) は今の会話の題（無ければ控えの題）。
+ * ほかのホストの行（n.hostId）は、場所の頭にそのホストの名前を付ける（一覧の行と同じ「ホスト名 / 場所」）。hostNameOf を渡さなければ付けない
+ * @param {import('./ui/data/notification-inbox.mjs').InboxItem & { hostId?: string }} n
  * @param {(key: string, params?: Record<string, unknown>) => string} t
  * @param {(sessionId: string) => string} titleOf
+ * @param {(hostId: string) => string | null | undefined} [hostNameOf]
  */
-export function describeNotification(n, t, titleOf = () => '') {
-  const live = n.target?.sessionId ? titleOf(n.target.sessionId) : '';
+export function describeNotification(n, t, titleOf = () => '', hostNameOf = () => null) {
+  const description = describeOwn(n, t, titleOf);
+  const hostName = n.hostId ? hostNameOf(n.hostId) : null;
+  if (!hostName) return description;
+  return { ...description, place: description.place ? placeLabel({ hostName, folderName: description.place }) : hostName };
+}
+
+/** ホストを問わない見せ方 */
+function describeOwn(n, t, titleOf) {
+  const live = !n.hostId && n.target?.sessionId ? titleOf(n.target.sessionId) : '';
   const title = live || n.title || '';
   const name = n.actor?.name || '';
   const open = n.kind === 'wait' && n.resolvedAt == null;
@@ -113,8 +124,8 @@ export function notificationTarget(n) {
 }
 
 export function mountClientNotificationInbox({
-  uiStore, conversationSupport, openNotificationTarget, state, narrowView,
-  createNotificationInbox, registerNotificationArea, hosts, invokeOn,
+  uiStore, invoke, openNotificationTarget, state, narrowView,
+  createNotificationInbox, registerNotificationArea, hosts, invokeOn, hostName, conversationRows,
 }) {
   // 通知の画面（web/ui/data/notification-inbox.mjs が件数と一覧、web/ui/conversation-support/NotificationList.tsx が左の一覧）
   // ToDo の返事待ちの行は、会話・スレッドを開き終えたら、開いた先の ToDo にその項目を見せてもらう（web/todo-reveal.mjs）
@@ -127,10 +138,10 @@ export function mountClientNotificationInbox({
     return opened;
   };
   const notificationInbox = createNotificationInbox({ store: uiStore,
-    invoke: conversationSupport.invoke, openTarget, narrow: () => narrowView.matches, hosts, invokeOn });
+    invoke, openTarget, narrow: () => narrowView.matches, hosts, invokeOn });
   registerNotificationArea({
-    store: uiStore, actions: notificationInbox, t, relTime,
-    titleOf: id => { const title = state.sessions.find(s => s.id === id)?.title; return title && title !== '(no title)' ? title : ''; },
+    store: uiStore, actions: notificationInbox, t, relTime, hostName,
+    titleOf: id => { const title = conversationRows.find(id, '')?.title; return title && title !== '(no title)' ? title : ''; },
   });
 
   return {

@@ -1,4 +1,4 @@
-import { placeKey } from './host-ref.mjs';
+import { placeKey, matchesPanelHost } from './host-ref.mjs';
 import { dismissPopup } from './dismiss-popup.mjs';
 import { createTodoTabs } from './session-todo-tabs.mjs';
 // 会話の ToDo のパネル（承認済み 2026-11-19。モック temporary/mockups/session-todo.html の createTodo・createFrame を移したもの）。
@@ -1513,7 +1513,10 @@ export function createSessionTodo(o) {
       return;
     }
     if (ev?.type === 'todoListChanged') {
-      if (S.session === `list:${ev.listId}` && ev.rev > S.rev) void reload();
+      if (matchesPanelHost(sourceHost, S.hostId) && S.session === `list:${ev.listId}` && ev.rev > S.rev) {
+        if (isOpen && !boardActive) void reload();
+        else needsOpenReload = true;
+      }
       return;
     }
     if (ev?.type !== 'todosChanged') return;

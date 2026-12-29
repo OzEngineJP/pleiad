@@ -65,7 +65,7 @@ PLEIAD_BACKENDS=fake PLEIAD_DATA="${testDir:?}" PLEIAD_PORT=7499 node core/serve
 ## デスクトップ版（Electron）
 
 - Electron の実機確認は、一時の `userData`・一時のデータ置き場・`PLEIAD_BACKENDS=fake` を指定した小さな入口から `desktop/main.cjs` を起動し、本物のデータとインストール版に触れない。起動したプロセスは必ず上限付きで待ち、確認後に自分が立てたものだけを止める。
-- 画面が落ちた後の復帰は `tests/desktop/renderer-crash-smoke.cjs`、更新の切り替えは `node tests/run.mjs desktop-switch --jobs 1` で確かめる。更新ロック、旧サーバーの通常停止、実行中の子を残した新サーバーの起動、失敗時の旧版復旧を見る。
+- 画面が落ちた後の復帰は `tests/desktop/renderer-crash-smoke.cjs`、更新の切り替えは `node tests/run.mjs desktop-switch --jobs 1`、別のホストのページが別窓に読み込まれることは `node tests/desktop/host-page-window.mjs`、右パネルに埋め込んだ別のホストのページが手元の Cookie・ほかのホスト・主の窓に届かないことは `node tests/browser/host-page-origin.mjs` と `node tests/desktop/host-page-origin.mjs` で確かめる（Electron の 2 本は窓を人の画面に出さず、それぞれ約 20 秒）。更新ロック、旧サーバーの通常停止、実行中の子を残した新サーバーの起動、失敗時の旧版復旧を見る。
 - Windows でインストーラーを使う更新試験は `scripts/zero-downtime/stage1-7/` の `ZdTestPleiad`（`test.pleiad.zdtest`、`ZdTestPleiad.exe`、ポート 17420）で行う。`PLEIAD_DATA` と `PLEIAD_RUNTIME_DIR` は試験専用にし、導入先・設定（userData）・更新キャッシュも利用者の版と分ける。`tests/unit/zdtest-isolation.mjs` と `lib.mjs` の `assertIsolated` で分離を確認するまで実行しない。再起動後も試験用の設定を使うことを確かめる。
 - 本体の窓を持たない確認用ハーネスでは `app.on('window-all-closed', () => {})` を付け、最後の窓を閉じてもプロセスが終わらないようにする。終了の記録は `app.quit()` の後ろではなく `exit` イベントで同期的に書く。
 - 同梱の `agent-browser` や Chrome の確認は専用の User Data・専用の会話で行う。終わったら PID とデータ置き場で自分の試験用プロセスだけを片付ける。ほかの会話の常駐 Chrome や `ply-ab-*` をまとめて止めない。

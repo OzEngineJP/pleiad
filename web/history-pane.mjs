@@ -367,7 +367,7 @@ export function createHistoryPane(hooks) {
    * backend は発言に backend が無いときの発言者。account はその会話のアカウント（発言者のモデル名は、そのアカウントの一覧で引く。Mythos など一覧がアカウントごとに違うモデルの名前が生の ID に戻らないように）。sessionId は Web 検索の失敗に接続先の一文を足すときに引く会話。
    * user を渡すと人の発言をそれで描く（詳細の最初の発言の「依頼」）
    */
-  function historyRow(m, { index, cont = false, refs = [], prev = null, readonly = false, linkCards = false, backend, account = '', sessionId = currentSession(), user = null, presents = [] } = {}) {
+  function historyRow(m, { index, cont = false, refs = [], prev = null, readonly = false, linkCards = false, backend, account = '', sessionId = currentSession(), hostId = hooks.hostId, user = null, presents = [] } = {}) {
     const system = systemHistoryNode(m, !readonly && Boolean(historyBodies));
     if (system !== undefined) {
       const repeated = system?.matches('.m.sys.interrupted') && prev?.querySelector(':scope .m.sys.interrupted');
@@ -385,7 +385,7 @@ export function createHistoryPane(hooks) {
       const cards = (m.toolCalls ?? []).map((c) => {
         const projection = historyBodies;
         const card = renderToolCall(c.name, c.input, { id: c.id, at: c.at, startedAt: c.startedAt, endAt: c.endAt,
-          lazyInput: lazyInputOf(c, sessionId), projectTool: projection, deferred: true, deferInput: true });   // 閉じたカードの入力の中身（面・詳細・端末）は、開くまで描かない（主の会話も。開くときの React の反映が会話の長さによらず重いため）
+          hostId, sessionId, lazyInput: lazyInputOf(c, sessionId), projectTool: projection, deferred: true, deferInput: true });   // 閉じたカードの入力の中身（面・詳細・端末）は、開くまで描かない（主の会話も。開くときの React の反映が会話の長さによらず重いため）
         if (c.result) {
           // endAt（正規化が tool_result の時刻を持つとき）を結果に乗せて渡す。畳んだ仮の発言は result.at（サーバーの時計）が既にある
           const res = c.result && typeof c.result === 'object' ? { ...c.result, at: c.endAt ?? c.result.at } : c.result;

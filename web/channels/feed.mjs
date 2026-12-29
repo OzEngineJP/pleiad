@@ -39,7 +39,7 @@ import { announce } from '../message-actions.mjs';
 import { penGlyph, saveTail } from '../resend-band.mjs';
 import { removePost, watchRemovals, maskPending, shownRows } from './post-removal.mjs';
 import { show as showRow, hide as hideRow, swap as swapRow } from '../motion.mjs';
-import { runVocab } from './agent-run.mjs';
+import { runVocab, viewRows } from './agent-run.mjs';
 import { ARCHIVE_STATUS } from './thread-statuses.mjs';
 import { threadMenuItems, statusMenuItems, threadWrites, threadActs, UNDO_MS } from './thread-menu.mjs';
 import { hostOrOwnOrNull, isOtherHost, ownHostIdOrNull } from '../host-ref.mjs';
@@ -236,7 +236,9 @@ export function createFeed(services) {
   const postOf = (id) => S.index.get(id) ?? others.get(id);
   const summaryOf = (id) => S.summaries[id] ?? others.find(id)?.summary;
   const threadOf = (id) => S.threads[id] ?? others.find(id)?.thread;
-  const rowOf = (id) => S.rows.get(id) ?? others.find(id)?.row;
+  const rowOf = (id) => S.rows.get(id) ?? others.row(id);
+  // スレッドの操作の宛先。ほかのホストのスレッドは、流れに投稿を読んでいなくても（ボードのカード）行の口からホストが分かる
+  const hostOfThread = (id) => hostOf({ hostId: others.hostId(id) });
   let archiveRevision = 0;
   let archivePostChanges = null;
   const narrow = () => window.matchMedia?.('(max-width: 700px)').matches;
@@ -267,7 +269,7 @@ export function createFeed(services) {
     marksOf: (id) => threadMarks('post', id),
     // 一覧を閉じて一部だけ読んでいる間は行が無いことがある: 足してもらい、届いたら名前を描き直す
     sessionTitle: (id) => {
-      const title = host.state?.sessions?.find((s) => s.id === id)?.title ?? null;
+      const title = viewRows(host).find((s) => s.id === id)?.title ?? null;
       if (title == null && id) void host.ensureListRows?.([id]).then((added) => { if (added && S.ready && !root.hidden) repaintAll(); });
       return title;
     },
@@ -906,7 +908,7 @@ export function createFeed(services) {
     const row = rowOf(id);
     const th = threadOf(id);
     if (!row && !th) return null;
-    const at = S.rows.has(id) || S.threads[id] ? S.hostId : others.get(id)?.hostId ?? S.hostId;
+    const at = S.rows.has(id) || S.threads[id] ? S.hostId : others.hostId(id) ?? S.hostId;
     // 動いていないスレッドの写しは live を持たない。出来事の写し（th）が新しいので、欠けた live は行の古い値で埋めない
     const live = th ? { live: th.live, liveSince: th.liveSince } : {};
     return threadMarkState({ ...row, ...th, ...live, unread: row?.unread ?? false }, host.activityForHost?.(at) ?? host.state ?? {}, { remote: Boolean(at) });
@@ -927,7 +929,8 @@ export function createFeed(services) {
   }
   const clearMarks = () => { for (const m of Object.values(markCache)) m.clear(); lastBoardSig = null; };
   let lastBoardSig = null;
-  const boardSig = () => [...S.rows.keys()].map((id) => `${id}:${markSig(markStateOf(id))}`).join('\n');
+  // ほかのホストのカードも見る（印はそのホストの稼働状況から。題・状態・返信の数は行の口の印で）
+  const boardSig = () => [...S.rows.keys(), ...others.rows().map((r) => r.id)].map((id) => `${id}:${markSig(markStateOf(id))}`).join('\n') + `\n${others.sig()}`;
   /** 始めるホストが替わった・止まった・戻った時だけ、入力欄を描き直す */
   function paintStart() {
     if (!S.channel || root.hidden) return;
@@ -964,7 +967,11 @@ export function createFeed(services) {
   const organizable = () => !S.channel?.archivedAt && Array.isArray(S.channel?.threadStatuses);
   /** 目次と描いた行を先に動かす（知らせ channelThread が後で正す） */
   function setLocalStatus(threadId, statusId) {
-    if (others.get(threadId)) { others.setStatus(threadId, statusId, statusId === ARCHIVE_STATUS ? 'archive' : statusSet().find((s) => s.id === statusId)?.name ?? null); return; }
+    if (others.hostId(threadId)) {
+      others.setStatus(threadId, statusId, statusId === ARCHIVE_STATUS ? 'archive' : statusSet().find((s) => s.id === statusId)?.name ?? null);
+      paintBoard();
+      return;
+    }
     const row = S.rows.get(threadId);
     const before = boardStatusOf(row ?? { statusId: S.threads[threadId]?.statusId ?? '' });
     if (boardTotals && before !== statusId) {
@@ -981,7 +988,7 @@ export function createFeed(services) {
     if (postEls.has(threadId)) repaint(threadId);
     paintBoard();
   }
-  const writes = threadWrites({ invoke: (op, args) => hostOf(others.get(args.threadId)).invoke(op, args), channelId: () => S.id, t, notify,
+  const writes = threadWrites({ invoke: (op, args, threadId = args.threadId) => hostOfThread(threadId).invoke(op, args), channelId: () => S.id, t, notify,
     statusOf: statusIdOfRoot, local: setLocalStatus,
     statuses: (channel) => { if (S.channel) S.channel.threadStatuses = channel.threadStatuses; } });
   /** 根の投稿のスレッドの項目（流れの ⋯）。状態の組を持たない人どうしの DM・返信・古いホストには置かない */
@@ -989,8 +996,9 @@ export function createFeed(services) {
     if (p.threadId || !Array.isArray(S.channel?.threadStatuses)) return null;
     const id = p.id;
     const th = threadOf(id);
-    const row = rowOf(id) ?? { threadId: id, statusId: statusIdOfRoot(id), title: th?.title ?? '', sessions: th?.sessions ?? {} };
-    return threadMenuItems({ t, row, carry: carryItems(host, { ...row, hostId: others.get(id)?.hostId ?? S.hostId, threadId: id }, S.channel),
+    // ほかのホストの行は状態を名前で持つので、id にしてから渡す（アーカイブ済みは［アーカイブから戻す］になる）
+    const row = { ...(rowOf(id) ?? { threadId: id, title: th?.title ?? '', sessions: th?.sessions ?? {} }), statusId: statusIdOfRoot(id) };
+    return threadMenuItems({ t, row, carry: carryItems(host, { ...row, hostId: others.hostId(id) ?? S.hostId, threadId: id }, S.channel),
       statuses: statusSet(), writable: organizable(), act: threadActs(writes, id, {
       notify, botName: (botId) => S.bots.get(botId)?.name ?? botId, renamed: reloadRows }) });
   }
@@ -1014,6 +1022,7 @@ export function createFeed(services) {
   function paintBoard() {
     if (!boardOn()) return;
     lastBoardSig = boardSig();
+    others.index();
     // ボードから送って行がまだ行き先の状態で届いていないスレッドは、行を隠して回る印のカードだけ出す
     const waiting = pendingThreads.filter((p) => !landed(p));
     const hide = new Set(waiting.map((p) => p.id).filter(Boolean));
@@ -1047,7 +1056,8 @@ export function createFeed(services) {
       draft: compose ? { group: compose.group, text: firstLine(), seq: compose.seq } : null,
       pending: waiting,
       focusNew,
-      onMove:(threadId, statusId) => void (others.offline(threadId) ? null : statusId === ARCHIVE_STATUS ? writes.archive(threadId) : writes.move(threadId, statusId)),
+      onMove:(threadId, statusId) => void (others.offline(threadId) ? failedStatus(new Error(t('app.notConnected')))
+        : statusId === ARCHIVE_STATUS ? writes.archive(threadId) : writes.move(threadId, statusId)),
       onFold: (name, folded) => {
         const names = ['', ...statusSet().map((s) => s.name)];
         const mine = new Set(viewPref.fold.filter((n) => names.includes(n)));

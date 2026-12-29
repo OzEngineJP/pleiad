@@ -101,6 +101,7 @@ export function wireHistory() {
     paintPendingPerms: app.paintPendingPerms, permissionCard: app.permissionCard, questionCard: app.questionCard, renameHandoffCards: app.renameHandoffCards, renderDetailApproval: app.renderDetailApproval, rowApprovalCard: app.rowApprovalCard,
     settleSettingCards: app.settleSettingCards, stopComputer: app.stopComputer, traceWaitingDraw: app.traceWaitingDraw, paintWaitingCards: app.paintWaitingCards,
   } = createApprovalPresentation({
+    get conversationRows() { return app.conversationRows; },
     $: app.$, activeBackendId: app.activeBackendId, activity: app.activity, append: app.append, approvals: app.approvals, get bg() { return app.bg; },
     get browserEntry() { return app.browserEntry; }, get browserSettings() { return app.browserSettings; }, capsOf: app.capsOf,
     get channelsUi() { return app.channelsUi; }, chromeAgentName: app.chromeAgentName, closeTurnEl: app.closeTurnEl, get controls() { return app.controls; },
@@ -138,7 +139,7 @@ export function wireHistory() {
 
   ({ receiveHistorySettings: app.receiveHistorySettings, receiveHistoryLineage: app.receiveHistoryLineage, applyHistoryEvent: app.applyHistoryEvent } = createHistoryEvents({
     state: app.state, paintContextStrip: app.paintContextStrip, settleSettingCards: app.settleSettingCards, sessionStore: app.sessionStore, onComputerState: app.onComputerState, acceptCompaction: app.acceptCompaction, acceptRebuild: app.acceptRebuild,
-    closedQuestions: app.closedQuestions, trackSwitch: app.trackSwitch, mainView: app.mainView,
+    closedQuestions: app.closedQuestions, trackSwitch: app.trackSwitch, mainView: app.mainView, conversationRows: app.conversationRows,
   }));
 
   /**
@@ -154,6 +155,7 @@ export function wireHistory() {
    */
   // claude.ai のログイン（使用量の認可）を待っている失敗の行（アカウントの id → 済んだ・失敗・取り消しを渡す口）
   app.connectorLogin = createConnectorLogin({
+    get conversationRows() { return app.conversationRows; },
     get claudeAccounts() { return app.claudeAccounts; }, state: app.state, conversationRequests: app.conversationRequests, resendFailedTurn: app.resendFailedTurn,
     composerError: app.composerError,
     present: app.historyBodies.connectorsFailure,

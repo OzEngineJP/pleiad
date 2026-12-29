@@ -5,10 +5,12 @@ import { N } from '../lib/dom-stub.mjs';
 import { readFile } from 'node:fs/promises';
 import { createMainControls } from '../../web/composer/main-controls.mjs';
 import { channelHosts } from '../../web/workspace-hosts.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
 import { createSessionSettings } from '../../web/ui/data/session-settings.mjs';
 import { createClientRuntime } from '../../web/client-runtime.mjs';
 import { endpointOf } from '../../web/agent-connections.mjs';
 import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
+import { testRows } from '../lib/conversation-rows.mjs';
 
 export const name = 'agent-accounts-ui';
 export const title = 'Account request cache, composer account policy and client synchronization keep stale responses apart (the panel itself: tests/browser/react-agent-accounts.test.tsx)';
@@ -89,6 +91,7 @@ export default async function test(t) {
       const sessionStore = createSessionStore({ cmd: effortCmd });
       const runtime = createClientRuntime({ isConnected: () => true });
       const ports = { ...state, runtime, sessionStore, draftView: () => ({}), endpointOf,
+        get conversationRows() { return testRows(ports); },
         vocabKey, vocabReady, defaultModelOf, effortsLoader, effortsView, noEfforts: () => ({ '': {} }),
         justCreated: () => false, activeBackendId: () => 'codex', turnSettings: createSessionSettings({}),
         capsOf: () => ({ accounts: 'agent', compatEndpoints: false }),
@@ -250,10 +253,12 @@ export default async function test(t) {
       asks[2].resolve({ git: { branch: 'updated' } });
       await Promise.all([fresh, sameFresh]);
       const directory = { path: 'D:/first', dirs: [] };
+      const hostId = 'a'.repeat(26);
+      setOwnHostSource(() => hostId);
       const browse = store.listFolders(directory.path);
       const verify = store.listFolders(directory.path);
       assert.equal(asks.length, 4);
-      assert.deepEqual(asks[3].args, { path: directory.path });
+      assert.deepEqual(asks[3].args, { path: directory.path, hostId });
       asks[3].resolve(directory);
       assert.deepEqual(await Promise.all([browse, verify]), [directory, directory]);
       const next = store.listFolders(directory.path);
@@ -346,6 +351,7 @@ export default async function test(t) {
       check('auth-expired row of a local conversation is not elsewhere');
     }
   } finally {
+    setOwnHostSource(null);
     await i18n.setLanguage(originalLanguage);
     if (globals.document === undefined) delete globalThis.document; else globalThis.document = globals.document;
     if (globals.window === undefined) delete globalThis.window; else globalThis.window = globals.window;

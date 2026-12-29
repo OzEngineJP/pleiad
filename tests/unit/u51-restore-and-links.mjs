@@ -143,8 +143,8 @@ export default async function (t) {
         routes.initialNativeAddress?.sessionId === 'rem-s1' && routes.initialNativeAddress?.hostId === MAC);
 
       routes.noteNativeAddress({ sessionId: 'rem-s2', hostId: WIN });
-      t.ok('リモートの会話を表示しても URL の履歴（frame.noteNative）には載せず、保存値（VIEW_KEY）は更新する',
-        frameNoted.length === 0
+      t.ok('リモートの会話を表示しても URL の履歴と保存値にホストも残す',
+        frameNoted.at(-1)?.hostId === WIN
         && readAddress(ls, { workspaceId: 'ws-a' })?.sessionId === 'rem-s2'
         && readAddress(ls, { workspaceId: 'ws-a' })?.hostId === WIN);
 
@@ -353,7 +353,8 @@ export default async function (t) {
       openChannel: async target => { channels.push(target); return true; },
       openSettings: () => {},
       closeDrawer: () => {},
-      resolveSession: () => ({ bot: true }),
+      // 手元の一覧で引いた行を、ほかのホストの会話に使わない（ほかのホストは、そのホストの行で引く）
+      resolveSession: (_id, hostId) => (hostId ? null : { bot: true }),
     });
     await nav.open({ sessionId: 'sess-remote', hostId: HOST_A });
     t.ok('通知からのリンク解決はリモート hostId をそのまま openSession へ渡す',

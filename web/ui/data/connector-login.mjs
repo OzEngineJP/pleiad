@@ -21,7 +21,7 @@ export function createConnectorLogin(dependencies) {
     const b = ev ? state.backends.find((x) => x.id === ev.backend) : null;
     // 委譲の子の会話は、ログインし直しても自動で送り直さない（親がすでに頼み直しているかもしれないため）。
     // 開き直した行（ev.noResend）も同じ。済んでいれば「✓ ログインし直しました」だけを出す
-    const child = Boolean(sessionId && state.sessions?.find((s) => s.id === sessionId)?.delegation);
+    const child = Boolean(sessionId && dependencies.conversationRows.find(sessionId)?.delegation);
     const noResend = Boolean(ev?.noResend || child);
     const initialDone = Boolean(noResend && ev?.stored && acct && acct.usageLogin && !acct.usageExpired);
     const on = {

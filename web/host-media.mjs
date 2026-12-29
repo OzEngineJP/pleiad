@@ -7,6 +7,7 @@ import { isOwnHost } from './host-ref.mjs';
 // 手元（ホスト 1 つ・手元の会話）はこれまでどおり、URL を変えずに描く。
 
 const HOST_MEDIA = /^\/(?:local-file|present-body)\?/;
+export const COMPUTER_SHOT = /^\/computer-shot\/[0-9a-f]{32}\.jpg$/;
 // 覚えておく blob の数。追い出した blob の URL は放す（描いた <img> は読み終えているので消えない）
 const KEEP = 120;
 
@@ -20,7 +21,7 @@ export function installHostMedia(next) {
   resetHostMedia();
 }
 
-export const isHostMediaUrl = (url) => typeof url === 'string' && HOST_MEDIA.test(url);
+export const isHostMediaUrl = (url) => typeof url === 'string' && (HOST_MEDIA.test(url) || COMPUTER_SHOT.test(url));
 
 const queryOf = (url) => new URLSearchParams(url.slice(url.indexOf('?') + 1));
 
@@ -31,18 +32,25 @@ const queryOf = (url) => new URLSearchParams(url.slice(url.indexOf('?') + 1));
  * @param {{ hostId?: string|null, sessionId?: string|null }} [scope]
  */
 export function hostMediaTarget(url, scope = {}) {
-  if (!router || !isHostMediaUrl(url)) return null;
-  let host = scope?.hostId || null;
-  if (!host) {
-    const sessionId = scope?.sessionId || queryOf(url).get('sessionId');
-    host = sessionId ? router.knownHostOfSession(sessionId) : null;
-  }
+  if (!isHostMediaUrl(url)) return null;
+  return hostOfMedia({ hostId: scope?.hostId, sessionId: scope?.sessionId || queryOf(url).get('sessionId') });
+}
+
+/**
+ * 描く物の持ち主のホスト（手元は null）。URL を持たない物（可視化の束。web/visualize-frame.mjs）も、画像・本文と同じ決め方にする
+ * @param {{ hostId?: string|null, sessionId?: string|null }} scope
+ */
+export function hostOfMedia({ hostId, sessionId }) {
+  if (!router) return null;
+  let host = hostId || (sessionId ? router.knownHostOfSession(sessionId) : null);
   host ??= router.currentHostId;
   return host && !isOwnHost(host) ? host : null;
 }
 
 /** ほかのホストへ送る URL。会話だけの接続（Plus のブラウザー）は会話の添付しか読ませないので、会話が分かれば sessionId を付ける */
 function hostPath(url, host, scope) {
+  // 操作画像は会話限定の接続には配らない。ホストが元のパスで閲覧可否を判定する。
+  if (COMPUTER_SHOT.test(url)) return url;
   const query = queryOf(url);
   if (query.get('sessionId')) return url;
   const sessionId = scope?.sessionId || (router.currentHostId === host ? router.currentSessionId : null);
