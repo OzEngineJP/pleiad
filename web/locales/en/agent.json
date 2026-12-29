@@ -1276,6 +1276,10 @@
         "summary": "Return whether you are logged in to an agent (installed, logged in). No email address or token is returned. Login and logout are for the screen only.",
         "backend": "Agent id. Omit for the default agent.",
         "probe": "true launches the CLI to check interactively (explicit human action only; never on passive refreshes or periodic checks)."
+      },
+      "updateCli": {
+        "summary": "Update an agent's CLI to the newer version. Only the executable in use is updated, and the call waits until it finishes (running conversations are not stopped). state is done (no newer version left), denied (no permission), failed or manual (installed in a way Pleiad cannot update). Use it only when a person asked.",
+        "backend": "Agent id (claude, codex)."
       }
     },
     "errors": {

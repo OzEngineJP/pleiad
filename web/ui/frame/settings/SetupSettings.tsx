@@ -12,8 +12,8 @@ export interface SetupSettingsOptions {
   shell?: ShellToolSource;
 }
 
-export function SetupSettings({ options, usage, agent, t }: {
-  options: SetupSettingsOptions; usage?: UsageSettingsOptions; agent?: string; t: Translate;
+export function SetupSettings({ options, usage, agent, toUpdate, t }: {
+  options: SetupSettingsOptions; usage?: UsageSettingsOptions; agent?: string; toUpdate?: boolean; t: Translate;
 }) {
   const usageRef = useRef<HTMLDivElement>(null);
   // 「使用量」へ飛んできたとき（path の 2 つ目が usage）は、接続先の一覧を飛ばして使用量の先頭に合わせる
@@ -64,7 +64,7 @@ export function SetupSettings({ options, usage, agent, t }: {
 
   return <div id="settingsAgentSlot">
     <div id="agentControls" ref={controlsRef}>
-      <AgentConnections source={options.connections} agent={toUsage ? undefined : agent} live={setLive} t={t} />
+      <AgentConnections source={options.connections} agent={toUsage ? undefined : agent} toUpdate={toUpdate} live={setLive} t={t} />
       <p id="authLive" className="visually-hidden" role="status" aria-live="polite">{live}</p>
       <Button className="btn" id="refreshAgents" disabled={busy} onClick={() => void recheck()}>
         {t('settings.agents.recheck')}

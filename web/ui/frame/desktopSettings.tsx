@@ -89,7 +89,7 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
     id: 'setup', group: 'application', get label() { return t('settings.nav.connections'); },
     loadBody: async () => {
       const { SetupSettings } = await import('./settings/SetupSettings');
-      return ({ path }) => <SetupSettings options={setup} usage={usage} agent={path[0]} t={t} />;
+      return ({ path }) => <SetupSettings options={setup} usage={usage} agent={path[0]} toUpdate={path[1] === 'update'} t={t} />;
     },
   });
   if (apiKeys) entries.push({
