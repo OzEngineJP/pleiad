@@ -47,7 +47,7 @@ const DATA_SECRET_FILES = [
   'mcp-secrets.json', 'agent-account-secrets.json', 'compat-endpoint-secrets.json', 'voice-secrets.json', 'api-key-secrets.json',
   'secret-values.json', 'plus-secrets.json', 'webhook-secrets.json', 'claude-account-secrets.json', nodePath.join('remote', 'secrets.json'),
 ];
-/** userData の中の秘密のファイル（リモートの端末の資格情報。desktop/remote-windows.cjs） */
+/** userData の中の秘密のファイル（リモートの端末の資格情報。desktop/remote-hosts.cjs） */
 const USER_DATA_SECRET_FILES = [nodePath.join('remote-hosts', 'secrets.json')];
 const PERMISSION_PANES = [
   'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',

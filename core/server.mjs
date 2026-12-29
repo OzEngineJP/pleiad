@@ -17280,7 +17280,7 @@ mainPort.on("message", async ({ data }) => {
       mainPort.postMessage({ type: 'plus-token', id: data.id, ok: false, error: String(e?.message ?? e), uid: plusSession.snapshot().uid, apiBase: plusConfig.apiBase });
     }
   }
-  // 端末の券を取る api の呼び出し（desktop/remote-windows.cjs。証明は端末の鍵を持つ main が作る）。通すのは券の 2 つの口だけ
+  // 端末の券を取る api の呼び出し（desktop/remote-hosts.cjs。証明は端末の鍵を持つ main が作る）。通すのは券の 2 つの口だけ
   if (data?.type === 'plus-ticket') {
     const reply = await answerPlusTicket(data, {
       admission: plusAdmission, session: plusSession, request: plusTicketRequest,

@@ -1,5 +1,5 @@
 // デスクトップの手元の窓から、ホストごとの端末内プロキシへ張る口（U-1-0）。
-// main（desktop/remote-windows.cjs）が信頼済みの窓にだけ返す URL とトークンで /ws へつなぎ、
+// main（desktop/remote-hosts.cjs）が信頼済みの窓にだけ返す URL とトークンで /ws へつなぎ、
 // HTTP は GET/HEAD を端末内プロキシから直接の stream で読み、それ以外は main の橋（hostConnections.http）で取る。
 
 import { DISCONNECT_DELAY_MS } from './connection-status.mjs';
