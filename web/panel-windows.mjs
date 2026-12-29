@@ -127,7 +127,7 @@ const isVideo = tab => !tab?.local || tab.mode === 'chrome';
  * 窓へ渡す形。端末内のページ（iframe で映せるもの）と、PC 版（chrome: true）では映像のタブ（kind: 'chrome'。会話の AI のブラウザーを窓で映す）。
  * ブラウザー版の popup はサーバーにつながっていないので、映像のタブは持ち出せない
  */
-export function windowTab(tab, label, { chrome = false, sessionId = null, hostOf = () => null, origin = globalThis.location?.origin } = {}) {
+export function windowTab(tab, label, { chrome = false, sessionId = null, hostOf = () => null, originOf = () => globalThis.location?.origin } = {}) {
   if (!tab) return null;
   if (isVideo(tab)) {
     const target = tab.chromeId ?? tab.targetId, session = tab.sessionId ?? sessionId;
@@ -141,7 +141,7 @@ export function windowTab(tab, label, { chrome = false, sessionId = null, hostOf
     // 別ホストの会話のページ: ファイルのページは行き先を含まないパスだけを渡し、main がそのホストの接続の記録から行き先を付ける
     // （desktop/preview-windows-logic.cjs の hostTab）。隔離のページ（HTML・可視化）は、そのホストの応答の URL のまま渡して main が確かめる
     const url = new URL(tab.url);
-    return { url: url.origin === origin ? url.pathname + url.search + url.hash : tab.url, title: label(tab) || '', sessionId: tab.sessionId ?? null, hostId };
+    return { url: url.origin === originOf(tab.sessionId ?? sessionId) ? url.pathname + url.search + url.hash : tab.url, title: label(tab) || '', sessionId: tab.sessionId ?? null, hostId };
   }
   return { url: tab.url, title: label(tab) || '', sessionId: tab.sessionId ?? null };
 }
@@ -208,9 +208,10 @@ export function createWindowPage({ pageRequest, notify = () => {} }) {
  * @param {(text: string) => void} o.notify
  * @param {() => boolean} [o.phone]
  * @param {(sessionId: string | null) => string | null} [o.hostOf]  会話が別ホストのものなら、そのホスト（自分のホストは null）
+ * @param {(sessionId: string | null) => string | null} [o.originOf]  会話のページの origin（別ホストの会話はそのホストのもの。web/host-page-frame.mjs）
  * @param {() => number[]} [o.framePorts]  隔離のリスナーのポート（窓の iframe に入れてよい localhost のポート。主のポートのほかはこれだけ）
  */
-export function createPanelWindows({ strip, tabs, current, label, release, receive, notify, session = () => null, pageRequest = null, phone = () => false, framePorts = () => [], hostOf = () => null, host = globalThis }) {
+export function createPanelWindows({ strip, tabs, current, label, release, receive, notify, session = () => null, pageRequest = null, phone = () => false, framePorts = () => [], hostOf = () => null, host = globalThis, originOf = () => host.location?.origin }) {
   const shell = desktopBridge(host);
   const remote = Boolean(remoteBridge(host));
   const bridge = shell?.previewWindows ?? null;
@@ -218,7 +219,7 @@ export function createPanelWindows({ strip, tabs, current, label, release, recei
   const blocked = remote && !bridge;
   // 映像のタブは、この画面が映像を窓へ中継できる PC 版（橋に chromeSend がある）だけ窓へ出せる。
   // つなぎ先の画面も、PC 版が中継の口を渡していれば出せる（web/chrome-window-relay.mjs。映像はこの画面の接続から main を通って窓へ）
-  const shape = tab => windowTab(tab, label, { chrome: Boolean(bridge?.chromeSend), sessionId: session(), hostOf, origin: host.location?.origin });
+  const shape = tab => windowTab(tab, label, { chrome: Boolean(bridge?.chromeSend), sessionId: session(), hostOf, originOf });
   const channel = typeof BroadcastChannel === 'function' && !bridge ? new BroadcastChannel(PREVIEW_CHANNEL) : null;
   const popups = new Set();   // 開いたブラウザー版の popup（ページの頼みを受ける相手）
 
@@ -281,7 +282,6 @@ export function createPanelWindows({ strip, tabs, current, label, release, recei
   // 窓のタブを落としたが、この右パネルでは受けなかった（落としても何も起きない、を作らない）。foreign: ほかの画面で開いたタブ
   const offNotice = bridge?.onNotice?.(notice => {
     if (notice?.reason === 'foreign') notify(t('tabs:address.dropForeign'));
-    if (notice?.reason === 'host-page') notify(t('tabs:strip.remotePagesUnavailable'));
   });
 
   // ---- タブの帯の位置を main に知らせる（ほかの窓から drag してきたタブの落とし先） ----

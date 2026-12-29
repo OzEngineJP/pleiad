@@ -111,8 +111,9 @@ function setup({ platform = 'win32', connected = [] } = {}) {
   /** view のページから頼む（送り元はその view の本体フレーム） */
   const fromView = (view, raw, { frame = view.webContents.mainFrame } = {}) =>
     ipc.on.get('pleiad:preview-view-page')({ sender: view.webContents, senderFrame: frame }, raw);
+  const fireView = (view, channel, message, frame = view.webContents.mainFrame) => ipc.on.get(channel)({ sender: view.webContents, senderFrame: frame }, message);
   const advanceTimers = ms => { clock += ms; for (const t of timers.filter(x => x.at <= clock)) { if (!t.every) timers.splice(timers.indexOf(t), 1); t.fn(); } };
-  return { manager, wins, views, mainWin, addRemote, remotes, fire, invoke, sentOf, boot, fromView, metas, advanceTimers, raised, linked, released, prepared, setClock: v => { clock = v; } };
+  return { manager, wins, views, mainWin, addRemote, remotes, fire, invoke, sentOf, boot, fromView, fireView, metas, advanceTimers, raised, linked, released, prepared, setClock: v => { clock = v; } };
 }
 
 export default async function(t) {
@@ -786,11 +787,24 @@ export default async function(t) {
     s.fromView(s.views[0], JSON.stringify({ type: 'use-text', text: 'x', sessionId: 's1' }), { frame: { url: page('h1') } });
     assert.equal(s.sentOf(s.mainWin, 'pleiad:preview-page-request').length, 1);
 
-    // 右パネルに入れる: ファイルはホストを付けて主の画面へ。パスの分からないページは窓に残して理由を出す
+    // コメント類の写し合い: 同じホストの view は 1 つだけを通し、主の画面だけがそのホストの view へ返せる
+    const said = { type: 'hello', sender: 'x' };
+    await s.invoke(s.mainWin, 'pleiad:preview-open', { tabs: [hostFile('h1', 's1', 'c.md')] });
+    const second = s.views.at(-1), extra = entry.tabs.at(-1);
+    for (const view of [s.views[0], second, s.views[1]]) s.fireView(view, 'pleiad:preview-view-channel', { channel: 'pleiad-preview-ink', data: said });
+    assert.deepEqual(s.sentOf(s.mainWin, 'pleiad:preview-host-channel'), [{ hostId: 'h1', channel: 'pleiad-preview-ink', data: said }], '1 つの view の知らせだけが、ホストを付けて主の画面へ届く');
+    for (const from of [remote, s.mainWin]) s.fire(from, 'pleiad:preview-host-channel', { hostId: 'h1', channel: 'pleiad-preview-ink', data: said });
+    s.fire(s.mainWin, 'pleiad:preview-host-channel', { hostId: 'h2', channel: 'pleiad-preview-ink', data: said });
+    assert.deepEqual([s.views[0], second, s.views[1]].map(view => s.sentOf(view, 'pleiad:preview-view-channel').length), [1, 0, 0], 'つなぎ先の画面からは流せず、ほかのホストの分は届かない');
+    assert.equal(s.sentOf(remote, 'pleiad:preview-host-channel').length, 0);
+    s.fireView(s.views[0], 'pleiad:preview-view-channel', { channel: 'pleiad-preview-ink', data: said }, { url: page('h1') });
+    assert.equal(s.sentOf(s.mainWin, 'pleiad:preview-host-channel').length, 1, '本体のフレーム以外からは受けない');
+    s.fire(s.mainWin, 'pleiad:preview-host-channel', {});
+    assert.deepEqual(s.sentOf(s.mainWin, 'pleiad:preview-host-channel').slice(1), [{ hostId: 'h1', channel: 'pleiad.preview', data: { type: 'session-wanted' } }], '読み直した主の画面は、開いたままの窓のホストを知る');
+    s.fire(entry.win, 'pleiad:preview-tab-closed', extra.id);
+
+    // 右パネルに入れる: 見ているページを、ホストを付けて主の画面へ
     const [fileTab, vizTab] = entry.tabs;
-    s.fire(entry.win, 'pleiad:preview-to-panel', vizTab.id);
-    assert.equal(entry.tabs.includes(vizTab), true);
-    assert.deepEqual(s.sentOf(s.mainWin, 'pleiad:preview-panel-notice'), [{ reason: 'host-page' }]);
     s.fire(entry.win, 'pleiad:preview-to-panel', fileTab.id);
     assert.deepEqual(s.sentOf(s.mainWin, 'pleiad:preview-receive'), [{ url: page('h1'), title: 'a.md', sessionId: 's1', kind: null, hostId: 'h1' }]);
 
@@ -798,6 +812,7 @@ export default async function(t) {
     await tick();
     assert.equal(s.manager.showsHost('h1'), true, '可視化が残っている間は接続を保つ');
     assert.deepEqual(s.released, []);
+    assert.equal(entry.tabs.includes(vizTab), true);
     s.manager.dropHost('h1');
     await tick();
     assert.equal(s.manager.showsHost('h1'), false);

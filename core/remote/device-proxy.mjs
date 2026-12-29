@@ -227,8 +227,10 @@ export class DeviceProxy extends EventEmitter {
   // ── HTTP ──
 
   async #onRequest(req, res, isolated = false) {
-    this.sockets.add(req.socket);
-    req.socket.once('close', () => this.sockets.delete(req.socket));
+    if (!this.sockets.has(req.socket)) {   // 1 本の線で続けて来る要求のたびに聞き手を足さない
+      this.sockets.add(req.socket);
+      req.socket.once('close', () => this.sockets.delete(req.socket));
+    }
     // h<印>.localhost はページの名前。自分のホストの名前だけに答え、ほかのホストの名前は隔離のページとしても通さない
     const embedded = isolated && isHostPageName(req.headers.host);
     if (embedded) isolated = false;

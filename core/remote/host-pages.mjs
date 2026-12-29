@@ -170,7 +170,8 @@ export class HostPageGate {
       let ticket = '';
       for await (const chunk of req) { ticket += chunk; if (ticket.length > 128) return refuse(413); }
       if (!this.redeem(ticket)) return refuse(401);
-      res.writeHead(204, { 'cache-control': 'no-store', 'set-cookie': `${HOST_PAGE_COOKIE}=${this.#secret}; HttpOnly; Secure; SameSite=None; Partitioned; Path=/_pleiad/` });
+      // 主の窓から見て別サイトの枠の中なので SameSite=None。Partitioned は付けない（ブラウザーがダウンロードの要求に付けず、ページの「保存」が断られる）
+      res.writeHead(204, { 'cache-control': 'no-store', 'set-cookie': `${HOST_PAGE_COOKIE}=${this.#secret}; HttpOnly; Secure; SameSite=None; Path=/_pleiad/` });
       res.end();
       return true;
     }

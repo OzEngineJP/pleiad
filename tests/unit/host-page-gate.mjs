@@ -55,7 +55,7 @@ export default async function(t) {
     const ticket = gate.issue(), opened = await redeem(ticket), again = await redeem(ticket);
     const set = opened.headers['set-cookie']?.[0] ?? '';
     t.ok('券は 1 回だけ Cookie に替わる', opened.status === 204 && again.status === 401 && !again.headers['set-cookie']);
-    t.ok('Cookie は JS から見えず、主の窓の中の枠に閉じ、プロキシのトークンとは別の値', ['HttpOnly', 'Secure', 'SameSite=None', 'Partitioned', 'Path=/_pleiad/'].every(part => set.includes(part)) && !/domain/i.test(set) && !set.includes(proxy.token));
+    t.ok('Cookie は JS から見えず、このホストの名前だけに置かれ、プロキシのトークンとは別の値', ['HttpOnly', 'Secure', 'SameSite=None', 'Path=/_pleiad/'].every(part => set.includes(part)) && !/domain/i.test(set) && !set.includes(proxy.token));
     let now = 0;
     const timed = new HostPageGate({ hostId: HOST_A, port: 1, now: () => now }), old = timed.issue();
     now = TICKET_MS;

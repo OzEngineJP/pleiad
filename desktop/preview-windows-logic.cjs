@@ -121,13 +121,6 @@ function hostTab(raw, ctx) {
   return { ...tab, hostPage: true };
 }
 
-/** ファイルのページ（/_pleiad/s/<会話>/file?path=…）のパス。ほかのページは null */
-function filePathOf(url) {
-  try {
-    const u = new URL(url);
-    return pageSessionOf(url) && u.pathname.endsWith('/file') ? u.searchParams.get('path') || null : null;
-  } catch { return null; }
-}
 
 /**
  * 窓の view（つなぎ先のファイルのページ）からの頼み。ページの bridge（web/pages/bridge.mjs の pleiadPage）が送る JSON の文字。
@@ -263,5 +256,5 @@ function createMoveTracker({ platform, quietMs = MAC_QUIET_MS }) {
 module.exports = {
   STRIP_HEIGHT, MIN_SIZE, DEFAULT_SIZE, SPARE_DELAY_MS, MERGE_POLL_MS, MAC_QUIET_MS,
   windowOptions, snapBreakers, hitTest, insertIndex, spawnBounds, pinsAsChild, createMoveTracker, sanitizeTab, pageMessage, pageReply,
-  chromeRequest, chromeMessage, remoteTab, hostTab, filePathOf, pageSessionOf, viewPageRequest, viewResult,
+  chromeRequest, chromeMessage, remoteTab, hostTab, pageSessionOf, viewPageRequest, viewResult,
 };

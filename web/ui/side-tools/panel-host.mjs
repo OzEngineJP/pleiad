@@ -11,9 +11,9 @@ export function panelHostKey(hostId, sessionId) {
 
 /**
  * pages: 右パネルに埋め込めるか。window: プレビューの窓（OS の窓）で開けるか（無ければ pages と同じ）。
- * ほかのホストのページは、右パネルの枠では読めない（プロキシが断る）が、窓には main がそのホストの行き先で開ける（desktop/host-pages.cjs）
+ * ほかのホストのページの行き先は PC 版の main だけが返せる（embeddable。web/host-page-frame.mjs の available）。返せない画面（ブラウザー版）の右パネルには出せない
  */
-export function pageCapsForHost(caps, hostId) {
-  if (!caps || isOwnHost(hostId)) return caps;
+export function pageCapsForHost(caps, hostId, embeddable = false) {
+  if (!caps || embeddable || isOwnHost(hostId)) return caps;
   return typeof caps === 'object' ? { ...caps, pages: false, window: Boolean(caps.pages) } : { pages: false, window: false };
 }
