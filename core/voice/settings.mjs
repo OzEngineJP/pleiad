@@ -20,6 +20,7 @@ export const DEFAULTS = Object.freeze({
   ttsModel: 'supertone/supertonic-3',
   ttsVoice: 'M2',
   supertonicVoice: 'M2',
+  cloudVoice: QWEN_VOICES[0],                           // クラウドのホストの通話で読む声（Qwen3-TTS の話者）。PC の声（ttsVoice）とは別に持つ
   sttModel: STT_DEFAULT,
   language: 'auto',                                     // auto は画面の言語（ja・en）。聞き取りの言語の指定
   callPages: true,                                      // 終わった通話をページに残す（この PC › 通話の記録。core/call/pages.mjs）
@@ -77,6 +78,10 @@ export function normalizeVoiceSettings(raw, { strict = false } = {}) {
     out.ttsVoice = standard(out.ttsVoice) ?? DEFAULTS.ttsVoice;
     out.supertonicVoice = out.ttsVoice;
   }
+  text('cloudVoice', VOICE);
+  const cloudSpeaker = QWEN_VOICES.find(v => v === out.cloudVoice.toLowerCase());
+  if (!cloudSpeaker) bad('cloudVoice', 'unknown');
+  out.cloudVoice = cloudSpeaker ?? QWEN_VOICES[0];
   text('sttModel', MODEL);
   if (out.sttModel !== LOCAL_STT_NANO && out.sttModel !== LOCAL_STT_2B) out.sttModel = DEFAULTS.sttModel;
   if (Object.hasOwn(src, 'language') && src.language !== undefined) {

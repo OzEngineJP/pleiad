@@ -15,7 +15,7 @@ export const voiceOps = [
       tts: z.object({
         supported: z.boolean(), activeModel: z.string(), phase: z.string(), preparing: z.boolean(),
         percent: z.number().optional(), reason: z.string().optional(),
-        downloadBytes: z.number(), fallbackBytes: z.number(),
+        downloadBytes: z.number(), fallbackBytes: z.number(), cloud: z.boolean().optional(),
       }),
       stt: z.object({
         supported: z.boolean(), activeModel: z.string(), phase: z.string(), preparing: z.boolean(),
