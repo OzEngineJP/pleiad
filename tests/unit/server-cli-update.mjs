@@ -7,6 +7,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { pathKey } from '../../core/cli-launcher.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
+import { installFakeClaude } from '../lib/fake-claude.mjs';
+import { waitFor } from '../lib/holder-harness.mjs';
 import { open } from '../lib/ws-client.mjs';
 import { setUpdateMode, updateRuns, writeUpdatableCli } from '../lib/fake-updatable-cli.mjs';
 
@@ -26,7 +28,11 @@ export default async function (t) {
   const stateDir = path.join(scratch, 'codex-state');
   for (const dir of [home, stateDir]) await fs.mkdir(dir, { recursive: true });
   const fakeCodex = pathToFileURL(path.join(ROOT, 'tests', 'lib', 'fake-codex.mjs')).href;
-  const claude = writeUpdatableCli(claudeDir, 'claude', OLD, NEW);
+  const fakeClaude = pathToFileURL(path.join(ROOT, 'tests', 'lib', 'fake-claude-cli.mjs')).href;
+  const claude = writeUpdatableCli(claudeDir, 'claude', OLD, NEW, fakeClaude);
+  if (process.platform === 'win32') await installFakeClaude(claudeDir, { cli: path.join(claudeDir, 'claude-fake.mjs') });
+  const node = path.join(claudeDir, path.basename(process.execPath));
+  await fs.link(process.execPath, node).catch(() => fs.copyFile(process.execPath, node));
   writeUpdatableCli(codexDir, 'codex', OLD, NEW, fakeCodex);
   setUpdateMode(claudeDir, 'denied');
   setUpdateMode(codexDir, 'ok');
@@ -37,7 +43,8 @@ export default async function (t) {
   const env = {
     PLEIAD_BACKENDS: 'claude,codex', PLEIAD_CLI_PUBLISHED_REGISTRY: `http://127.0.0.1:${registry.address().port}`,
     HOME: home, USERPROFILE: home, CODEX_HOME: path.join(home, '.codex'), CLAUDE_CONFIG_DIR: path.join(home, '.claude'),
-    LOCALAPPDATA: path.join(home, 'AppData', 'Local'), APPDATA: path.join(home, 'AppData', 'Roaming'),
+    // Windows のストアにある実物は候補に含めない。
+    LOCALAPPDATA: '', APPDATA: path.join(home, 'AppData', 'Roaming'),
     [pathKey(process.env)]: [claudeDir, codexDir].join(path.delimiter), PLEIAD_CODEX_BIN: '', PLEIAD_CLAUDE_BIN: '',
     FAKE_CODEX_LOG: path.join(scratch, 'fake-codex.jsonl'), FAKE_CODEX_STATE_DIR: stateDir,
   };
@@ -69,7 +76,41 @@ export default async function (t) {
     const pressed = [a.cmd('cliUpdate', { backend: 'claude' }), a.cmd('cliUpdate', { backend: 'claude' }), b.cmd('cliUpdate', { backend: 'claude' })];
     await b.waitFor(statusEvent('claude', s => s.update?.state === 'running'), { ms: WAIT, from: fromB });
     t.ok('更新中は、押していない画面にも出る', true);
-    await fs.writeFile(path.join(claudeDir, 'go'), '');
+    try {
+      await waitFor(() => updateRuns(claudeDir).length > before);
+      const send = { prompt: 'during update', sessionId: null, cwd: ROOT, backend: 'claude', mode: 'auto' };
+      const live = await b.runTurn(send, { ms: WAIT });
+      t.ok('更新中もファイルがあれば回を始める', live.outcome === 'ok', JSON.stringify(live.events.find(e => e.type === 'turnResult')));
+      await fs.unlink(claude);
+      const during = await b.cmd('cliSelectionStatus', { backend: 'claude' });
+      const auth = await b.cmd('authStatus', { backend: 'claude', probe: true });
+      const setup = await b.cmd('onboardingStatus');
+      t.ok('入れ替え中も更新前の版を返す', during.effective?.version === OLD);
+      t.ok('入れ替え中も認証の確認で未インストールにしない', auth.installed === true);
+      t.ok('入れ替え中もセットアップではインストール済み', setup.agents.find(x => x.id === 'claude')?.installed === true);
+      const turn = { ...send, sessionId: live.sessionId };
+      const mark = b.mark();
+      await b.cmd('runTurn', turn);
+      await b.cmd('abort', { sessionId: live.sessionId });
+      await b.waitFor(e => e.type === 'turnEnd' && e.sessionId === live.sessionId, { from: mark, ms: WAIT });
+      t.ok('待つ間に中断できる', b.turnResult(mark).outcome === 'aborted', String(b.turnResult(mark).outcome));
+      const settings = { backend: 'claude', model: '', effort: '', mode: 'auto', endpoint: '', account: '', cwd: ROOT, worktreePending: false };
+      const queued = { sessionId: live.sessionId, prompt: 'queued', settings };
+      const cancel = b.mark();
+      await b.cmd('sendMessage', { ...queued, messageId: 'cancel-during-update' });
+      await b.waitFor(e => e.type === 'contextUsage' && e.sessionId === live.sessionId, { from: cancel, ms: WAIT });
+      await b.cmd('messageAction', { sessionId: live.sessionId, messageId: 'cancel-during-update', action: 'cancel' });
+      await b.waitFor(e => e.type === 'turnEnd', { from: cancel, ms: WAIT });
+      t.ok('送信待ちの取り消しで更新を待たずに回が終わる', !b.since(cancel).some(e => e.type === 'userMessage.delivered' && e.messageId === 'cancel-during-update'));
+      const from = b.mark();
+      await b.cmd('sendMessage', { ...queued, messageId: 'send-during-update' });
+      await b.waitFor(e => e.type === 'contextUsage' && e.sessionId === live.sessionId, { from, ms: WAIT });
+      await fs.writeFile(path.join(claudeDir, 'go'), '');
+      await b.waitFor(e => e.type === 'turnEnd', { from, ms: WAIT });
+      t.ok('入れ替え中の新しい発言は更新後にそのまま届く', b.turnResult(from).outcome === 'ok' && b.since(from).some(e => e.type === 'userMessage.delivered' && e.messageId === 'send-during-update'), JSON.stringify(b.since(from).find(e => e.type === 'turnResult')));
+    } finally {
+      await fs.writeFile(path.join(claudeDir, 'go'), '');
+    }
     const results = await Promise.all(pressed);
     t.ok('重なった操作: 1 回だけ走り、全部が同じ結果を受け取る', updateRuns(claudeDir).length === before + 1 && results.every(r => r.effective.version === NEW && r.update === null && r.newerVersion === null),
       JSON.stringify({ runs: updateRuns(claudeDir).length - before, results: results.map(r => r.update) }));
@@ -79,12 +120,63 @@ export default async function (t) {
     await a.cmd('cliUpdate', { backend: 'claude' });
     t.ok('古くないとき: 押されても走らせない', updateRuns(claudeDir).length === before + 1);
 
+    // Windows の npm は claude.cmd を残したまま、先に本体を外し、仮のファイルを置く。
+    if (process.platform === 'win32') {
+      const body = path.join(claudeDir, 'node_modules', '@anthropic-ai', 'claude-code', 'cli.mjs');
+      const original = await fs.readFile(body);
+      for (const phase of ['消失', '仮ファイル']) {
+        writeUpdatableCli(claudeDir, 'claude', OLD, NEW, fakeClaude);
+        await fs.unlink(path.join(claudeDir, 'go'));
+        const count = updateRuns(claudeDir).length;
+        const updating = a.cmd('cliUpdate', { backend: 'claude' });
+        const from = b.mark();
+        try {
+          await waitFor(() => updateRuns(claudeDir).length > count);
+          if (phase === '消失') await fs.unlink(body);
+          else await fs.writeFile(body, 'process.exit(1)');
+          await b.cmd('runTurn', { prompt: 'during replacement', sessionId: null, cwd: ROOT, backend: 'claude', mode: 'auto' });
+          await b.waitFor(e => e.type === 'turnEnd', { from, ms: 800 }).catch(() => {});
+          t.ok(`本体の${phase}: 入口が残っていても待つ`, !b.since(from).some(e => e.type === 'turnEnd'));
+        } finally {
+          await fs.writeFile(body, original);
+          await fs.writeFile(path.join(claudeDir, 'go'), '');
+        }
+        await updating;
+        await b.waitFor(e => e.type === 'turnEnd', { from, ms: WAIT });
+        t.ok(`本体の${phase}: 更新後に届く`, b.turnResult(from).outcome === 'ok', JSON.stringify(b.since(from).find(e => e.type === 'turnResult')));
+      }
+    }
+
     // ---- 画面から渡したコマンド・パス・引数は使わない
     writeUpdatableCli(claudeDir, 'claude', OLD, NEW);
     await a.cmd('cliUpdate', { backend: 'claude', path: 'other', args: ['install'], command: 'other' });
     t.ok('余分な引数: 走るのは update だけ', JSON.stringify(updateRuns(claudeDir).at(-1).args) === '["update"]');
     const unknown = await a.cmd('cliUpdate', { backend: 'fake' }).then(() => null, error => error);
     t.ok('更新の仕方を持たないエージェント: 断る', unknown !== null);
+
+    // PATH に別の Codex があっても、入れ替え中の指定先を待つ。
+    const customDir = path.join(scratch, 'custom');
+    const custom = writeUpdatableCli(customDir, 'codex', OLD, NEW, fakeCodex);
+    setUpdateMode(customDir, 'wait');
+    await a.cmd('cliSelectionSelect', { backend: 'codex', path: custom });
+    const updating = a.cmd('cliUpdate', { backend: 'codex' });
+    const mark = b.mark();
+    try {
+      await waitFor(() => updateRuns(customDir).length);
+      await fs.rm(path.join(codexDir, 'started'), { force: true });
+      await fs.unlink(custom);
+      await b.cmd('runTurn', { prompt: 'bgterm during update', sessionId: null, cwd: ROOT, backend: 'codex', mode: 'auto' });
+      await b.waitFor(e => e.type === 'contextUsage', { from: mark, ms: WAIT });
+      t.ok('指定先が無い間に別の Codex を起こさない', !(await fs.readdir(codexDir)).includes('started'), b.since(mark).map(e => e.type).join(','));
+    } finally {
+      await fs.writeFile(path.join(customDir, 'go'), '');
+    }
+    await updating;
+    await b.waitFor(e => e.type === 'turnEnd', { from: mark, ms: WAIT });
+    status = await a.cmd('cliSelectionStatus', { backend: 'codex' });
+    t.ok('Codex は自動の候補で始めず指定した版を待つ', b.turnResult(mark).outcome === 'ok' && status.runningExecutable?.path === custom, JSON.stringify(status.runningExecutable));
+    await a.cmd('cliSelectionSelect', { backend: 'codex', path: null });
+    await a.cmd('cliSelectionSwitchNow', { backend: 'codex' });
 
     // ---- Codex: 動いている app-server に裏の端末があるので、新しい版への切り替えは待つ
     const first = await a.runTurn({ prompt: 'bgterm first', sessionId: null, cwd: ROOT, backend: 'codex', mode: 'auto' }, { ms: WAIT });
@@ -102,6 +194,25 @@ export default async function (t) {
     t.ok('手で選んだ古い版で動いている', status.mode === 'custom' && status.effective.version === OLD && Boolean(status.runningExecutable?.path), JSON.stringify({ mode: status.mode, running: status.runningExecutable }));
     status = await a.cmd('cliUpdate', { backend: 'codex' });
     t.ok('手で選んだ実行ファイル: 選んだパスのまま、切り替えを待つ', status.effective.version === NEW && status.mode === 'custom' && status.pending?.automatic === false && status.pending.path === status.selected, JSON.stringify({ pending: status.pending, running: status.runningExecutable }));
+
+    writeUpdatableCli(claudeDir, 'claude', OLD, NEW);
+    await fs.unlink(path.join(claudeDir, 'go'));
+    setUpdateMode(claudeDir, 'wait-fail');
+    const runsBeforeFailure = updateRuns(claudeDir).length;
+    const failing = a.cmd('cliUpdate', { backend: 'claude' });
+    const failureMark = b.mark();
+    try {
+      await waitFor(() => updateRuns(claudeDir).length > runsBeforeFailure);
+      await fs.unlink(claude);
+      await b.cmd('runTurn', { prompt: 'failed update', sessionId: null, cwd: ROOT, backend: 'claude', mode: 'auto' });
+    } finally {
+      await fs.writeFile(path.join(claudeDir, 'go'), '');
+    }
+    status = await failing;
+    await b.waitFor(e => e.type === 'turnEnd', { from: failureMark, ms: WAIT });
+    t.ok('入れ替えに失敗して戻らないときは待っていた送信も失敗する', b.turnResult(failureMark).outcome === 'error');
+    const missing = await b.cmd('authStatus', { backend: 'claude' });
+    t.ok('失敗してファイルが戻らなければ未インストールになる', !status.effective && missing.installed === false);
 
     // ---- 環境変数で固定した実行ファイルには出さず、呼ばれても走らせない。前の失敗・更新中も残らない
     writeUpdatableCli(claudeDir, 'claude', OLD, NEW);

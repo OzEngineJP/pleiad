@@ -334,6 +334,25 @@ function outdatedClaude(update: Record<string, unknown> | null, more: Record<str
     { claude: { installed: true, supported: true, loggedIn: true } }, { source: { cliSelection: () => view as any } });
   return { ...fake, view };
 }
+test('an updated custom executable supplies both versions even when the running process has no version', async () => {
+  const path = '/custom/codex';
+  const effective = { path, version: '0.177.3' };
+  const view = {
+    status: { mode: 'custom', selected: path, effective, candidates: [], selectable: true },
+    refresh: vi.fn(), probe: vi.fn(async () => effective), select: vi.fn(),
+  };
+  const { source, notify } = fakeConnections([{ id: 'codex', label: 'Codex', capabilities: { cliSelection: true } }],
+    { codex: { installed: true, supported: true, loggedIn: true } }, { source: { cliSelection: () => view as any } });
+  mount(source);
+  const card = row('codex');
+  fireEvent.click(card.querySelector('.bin-more')!);
+  await waitFor(() => expect(card.querySelector('.bp-res')?.textContent).toBe('0.177.3'), { timeout: 3000 });
+  view.status = { ...view.status, effective: { path, version: '0.180.0' }, runningExecutable: { path } } as any;
+  act(notify);
+  expect(view.probe).not.toHaveBeenCalled();
+  expect(Array.from(card.querySelectorAll('.ver, .bp-res'), el => el.textContent)).toEqual(['0.180.0', '0.180.0']);
+});
+
 const updateButton = () => row('claude').querySelector('[data-act="update"]') as HTMLButtonElement | null;
 
 test('an outdated CLI can be updated from the version line; arriving from the model list focuses the button without opening the connections', () => {
