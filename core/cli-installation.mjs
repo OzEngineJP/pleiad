@@ -659,7 +659,22 @@ export function inspectCliSelection(id, { env = process.env, platform = process.
   return { mode, selected, envCommand, envName: pick.agent.cli.binEnv ?? null, missingSelected, unreadableSelected, automatic, effective, candidates, newerVersion, autoReason: selection.reason };
 }
 
+// 更新中の一時的な欠落を、別の版に切り替える理由にしない。更新処理自身の inspect は実物を見る。
+const updatingFiles = new Map();
+
+export function trackCliUpdate(id, file, job) {
+  updatingFiles.set(id, { file, job });
+  const clear = () => updatingFiles.delete(id);
+  job.then(clear, clear);
+}
+
+export function cliReplacement(id) {
+  const update = updatingFiles.get(id);
+  return update && !fs.existsSync(update.file) ? update : null;
+}
+
 export function cliCommand(id, { env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultVersionProbe, node = process.execPath, log = console.error, storeQuery = undefined, forceProbe = false } = {}) {
+  if (cliReplacement(id)) return null;
   // **id は必ずバックエンド id で引く**（installation() は backend.id で引かれる。実行ファイル名は記述の cli.exe）
   const cli = agentOf(id)?.cli ?? null;
   const pick = pickAgentOf(id);
@@ -709,7 +724,7 @@ export function claudeExecutable() {
 }
 
 export function installation(id, options = {}) {
-  return { installed: !INSTALL_URLS[id] || Boolean(cliCommand(id, options)), installUrl: INSTALL_URLS[id], ...(installCommandOf(id) ? { installCommand: installCommandOf(id) } : {}) };
+  return { installed: !INSTALL_URLS[id] || updatingFiles.has(id) || Boolean(cliCommand(id, options)), installUrl: INSTALL_URLS[id], ...(installCommandOf(id) ? { installCommand: installCommandOf(id) } : {}) };
 }
 
 export function spawnCli(argv, args, options = {}) {

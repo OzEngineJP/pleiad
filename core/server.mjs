@@ -30,7 +30,7 @@ import { createComputerLock } from './computer-use/lock.mjs';
 import { createShots as createComputerShots } from './computer-use/shots.mjs';
 import { parentPortComputer, fakeComputerDriver } from './computer-use/driver.mjs';
 import { normalizeComputerUse } from './computer-use/policy.mjs';
-import { appendFileSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { gzip as gzipCallback } from 'node:zlib';
 import { inspect, isDeepStrictEqual, promisify } from 'node:util';
 import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings, layerRouting, routingAtFolder, decideEffort, effortTierFor, contextLimitFor, RoutingSettingsError, pinnedRouting, manualRouting, route, routeFromLevel, candidateStates, settingsWarnings, checkCandidate, parseCandidate, candidateId, tierAccounts, tierEndpoints, targetCandidate, endpointSlot, pickAccount, sameIdentity, formatSkippedCandidates, filterRoutingCandidates } from './delegation-routing.mjs';
@@ -711,7 +711,7 @@ try {
 const contextBases = createContextBases({ file: path.join(store.dataDir, 'context-bases.json') });
 await contextBases.load();
 
-import { installation, cliCommand, claudeExecutable } from "./cli-installation.mjs";
+import { installation, cliCommand, claudeExecutable, cliReplacement, trackCliUpdate } from "./cli-installation.mjs";
 import { ensurePublishedCliVersion, readPublishedCliVersion } from './cli-published-versions.mjs';
 import { cliUpdateHelp, cliUpdatePlan, updateCli } from './cli-update.mjs';
 import { createClaudeLogin } from './claude-login.mjs';
@@ -6056,7 +6056,7 @@ async function fillCliExecutableState(backend, info, status) {
 
 /** ターンの前の確かめ。動いているプロセスより新しい実行ファイルが自動で選ばれていれば、保留を置いて（暇ならすぐ切り替えて）true を返す。busy で残った保留も、実行ファイルが消えたら待つ理由が無くなるので確かめ直す */
 async function maybePlanCliUpdate(backend) {
-  if (!backend?.cliSelection?.updateCheck) return;
+  if (!backend?.cliSelection?.updateCheck || cliReplacement(backend.id)) return;
   const id = backend.id;
   const state = cliSelectionState(id);
   if (state.switching || (state.pending && state.pending.upgrade !== true)) return;
@@ -6224,6 +6224,7 @@ async function runCliUpdate(backend, state) {
   // 認証をここで取り直すと、入れ替える直前に Codex のプロセスを起動してしまう。
   state.beforeUpdate = { info, installed, auth: state.lastAuth ?? { supported: true, ...installed } };
   await Promise.resolve();
+  trackCliUpdate(backend.id, info.effective.path, state.updating);
   await emitCliStatus(backend.id);
   const result = await updateCli(backend.id, { inspect }).catch(() => ({ ok: false, reason: 'failed' }));
   if (!result.ok) {
@@ -14160,6 +14161,32 @@ function hostInvokeFor(agentLocale) {
 async function launchTurn(ctx, dispatch = null) {
   // ここで git は走らせない（遅いファイルシステムでターンの始まりを待たせない）
   const { turn, backend, hooks, runArgs } = ctx;
+  const replacing = cliReplacement(backend.id);
+  if (replacing) {
+    // 送信待ちのままなら取り消せる。中断も更新そのものは止めない。
+    const { signal } = turn.ac;
+    const { sessionId, args } = ctx;
+    await new Promise(resolve => {
+      const done = () => {
+        signal.removeEventListener('abort', done);
+        unwatch?.();
+        resolve();
+      };
+      const unwatch = dispatch && args.messageId ? watchOutbox(sessionId, messages => {
+        if (!messages.some(m => m.id === args.messageId && m.status === 'queued')) done();
+      }) : null;
+      signal.addEventListener('abort', done, { once: true });
+      replacing.job.then(done, done);
+      if (signal.aborted) done();
+    });
+    if (signal.aborted) {
+      ctx.emit({ type: 'turnResult', outcome: 'aborted' });
+      return;
+    }
+    if (hooks.canInvoke && !hooks.canInvoke()) return { requeue: true, beforeInvoke: true };
+    // 更新に失敗して指定先が戻らなければ、自動選択の別の版には渡さない。
+    if (!existsSync(replacing.file) && cliCommand(backend.id)) throw Object.assign(new Error(t('cli.installAgent')), { undelivered: true });
+  }
   await hooks.beforeDelivery?.();
   if (dispatch) {
     if (await dispatch() === false) return { requeue: true, beforeInvoke: true };
@@ -15583,25 +15610,31 @@ async function abortSessions({ sessionId = null, reason, internal = false, turn:
   return { aborted: targets.length, reason: why, tasks: taskCount, pausedMessages };
 }
 
+function watchOutbox(sessionId, check) {
+  let set = outboxWatchers.get(sessionId);
+  if (!set) outboxWatchers.set(sessionId, set = new Set());
+  set.add(check);
+  outbox.list(sessionId).then(check, () => check([]));
+  return () => {
+    set.delete(check);
+    if (!set.size && outboxWatchers.get(sessionId) === set) outboxWatchers.delete(sessionId);
+  };
+}
+
 /** 送信待ちの ids がどれも queued / sending でなくなるまで待つ（始まった・失敗した・取り消した）。ms で諦める */
 function outboxSettled(sessionId, ids, ms = 120000) {
   const wanted = new Set(ids);
   return new Promise(resolve => {
-    let set = outboxWatchers.get(sessionId);
-    if (!set) outboxWatchers.set(sessionId, set = new Set());
     const done = () => {
       clearTimeout(timer);
-      set.delete(check);
-      if (!set.size && outboxWatchers.get(sessionId) === set) outboxWatchers.delete(sessionId);
+      unwatch();
       resolve();
     };
-    const check = messages => {
+    const unwatch = watchOutbox(sessionId, messages => {
       if (!messages.some(m => wanted.has(m.id) && (m.status === 'queued' || m.status === 'sending'))) done();
-    };
+    });
     const timer = setTimeout(done, ms);
     timer.unref?.();
-    set.add(check);
-    outbox.list(sessionId).then(check, done);
   });
 }
 

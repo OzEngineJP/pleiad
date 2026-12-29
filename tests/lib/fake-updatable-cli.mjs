@@ -6,7 +6,7 @@
 //   busy    使用中のファイルを置き換えられずに失敗する（Windows の npm は EPERM も一緒に書く）
 //   hang    孫のプロセスを起こして、どちらも終わらない
 //   remove  実行ファイルを外したまま失敗する
-//   wait    go ファイルが置かれるまで待ってから ok と同じことをする
+//   wait    go ファイルが置かれるまで待ってから ok と同じことをする（wait-fail は戻さず失敗）
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -18,7 +18,10 @@ const dir = ${JSON.stringify(dir)};
 const args = process.argv.slice(2);
 if (args[0] !== 'update' && args[0] !== '--version' && !${Boolean(main)}) process.exit(1);
 if (args[0] === '--version') { console.log(${JSON.stringify(`${version} (fake)`)}); process.exit(0); }
-${main ? `if (args[0] !== 'update') await import(${JSON.stringify(main)}); else {` : '{'}
+${main ? `if (args[0] !== 'update') {
+  fs.writeFileSync(path.join(dir, 'started'), '');
+  await import(${JSON.stringify(main)});
+} else {` : '{'}
 fs.appendFileSync(path.join(dir, 'runs.jsonl'), JSON.stringify({ args, cwd: process.cwd(), env: Object.keys(process.env) }) + '\\n');
 const mode = fs.readFileSync(path.join(dir, 'mode'), 'utf8');
 if (mode === 'remove') {
@@ -32,7 +35,8 @@ if (mode === 'hang') {
   fs.writeFileSync(path.join(dir, 'pids.json'), JSON.stringify([process.pid, child.pid]));
   setInterval(() => {}, 1000);
 } else {
-  while (mode === 'wait' && !fs.existsSync(path.join(dir, 'go'))) await new Promise(resolve => setTimeout(resolve, 20));
+  while ((mode === 'wait' || mode === 'wait-fail') && !fs.existsSync(path.join(dir, 'go'))) await new Promise(resolve => setTimeout(resolve, 20));
+  if (mode === 'wait-fail') process.exit(1);
   if (mode !== 'same') {
     const { writeUpdatableCli } = await import(${JSON.stringify(import.meta.url)});
     writeUpdatableCli(dir, ${JSON.stringify(exe)}, ${JSON.stringify(next)}, undefined, ${JSON.stringify(main)});
