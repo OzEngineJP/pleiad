@@ -1,7 +1,7 @@
 /** Named host operations shared by the file, image and folder upload flows. */
 export function createAttachmentOperations(request) {
   return {
-    listFiles: path => request('listDirs', { path, files: true }),
+    listFiles: (path, hostId) => request('listDirs', { path, files: true, hostId }),
     startAttachment: args => request('attachStart', args),
     cancelAttachment: uploadId => request('attachCancel', { uploadId }),
     writeAttachment: args => request('attachChunk', args),

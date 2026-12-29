@@ -9,7 +9,11 @@ export function panelHostKey(hostId, sessionId) {
   return isHostId(hostId) ? placeKey(hostId, sessionId) : null;
 }
 
-export function pageCapsForHost(caps, hostId) {
-  if (!caps || isOwnHost(hostId)) return caps;
-  return typeof caps === 'object' ? { ...caps, pages: false } : { pages: false };
+/**
+ * pages: 右パネルに埋め込めるか。window: プレビューの窓（OS の窓）で開けるか（無ければ pages と同じ）。
+ * ほかのホストのページの行き先は PC 版の main だけが返せる（embeddable。web/host-page-frame.mjs の available）。返せない画面（ブラウザー版）の右パネルには出せない
+ */
+export function pageCapsForHost(caps, hostId, embeddable = false) {
+  if (!caps || embeddable || isOwnHost(hostId)) return caps;
+  return typeof caps === 'object' ? { ...caps, pages: false, window: Boolean(caps.pages) } : { pages: false, window: false };
 }

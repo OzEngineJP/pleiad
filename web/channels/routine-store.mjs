@@ -1,12 +1,17 @@
 // ルーティンの一覧の写し。脇（sidebar.mjs）・チャンネルの見出しの［ルーティン n］（feed.mjs）・bot のページ・編集のシートが同じものを読む。
 // host ごとに 1 組を持ち、その中をホスト ID ごとに分ける（getRoutineStore(host, hostId)）。手元とほかのホストの一覧は混ぜない。
 // 読むのはそのホストの routines.list、更新は出来事 routinesChanged（routine-sheet.mjs の onEvent が当てる）。
-// routines.* の操作が無い版（R1 より前）や接続の前は、読めなくても黙って空のまま（次の出来事で読み直す）。
+// 読めないときは画面の保存先の写しで埋め、写しも無ければ失敗として出す（次の出来事・再接続で読み直す）。
 import { listOf, applyChange } from './routine-model.mjs';
 import { hostStatusText } from '../workspace-hosts.mjs';
 import { hostOrOwn, hostOrOwnOrNull, isOwnHost } from '../host-ref.mjs';
+import { storedRoutines } from '../items/screen.mjs';
 
 const stores = new WeakMap();
+// 窓のアドレスは、この窓を配ったホストでしか使えない。
+export function routineHookUrl(hostId, hook, origin) {
+  return origin && isOwnHost(hostId) ? `${origin}/hooks/${encodeURIComponent(hook)}` : null;
+}
 const storeOwner = (host) => host.items ?? host.invokeBase ?? host;
 const RELOAD_WAIT_MS = 250;      // 出来事が続けて来たら 1 回にまとめて読み直す（nextAt は読み直しで新しくなる）
 const ROUTINE_LABEL_TICK_MS = 60_000;          // 「今日 23:00」「明日 9:00」の言い回しが日をまたいで古くならないように
@@ -21,7 +26,7 @@ export function normalizeRoutineHost(_host, hostId) {
 /** routines.* と、その一覧に必要な channels/bots の読み込みを、指定したホストへ送る */
 export function invokeRoutineHost(host, hostId, op, args = {}) {
   const at = normalizeRoutineHost(host, hostId);
-  if (isOwnHost(at)) return (host.invokeBase ?? host.invoke)(op, args);
+  if (isOwnHost(at)) return (host.invokeBase ?? host.invoke)(op, args, { hostId: at });
   if (typeof host.invokeOn === 'function') return host.invokeOn(at, op, args);
   if (host.hostConnections) return host.hostConnections.hostConnection(at).request(op, args);
   return Promise.reject(new Error(`No remote transport for host "${at}"`));
@@ -70,11 +75,11 @@ export function routineStoreEvent(host, ev) {
 export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS, hostId } = {}) {
   const at = normalizeRoutineHost(host, hostId);
   let rows = [];
-  let loaded = false, stale = true, loading = null, timer = 0, ticker = 0;
+  let failed = false, fromPlace = false, stale = true, loading = null, timer = 0, ticker = 0;
   let fails = 0, lastTry = 0;
   // 再接続・ワークスペース切り替えの前に始めた読みの答えは当てない。
   let generation = 0;
-  // loaded は空の表示を出すため失敗でも立つ。所属の判定には一覧を取得できた代を使う。
+  // 所属の判定には一覧を取得できた代を使う。
   let listedGeneration = null;
   const listeners = new Set();
   const emit = (reason) => { for (const fn of [...listeners]) fn(rows, reason); };
@@ -98,24 +103,39 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
     lastTry = now();
     const asked = generation;
     loading = (async () => {
+      let got;
       try {
-        const got = listOf(await invokeRoutineHost(host, at, 'routines.list', {}));
+        got = listOf(await invokeRoutineHost(host, at, 'routines.list', {}));
         if (asked !== generation) return;
-        rows = got;
-        listedGeneration = asked;
-        loaded = true;
+        fromPlace = false;
         fails = 0;
-        emit('load');
       } catch {
         if (asked !== generation) return;
-        // まだつながっていない・操作が無い。少し待って読み直す（回数に上限あり）。使い切ったら、待ちが明けてからの出来事で読み直す
         stale = true;
+        try { got = storedRoutines(host.items, at, now()); } catch { got = null; }
         if (fails < backoff.length) scheduleReload(backoff[fails]);
         fails += 1;
-        if (!loaded) { loaded = true; emit('load'); }
+        if (!got) {
+          // 読み直しの失敗では行も所属判定用の世代も変えない。
+          if (listedGeneration === null && !failed && host.items?.pending?.() !== 'loading') {
+            failed = true;
+            emit('load');
+          }
+          return;
+        }
+        const previous = new Map(rows.map(r => [r.id, r.last]));
+        for (const row of got) {
+          const last = previous.get(row.id);
+          if (last) row.last = last;
+        }
+        fromPlace = true;
       } finally {
         if (asked === generation) loading = null;
       }
+      failed = false;
+      rows = got;
+      listedGeneration = asked;
+      emit('load');
     })();
     return loading;
   }
@@ -131,6 +151,8 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
       clearReloadTimer();
       rows = [];
       stale = true;
+      failed = fromPlace = false;
+      listedGeneration = null;
       emit('reset');
       if (!listeners.size) return;
     }
@@ -163,13 +185,18 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
     } catch { /* 口を作れないホストは操作の応答に任せる */ }
   }
 
+  // 接続より後に届いた写しも反映する。ホストから読めている間はその一覧を使う。
+  host.items?.onChange?.(() => { if (stale && listeners.size) refreshSoon(); });
+
   const store = {
     /** 今の一覧（読み取り専用の写し） */
     list: () => rows,
     get: (id) => rows.find((r) => r.id === id) ?? null,
     forChannel: (channelId) => rows.filter((r) => r.channelId === channelId),
     forBot: (botId) => rows.filter((r) => r.botId === botId),
-    get loaded() { return loaded; },
+    get loaded() { return listedGeneration !== null; },
+    get failed() { return failed; },
+    get fromPlace() { return fromPlace; },
     get hasCurrentList() { return listedGeneration === generation; },
     get hostId() { return at; },
     refresh, invalidate, waitForCurrentList,
@@ -178,7 +205,7 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
     /** 一覧が変わったら呼ぶ。返り値で外す。最初の購読で一覧を読みに行き、1 分ごとの tick も流す */
     subscribe(fn) {
       listeners.add(fn);
-      if (!loading && (!loaded || (stale && !timer))) refresh();
+      if (!loading && !timer && (listedGeneration === null || stale)) refresh();
       if (!ticker) ticker = setInterval(() => emit('tick'), ROUTINE_LABEL_TICK_MS);
       return () => {
         listeners.delete(fn);

@@ -95,6 +95,7 @@ function fakeHost(current: Loose) {
 
 test('停止中の bot 設定は接続が必要な詳細を要求せず停止を示す', async () => {
   const { host, calls } = fakeHost(bot());
+  host.items = { current: () => true, workspaceId: () => null, list: () => [bot()] };
   host.hostStateOf = () => 'cloud-stopped';
   const page = createBotPage(createRoot, host, {
     body, getTop: () => view.querySelector<HTMLElement>('.top'), getChannelsView: () => view,

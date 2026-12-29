@@ -12,7 +12,7 @@ import { reducedMotion as reduced } from './motion.mjs';
 import { setShownOnChange } from './ui/shown-state.mjs';
 import { createPrsRow } from './git-prs.mjs';
 import { layoutGraph, rangeNodes, WT_KEY } from './git-graph.mjs';
-import { isHostId, ownHostIdOrNull, placeKey } from './host-ref.mjs';
+import { isHostId, ownHostIdOrNull, parsePlaceKey, placeKey } from './host-ref.mjs';
 
 const KEY = 'git';
 const WIDE_PX = 740;      // 左右の差分を選べる幅
@@ -62,6 +62,7 @@ export function setupGitPanel({ read, cmd: readPage, presentation, preview, sess
   // 一覧は sid() の会話で読む（gitWorktrees）。書く操作も同じ会話を宛先にし、その会話のホストへ送る（手元の同じ id を触らない）
   const leftovers = createLeftovers({
     ...worktrees,
+    ask: row => worktrees.ask(row, parsePlaceKey(st.key)?.hostId),
     keep: (id, kept) => worktrees.keep(id, kept, sid()),
     archive: (row) => worktrees.archive(row, sid()),
     ...(worktrees?.discard ? { discard: (row) => worktrees.discard(row, sid()) } : {}),

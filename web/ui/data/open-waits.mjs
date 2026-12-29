@@ -1,6 +1,7 @@
 import * as z from 'zod/mini';
 import { isOwnHost } from '../../host-ref.mjs';
 import { waitTodoChanged } from '../composer/waits-hub.mjs';
+import { mergeTwins } from './notification-inbox.mjs';
 // 開いたあなた待ちの写し（入力欄の上の「あなた待ち」・脇の ◆・ToDo の ◆ の 1 つの元）。
 // サーバーの notifications.waits（core/ops/notifications.mjs）を、つながったとき・notificationsChanged を受けたときに読み直す。
 // 続けて届いた知らせは 1 回の読み直しにまとめ、読んでいる間に届いた分は読み終えてからもう 1 回だけ読む。
@@ -8,7 +9,7 @@ import { waitTodoChanged } from '../composer/waits-hub.mjs';
 
 const place = z.object({ kind: z.enum(['chat', 'dm', 'thread', 'channel', 'settings']), id: z.string() });
 const wait = z.object({
-  ask: z.enum(['approval', 'form', 'text']), place, askedIn: z.optional(z.string()),
+  sharedId: z.optional(z.string()), ask: z.enum(['approval', 'form', 'text']), place, askedIn: z.optional(z.string()),
   source: z.union([z.object({ card: z.string() }), z.object({ todo: z.object({ scope: z.nullable(z.object({ kind: z.string(), id: z.string() })), id: z.string() }) })]),
   resolvedAt: z.optional(z.number()), outcome: z.optional(z.string()), answeredIn: z.optional(z.string()),
 });
@@ -49,8 +50,9 @@ function keepOutcomes(prev, add) {
 }
 
 /**
- * hosts / invokeOn: 手元のほかに、今つながっているクラウドのホスト（組織の共有ホストなど）の待ちも読む。
+ * hosts / invokeOn: 手元のほかに、今つながっているホスト（ほかの PC・クラウド）の待ちも読む。
  * ほかのホストの行には、読んだホストの id（hostId）を付ける（開く・外すはそのホストへ向ける）。waiting は全部のホストの合計
+ * （2 つのホストに載った同じ待ちは 1 件にする。mergeTwins）
  * @param {{ store: { getState: () => any, setState: (fn: (s: any) => object) => void }, invoke: (op: string, args: object) => Promise<unknown>, onChange?: () => void,
  *   invokeOn?: (hostId: string, op: string, args: object) => Promise<unknown>, hosts?: () => string[] }} options
  */
@@ -64,7 +66,8 @@ export function createOpenWaits({ store, invoke, onChange = () => {}, invokeOn =
   const sources = () => [null, ...(invokeOn ? [...new Set(hosts())].filter(id => id && !isOwnHost(id)) : [])];
   async function readAll() {
     const rows = read().items;
-    const settled = await Promise.allSettled(sources().map(hostId => {
+    const ids = sources();
+    const settled = await Promise.allSettled(ids.map(hostId => {
       // 前に見えていた、そのホストの行を渡し、決着した分の決着の言葉も受け取る（一覧の「◇ 回答済み」）
       const known = rows.filter(x => (x.hostId ?? null) === hostId).map(x => x.id).slice(0, 100);
       const args = known.length ? { known } : {};
@@ -74,11 +77,13 @@ export function createOpenWaits({ store, invoke, onChange = () => {}, invokeOn =
     const ok = settled.filter(r => r.status === 'fulfilled').map(r => r.value);
     if (!ok.length) throw settled[0].reason;
     // 読めなかったホストの行は、前の写しをそのまま残す（一時の切れ目で一覧から消さない）
-    const failed = new Set(sources().filter((_, i) => settled[i].status === 'rejected'));
+    const failed = new Set(ids.filter((_, i) => settled[i].status === 'rejected'));
     const kept = rows.filter(x => failed.has(x.hostId ?? null));
     // 並びは各ホストの並びのまま、手元の行の後にほかのホストの行を続ける
-    const items = [...ok.flatMap(r => r.items), ...kept];
-    return { items, waiting: ok.reduce((n, r) => n + r.waiting, kept.length), settled: ok.flatMap(r => r.settled ?? []) };
+    const all = [...ok.flatMap(r => r.items), ...kept];
+    const items = mergeTwins(all);
+    const waiting = ok.reduce((n, r) => n + r.waiting, kept.length) - (all.length - items.length);
+    return { items, waiting, settled: ok.flatMap(r => r.settled ?? []) };
   }
 
   async function load() {
@@ -124,5 +129,5 @@ export function createOpenWaits({ store, invoke, onChange = () => {}, invokeOn =
 
 /** @param {OpenWait[]} a @param {OpenWait[]} b */
 function sameItems(a, b) {
-  return a.length === b.length && a.every((x, i) => x.id === b[i].id && x.wait.askedIn === b[i].wait.askedIn && x.todoTitle === b[i].todoTitle && x.title === b[i].title);
+  return a.length === b.length && a.every((x, i) => x.id === b[i].id && x.hostId === b[i].hostId && x.wait.askedIn === b[i].wait.askedIn && x.todoTitle === b[i].todoTitle && x.title === b[i].title);
 }

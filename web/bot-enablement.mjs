@@ -22,6 +22,8 @@ export async function waitForBotHost(host, at) {
     if (connection.state !== 'ready') throw new Error(t('channels:bot.hostUnavailable'));
   }
   if (fresh) {
+    // 仮の行から実 ID に替わるときは、共有一覧の更新を待ってから作成・投稿先を確かめる。
+    await host.workspaceHostsSettled?.();
     const current = host.plusHost.status;
     if (current.tenant?.id !== tenant || current.accountId !== account || current.host?.kind !== 'cloud'
         || !isOwnHost(current.host.id)) throw noHost('first cloud');

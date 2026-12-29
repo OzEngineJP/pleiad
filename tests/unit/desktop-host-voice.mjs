@@ -81,6 +81,7 @@ export default async function (t) {
   // 通話の口を返す組織のクラウド（ready.cloudCallVoice だけ。持ち主でないメンバーはこれだけが返る）: 同じ口で開く
   {
     const { conn, sockets } = await rig({ cloudCallVoice: 1, voice: 0 });
+    t.ok('チャンネル通話の権限だけではチャットの声を開けない', !conn.openChatVoiceSocket);
     const link = conn.createVoiceLink?.({ mode: 'call', onJson() {}, onAudio() {}, onClose() {} });
     const connected = link?.connect();
     t.ok('ready.cloudCallVoice だけを返す組織のクラウドにも、同じ口で開く', sockets[1]?.url === 'ws://127.0.0.1:52010/voice-ws?mode=call&token=tok');
@@ -93,6 +94,8 @@ export default async function (t) {
   // 中継越しの別の PC（ready.voice）: 同じ口で開く
   {
     const { conn, sockets } = await rig({ voice: 1 });
+    t.ok('別の PC で音声入力を開く', conn.openChatVoiceSocket?.('dictate')?.url === 'ws://127.0.0.1:52010/voice-ws?mode=dictate&token=tok');
+    if (sockets.length > 1) sockets.pop().close();
     const link = conn.createVoiceLink?.({ mode: 'call', onJson() {}, onAudio() {}, onClose() {} });
     const connected = link?.connect();
     t.ok('中継越しの別の PC（ready.voice）も同じ口で開く', sockets[1]?.url === 'ws://127.0.0.1:52010/voice-ws?mode=call&token=tok');

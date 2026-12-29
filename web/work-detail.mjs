@@ -309,8 +309,9 @@ export function createClientWorkDetail(dependencies) {
 
   /** ホストに任せたタスクの「⇄ ホスト名」の印（リモートのバッジと同じ差しの青）。ホストがオフラインの間は中抜きの丸（色だけに頼らず title と読み上げ名にも）。docs/specs/remote-relay.md */
   function hostMark(host) {
-    const online = dependencies.state.work.remoteHosts?.[host?.hostId]?.online !== false;
-    const name = dependencies.state.work.remoteHosts?.[host?.hostId]?.name ?? host?.name ?? "";
+    const info = hostInfo(host?.hostId);
+    const online = info?.online !== false;
+    const name = info?.name ?? host?.name ?? "";
     const mark = el("span", `host-mark${online ? "" : " off"}`, t("chat.approval.relay.host", { host: name }));
     mark.title = online ? name : `${name} (${t("chat.approval.relay.hostOffline")})`;
     if (!online) mark.setAttribute("aria-label", `${t("chat.approval.relay.host", { host: name })} (${t("chat.approval.relay.hostOffline")})`);
@@ -321,7 +322,7 @@ export function createClientWorkDetail(dependencies) {
 
   let hostSeen;
 
-  const hostInfo = (hostId) => dependencies.state.work.remoteHosts?.[hostId] ?? null;
+  const hostInfo = (hostId) => childActivity().work?.remoteHosts?.[hostId] ?? null;
 
   const hostOnlineNow = (hostId) => hostInfo(hostId)?.online !== false;
 
@@ -655,7 +656,7 @@ export function createClientWorkDetail(dependencies) {
     const into = view?.subThread?.parentNode === body ? view.subThread : null;
     const focus = into ? markFocus(body, document.activeElement) : null;
     if (into) marks.bottom = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
-    const th = dependencies.readonlyThread(next.messages, { backend: item.backend, prompt: next.base ? null : prompt, live: item.live, item,
+    const th = dependencies.readonlyThread(next.messages, { hostId: dependencies.bg.scope?.hostId, backend: item.backend, prompt: next.base ? null : prompt, live: item.live, item,
       sessionId: item.parentId, base: next.base, reuse: true, into, splits: next.splits, missingContent: Boolean(next.missingContent) });
     if (view) Object.assign(view, { sub: next, subThread: th, subPrompt: prompt });
     // 変わった行にフォーカスがあったときだけ、作り直した行の同じ場所へ戻す（残った行のフォーカスはそのまま）
@@ -761,7 +762,7 @@ export function createClientWorkDetail(dependencies) {
     if (!held.ok && info?.online && info.view !== true) return ledgerThread(item, t('dialog.work.readFailed', { error: t('dialog.work.hostViewUnsupported') }));
     const args = { taskId: item.taskId, hostId: item.host.hostId };
     const cursor = held.ok ? hostViewCursor(held) : null;
-    const r = await dependencies.conversationSupport.hostTaskView(args, cursor).catch(() => ({ state: 'failed' }));
+    const r = await dependencies.conversationSupport.hostTaskView(args, cursor, dependencies.bg.scope?.hostId).catch(() => ({ state: 'failed' }));
     probe?.load(held);
     marks.readAt = performance.now();
     const rootId = item.hostDescendant ? item.rootTaskId : item.taskId;
@@ -792,7 +793,7 @@ export function createClientWorkDetail(dependencies) {
     const offline = item.live && (item.hostOffline || r.state === 'offline');
     const until = (r.state === 'offline' ? r.since : null) ?? item.hostUntil ?? held.lastOk;
     const messages = held.messages;
-    const th = dependencies.readonlyThread(messages, { backend: item.backend, prompt: held.base === 0 ? item.request : null, live: item.live, item, base: held.base,
+    const th = dependencies.readonlyThread(messages, { hostId: item.host?.hostId ?? dependencies.bg.scope?.hostId, backend: item.backend, prompt: held.base === 0 ? item.request : null, live: item.live, item, base: held.base,
       instructions: held.instructions,
       hostOffline: offline ? { time: clockOf(until) } : null, omitted: held.base > 0 ? { count: held.base, item } : null });
     // 子孫の要約は、走っているもの・新しいものから 40 件まで。省いた分は件数だけ
@@ -848,7 +849,7 @@ export function createClientWorkDetail(dependencies) {
     const r = await dependencies.conversationSupport.taskStatus(item.taskId).catch(() => null);
     const at = Number.isFinite(r?.updatedAt) ? new Date(r.updatedAt).toISOString() : null;
     const messages = r?.result?.trim() ? [{ role: 'assistant', text: r.result, at, backend: r.backend ?? item.backend }] : [];
-    const th = dependencies.readonlyThread(messages, { backend: item.backend, prompt: item.request, live: item.live, item, hostOffline });
+    const th = dependencies.readonlyThread(messages, { hostId: item.host?.hostId ?? dependencies.bg.scope?.hostId, backend: item.backend, prompt: item.request, live: item.live, item, hostOffline });
     if (note) th.append(dependencies.wrap(el('div', 'm sys', note)));
     if (item.loginExpired) th.append(dependencies.wrap(loginExpiredTaskRow(item)));
     else if (item.error) th.append(dependencies.wrap(el('div', 'm sys', item.error)));
@@ -1003,7 +1004,8 @@ export function createClientWorkDetail(dependencies) {
       sessionId: childId, role: 'child', log: dependencies.$('workBody'), thread: th, frame: dependencies.$('workBodyFrame'),
       hooks: {
         historyBodies: dependencies.historyBodies,
-        present: dependencies.historyPresent,
+        hostId: dependencies.bg.scope?.hostId,
+        present: (event, deferred, id) => dependencies.historyPresent(event, deferred, id, undefined, dependencies.bg.scope?.hostId),
         isRunning: () => view.childState.live,
         stopping: () => childActivity().stopping.has(childId),
         behind: () => null,
@@ -1279,7 +1281,7 @@ export function createClientWorkDetail(dependencies) {
     const into = reuse && view?.taskThread?.parentNode === body ? view.taskThread : null;
     const focus = into ? markFocus(body, document.activeElement) : null;
     if (into) marks.bottom = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
-    const th = dependencies.readonlyThread(next.messages, { presents: next.presents, backend: item.backend,
+    const th = dependencies.readonlyThread(next.messages, { hostId: dependencies.bg.scope?.hostId, presents: next.presents, backend: item.backend,
       prompt: next.base ? null : item.request, live: item.live, item, sessionId: item.childId,
       instructions: next.instructions, base: next.base, reuse: true, into, splits: next.splits });
     if (view) Object.assign(view, { task: next, taskThread: th });

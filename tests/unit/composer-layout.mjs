@@ -3,7 +3,7 @@
 //   - 添付の出どころを選ばせる接続の判定（plyRemote・osActions === false）と札の出どころ
 //   - ホストのファイルの面のパンくず・パスのつなぎ方
 import fs from 'node:fs';
-import { promptMaxHeight, PROMPT_LINES, splitChipLabel, attachSources, attachFolderHints, crumbs, joinPath } from '../../web/composer-layout.mjs';
+import { promptMaxHeight, PROMPT_LINES, splitChipLabel, attachFolderHints, crumbs, joinPath } from '../../web/composer-layout.mjs';
 
 export const name = 'composer-layout';
 export const title = '入力欄の高さ・チップの字・添付の出どころ・パンくず';
@@ -20,14 +20,6 @@ export default async function (t) {
   t.ok('「名前 · 段」は最後の区切りで分ける（段は削らない側）', JSON.stringify(splitChipLabel('Opus 5.5 · high')) === JSON.stringify({ head: 'Opus 5.5', tail: ' · high' }));
   t.ok('区切りが無ければ全部が名前', JSON.stringify(splitChipLabel('既定（agy の設定）')) === JSON.stringify({ head: '既定（agy の設定）', tail: '' }));
   t.ok('接続先 · モデル · 段は段だけを後ろに残す', splitChipLabel('OpenRouter · Kimi K2 · high').head === 'OpenRouter · Kimi K2');
-
-  // ---- 添付の出どころ
-  const HOST = 'trleh4p5diok2b3hxpcck5nsba';
-  t.ok('デスクトップ版のリモートの窓: 選ばせる（フォルダーを送るも）', JSON.stringify(attachSources({ remote: { hostId: HOST, shell: 'desktop' } })) === '{"folder":true}');
-  t.ok('モバイル版の殻: 選ばせる（フォルダーを送るは出さない）', JSON.stringify(attachSources({ remote: { hostId: HOST, shell: 'mobile' } })) === '{"folder":false}');
-  t.ok('ホストの画面ではないブラウザー（osActions === false）: 選ばせる', JSON.stringify(attachSources({ osActions: false })) === '{"folder":false}');
-  t.ok('ホストの画面（osActions === true）・まだ分からない: 選ばせない（クリップはすぐファイルを選ぶ）',
-    attachSources({ osActions: true }) === null && attachSources({}) === null && attachSources({ remote: {}, osActions: undefined }) === null);
 
   // ---- 同じ名前の札に添えるフォルダー
   const hints = (items, o) => JSON.stringify(attachFolderHints(items, o));

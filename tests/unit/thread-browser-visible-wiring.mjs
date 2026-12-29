@@ -1,7 +1,7 @@
 // スレッドを見ているときの右パネルのブラウザー: 実物の mountConversationSideTools を通し、
 // state.current（Chats）と見ている会話（スレッドの bot）が別でも、開く会話が食い違わないこと。
 // web/ui/side-tools/panel.mjs は拡張子なしで TSX を読むので、loadReactView で束ねて実物を読む。
-import { createRoot } from 'react-dom/client';
+import { createRoot } from '../lib/react-views.mjs';
 import { loadReactView } from '../lib/load-react-view.mjs';
 import { makeEnv } from '../lib/window-env.mjs';
 import { setOwnHostSource } from '../../web/host-ref.mjs';
@@ -79,7 +79,7 @@ function previewBridge(held = []) {
 async function cases(t) {
   const { mountConversationSideTools } = await loadReactView(new URL('../../web/ui/side-tools/panel.mjs', import.meta.url));
 
-  function rig({ current = 'chat', visible = 'bot', held = [] } = {}) {
+  function rig({ current = 'chat', visible = 'bot', held = [], agentName = () => 'bot', hostOfSession = () => HOST } = {}) {
     let visibleNow = visible;
     const env = makeEnv({ url: 'http://localhost/' });
     document.body.append(document.createElement('main'));
@@ -101,7 +101,7 @@ async function cases(t) {
         if (command === 'pageOpen') return { kind: 'viz', hash: args.hash, entry: args.entry, title: args.title, url: `http://f0123456789abcdef.localhost:23456/viz/${args.hash}/${args.entry}` };
         if (command === 'resolvePath') return { path: args.path };
         if (command === 'chromeNavigate') return { targetId: `nav-${requests.length}`, sessionId: args.sessionId };
-        if (command === 'browserScreencast') return { state: { sequence: 1, suspended: false } };
+        if (command === 'browserScreencast') return { state: { sequence: 1, suspended: false, tabId: 'T', agentTabId: 'T' } };
         return {};
       },
       currentSession: () => current,
@@ -114,14 +114,14 @@ async function cases(t) {
       getCapabilities: () => ({ browserUnify: true }),
       onLayout: () => {}, onMotion: () => {}, osActions: () => false,
       fetchForSession: async () => new Response('', { status: 404 }),
-      hostOfSession: () => HOST,
+      hostOfSession,
       onBrowserDestination: () => { void browserWindows?.refreshTaskChromeWindows(); },
       browserOptions: {
         banner: bannerHost,
         unify: {
           conversations: () => chromeWindowRows,
           waiting: () => false,
-          agentName: () => 'bot',
+          agentName,
         },
       },
       commentScopes: () => ({ bot: 'thread:channel/thread' }),
@@ -156,9 +156,43 @@ async function cases(t) {
         delete globalThis.plyDesktop;
         setOwnHostSource(null);
         undoGlobals();
-        env.restore();
+        await env.restore();
       },
     };
+  }
+
+  // 主の画面を読み直す。窓の宣言への返事は、部品の読み込み前に一度しか届かない。
+  {
+    const sessionId = 'same', remote = 'b'.repeat(26);
+    let host = HOST, name = '';
+    const r = rig({ held: [sessionId, { sessionId, hostId: remote }], agentName: () => name, hostOfSession: () => host });
+    try {
+      const refs = [[HOST, 'A'], [remote, 'B']];
+      for (const [source, title] of refs) {
+        const tab = { targetId: 'T', title, url: 'https://example.test/' + title };
+        r.panels.onEvent({ type: 'tab:info', sessionId, reset: true, tabs: [tab] }, source);
+        r.panels.onEvent({ type: 'tab:holder', sessionId, targetId: 'T', holder: 'human' }, source);
+      }
+      await until(() => r.bridge.chromeRequest);
+      for (const [source, title] of refs) {
+        const hostId = source === HOST ? undefined : source;
+        const control = () => r.bridge.sent.findLast(m => m.hostId === hostId && m.message.type === 'control')?.message;
+        r.bridge.chromeRequest({ sessionId, hostId, method: 'start' });
+        await flush();
+        const shown = control();
+        t.ok(title + ' 読み直しても操作中のまま題と URL を復元', shown?.viewOnly === false && shown.title === title && shown.url === 'https://example.test/' + title, JSON.stringify(shown));
+        r.panels.onEvent({ type: 'tab:holder', sessionId, targetId: 'T', holder: 'ai' }, source);
+        host = source;
+        name = 'Agent ' + title;
+        r.panels.conversationsChanged();
+        t.ok(title + ' 一覧が届けば名前を更新', control()?.badge.name === name);
+        host = source === HOST ? remote : HOST;
+        name = 'other';
+        r.panels.conversationsChanged();
+        r.panels.windowBrowserEvent({ type: 'tab:info', sessionId, targetId: 'T', title: 'next' }, source);
+        t.ok(title + ' 同じ番号の別ホストに移っても名前を保持', control()?.badge.name === 'Agent ' + title);
+      }
+    } finally { await r.dispose(); }
   }
 
   const viz = () => ({ sessionId: 'bot', kind: 'viz', vizHash: HASH, entry: 'index.html', title: '集計' });

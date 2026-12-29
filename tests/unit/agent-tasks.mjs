@@ -3,6 +3,8 @@ import path from 'node:path';
 import os from 'node:os';
 import http from 'node:http';
 import { createAgentTasks } from '../../core/agent-tasks.mjs';
+import { createSecretMasker } from '../../core/secret-mask.mjs';
+import { setBeforeCut } from '../../web/before-cut.mjs';
 import { hookedTaskStorage } from '../lib/task-storage.mjs';
 import { readAgentTasks, writeAgentTasks } from '../lib/data-store.mjs';
 import { createAgentBridge, DELEGATING_TOOLS } from '../../core/agent-bridge.mjs';
@@ -84,6 +86,34 @@ export default async function(t) {
     await until(() => manager.get(large.taskId).status === 'completed');
     const part = await manager.call('parent', 'pleiad_task_status', { taskId: large.taskId, offset: 32000 });
     t.ok('長い結果を省略せずページ取得できる', part.resultLength === 40000 && part.result.length === 8000 && part.nextOffset === null);
+    const token = 'fixture-' + 'Q'.repeat(31);
+    const masker = createSecretMasker();
+    masker.set([token]);
+    let scans = 0;
+    setBeforeCut(text => { scans++; return masker.json(text); });
+    try {
+      t.ok('伏せる値を含まない結果は変わらない', manager.get(job.taskId).result === 'retry'
+        && manager.get(large.taskId, 32000).result === 'x'.repeat(8000));
+      for (const size of [15999, 16000, 16001, 16036, 16037]) {
+        const task = ('前' + token).padEnd(size, '後');
+        const expected = '前***' + task.slice(1 + token.length);
+        const { taskId } = await manager.call('parent', 'pleiad_delegate', { backend: 'codex', task });
+        await until(() => manager.get(taskId).status === 'completed');
+        const first = manager.get(taskId);
+        const rest = await manager.call('parent', 'pleiad_task_status', { taskId, offset: first.nextOffset ?? 4 });
+        t.ok(`伏せた結果の字数と続きを読む位置がそろう（${size} 字）`,
+          first.result === expected.slice(0, 16000) && first.resultLength === expected.length
+          && first.nextOffset === (expected.length > 16000 ? 16000 : null)
+          && rest.resultOffset === (first.nextOffset ?? 4) && rest.result === expected.slice(rest.resultOffset) && rest.nextOffset === null
+          && masker.json(first.result) === first.result);
+      }
+      manager.list();
+      scans = 0;
+      manager.list();
+      t.ok('一覧を続けて読んでも同じ結果を伏せ直さない', scans === 0);
+      setBeforeCut(null);
+      t.ok('伏せる設定が変わると結果を読み直す', manager.list().some(r => r.result.startsWith('前' + token)));
+    } finally { setBeforeCut(null); }
     release = null;
     const slow = await manager.call('parent', 'pleiad_delegate', { backend: 'claude', task: 'hold' });
     await until(() => release);

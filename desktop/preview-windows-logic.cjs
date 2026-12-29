@@ -12,7 +12,12 @@ const MAC_QUIET_MS = 180;
 
 // タブの決まりは画面側（ブラウザー版の ?tabs=）と同じ 1 か所（web/preview-tab-rule.mjs）。PC 版は view（リモートの partition）も通す
 const rule = require('../web/preview-tab-rule.mjs');
-const sanitizeTab = (raw, { origin, ports = [] }) => rule.sanitizeTab(raw, { origin, ports, allowView: true, allowChrome: true });
+const { isHostId } = require('../web/host-ref.mjs');
+function sanitizeTab(raw, { origin, ports = [] }) {
+  const tab = rule.sanitizeTab(raw, { origin, ports, allowView: true, allowChrome: true });
+  if (tab?.kind !== 'chrome' || raw.hostId == null) return tab;
+  return isHostId(raw.hostId) ? { ...tab, hostId: raw.hostId } : null;
+}
 
 // ---- 窓の中のページの頼み（pleiad:page-request）。窓は未信頼の入力なので、main でも右パネルと同じ pageRequestOf で検査する ----
 const { pageRequestOf, framePoint } = require('../web/page-request.mjs');
@@ -106,6 +111,23 @@ function remoteTab(raw, ctx) {
 }
 
 /**
+ * 主の画面から窓へ入れる、別ホストのページ（通さないものは null）。検査は remoteTab と同じで、行き先（ctx）は main が接続の記録から用意したもの
+ * （desktop/host-pages.cjs）。画面が渡すファイルのページは、行き先を含まないパス（/_pleiad/s/<会話>/<ページ>?…）だけ。
+ * 画面の言う会話とページの会話が違うもの・ファイルのページでないものは断る。隔離のページ（HTML・可視化）は URL のまま
+ * @param {any} raw
+ * @param {{ hostId: string, origin: string, isolatedPort?: number | null, partition: string } | null | undefined} ctx
+ */
+function hostTab(raw, ctx) {
+  if (!ctx || raw?.hostId !== ctx.hostId || (raw.kind != null && raw.kind !== 'frame') || typeof raw.url !== 'string') return null;
+  const page = raw.url.startsWith('/_pleiad/s/');
+  const tab = remoteTab(page ? { ...raw, url: ctx.origin + raw.url } : raw, ctx);
+  if (!tab) return null;
+  if (page ? !tab.sessionId || tab.sessionId !== raw.sessionId : new URL(tab.url).origin === ctx.origin) return null;
+  return { ...tab, hostPage: true };
+}
+
+
+/**
  * 窓の view（つなぎ先のファイルのページ）からの頼み。ページの bridge（web/pages/bridge.mjs の pleiadPage）が送る JSON の文字。
  * 会話はページの今の URL（main が見る送り元のフレーム）から取り、右パネルと同じ pageRequestOf で検査する。
  * file-menu の点は、窓の中の view の位置（pane）を足して窓の座標へ直す
@@ -129,7 +151,7 @@ function viewResult(reply) {
 }
 
 // ---- AI のブラウザーのタブ（kind: 'chrome'）。映像と入力は、そのタブを開いた画面（主の画面か、つなぎ先の画面）が中継する（その画面がそのサーバーにつながっている） ----
-const CHROME_METHODS = new Set(['start', 'ack', 'input', 'navigate', 'takeOver', 'resume']);
+const CHROME_METHODS = new Set(['start', 'stop', 'ack', 'input', 'navigate', 'takeOver', 'resume']);
 const CHROME_MESSAGES = new Set(['frame', 'mark', 'video', 'interaction', 'state', 'ended', 'control', 'reply', 'restart']);
 const CHROME_ARGS_MAX = 16384, CHROME_MESSAGE_MAX = 8 * 1024 * 1024;
 const plain = value => value != null && typeof value === 'object' && !Array.isArray(value);
@@ -148,7 +170,7 @@ function chromeRequest(message, entry) {
   const args = message.args ?? {};
   if (!plain(args) || sizeOf(args) > CHROME_ARGS_MAX) return null;
   const reqId = typeof message.reqId === 'string' && message.reqId.length <= 64 ? message.reqId : null;
-  return { tabId: tab.id, sessionId: tab.sessionId, method: message.method, args, reqId };
+  return { tabId: tab.id, sessionId: tab.sessionId, ...(tab.hostId ? { hostId: tab.hostId } : {}), method: message.method, args, reqId };
 }
 
 /** タブを開いた画面 → 窓の AI のブラウザーのタブへ渡してよい知らせ（無ければ null）。映像の 1 枚は大きいので上限は広め */
@@ -239,5 +261,5 @@ function createMoveTracker({ platform, quietMs = MAC_QUIET_MS }) {
 module.exports = {
   STRIP_HEIGHT, MIN_SIZE, DEFAULT_SIZE, SPARE_DELAY_MS, MERGE_POLL_MS, MAC_QUIET_MS,
   windowOptions, snapBreakers, hitTest, insertIndex, spawnBounds, pinsAsChild, createMoveTracker, sanitizeTab, pageMessage, pageReply,
-  chromeRequest, chromeMessage, remoteTab, pageSessionOf, viewPageRequest, viewResult,
+  chromeRequest, chromeMessage, remoteTab, hostTab, pageSessionOf, viewPageRequest, viewResult,
 };

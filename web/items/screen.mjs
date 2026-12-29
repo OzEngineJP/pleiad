@@ -2,6 +2,7 @@
 // 保存先を使う時、顔ぶれと定義は保存先の物、未読・最後の投稿・行き先のホストはホストの答えの物。使わない時は、どれも渡した物のまま。
 import { HOST_READY } from '../host-connection.mjs';
 import { hasNoOwnHost, ownHostIdOrNull } from '../host-ref.mjs';
+import { isTimed, nextFireAt, zoneOf } from '../channels/routine-schedule.mjs';
 
 const NO_COUNTS = { unread: 0, mentions: 0, unreadThreads: 0 };
 // 保存先に無ければ「無い」の欄。ホストの行に残っている値は使わない
@@ -17,14 +18,14 @@ const byId = rows => new Map(rows.map(row => [row.id, row]));
 
 /**
  * 脇の一覧（web/host-scoped-merge.mjs の結果。同じ id は 1 行）に保存先を重ねる
- * @param {{ list: (kind: string) => object[]|null }|null|undefined} items
+ * @param {{ list: (kind: string) => object[]|null, workspaceId?: () => string|null }|null|undefined} items
  * @param {{ channels: object[], bots: object[] }} merged
  */
-export function storedDirectory(items, merged) {
+export function storedDirectory(items, merged, defaultHost = ownHostIdOrNull) {
   const channels = items?.list('channel');
   if (!channels) return merged;
   const bots = items.list('bot');
-  const own = ownHostIdOrNull() ?? undefined;
+  const fallback = defaultHost() ?? undefined;
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
   const channelRows = byId(merged.channels), botRows = byId(merged.bots);
   const dms = new Map(channels.filter(c => c.kind === 'dm').map(c => [c.botId, c.id]));
@@ -34,14 +35,14 @@ export function storedDirectory(items, merged) {
       const row = { ...channelRows.get(def.id) };
       for (const field of OPTIONAL) delete row[field];
       // fromPlace: 保存先から読んだ行。ホストに属さないので、脇はホスト名を添えない（web/side.mjs）
-      return { ...NO_COUNTS, ...row, ...def, hostId: row.hostId ?? own, ...row.lastPostAt && { lastPostAt: row.lastPostAt }, fromPlace: true };
+      return { ...NO_COUNTS, ...row, ...def, hostId: row.hostId ?? fallback, ...row.lastPostAt && { lastPostAt: row.lastPostAt }, fromPlace: true };
     }).sort((a, b) => collator.compare(a.name, b.name) || (a.id < b.id ? -1 : 1)),
     bots: [
       ...bots.map(def => {
         const row = botRows.get(def.id);
         const dmChannelId = row?.dmChannelId ?? dms.get(def.id);
         return { ...row, id: def.id, ...Object.fromEntries(BOT_FIELDS.map(field => [field, def[field]])),
-          hostId: row?.hostId ?? def.usualHostId ?? own, ...dmChannelId && { dmChannelId }, fromPlace: true };
+          hostId: row?.hostId ?? (items.workspaceId?.() ? fallback : def.usualHostId ?? fallback), ...dmChannelId && { dmChannelId }, fromPlace: true };
       }),
       // 組み込みの bot（bot なし）は保存先に無い。投稿の名前を引くので残す
       ...merged.bots.filter(b => b.plain && !bots.some(def => def.id === b.id)),
@@ -71,21 +72,44 @@ export function hostUnreadable(hosts, hostId) {
   return Boolean(state) && state !== HOST_READY && state !== 'cloud-stopped';
 }
 
+// 現在の保存先にある定義だけを使う。スレッドの本文は対象外。
+export function storedDefinition(items, kind, id) {
+  if (!items?.current() || (kind !== 'channel' && kind !== 'bot')) return null;
+  return items.list(kind)?.find(row => row.id === id) ?? null;
+}
+
 const botResult = def => ({ ...def.run, folders: [], ...def });
 
 /**
  * ホストから読めない時に、保存先の定義で答える読み。投稿の本文はホストにだけあるので、流れの読みは答えない
  * （流れは呼ぶ側が空にして、スレッドは web/channels/feed-others.mjs が行から並べる）。違えば null
  */
-export function storedRead(items, hosts, hostId, op, args = {}) {
-  if (!items?.current() || !hostUnreadable(hosts, hostId)) return null;
+export function storedRead(items, hosts, hostId, op, args = {}, unavailable = false) {
+  if (!items?.current() || !(unavailable || hostUnreadable(hosts, hostId))) return null;
   if (op === 'bots.list') {
     const bots = items.list('bot');
     return bots ? Promise.resolve({ bots: bots.map(botResult) }) : null;
   }
   if (op !== 'channels.get') return null;
-  const row = items.list('channel')?.find(x => x.id === args.channelId);
-  return row ? Promise.resolve({ ...NO_COUNTS, ...row }) : null;
+  const row = storedDefinition(items, 'channel', args.channelId);
+  return row ? Promise.resolve({ ...NO_COUNTS, ...row, fromPlace: true }) : null;
+}
+
+/**
+ * ホストの routines.list が読めないときの、保存先のルーティン定義の一覧。
+ * 写しには last・armedAt が無いので、次の時刻はどのホストの分も今から数える。
+ * @returns {object[]|null} null は使う保存先が無い。空配列は保存先にルーティンが無い
+ */
+export function storedRoutines(items, hostId, now = Date.now()) {
+  return items?.list('routine')?.map(routine => {
+    const timed = isTimed(routine.trigger);
+    return {
+      ...routine,
+      runsHere: routine.hostId === hostId,
+      nextAt: routine.paused || !timed ? null : nextFireAt(routine.trigger, now),
+      timeZone: timed ? zoneOf(routine.trigger) : null,
+    };
+  }) ?? null;
 }
 
 /**
@@ -97,7 +121,7 @@ export function storedOperation(items, hosts, hostId, op, args = {}) {
   const readBot = op === 'bots.get';
   const kind = readBot ? 'bot' : write?.kind;
   if (!kind || !items?.current() || !items.workspaceId?.() && !unreachable(hosts, hostId)) return null;
-  const row = items.list(kind).find(x => x.id === args[readBot ? 'botId' : write.key]);
+  const row = storedDefinition(items, kind, args[readBot ? 'botId' : write.key]);
   if (!row) return null;
   const result = value => kind === 'bot' ? botResult(value) : value;
   if (readBot) return Promise.resolve(result(row));

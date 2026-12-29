@@ -22,7 +22,7 @@ export function createChatDelivery(ports) {
 
   function paintFixableFailure(status, item) {
     const sid = ports.current;
-    const bid = item.args?.backend ?? ports.sessions.find(s => s.id === sid)?.backend ?? ports.backendId;
+    const bid = item.args?.backend ?? ports.conversationRows.find(sid)?.backend ?? ports.backendId;
     const backend = ports.backends.find(x => x.id === bid);
     if (!backend || remoteBridge(window) || !fixable(ports.usableNow().levels.get(bid))) return false;
     const paint = () => {
@@ -177,7 +177,7 @@ export function createChatDelivery(ports) {
     if (!retry && !cold && !waited && (!settings || settings.backend)) return settings;
     const backends = await read('backends', {});
     const available = (id) => Boolean(id && backends.some(backend => backend.id === id));
-    const listedSession = ports.sessions.find(session => session.id === sessionId);
+    const listedSession = ports.conversationRows.find(sessionId);
     if (listedSession && ports.current === sessionId) {
       const current = captureSendSettings();
       if (available(current?.backend)) return current;
@@ -288,7 +288,7 @@ export function createChatDelivery(ports) {
     const fresh = status?.freshCloud && destination === status.host?.id;
     const creationHost = !target && ports.hostConnections?.hostConnection(fresh ? destination : hostOrOwn(destination));
     const cold = creationHost?.cloud && creationHost.state !== 'ready';
-    const agentLang = ports.sessions.find(s => s.id === target)?.agentLocale ?? uiLang;
+    const agentLang = ports.conversationRows.find(target)?.agentLocale ?? uiLang;
     const compact = !pending && text.trim() === '/compact' && !ordered.length && !notes.length;
     if (compact && !ports.canCompactHere()) {
       ports.sys(t('compaction.agentManaged', { agent: ports.labelOf(ports.selectedBackend()) }));
@@ -370,7 +370,7 @@ export function createChatDelivery(ports) {
       }
       if (captured?.settings) {
         // 作成中に画面に出ていなかったリポジトリの初期設定だけを補う。
-        const row = ports.sessions.find(s => s.id === id) ?? createdSession;
+        const row = ports.conversationRows.find(id) ?? createdSession;
         captured.settings.worktreePending = Boolean(row?.worktreePending && row.cwd === captured.settings.cwd);
       }
       waitInfo.newSessionMs = Math.round(performance.now() - acceptStart);

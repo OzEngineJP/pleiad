@@ -20,7 +20,10 @@ const KEY = 'k'.repeat(43);
 const page = (host, kind = 'file', sessionId = 's1', file = 'a.md') => `${HOSTS[host].origin}/_pleiad/s/${sessionId}/${kind}?path=${file}`;
 const tick = () => new Promise(resolve => setTimeout(resolve, 5));
 
-function setup({ platform = 'win32' } = {}) {
+function setup({ platform = 'win32', connected = [] } = {}) {
+  // 主の画面がつないでいるホスト（desktop/host-pages.cjs の代わり）。リモートの窓とは別
+  const linked = new Set(connected), released = [], prepared = [];
+  const contextOf = id => (linked.has(id) ? { hostId: id, origin: HOSTS[id].origin, isolatedPort: HOSTS[id].isolated, partition: `persist:remote-${id}` } : null);
   let clock = 0;
   const wins = [];
   const raised = [];   // moveTop の順（Mac のピン）
@@ -89,6 +92,7 @@ function setup({ platform = 'win32' } = {}) {
     remoteWindow: id => remotes.get(id) ?? null,
     remoteIsolatedPort: id => HOSTS[id]?.isolated ?? null,
     partitionFor: id => `persist:remote-${id}`,
+    hostPages: { prepare: async id => { prepared.push(id); return contextOf(id); }, context: contextOf, release: id => released.push(id) },
     setTimeout: (fn, ms) => { const t = { fn, at: clock + ms }; timers.push(t); return t; }, clearTimeout: t => { const i = timers.indexOf(t); if (i >= 0) timers.splice(i, 1); },
     setInterval: (fn, ms) => { const t = { fn, at: clock + ms, every: ms }; timers.push(t); return t; }, clearInterval: t => { const i = timers.indexOf(t); if (i >= 0) timers.splice(i, 1); },
     now: () => clock,
@@ -107,8 +111,9 @@ function setup({ platform = 'win32' } = {}) {
   /** view のページから頼む（送り元はその view の本体フレーム） */
   const fromView = (view, raw, { frame = view.webContents.mainFrame } = {}) =>
     ipc.on.get('pleiad:preview-view-page')({ sender: view.webContents, senderFrame: frame }, raw);
+  const fireView = (view, channel, message, frame = view.webContents.mainFrame) => ipc.on.get(channel)({ sender: view.webContents, senderFrame: frame }, message);
   const advanceTimers = ms => { clock += ms; for (const t of timers.filter(x => x.at <= clock)) { if (!t.every) timers.splice(timers.indexOf(t), 1); t.fn(); } };
-  return { manager, wins, views, mainWin, addRemote, remotes, fire, invoke, sentOf, boot, fromView, metas, advanceTimers, raised, setClock: v => { clock = v; } };
+  return { manager, wins, views, mainWin, addRemote, remotes, fire, invoke, sentOf, boot, fromView, fireView, metas, advanceTimers, raised, linked, released, prepared, setClock: v => { clock = v; } };
 }
 
 export default async function(t) {
@@ -391,6 +396,36 @@ export default async function(t) {
   }
 
   // ---- AI のブラウザーのタブ（chrome）: 映像と入力は、そのタブを開いた画面とだけやり取りする ----
+  {
+    const s = setup();
+    const video = (sessionId, extra = {}) => ({ kind: 'chrome', url: 'https://example.com/', title: 'v', sessionId, target: 't1', ...extra });
+    const openFrom = async (sender, tabs) => s.manager.entries.get(await s.invoke(sender, 'pleiad:preview-open', { tabs, pinned: true }));
+    const b = await openFrom(s.mainWin, [video('s1'), video('m2')]);
+    s.boot(b);
+    const asked = w => s.sentOf(w, 'pleiad:preview-chrome-request');
+    const shown = e => s.sentOf(e.win, 'pleiad:preview-chrome');
+    const frame = seq => ({ type: 'frame', seq, data: 'AAA' });
+    // 同じ主の画面から、同じ会話番号の別ホストの映像も出せる。
+    const hostId = 'b'.repeat(26), ref = { hostId, sessionId: 's1' };
+    const far = await openFrom(s.mainWin, [video('s1', { hostId })]);
+    assert.notEqual(far, b);
+    s.boot(far);
+    const tabId = far.tabs[0].id;
+    assert.deepEqual(await s.invoke(s.mainWin, 'pleiad:preview-chrome-held'), ['s1', 'm2', ref]);
+    s.fire(far.win, 'pleiad:preview-chrome', { tabId, method: 'input', hostId: 'forged', sessionId: 'm2' });
+    assert.equal(asked(s.mainWin).at(-1).hostId, hostId);
+    assert.equal(asked(s.mainWin).at(-1).sessionId, 's1');
+    s.fire(s.mainWin, 'pleiad:preview-chrome-send', { ...ref, message: frame(7) });
+    assert.deepEqual(shown(far), [{ tabId, message: frame(7) }]);
+    assert.equal(shown(b).length, 0);
+    s.fire(far.win, 'pleiad:preview-to-panel', tabId);
+    assert.equal(s.sentOf(s.mainWin, 'pleiad:preview-receive').at(-1).hostId, hostId);
+    assert.equal(b.tabs.length, 2);
+    assert.deepEqual(await s.invoke(s.mainWin, 'pleiad:preview-chrome-held'), ['s1', 'm2']);
+
+    t.ok('主の画面で手元と別ホストの同じ会話番号の映像・入力・戻す先を分ける', true);
+  }
+
   // 会話の印は画面ごと。つなぎ先 h1・h2 と手元の主の画面が、同じ会話の印 s1 のタブを持っても混ざらない・触れない
   {
     const s = setup();
@@ -737,5 +772,117 @@ export default async function(t) {
     assert.deepEqual(s.sentOf(r1, 'pleiad:preview-sessions').at(-1), ['s1'], 'つなぎ先の画面への知らせにも、ほかの画面のタブの会話は入れない');
     assert.deepEqual(s.sentOf(r2, 'pleiad:preview-sessions').at(-1), ['s2'], '別のつなぎ先の画面への知らせも分ける');
     t.ok('windows の枠の一覧はタブを開いた画面ごとに届き、主の画面・別のつなぎ先の画面の会話は届かない', true);
+  }
+
+  // ---- 主の画面から開く別ホストのページ（リモートの窓は無い。行き先は main の接続の記録から） ----
+  const hostFile = (hostId, sessionId = 's1', file = 'a.md') => ({ url: `/_pleiad/s/${sessionId}/file?path=${file}`, title: file, sessionId, hostId });
+  {
+    const s = setup({ connected: ['h1', 'h2'] });
+    const id = await s.invoke(s.mainWin, 'pleiad:preview-open', { tabs: [hostFile('h1')], pinned: false });
+    const entry = s.manager.entries.get(id);
+    assert.ok(entry, 'リモートの窓が無くても開く');
+    assert.equal(s.views.length, 1);
+    assert.equal(s.views[0].webContents.url, page('h1'), '行き先はそのホストのプロキシの origin');
+    assert.equal(s.views[0].options.webPreferences.session.partition, 'persist:remote-h1', 'そのホストの partition で読む');
+    assert.equal(s.views[0].options.webPreferences.sandbox, true);
+    s.boot(entry);
+    const viz = await s.invoke(s.mainWin, 'pleiad:preview-open', { tabs: [{ url: `http://vabc.localhost:41501/viz/${'a'.repeat(64)}/index.html?embed=tab`, title: 'v', sessionId: 's1', hostId: 'h1' }] });
+    assert.equal(viz, id, 'ピンの無い窓を使い回す');
+    assert.equal(s.views[1].webContents.url.startsWith('http://vabc.localhost:41501/viz/'), true, '可視化はそのホストの隔離のポート');
+    assert.equal(s.views[1].options.webPreferences.session.partition, 'persist:remote-h1');
+
+    // 会話の宣言は、手元の会話と混ぜずホストを付ける
+    await s.invoke(s.mainWin, 'pleiad:preview-open', { tabs: [{ url: `${ORIGIN}/_pleiad/s/s1/file?path=b.md`, title: 'b', sessionId: 's1' }] });
+    assert.deepEqual(s.invoke(s.mainWin, 'pleiad:preview-sessions'), ['s1', { hostId: 'h1', sessionId: 's1' }], '同じ印の会話も、ホストで分ける');
+    const remote = s.addRemote('h2');
+    assert.deepEqual(s.invoke(remote, 'pleiad:preview-sessions'), [], 'つなぎ先の画面へは渡さない');
+
+    // ページの頼み: 主の画面へ、main の記録のホストを付けて渡す。返事はそのページへだけ戻る
+    s.fromView(s.views[0], JSON.stringify({ type: 'use-text', text: 'x', sessionId: 's1', requestId: 'r1' }));
+    const asked = s.sentOf(s.mainWin, 'pleiad:preview-page-request');
+    assert.equal(asked.length, 1);
+    assert.equal(asked[0].hostId, 'h1'); assert.equal(asked[0].sessionId, 's1'); assert.equal(asked[0].request.type, 'use-text');
+    assert.equal(s.sentOf(remote, 'pleiad:preview-page-request').length, 0);
+    const reply = { windowId: asked[0].windowId, message: { kind: 'reply', tabId: asked[0].tabId, requestId: 'r1', ok: true, result: 1 } };
+    s.fire(remote, 'pleiad:preview-page-reply', reply);
+    assert.equal(s.sentOf(s.views[0], 'pleiad:preview-view-result').length, 0, 'ほかの画面からの返事は通さない');
+    s.fire(s.mainWin, 'pleiad:preview-page-reply', reply);
+    assert.equal(s.sentOf(s.views[0], 'pleiad:preview-view-result').length, 1);
+    assert.equal(s.sentOf(s.views[1], 'pleiad:preview-view-result').length, 0, '別のタブへは行かない');
+    // 行き先の外へ動いたページ・隔離のページ・iframe からの頼みは捨てる
+    s.views[0].webContents.mainFrame.url = page('h2');
+    s.fromView(s.views[0], JSON.stringify({ type: 'use-text', text: 'x', sessionId: 's1' }));
+    s.fromView(s.views[1], JSON.stringify({ type: 'use-text', text: 'x', sessionId: 's1' }));
+    s.views[0].webContents.mainFrame.url = page('h1');
+    s.fromView(s.views[0], JSON.stringify({ type: 'use-text', text: 'x', sessionId: 's1' }), { frame: { url: page('h1') } });
+    assert.equal(s.sentOf(s.mainWin, 'pleiad:preview-page-request').length, 1);
+
+    // コメント類の写し合い: 同じホストの view は 1 つだけを通し、主の画面だけがそのホストの view へ返せる
+    const said = { type: 'hello', sender: 'x' };
+    await s.invoke(s.mainWin, 'pleiad:preview-open', { tabs: [hostFile('h1', 's1', 'c.md')] });
+    const second = s.views.at(-1), extra = entry.tabs.at(-1);
+    for (const view of [s.views[0], second, s.views[1]]) s.fireView(view, 'pleiad:preview-view-channel', { channel: 'pleiad-preview-ink', data: said });
+    assert.deepEqual(s.sentOf(s.mainWin, 'pleiad:preview-host-channel'), [{ hostId: 'h1', channel: 'pleiad-preview-ink', data: said }], '1 つの view の知らせだけが、ホストを付けて主の画面へ届く');
+    for (const from of [remote, s.mainWin]) s.fire(from, 'pleiad:preview-host-channel', { hostId: 'h1', channel: 'pleiad-preview-ink', data: said });
+    s.fire(s.mainWin, 'pleiad:preview-host-channel', { hostId: 'h2', channel: 'pleiad-preview-ink', data: said });
+    assert.deepEqual([s.views[0], second, s.views[1]].map(view => s.sentOf(view, 'pleiad:preview-view-channel').length), [1, 0, 0], 'つなぎ先の画面からは流せず、ほかのホストの分は届かない');
+    assert.equal(s.sentOf(remote, 'pleiad:preview-host-channel').length, 0);
+    s.fireView(s.views[0], 'pleiad:preview-view-channel', { channel: 'pleiad-preview-ink', data: said }, { url: page('h1') });
+    assert.equal(s.sentOf(s.mainWin, 'pleiad:preview-host-channel').length, 1, '本体のフレーム以外からは受けない');
+    s.fire(s.mainWin, 'pleiad:preview-host-channel', {});
+    assert.deepEqual(s.sentOf(s.mainWin, 'pleiad:preview-host-channel').slice(1), [{ hostId: 'h1', channel: 'pleiad.preview', data: { type: 'session-wanted' } }], '読み直した主の画面は、開いたままの窓のホストを知る');
+    s.fire(entry.win, 'pleiad:preview-tab-closed', extra.id);
+
+    // 右パネルに入れる: 見ているページを、ホストを付けて主の画面へ
+    const [fileTab, vizTab] = entry.tabs;
+    s.fire(entry.win, 'pleiad:preview-to-panel', fileTab.id);
+    assert.deepEqual(s.sentOf(s.mainWin, 'pleiad:preview-receive'), [{ url: page('h1'), title: 'a.md', sessionId: 's1', kind: null, hostId: 'h1' }]);
+
+    // 登録解除・取り消し: そのホストのタブだけ閉じ、接続を手放す
+    await tick();
+    assert.equal(s.manager.showsHost('h1'), true, '可視化が残っている間は接続を保つ');
+    assert.deepEqual(s.released, []);
+    assert.equal(entry.tabs.includes(vizTab), true);
+    s.manager.dropHost('h1');
+    await tick();
+    assert.equal(s.manager.showsHost('h1'), false);
+    assert.deepEqual(s.released, ['h1']);
+    assert.deepEqual(entry.tabs.map(tab => tab.url), [`${ORIGIN}/_pleiad/s/s1/file?path=b.md`], '手元のタブは残る');
+    assert.equal(s.views.every(view => view.webContents.destroyed), true);
+    t.ok('主の画面から、別ホストのファイル・可視化を別窓で開く（リモートの窓は要らない。頼み・返事・会話の宣言はホストを付ける）', true);
+  }
+
+  {
+    const s = setup({ connected: ['h1'] });
+    const open = tabs => s.invoke(s.mainWin, 'pleiad:preview-open', { tabs, ports: [LOCAL_ISOLATED] });
+    const bad = {
+      'つないでいないホスト': hostFile('h2'),
+      '知らないホスト': hostFile('h9'),
+      '画面が組んだ行き先（そのホストの origin）': { ...hostFile('h1'), url: page('h1') },
+      '手元の origin': { ...hostFile('h1'), url: `${ORIGIN}/_pleiad/s/s1/file?path=a.md` },
+      '別のホストの origin': { ...hostFile('h1'), url: page('h2') },
+      '別のホストの隔離のポート': { ...hostFile('h1'), url: `http://vabc.localhost:41502/viz/x/index.html` },
+      '手元の隔離のポート': { ...hostFile('h1'), url: `http://vabc.localhost:${LOCAL_ISOLATED}/viz/x/index.html` },
+      '外のサイト': { ...hostFile('h1'), url: 'https://example.com/' },
+      '偽の会話（ページの会話と違う）': { ...hostFile('h1'), sessionId: 's2' },
+      '会話の無いページ': { ...hostFile('h1'), sessionId: null },
+      '会話のページの外へ上るパス': { ...hostFile('h1'), url: '/_pleiad/s/../../?token=x' },
+      'ホストの画面そのもの': { ...hostFile('h1'), url: '/' },
+      'ホストの印の形が違う': { ...hostFile('h1'), hostId: { toString: () => 'h1' } },
+      '画面が組んだ view': { kind: 'view', url: page('h1'), title: 'x', partition: 'persist:remote-h1', hostId: 'h1', hostPage: true },
+    };
+    for (const [what, tab] of Object.entries(bad)) assert.equal(await open([tab]), null, what);
+    assert.equal(await open([hostFile('h1'), bad['別のホストの origin']]), null, '1 つでも通らなければ全部開かない');
+    assert.equal(s.views.length, 0);
+    // 登録したつなぎ先の画面が、主の画面の別ホストの口を名乗っても使えない
+    const remote = s.addRemote('h2');
+    assert.equal(await s.invoke(remote, 'pleiad:preview-open', { tabs: [hostFile('h1')] }), null);
+    assert.equal(s.prepared.includes('h1') && s.prepared.every(id => id !== 'h9' || typeof id === 'string'), true);
+    // タブを外へ drag して作る道でも、リモートの窓の無い view は通さない
+    const dropped = await s.invoke(s.mainWin, 'pleiad:preview-panel-drop', { screen: { x: 1500, y: 900 }, tab: bad['画面が組んだ view'] });
+    assert.deepEqual(dropped, { accepted: false });
+    assert.deepEqual(await s.invoke(s.mainWin, 'pleiad:preview-panel-drop', { screen: { x: 1500, y: 900 }, tab: hostFile('h1') }), { accepted: false });
+    assert.equal(s.views.length, 0);
+    t.ok('主の画面から開く道も、別ホストの混入・任意の URL・偽の会話を通さない', true);
   }
 }

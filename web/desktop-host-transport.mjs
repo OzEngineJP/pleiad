@@ -4,6 +4,7 @@
 
 import { DISCONNECT_DELAY_MS } from './connection-status.mjs';
 import { createLink as createVoiceLink } from './voice/link.mjs';
+import { isHostMediaUrl } from './host-media.mjs';
 
 const BULK_PATH = /^\/bulk\/[0-9a-f]{32}$/;
 const RETRY_BASE_MS = 1000;
@@ -317,6 +318,15 @@ export function createDesktopHostConnection(hostId, {
     request: transport.request,
     /** 通話の声（web/voice/link.mjs）の口。通話の controller が手元以外のホストの声に使う */
     createVoiceLink: options => createVoiceLink({ ...options, openChatVoiceSocket: openVoiceSocket }),
+    get openChatVoiceSocket() {
+      // cloudCallVoice だけの参加者には、AI との通話・音声入力は許されない。
+      const frame = ready;
+      if (frame?.voice !== 1 && frame?.cloudChatVoice !== 1) return undefined;
+      return mode => {
+        if (ready !== frame) throw new Error('Host voice unavailable');
+        return openVoiceSocket(mode);
+      };
+    },
     /** command の出来事だけを渡す（ready はこの口の中で処理し、手元の ready の流れへ流さない） */
     subscribe(listener) {
       return transport.subscribe((frame, generation) => {
@@ -326,7 +336,7 @@ export function createDesktopHostConnection(hostId, {
     http,
     /** 画像や保存に <img>/<a> から直接読ませる URL（stream を blob にしない）。原本の口だけ */
     mediaUrl(path) {
-      if (!/^\/(?:local-file|present-body)\?/.test(path)) return null;
+      if (!isHostMediaUrl(path)) return null;
       return directHttpUrl(endpoint, path);
     },
     retry: () => start({ reset: true }),

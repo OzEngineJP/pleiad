@@ -7,6 +7,7 @@ import { failureOf, HOST_READY } from './host-connection.mjs';
 import { t } from './i18n.mjs';
 import { hostStatusText, keepsSourceSession } from './workspace-hosts.mjs';
 import { hostIdOf, isHostId, noHost } from './host-ref.mjs';
+import { destinationOf } from './host-destinations.mjs';
 
 function makeResponse(reply) {
   // 生の Response（デスクトップの端末内プロキシへの直接取得）はそのまま返す。stream を捨てて作り直さない
@@ -56,17 +57,14 @@ const STARTING_STATES = new Set(['connecting', 'cloud-stopped']);
 // 送る命令（会話を始める・続きを送る・添付を始める）。止まったクラウドを起こして待ってから届ける。
 // op（invoke）のうち何を起こすかは、各 op の whenStopped（web/stopped-treatment.mjs）が決める。ここに op の名前の表は持たない
 const SENDING = new Set(['newSession', 'sendMessage', 'attachStart', 'uploadStart', 'attachImport']);
+// 一覧から従来の命令で送る書き込みもクラウドを起こす。PC への接続待ちは変えないので SENDING とは分ける。
+const SIDEBAR_WRITES = new Set([
+  'deleteSession', 'deleteUnsentSession', 'setTitle', 'setStatus', 'setGrouped',
+  'createStatus', 'renameStatus', 'setStatusIcon',
+  'compactConversation', 'setConversationAutoCompaction', 'setTurnSettings', 'setMode',
+]);
 // connecting の間に待つのはクラウドの口だけ（PC の口は今までどおり、待たずに失敗させる）
 const CONNECTING_WAIT = new Set(['connecting']);
-// ホストのものを書く操作のうち、引数に会話（sessionId）を持たないことがあるもの。宛先（hostId・sessionId）が無ければ、
-// どのホストのものかを推測せず NO_HOST で失敗する（worktree を捨てる・子の取り消し・既読・添付の置き場など）。
-// 画面を配ったホスト自身の操作（設定の画面の saveHooks・settings.set など）は、宛先が無いのが正しいので入れない
-const HOST_SCOPED_COMMANDS = new Set([
-  'worktreeKeep', 'worktreeArchive', 'worktreeDiscard', 'worktreeRestore', 'worktreeSplit',
-  'cancelAgentTask', 'retryAgentTask', 'markRead', 'attachStart', 'uploadStart', 'attachImport',
-]);
-const HOST_SCOPED_OPS = new Set(['brain.wakeCancel']);
-
 /** 口が ready になる（または起動の途中をやめる）まで、上限つきで待つ。先に今の状態を見る */
 function awaitReady(connection, limitMs, { setTimer = setTimeout, clearTimer = clearTimeout, waiting = STARTING_STATES } = {}) {
   const settled = () => connection.state === HOST_READY || !waiting.has(connection.state);
@@ -183,6 +181,8 @@ function unknownId(kind) {
  * @param {number} [o.wakeReadyLimitMs]
  * @param {typeof setTimeout} [o.setTimer]
  * @param {typeof clearTimeout} [o.clearTimer]
+ * @param {Set<string>} [o.pendingDestinations] 画面試験でだけ、宛先なしをまだ許す操作名を渡す
+ * @param {(name: string) => void} [o.reportMissingDestination]
  * @param {() => number} [o.now] 起動待ちの上限の数え始めに使う時計（試験で差し替える）
  */
 export function createHostRouter({
@@ -197,12 +197,15 @@ export function createHostRouter({
   setTimer = setTimeout,
   clearTimer = clearTimeout,
   now = Date.now,
+  pendingDestinations = /** @type {any} */ (globalThis).__pleiadPendingDestinations,
+  reportMissingDestination = (name) => console.warn(`[host-router] destination missing: ${name}`),
   // 直前に人がこの画面を押した・打ったか（分からない環境では押したとみなす）
   userActive = () => globalThis.navigator?.userActivation?.isActive !== false,
 }) {
   /** @type {string | null} 今開いている会話のホスト。開くまでは自分のホスト */
   let openHostId = null;
   let currentSessionId = null;
+  const reported = new Set();               // 宛先の無い名前の記録は 1 回ずつ
   const sessionHosts = createHolders();      // sessionId -> (hostId)
   const approvalHosts = createHolders();      // approval/permission id -> (hostId)
   const secretRequestHosts = createHolders(); // secrets.answerRequest の requestId -> (hostId)
@@ -288,11 +291,27 @@ export function createHostRouter({
     const inner = command === 'invoke' ? args?.args : null;
     const sid = args?.sessionId ?? inner?.sessionId;
     if (typeof sid === 'string' && sid) return hostOfSession(sid);
-    // ホストのものを書く操作は、宛先が無ければ失敗にする（今開いているホストへ倒さない）
-    const op = command === 'invoke' && typeof args?.op === 'string' ? args.op : null;
-    if (op ? HOST_SCOPED_OPS.has(op) : HOST_SCOPED_COMMANDS.has(command)) throw noHost(op ?? command);
-    // 宛先の無い残りは、この画面を配ったホスト自身の操作（設定・一覧・稼働など）。hello が届く前は NO_HOST
+    checkDestination(command === 'invoke' && typeof args?.op === 'string' ? args.op : null, command);
+    // 宛先の無い残りは、この画面を配ったホスト自身の操作。hello が届く前は NO_HOST
     return hostIdOf(localIdNow(), command);
+  }
+
+  /**
+   * 宛先の無い要求を、名前ごとの要否（web/host-destinations.mjs）で確かめる。ホストのものを書く操作は失敗にする（今開いているホストへ倒さない）。
+   * ほかにホストで答えが変わる名前は、試験では失敗にし、ふだんは記録して自分のホストへ送る
+   */
+  function checkDestination(op, command) {
+    const name = op ?? command;
+    const rule = destinationOf(op ? 'op' : 'command', name);
+    if (rule.required) throw noHost(name);
+    if (rule.kind !== 'host') return;
+    if (pendingDestinations) {
+      if (!pendingDestinations.has(name)) throw noHost(name);
+      return;
+    }
+    if (reported.has(name)) return;
+    reported.add(name);
+    reportMissingDestination(name);
   }
 
   /**
@@ -343,7 +362,7 @@ export function createHostRouter({
     // 止まったクラウドへ送るときは、起こして起動の終わりまで待ってから届ける（送った文は失わない）。
     // 起動の途中なら、クラウドの口だけは待つ（起こしはしない）
     const treatment = command === 'invoke' ? stoppedTreatment(payload?.op, payload?.args, options) : null;
-    const sending = SENDING.has(command) || treatment === 'wake';
+    const sending = SENDING.has(command) || SIDEBAR_WRITES.has(command) || treatment === 'wake';
     // 読むだけの op は、止まっていると分かっている口を人が操作して読む時だけ起こす。つなぎ直し中の読み直しと、画面の描き直しは起こさない
     const query = treatment === 'wake' && isWakingQuery(payload.op);
     const settling = (connection) => ({ wakeReadyLimitMs, setTimer, clearTimer, now, cause: payload?.op ?? command,

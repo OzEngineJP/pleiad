@@ -15,7 +15,7 @@ import { createConversationSheet, conversationMenuItems, menuMeter, contextMetri
 import { chromeAgentName as resolveChromeAgentName, routeBrowserEvent, visiblePanelSession } from './browser-windows.mjs';
 import { createPanelFrame } from '../data/frame-presentation.mjs';
 import { setShownOnChange } from '../shown-state.mjs';
-import { hostOrOwnOrNull, isOwnHost, ownHostIdOrNull } from '../../host-ref.mjs';
+import { hostIdOf, hostOrOwnOrNull, isOtherHost, isOwnHost, matchesPanelHost, ownHostIdOrNull } from '../../host-ref.mjs';
 import { previewWindowAvailable } from '../../panel-windows.mjs';
 
 export function createConversationPanels(dependencies) {
@@ -39,7 +39,9 @@ export function createConversationPanels(dependencies) {
     mode: (id) => state.modes[id]?.label ?? id,
     logo: (id) => backendLogo(id, ''),
   });
-  let modalEntry = null, browserEntry = null, chromeLink = null;
+  let modalEntry = null, browserEntry = null;
+  const chromeLinks = new Map();
+  const disconnected = new Set();
   const paintBrowserEntries = () => { browserEntry?.paint(); modalEntry?.paint(); };
   const visibleSession = () => visiblePanelSession(state, dependencies.channelsUi);
   // 会話を指定しないパネル操作は、いま見ている面の接続先で判定する。
@@ -48,35 +50,53 @@ export function createConversationPanels(dependencies) {
     if (channels?.tab === 'channels' && (!id || id === channels.panelSession?.())) return channels.currentHostId();
     return (id ? dependencies.hostOfSession?.(id) : dependencies.currentHostId?.()) ?? null;
   };
+  // 右パネルのファイルを「会話で使う」の入れ先。origin はファイルを開いた面の会話とコメントの束。
+  // Channels では開いた時のスレッドの返信欄、Chats ではその会話を開いている間の入力欄。入れる所が無ければ null（操作を出さない）
+  const inputFor = origin => {
+    const channels = dependencies.channelsUi;
+    if (channels?.tab === 'channels') return channels.threadInput?.(origin) ?? null;
+    if ((origin?.sessionId ?? null) !== (state.current ?? null)) return null;
+    return files => { if (!attachHostFiles(files)) return false; $('prompt').focus(); return true; };
+  };
+  const capabilitiesForHost = host => hostStartup?.capabilitiesFor?.(host) ?? (host && !isOwnHost(host) ? null : runtime.hostCaps);
+  const chromeAvailable = id => {
+    const host = hostOfSession(id);
+    return Boolean(host && !disconnected.has(host) && capabilitiesForHost(host)?.chromeWindow);
+  };
+  const hasBrowser = id => chromeAvailable(id) && (chromeLinks.get(hostOfSession(id)) === 'connected' || chromeWindows.has(id) || handoffWaiting(id));
+  const away = id => isOtherHost(hostOfSession(id)) || Boolean(remoteBridge(window));
   const panels = mountConversationSideTools({
     createRoot, mountLinkStatus, request: requestHost,
     currentSession: () => state.current,
     visibleSession,
-    workingDirectory: id => (id && id !== state.current ? state.sessions.find(session => session.id === id)?.cwd : null) ?? state.cwd,
+    workingDirectory: id => (id && id !== state.current ? dependencies.conversationRows.find(id)?.cwd : null) ?? state.cwd,
     getContext: anchor => dependencies.channelsUi.contextForPanel(anchor) ?? workContext(anchor ?? (inWorkModal() ? $('workBody') : null))
       ?? { sessionId: state.current, at: anchor?.closest('.m')?.dataset.at },
-    knownSession: id => state.sessions.some(session => session.id === id),
-    useFile: (file, id, element) => {
+    useFile: (file, id, element, origin = { sessionId: id }) => {
       if (inWorkModal(element) || dependencies.dialogPanelId === id) return dependencies.workComposer?.insert({ files: [file] });
-      if (!attachHostFiles([file])) return false;
-      $('prompt').focus();
-      return true;
+      return inputFor(origin)?.([file]) ?? false;
     },
     useText: (text, id) => dependencies.dialogPanelId === id ? dependencies.workComposer?.insert({ text }) : useGitText(text),
     jump: jumpToConversation, showMenu, notify,
     hostOfSession,
     getCapabilities: id => {
-      const hostId = hostOfSession(id);
-      const host = hostOrOwnOrNull(hostId);
-      return hostStartup?.capabilitiesFor?.(host) ?? (host && !isOwnHost(host) ? null : runtime.hostCaps);
+      return capabilitiesForHost(hostOrOwnOrNull(hostOfSession(id)));
     },
+    capabilitiesForHost,
     fetchForSession: dependencies.fetchForSession,
     onLayout: () => { requestAnimationFrame(dependencies.relayoutBranchesStill); paintBrowserEntries(); },
     onMotion: (progress, phase, pixels) => browserEntry?.motion?.(progress, phase, pixels),
     osActions: () => runtime.osActions === true,
-    canUse: element => inWorkModal(element) ? Boolean(dependencies.workComposer?.visible) : undefined,
+    canUse: (element, origin) => {
+      if (inWorkModal(element)) {
+        const shown = workContext(element ?? $('workBody'))?.sessionId ?? state.current;
+        return Boolean(dependencies.workComposer?.visible) && (origin?.sessionId ?? null) === (shown ?? null);
+      }
+      if (origin?.sessionId && dependencies.dialogPanelId === origin.sessionId) return undefined;
+      return inputFor(origin) ? undefined : false;
+    },
     worktrees: {
-      ask: row => worktreeOps.ask(row), unask: sent => worktreeOps.unask(sent),
+      ask: (row, at) => worktreeOps.ask(row, at), unask: sent => worktreeOps.unask(sent),
       restore: (row, ref, id) => worktreeOps.restore(row, ref, id),
     },
     gitOptions: {
@@ -87,19 +107,20 @@ export function createConversationPanels(dependencies) {
     },
     contextOptions: {
       mountChanges: mountContextChanges, mountAmount: mountContextAmount, mountPlace: mountContextPlace, mountInstructions: mountContextInstructions,
-      session: () => state.sessions.find(s => s.id === state.current) ?? null,
+      session: () => dependencies.conversationRows.current(),
       info: () => state.contextInfoId === state.current ? state.contextInfo : null,
       refreshInfo: force => refreshContextInfo({ force }), openSettings: openContextPage, labelOf,
       isRunning: () => Boolean(state.current && dependencies.isRunningHere()),
       askReview: draftReview, openAccount: options => claudeAccounts.open(options),
       remoteHost: remoteContextHost, openRemote: openRemoteSettings,
+      host: () => hostOrOwnOrNull(dependencies.currentHostId?.()),
     },
     previewConfirmation: { getPrefs: () => state.prefs, openSettings: () => dependencies.settingsConnection.openPreviewSettings() },
     browserOptions: {
       banner: $('chromeBanner'),
       chrome: {
-        canOperateHere: id => Boolean(remoteBridge(window)) && panelControl(id).state === 'paused' && panelControl(id).by === 'pc',
-        menuItems: id => remoteBridge(window) && panelControl(id).state !== 'paused'
+        canOperateHere: id => away(id) && panelControl(id).state === 'paused' && panelControl(id).by === 'pc',
+        menuItems: id => away(id) && panelControl(id).state !== 'paused'
           ? [{ label: t('chromeControl.takeOverPc'), onClick: () => sideTools.browser.takeOver({ sessionId: id }).catch(reportPanelError) }] : [],
         openConversation: async id => { await openConversation(id); if (modalPaneTarget() === id) modalRightPane.open(); },
       },
@@ -204,7 +225,7 @@ export function createConversationPanels(dependencies) {
    * ホバーの 💬 などが 'pleiad-chat-preview' で頼む（web/ui/history/PresentCard.tsx・CodeCopy.tsx・MermaidDiagram.tsx）。
    * what は image・code・mermaid・doc・html・visual（web/chat-ref.mjs）、tool は開いたときに選ぶ道具（コメントの入口は 'comment'）
    */
-  function openChatItem({ what, text = '', content, bundle, caption, tool, image }, origin) {
+  function openChatItem({ what, text = '', content, bundle, hostId, caption, tool, image }, origin) {
     if (what === 'image') {
       // 提示のカードの 💬 は画像の参照を載せる。画像そのものから頼まれたときは origin が画像
       const img = image ?? (origin?.tagName === 'IMG' ? origin : null);
@@ -213,7 +234,7 @@ export function createConversationPanels(dependencies) {
     }
     const host = chatHost(origin);
     const { ref, id } = chatRefOf(origin, what);
-    const item = what === 'visual' ? { kind: 'visual', content, bundle }
+    const item = what === 'visual' ? { kind: 'visual', content, bundle, hostId }
       : { kind: { doc: 'md', code: 'code', mermaid: 'mermaid', html: 'html' }[what], text };
     showImageLightbox({
       caption, origin, scope: host.commentScope ?? '', comments: host.comments, id, chatRef: ref, item, initialTool: tool,
@@ -241,13 +262,15 @@ export function createConversationPanels(dependencies) {
       if (/^(?:blob:|data:image\/)/.test(shown)) return shown;
       return absolute && !hostMediaTarget(source, media) ? fileDownloadUrl(path, sessionId) : undefined;
     };
+    // OS の操作は、画像のホストの PC の画面だけ（ほかのホストの会話では断られる）
+    const osActions = path && runtime.osActions === true && !isOtherHost(media.hostId ?? hostOfSession(sessionId));
     const show = shown => showImageLightbox({
       src: shown, caption, path, origin, scope: previewScope ?? "", comments, download: downloadOf(shown),
       id: pathless?.id, chatRef: pathless?.ref, initialTool: tool,
       openPreview: () => panels.openFile({ path, line: null }, origin, { panel: true }),
       defaultAppAllowed: () => filePreview.defaultAppAllowed(target),
-      reveal: path && runtime.osActions === true ? () => filePreview.reveal(target) : undefined,
-      openDefault: path && runtime.osActions === true ? () => filePreview.openDefault(target) : undefined,
+      reveal: osActions ? () => filePreview.reveal(target) : undefined,
+      openDefault: osActions ? () => filePreview.openDefault(target) : undefined,
     });
     const present = () => {
       if (!hostMediaTarget(source, media)) return show(src);
@@ -297,7 +320,9 @@ export function createConversationPanels(dependencies) {
     // ToDo の未確認の変更（AI が変えた項目）も、狭い画面では ⋮ の点で知らせる（web/session-todo.mjs）
     const changed = narrowView.matches && !!state.current && (!!state.contextInfo?.changed?.differs || (repository.git?.dirty ?? 0) > 0 || dependencies.sessionTodo.hasUnseen());
     // 「…」は一覧に載っている会話だけ（脇の行の「…」と同じメニュー）。700px 以下は新しい会話でも出す。通話の入口が ⋮ だけのため（2026-12-09）
-    const listed = state.sessions.some(x => x.id === state.current);
+    // ほかのホストの会話は、700px を超える幅では脇の同じ行のメニューを開く（web/history/title.mjs）ので、脇の行があるかで決める
+    const host = dependencies.conversationRows.hostOf(state.current);
+    const listed = Boolean(host ? dependencies.otherRows?.find(host, state.current) : dependencies.conversationRows.current());
     updateHeaderEntry('more', { hidden: !listed && !narrowView.matches, changed });
   }
 
@@ -370,7 +395,9 @@ export function createConversationPanels(dependencies) {
           saving = true; failure = ''; paint();
           try {
             const saved = await historyActions.setAutoCompactionOff(sessionId, off);
-            info.session.autoCompactionOff = saved.off; renderSessions();
+            // 行がまだ読めていなくても、保存は済んでいる（失敗と言わない）
+            if (info.session) info.session.autoCompactionOff = saved.off;
+            renderSessions();
           } catch (e) { failure = t('compaction.settingFailed', { error: e.message }); }
           finally {
             saving = false;
@@ -402,7 +429,7 @@ export function createConversationPanels(dependencies) {
       call,
       plugins: Boolean(state.current) && { label: t('session.context.label'), onClick: () => panels.openContext($('sessionMore')).catch(reportPanelError) },
       git: Boolean(state.current && repository.git) && { label: repository.git.dirty > 0 ? t('git.entryChanged') : t('git.entry'), onClick: () => panels.openGit(state.current, $('sessionMore')).catch(reportPanelError) },
-      browser: browserEntry?.available() && { label: chromeLink === 'connected' || chromeWindows.has(state.current) ? t('browser.unifiedEntryLabel') : (rightPane.isOpen() ? t('tabs:address.closePanel') : t('tabs:address.openPagePanel')), onClick: () => browserEntry.toggle($('sessionMore')) },
+      browser: browserEntry?.available() && { label: hasBrowser(state.current) ? t('browser.unifiedEntryLabel') : (rightPane.isOpen() ? t('tabs:address.closePanel') : t('tabs:address.openPagePanel')), onClick: () => browserEntry.toggle($('sessionMore')) },
       // 使用量は手元の PC のもの。ほかのホストの会話では帯の札と同じく出さない（web/header-usage.mjs の hidden）
       usage: !dependencies.headerUsage.hidden?.() && { label: t('usage.header.title'), hint: used == null ? null : () => menuMeter(used), onClick: () => dependencies.headerUsage.open($('sessionMore')) },
       compact: Boolean(s) && { label: t('compaction.short'), disabled: !supported,
@@ -414,15 +441,17 @@ export function createConversationPanels(dependencies) {
     showMenu(r.right, r.bottom + 4, items, phone && s ? dependencies.menuTitle?.() ?? null : null, { alignRight: true });
   }
 
-  function browserEvent(ev) {
-    return routeBrowserEvent(ev, event => panels.onEvent(event));
+  function browserEvent(ev, hostId) {
+    return routeBrowserEvent(ev, event => panels.onEvent(event, hostId));
   }
 
-  function worktreeEvent(ev) {
+  function worktreeEvent(ev, sourceHost) {
     // worktree が増えた・消えた。開いている右パネルの「残っている worktree」を取り直す
     // 委譲の子の worktree が片付くと、カードの「未取り込み」の印が変わる（worktree.live）
     if (ev.type === 'worktreesChanged') {
-      panels.gitChanged();
+      if (matchesPanelHost(sourceHost, hostOfSession())) panels.gitChanged();
+      // 一覧・委譲カードのキャッシュは手元のもの。ほかのホストの合図では触らない。
+      if (sourceHost && !isOwnHost(sourceHost)) return true;
       sessionStore.invalidateWorktrees();
       sessionStore.invalidateTaskTrees();
       refreshWorktree().catch(() => {});
@@ -432,9 +461,19 @@ export function createConversationPanels(dependencies) {
     return false;
   }
 
+  function browserHostChanged(hostId, status, offline = false) {
+    if (status) chromeLinks.set(hostId, status);
+    else chromeLinks.delete(hostId);
+    if (offline) {
+      disconnected.add(hostId);
+      panels.browserDisconnected(hostId);
+    } else if (disconnected.delete(hostId)) panels.browserReconnected(hostId);
+    paintBrowserEntries();
+  }
+
   function chromeConnectionEvent(ev) {
     // エージェントのブラウザー（PC の Chrome）への接続の状態。ホストの画面だけに届く（設定 › ブラウザー）
-    if (ev.type === 'chromeBrowser') { chromeLink = ev.state ?? null; return true; }
+    if (ev.type === 'chromeBrowser') { browserHostChanged(ownHostIdOrNull(), ev.state); return true; }
     return false;
   }
 
@@ -472,11 +511,11 @@ export function createConversationPanels(dependencies) {
     browserEntry = setupBrowserEntry({ button: $('browserEntry'),
       present: patch => updateHeaderEntry('browser', patch),
       mountHandoff: mountPanelHandoff,
-      chrome: () => rightPane, windows: chromeWindows, pagesOnly: () => chromeLink !== 'connected' && !chromeWindows.has(state.current), getSessionId: () => state.current ?? null, getAgentName: () => labelOf(activeBackendId()),
+      chrome: () => rightPane, windows: chromeWindows, pagesOnly: () => !hasBrowser(state.current), getSessionId: () => state.current ?? null, getAgentName: () => labelOf(activeBackendId()),
       getChromeState: id => panelControl(id).state,
       humanHeld: id => panels.browserStatus(id).hasHumanTab,
       waiting: handoffWaiting, announce,
-      chromeAvailable: () => runtime.hostCaps?.chromeWindow === true,
+      chromeAvailable,
       // スマホは窓のアイコンでなくタブの数の四角（承認済み 2026-11-08）。押すと人の操作中・最後に見たタブを全画面で開く（数が 0 でもファイル・フォルダー・git の入口として出す）
       mobile: () => phoneEntryView.matches,
       tabs: panels.tabsOf,
@@ -496,11 +535,11 @@ export function createConversationPanels(dependencies) {
       const button = $('workBrowserEntry');
       const entry = setupBrowserEntry({ button, present: mountBrowserEntry(button), bindClick: true,
         mountHandoff: mountPanelHandoff,
-        chrome: () => modalRightPane, windows: chromeWindows, pagesOnly: () => chromeLink !== 'connected' && !chromeWindows.has(modalPaneTarget()), getSessionId: modalPaneTarget,
+        chrome: () => modalRightPane, windows: chromeWindows, pagesOnly: () => !hasBrowser(modalPaneTarget()), getSessionId: modalPaneTarget,
         getChromeState: id => panelControl(id).state,
         humanHeld: id => panels.browserStatus(id).hasHumanTab,
         waiting: handoffWaiting,
-        chromeAvailable: () => runtime.hostCaps?.chromeWindow === true,
+        chromeAvailable,
         mobile: () => phoneEntryView.matches,
         tabs: panels.tabsOf,
         openEntry: () => modalRightPane.open(),
@@ -518,7 +557,7 @@ export function createConversationPanels(dependencies) {
         const id = modalPaneTarget(); if (!id) return;
         const r = workMore.getBoundingClientRect();
         showMenu(r.right, r.bottom + 4, [{
-          label: chromeLink === 'connected' || chromeWindows.has(id) ? t('browser.unifiedEntryLabel') : (modalRightPane.isOpen() ? t('tabs:address.closePanel') : t('tabs:address.openPagePanel')),
+          label: hasBrowser(id) ? t('browser.unifiedEntryLabel') : (modalRightPane.isOpen() ? t('tabs:address.closePanel') : t('tabs:address.openPagePanel')),
           onClick: () => entry.toggle(workMore) }], null, { alignRight: true });
       };
       const watch = new MutationObserver(() => {
@@ -557,14 +596,15 @@ export function createConversationPanels(dependencies) {
     worktreeOps = {
       keep: sideTools.worktrees.keep,
       // 取り込みを頼む: 取り込む役（委譲の子なら依頼元、人が分けた会話ならその会話）へ依頼文を送る
-      ask: async (row) => {
+      ask: async (row, at) => {
         if (!row.mergeSessionId) return null;
-        const title = state.sessions.find((s) => s.id === row.mergeSessionId)?.title ?? '';
+        const hostId = hostIdOf(at, 'worktree');
+        const title = dependencies.conversationRows.find(row.mergeSessionId, hostId)?.title ?? '';
         const messageId = randomId();
-        await requestHost('sendMessage', { sessionId: row.mergeSessionId, messageId, prompt: askText(row) });
-        return { title: title === '(no title)' ? '' : title, messageId, sessionId: row.mergeSessionId };
+        await sideTools.worktrees.ask(hostId, row.mergeSessionId, messageId, askText(row));
+        return { title: title === '(no title)' ? '' : title, messageId, sessionId: row.mergeSessionId, hostId };
       },
-      unask: (sent) => requestHost('messageAction', { sessionId: sent.sessionId, messageId: sent.messageId, action: 'cancel' }).then(() => true, () => false),
+      unask: (sent) => sideTools.worktrees.unask(sent.hostId, sent.sessionId, sent.messageId).then(() => true, () => false),
       archive: sideTools.worktrees.archive,
       restore: (row, ref, sessionId = state.current) => sideTools.worktrees.restore(sessionId, ref).then(() => true, () => false),
     };
@@ -576,7 +616,6 @@ export function createConversationPanels(dependencies) {
     panels.reconnected();
     paintBrowserEntries();
     // OS の操作（エクスプローラー・ブラウザーで開く）を出してよいか。接続元を見てサーバーが答える（遠隔なら false）
-    // 同じ答えで、添付の札に出どころを付けるか（ホストの画面でない接続）も決める（composer-layout.mjs の attachSources）
     hostStartup.hostCapabilities((c) => {
       runtime.receiveCapabilities(c);
       dependencies.remoteSettings.setReviewMode(c?.reviewMode === true);
@@ -597,8 +636,7 @@ export function createConversationPanels(dependencies) {
       panels.refreshBrowserProfile();
       if (c?.browserUnify) updatePanelEnvironment(document.documentElement.dataset.theme ?? 'auto');
       if (c?.browserUnify && runtime.osActions) sideTools.browser.status().then(status => {
-        chromeLink = status?.state ?? null;
-        paintBrowserEntries();
+        browserHostChanged(ownHostIdOrNull(), status?.state);
       }, () => {});
     }).catch(() => {});
   }
@@ -615,7 +653,7 @@ export function createConversationPanels(dependencies) {
     closeModalPane, modalPaneTarget, openLightbox, paintHeaderEntries, paintMoreEntry,
     refreshContextInfo, startWorktree, backFromWorktree, paintWorktreeLines, chromeAgentName,
     openConversationMenu, browserEntry: { toggle: anchor => browserEntry.toggle(anchor),
-    paint: () => browserEntry?.paint() }, browserEvent, worktreeEvent, chromeConnectionEvent,
+    paint: () => browserEntry?.paint() }, browserEvent, browserHostChanged, worktreeEvent, chromeConnectionEvent,
     contextEvent, bindBrowserEntries, bindImageLightbox, bindConversationContext, reconnectPanels,
     bindBrowserToggle
   };

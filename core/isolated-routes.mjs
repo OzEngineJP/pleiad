@@ -17,7 +17,7 @@ import { t } from './i18n.mjs';
 import { blobPath, readManifest, sweepVizBlobs, isHash, SWEEP_INTERVAL_MS } from './viz-bundle.mjs';
 import { HTML_SANDBOX, VIZ_SANDBOX, createOnceTokens, isolatedHeaders, previewPolicy } from './preview-policy.mjs';
 import { fileMark, vizMark } from './isolated-origins.mjs';
-import { ACTIVITY_BRIDGE, LINK_BRIDGE, PREVIEW_BRIDGE, VIOLATION_BRIDGE, visualizationDocument } from '../web/visualize-document.mjs';
+import { ACTIVITY_BRIDGE, LINK_BRIDGE, PREVIEW_BRIDGE, VIOLATION_BRIDGE, isHtmlFragment, visualizationDocument } from '../web/visualize-document.mjs';
 
 const MANIFEST_CACHE = 64;
 
@@ -272,9 +272,7 @@ export function createIsolatedRoutes(deps = {}) {
         return send(req, res, { headers: { ...security, 'content-type': `text/plain; charset=${charset ?? 'utf-8'}`, 'cache-control': 'no-store' }, body: raw });
       // 会話用の HTML 断片だけに共通の配色を付ける。文書と UTF-8 以外のファイルは元のバイト列を保つ。
       const content = charset === 'utf-8' ? raw.toString('utf8') : null;
-      // コメントやスクリプト、スタイル内のタグの例は文書の構造に数えない。
-      const markup = content?.replace(/<!--[\s\S]*?(?:-->|$)|<(script|style)(?=[\s/>])[\s\S]*?(?:<\/\1\s*>|$)/gi, '');
-      const body = content !== null && !/<(?:!doctype|html|head|body)(?=[\s/>])/i.test(markup)
+      const body = content !== null && isHtmlFragment(content)
         ? Buffer.from(visualizationDocument(content, { theme: url.searchParams.get('theme'), meta: false,
           resize: frame && preview, preview, activity: frame }))
         : withHead(raw, frame, preview);

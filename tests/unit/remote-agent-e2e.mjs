@@ -109,6 +109,17 @@ export default async function (t) {
     const hostChild = (await hostCmd('listSessions')).find(s => s.id === hostRow.sessionId);
     t.ok('ホストの子の会話に出どころ（どの端末の・どの会話の AI か）が残る', hostChild?.delegation?.remote?.deviceId === deviceId && hostChild.delegation.remote.sessionId === sid);
 
+    const token = 'fixture-' + 'Q'.repeat(31);
+    await hostCmd('invoke', { op: 'secrets.save', args: { kind: 'secret', label: 'REMOTE_TOKEN', value: token, env: { name: 'REMOTE_TOKEN', scope: 'all' } } });
+    for (const [prefix, suffix] of [['結果は', 'です'], ['', 'から'], ['前', '後'.repeat(100)], ['前', '後'.repeat(10_000)]]) {
+      const job = toolResult(await tool(null, 'pleiad_delegate', {
+        host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'echo:' + prefix + token + suffix,
+      }));
+      const row = await until(async () => (await tRows()).find(r => r.taskId === job.json.taskId && r.status === 'completed'), 60_000, '結果の受信');
+      const expected = prefix + '***' + suffix;
+      t.ok(`端末の結果と字数が伏せた全文に一致する（${expected.length} 字）`, row.result === expected && row.resultLength === expected.length);
+    }
+
     await hostCmd('setDelegationRouting', { settings: { tiers: { t1: ['fake:fast', 'fake:smart'] } } });
     const limitedParent = await termCmd('newSession', { backend: 'fake', cwd: ROOT });
     const limited = toolResult(await tool(limitedParent.sessionId, 'pleiad_delegate', {

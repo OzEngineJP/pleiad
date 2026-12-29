@@ -52,6 +52,7 @@ import { createChannelCall } from '../call/index.mjs';
 import { createCallPagesSync } from '../call/pages.mjs';
 import { createSidebar } from './sidebar.mjs';
 import { createThread } from './thread.mjs';
+import { hostAt } from './host-at.mjs';
 import { remoteHostDisplay, remoteInfo } from '../remote-shell.mjs';
 import { createBotPage as defaultCreateBotPage, createDeleteConfirmation as defaultCreateDeleteConfirmation, openChannelSettings as defaultOpenChannelSettings, createHostMemoryPageOperations, createMemoryPageOperations, createScreenItems, storedPlaces } from '../generated/react.mjs';
 
@@ -84,7 +85,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     const { invoke: _invoke, invokeOn: _invokeOn, forHost: _forHost, scheduleEnvironment: _scheduleEnvironment, ...routedActions } = bound;
     Object.assign(host, routedActions);
     const scheduleEnvironmentBase = host.scheduleEnvironment;
-    if (typeof scheduleEnvironmentBase === 'function') host.scheduleEnvironment = (hostZone) => scheduleEnvironmentBase(hostZone, viewHostId);
+    if (typeof scheduleEnvironmentBase === 'function') host.scheduleEnvironment = (hostZone, at = viewHostId) => scheduleEnvironmentBase(hostZone, at);
   }
   // 見ている面がほかのホストのチャンネル・bot・ルーティンなら、部品の操作（invoke）はそのホストの口へ送る（U-4-3）。
   // 脇の一覧の読み込みはホストごとに分けるので、元の invoke を host.invokeBase に残す（web/channels/sidebar.mjs）
@@ -93,16 +94,34 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   host.invokeBase = invokeBase;
   // extra: 送り先の接続に渡す外側の欄（状態の操作の workspaceId）。host の口が受けない形（hostConnections の request）には載せない
   const hostRows = () => channelHosts(host);
-  host.invokeOn = (hostId, op, args = {}, extra = {}, options) => {
-    // 届かないホストのチャンネル・bot は、定義を保存先から読み、名前などは保存先へ直接書く
-    const stored = storedOperation(host.items, hostRows, hostId, op, args) ?? storedRead(host.items, hostRows, hostId, op, args);
-    if (stored) return stored;
+  const blocked = hostId => host.blockedHost?.(hostOrOwnOrNull(hostId));
+  // 共有一覧を再取得している間は全ホストが候補から外れる。指定済みの宛先は一覧が確定してから判定する。
+  const unshared = hostId => Boolean(host.workspace?.()?.id) && blocked(hostId);
+  const request = (hostId, op, args, extra, options) => {
     if (hostId == null || isOwnHost(hostId)) return invokeBase(op, args, { ...extra, hostId: hostId ?? localHostId() }, options);
     if (invokeOnBase) return invokeOnBase(hostId, op, args, extra, options);
     if (host.hostConnections) return host.hostConnections.hostConnection(hostId).request(op, args, options);
     throw new Error(`No remote transport for host "${hostId}"`);
   };
-  host.invoke = (op, args = {}, options) => host.invokeOn(viewHostId, op, args, {}, options);
+  host.invokeOn = async (hostId, op, args = {}, extra = {}, options) => {
+    const outside = unshared(hostId);
+    const read = unavailable => storedRead(host.items, hostRows, hostId, op, args, unavailable);
+    const stored = storedOperation(host.items, hostRows, hostId, op, args) ?? read(outside);
+    if (stored) return stored;
+    // 定義だけで開いたページからも、下書きなどを未共有の PC に送らない。
+    if (outside) throw new Error(t('session.menu.carryUnshared'));
+    if (op !== 'channels.get' || !host.items?.current()) return request(hostId, op, args, extra, options);
+    // 停止中の一覧にない定義は null、操作の口では CHANNEL_NOT_FOUND。通信失敗は隠さない。
+    try {
+      return await request(hostId, op, args, extra, options) ?? read(true);
+    } catch (error) {
+      const fallback = (error?.code === 'CHANNEL_NOT_FOUND' || error?.message === 'CHANNEL_NOT_FOUND') && read(true);
+      if (fallback) return fallback;
+      throw error;
+    }
+  };
+  // bot の設定と記憶の自動読み込みは、通常の invoke と同じ第 4 引数に background を渡す。
+  host.invoke = (op, args = {}, options, transport = options) => host.invokeOn(viewHostId, op, args, {}, transport);
   // 今見ている面がほかのホストのものなら、そのホストの id（手元なら null）。部品が「手元の索引・手元の状態を読んでよいか」を決めるのに使う
   host.viewHostId = () => viewHostId;
   host.hostName = (hostId) => host.side?.hostName?.(hostId) ?? null;
@@ -116,10 +135,20 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   // 予定の全件（schedule.json の kind: 'send' と 'post'）。client の schedules の出来事のたびに入れ替わる。スレッドの入力欄の上の行が host.schedules() で読む
   let scheduleEntries = [];
   host.schedules = () => scheduleEntries;
-  // ほかのホストの面の会話の行は手元の一覧に無い。行を足してもらう口（手元の一覧を読み直す）は、手元の面でだけ使う
+  // ほかのホストの面の会話の行は手元の一覧に無い。行を足してもらう口は、そのホストの行（web/rows/other-rows.mjs の hostRows）を読む
   const ensureListRowsBase = host.ensureListRows;
   if (typeof ensureListRowsBase === 'function') {
-    host.ensureListRows = (ids) => (viewHostId && !isOwnHost(viewHostId) ? Promise.resolve(false) : ensureListRowsBase(ids));
+    host.ensureListRows = (ids) => {
+      const at = viewHostId && !isOwnHost(viewHostId) ? viewHostId : null;
+      if (!at) return ensureListRowsBase(ids);
+      const missing = (ids ?? []).filter(id => !host.hostRows?.find(at, id));
+      if (!missing.length) return Promise.resolve(false);
+      return Promise.resolve(host.hostRows?.ensure(at, missing)).then(() => {
+        const added = missing.some(id => host.hostRows?.find(at, id));
+        if (added) each('sessionRowsLoaded');   // 手元の sessionsRefreshed と違い、届いた知らせの値は捨てずに描き直すだけ
+        return added;
+      });
+    };
   }
   // ToDo（スレッドの頭、bot のページ）: ほかのホストの面なら、読み書き・作った会話を開く先をそのホストにする（呼んだ時の面で決める）
   const todoBase = host.todo;
@@ -136,11 +165,22 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   parts.push((host.createDeleteConfirmation ?? defaultCreateDeleteConfirmation)(host));
   // 止まったクラウドのチャンネルの設定は、押したのが人の操作なので起こしてよい（送信・作成と同じ settleForSend）。
   // ダイアログはすぐ開き、起きて最新のチャンネルと bot を読み終えるまで骨組み（pending）。起きなければ「ホストが使えない」を出す
+  // 設定の画面の読み書き（作業フォルダーの一覧・確かめ・「最近」・bot の動く場所）は、見ている面ではなく設定する行のホストで行う
+  const openSettingsDialog = (at, request) => {
+    const scoped = hostAt(host, () => at);
+    if (scoped.listDirs) scoped.listFolders = scoped.listDirs;
+    // 画面が持つ会話の行は自分のホストの分だけ。ほかのホストの「最近」は、そのホストの会話の行を面を開くときに読む（手元の一覧で代わりをしない）
+    if (at && !isOwnHost(at)) {
+      scoped.recentCwds = () => [];
+      if (scoped.listSessions) scoped.loadRecentCwds = async () => host.recentCwds(await scoped.listSessions());
+    }
+    return defaultOpenChannelSettings({ ...request, host: scoped });
+  };
   host.openChannelSettings = async (channel, returnTo) => {
     if (channel?.kind === 'dm') return;   // DM には設定（メモ・通知）が無い。サーバーも DM のメモ・通知は使わない（core/channels/types.mjs の channelMemoOf・channelMuted）
     const at = channel?.hostId ?? ownHostIdOrNull();
     const held = host.items?.list('channel')?.find(c => c.id === channel.id && unreachable(hostRows, at));
-    if (held) return defaultOpenChannelSettings({ host, channel: { ...held, hostId: at }, bots: host.items.list('bot'), returnTo });
+    if (held) return openSettingsDialog(at, { channel: { ...held, hostId: at }, bots: host.items.list('bot'), returnTo });
     const connection = at ? host.hostConnections?.hostConnection(at) : null;
     const waking = connection ? settleForSend(connection, { cause: 'channel-settings' }) : null;
     const botsOf = () => host.invokeOn(at, 'bots.list', {});
@@ -150,10 +190,10 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
         const [fresh, got] = await Promise.all([host.invokeOn(at, 'channels.get', { channelId: channel.id }), botsOf()]);
         return { channel: { ...fresh, hostId: at }, bots: got?.bots ?? [] };
       });
-      return defaultOpenChannelSettings({ host, channel, bots: [], returnTo, pending });
+      return openSettingsDialog(at, { channel, bots: [], returnTo, pending });
     }
     const got = await botsOf();
-    return defaultOpenChannelSettings({ host, channel, bots: got?.bots ?? [], returnTo });
+    return openSettingsDialog(at, { channel, bots: got?.bots ?? [], returnTo });
   };
   // 会話を開く口。ほかのホストの面（bot のページの記憶など）から開くときは、そのホストを添える（添えないと手元の同じ id の会話を開く）
   const openSessionBase = host.openSession;
@@ -180,16 +220,16 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   host.reloadSidebar = sidebar.reloadSoon;
   // チャンネルの流れの読み元。自分のホストが知っているチャンネルは自分のホストから読み、ほかのホストの分は流れが混ぜる（web/channels/feed-others.mjs）。
   // スレッドの面のホスト（viewHostId）とは別に決まる
-  // 自分のホストが無い画面は、読める PC を読み元にする。1 台も読めなければ、住所のホストか無し（定義は保存先から読む）
+  // 住所に指定がなければ読める PC を選ぶ。指定があれば接続を待ち、定義は保存先から読む。
   const channelReader = (channelId, hostId) => {
-    if (isOtherHost(hostId) && !hostUnreadable(hostRows, hostId)) return hostId;
+    if (isOtherHost(hostId)) return hostId;
     const ready = hostRows().filter(h => isHostId(h.id) && h.state === HOST_READY);
-    return (ready.find(h => sidebar.hasChannel?.(h.id, channelId)) ?? ready[0])?.id ?? (isOtherHost(hostId) ? hostId : null);
+    return (ready.find(h => sidebar.hasChannel?.(h.id, channelId)) ?? ready[0])?.id ?? null;
   };
   host.channelHost = (channelId, hostId) => (hasNoOwnHost() ? channelReader(channelId, hostId)
-    : isOtherHost(hostId) && !sidebar.hasChannel?.(null, channelId) ? hostId : null);
+    : isOtherHost(hostId) && (blocked(null) || !sidebar.hasChannel?.(null, channelId)) ? hostId : null);
   // 保存先の定義だけで開いている面か（web/channels/feed.mjs。行は全部のホストの分を並べ、ホストが戻ったら読み直す）
-  host.readsStored = (hostId) => Boolean(host.items?.current()) && hostUnreadable(hostRows, hostId);
+  host.readsStored = hostId => Boolean(host.items?.current()) && (unshared(hostId) || hostUnreadable(hostRows, hostId));
 
   if (host.callOptions) {
     host.conversationCalls = createChannelCall(host, conversationCallUI, createConversationCalls, sidebar);
@@ -385,20 +425,25 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     },
     async show(target, postId = null, { refreshDefault = false } = {}) {
       if (signal.aborted) return false;
-      let { postId: ignored, ...view } = target ?? {};
-      if (view.id && view.id !== 'new' && view.id !== 'home' && host.blockedHost?.(hostOrOwnOrNull(view.hostId))) {
+      // 別ホストへの直接の移動は行き先に、URL を通る移動は第 2 引数に投稿の ID を持つ。表示履歴には残さない。
+      let { postId: targetPostId, ...view } = target ?? {};
+      postId ??= targetPostId ?? null;
+      if (view.id && view.id !== 'new' && view.id !== 'home' && blocked(view.hostId)) {
         // 切り替え直後のリンクや通知は、共有先が確定してから判定する。後の移動を上書きしない。
         const revision = ++displayRevision;
         await host.workspaceHostsSettled?.();
         if (revision !== displayRevision || signal.aborted) return false;
-        if (host.blockedHost?.(hostOrOwnOrNull(view.hostId))) {
-          if (view.threadId) notify(t('session.menu.carryUnshared'));
-          return false;
+        if (view.threadId ? blocked(view.hostId) : unshared(view.hostId)) {
+          if (!sidebar.storedView(view)) {
+            notify(t(view.threadId ? 'session.menu.carryUnshared' : 'channels:bot.hostUnavailable'));
+            return false;
+          }
+          view.hostId = sidebar.defaultHost() ?? undefined;
         }
       }
       // 自分のホストにそのチャンネルがあれば、そちらから読む。自分のホストが無い画面では聞かない（宛先が無い）
       if (view.kind === 'channel' && view.id && isOtherHost(view.hostId) && ownHostIdOrNull()) {
-        if (sidebar.hasChannel?.(null, view.id) === false) {
+        if (!blocked(null) && sidebar.hasChannel?.(null, view.id) === false) {
           const revision = ++displayRevision;
           await sidebar.callChannel(null, view.id);
           if (revision !== displayRevision || signal.aborted) return false;
@@ -501,7 +546,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     hostReady(hostId) {
       if (hostId === viewHostId) each('hostReady');
       // 自分のホストが無い画面で、読み元が無いまま開いているチャンネルは、戻った PC を読み元にして開き直す。開いている脇は閉じない
-      else if (hasNoOwnHost() && tabs.tab === 'channels' && lastView?.kind === 'channel' && !lastView.threadId && hostUnreadable(hostRows, viewHostId)) {
+      else if (hasNoOwnHost() && tabs.tab === 'channels' && lastView?.kind === 'channel' && !lastView.threadId && !viewHostId) {
         const view = { ...lastView, hostId };
         keepDrawerFor = view;
         void api.show(view);
@@ -520,6 +565,11 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
       const hostId = hostOrOwnOrNull(viewHostId);
       for (const part of parts) { const ctx = part.contextForPanel?.(anchor); if (ctx) return { ...ctx, hostId }; }
       return { sessionId: null, at: undefined, hostId };
+    },
+    /** 右パネルのファイルの「会話で使う」の入れ先（そのファイルを開いたスレッドの返信欄）。開いていなければ null */
+    threadInput(origin) {
+      for (const part of parts) { const give = part.inputFor?.(origin); if (give) return give; }
+      return null;
     },
     /** 表示中のチャンネルのホスト。画像の取得と在席の通知で同じ宛先を使う。 */
     currentHostId: () => viewHostId ?? ownHostIdOrNull(),
@@ -721,6 +771,7 @@ export function mountClientChannels(ports) {
     },
     remoteHosts: () => state.work?.remoteHosts ?? null,
     plusHost,
+    noteSessionHost: ports.noteSessionHost,
     plusHosts: () => plusHost?.status?.hosts ?? desktopHosts?.() ?? null,
     // ほかのホストの一覧・操作（U-4-3）。hostStateOf は既に張ってある口の状態（web/sidebar-search.mjs の searchHostList と同じ）
     hostConnections, ownHostId: () => ownHostId?.() ?? '', hostStateOf, desktop: () => Boolean(desktop?.()),
@@ -769,7 +820,7 @@ export function mountClientChannels(ports) {
     },
     usageOf: (backend) => usageSource.get(backend),
     agentView: (id) => { const b = state.backends.find((x) => x.id === id); return b ? agentRows.condensed(rowAgent(b)) : null; },
-    recentCwds: () => cwdOptions(),   // チャンネルの設定の作業フォルダーの「最近」（入力欄の作業フォルダーと同じ一覧）
+    recentCwds: (rows) => cwdOptions(rows),   // チャンネルの設定の作業フォルダーの「最近」（入力欄の作業フォルダーと同じ一覧。rows はほかのホストの会話の行）
     onUsage: (fn) => usageSource.onResult(fn),
     openSharing: ports.plusBrowser || remoteBridge(globalThis) ? undefined : () => ports.settingsConnection.openSettings('sharing'),
     openReplySettings: () => ports.settingsConnection.openSettings('voice', ['reply']),
@@ -829,7 +880,8 @@ export function mountClientChannels(ports) {
     },
     noteChats: ({ quiet }) => {
       if (!quiet) {
-        noteNativeAddress(state.current ? { sessionId: state.current } : { channelId: 'home' });
+        const hostId = ports.conversationHostId?.();
+        noteNativeAddress(state.current ? { sessionId: state.current, ...(isOtherHost(hostId) ? { hostId } : {}) } : { channelId: 'home' });
         queueMicrotask(() => ports.channelPresence.report());
       }
       void Promise.resolve(ports.prepareInitialChat?.()).catch(() => {});
@@ -858,14 +910,21 @@ export function mountClientChannels(ports) {
         // ほかのホストの面では、手元の一覧（行・名前）を読まず、そのホストの会話として開く
         openSession: async (sessionId) => {
           const at = remoteHost();
-          if (at) return nativeNavigation.open({ sessionId, hostId: at });
+          if (at) {
+            // そのホストの行で bot のスレッドの会話かを見る（手元の一覧は引かない）
+            await ports.hostRows?.ensure(at, [sessionId]);
+            const remoteBot = ports.hostRows?.find(at, sessionId)?.bot;
+            return nativeNavigation.open(remoteBot?.channelId
+              ? { channelId: remoteBot.channelId, hostId: at, ...(remoteBot.threadId ? { threadId: remoteBot.threadId } : {}) }
+              : { sessionId, hostId: at });
+          }
           if (!state.sessions?.some(s => s.id === sessionId)) await ensureListRows([sessionId]);
           const bot = state.sessions?.find(s => s.id === sessionId)?.bot;
           return nativeNavigation.open(bot?.channelId ? { channelId: bot.channelId, ...(bot.threadId ? { threadId: bot.threadId } : {}) } : { sessionId });
         },
         waitMark: sessionId => todoWaitShown(activityForHost(remoteHost(), state, hostActivity, ownHostIdOrNull()), sessionId),
-        sessionTitle: (sessionId) => (remoteHost() ? '' : originTitle(state, sessionId)),
-        ensureRows: (ids) => (remoteHost() ? Promise.resolve(false) : ensureListRows(ids)),
+        sessionTitle: (sessionId) => originTitle(remoteHost() ? { sessions: ports.hostRows?.rows(remoteHost()) } : state, sessionId),
+        ensureRows: (ids) => (remoteHost() ? Promise.resolve(ports.hostRows?.ensure(remoteHost(), ids)).then(() => false) : ensureListRows(ids)),
         ...o,
         invoke: (op, args, options) => o.invokeOn(remoteHost(), op, args, {}, options),
         login: conversationSupport.plusLogin, notify, labelOf, logo: (backend) => backendLogo(backend, ''),
@@ -882,7 +941,7 @@ export function mountClientChannels(ports) {
     showChannelMenu,
     showMessageSource,
     showSidebarMenu: (x, y, items, title, opts) => ports.showSidebarMenu(x, y, items, title, opts?.opener, opts?.onClose),
-    renderAssistantMarkdown, renderPresent: (event, sessionId) => historyPresent(event, false, sessionId, channelProjection), projectTool: channelProjection,
+    renderAssistantMarkdown, renderPresent: (event, sessionId, hostId) => historyPresent(event, false, sessionId, channelProjection, hostId), projectTool: channelProjection,
   }, { legacyEvents: false });
   mediaHost = channelsUi.currentHostId;
   void items.sync();

@@ -13,6 +13,7 @@ import { visualizeReferences } from "./visualize-reference.mjs";
 import { hash53 } from "./hash53.mjs";
 import { changeKind, changeOf } from "./tool-change.mjs";
 import { isPleiadDelegateToolName } from "./delegate-result.mjs";
+import { beforeCut, beforeCutGeneration, beforeCutValue } from "./before-cut.mjs";
 
 const messageSigs = new WeakMap();
 /** 発言 1 件の署名。同じオブジェクトなら 1 度しか数えない */
@@ -154,7 +155,7 @@ export function serveFrom(body, args) {
   if (!Number.isInteger(from) || !Number.isInteger(presentFrom) || from < 0 || presentFrom < 0) return body;
   const messages = body.messages ?? [], presents = body.presents ?? [];
   if (from > messages.length || presentFrom > presents.length) return body;
-  if (digestOf(messages, from, messageSig) !== args.check || digestOf(presents, presentFrom, presentSig) !== args.presentCheck) return body;
+  if (digestOf(messages, from, m => messageSig(beforeCutValue(m))) !== args.check || digestOf(presents, presentFrom, p => presentSig(beforeCutValue(p))) !== args.presentCheck) return body;
   return { ...body, messages: messages.slice(from), presents: presents.slice(presentFrom), from, total: messages.length, presentFrom, presentTotal: presents.length };
 }
 
@@ -261,7 +262,8 @@ const MAX_INPUT_DEPTH = 16;
 export const inputSig = (input) => hash53(JSON.stringify(input) ?? "");
 
 /** 頭だけの文字列。切り口が絵文字などの組（サロゲートペア）の前半なら 1 字手前で切る。切ったことが分かるよう「…」を足す */
-function cutText(text) {
+function cutText(value) {
+  const text = beforeCut(value);   // 切れ目にまたがる秘密の値の前半を残さない
   let end = INPUT_HEAD;
   const code = text.charCodeAt(end - 1);
   if (code >= 0xd800 && code <= 0xdbff) end--;
@@ -305,10 +307,12 @@ function stubCall(call, names, hints) {
   if (input === null || typeof input !== "object") return call;
   if (names.has(call.name) || isPleiadDelegateToolName(call.name)) return call;
   let info = inputInfos.get(input);
-  if (info === undefined) {
+  // 伏せる値が変わった後は、覚えた頭を作り直す
+  const generation = beforeCutGeneration();
+  if (info === undefined || (info && info.generation !== generation)) {
     const head = headOf(input, 0);
     if (head === input) info = false;
-    else { const json = JSON.stringify(input); info = { head, size: json.length, sig: hash53(json), change: new Map() }; }
+    else { const json = JSON.stringify(input); info = { head, size: json.length, sig: hash53(json), change: new Map(), generation }; }
     inputInfos.set(input, info);
   }
   if (!info) return call;
@@ -362,6 +366,7 @@ export function presentBaseFor(messages, presents, start) {
  */
 export function stubPresent(present, index, minimum = LAZY_MIN) {
   if (present === null || typeof present !== "object") return present;
+  present = beforeCutValue(present);
   const big = (v) => typeof v === "string" && v.length >= minimum;
   if (!big(present.content) && !big(present.dataUri)) return present;
   const { content, dataUri, ...rest } = present;
@@ -394,10 +399,13 @@ export function serveHistory(body, args, tools = null, hintsOf = null) {
   if (page?.toc) return tocPage(rows, page.toc);
   if (page?.result) {
     const { index, id, sig } = page.result;
-    const result = rows[index]?.toolCalls?.find(c => c.id === id)?.result;
+    const result = beforeCutValue(rows[index]?.toolCalls?.find(c => c.id === id)?.result);
     return result && hash53(JSON.stringify(result)) === sig ? { result } : { stale: true };
   }
-  const view = inputLazy ? (m) => {
+  // 全履歴を伏せ直さず、運ぶ行と照合する行だけ。遅延読み込みの長さ・署名も伏せた後の値で作る。
+  const view = (row) => {
+    const m = beforeCutValue(row);
+    if (!inputLazy) return m;
     const stub = stubMessage(m, tools, hintsOf);
     if (!page?.exact || !stub.toolCalls?.length) return stub;
     return { ...stub, toolCalls: stub.toolCalls.map(c => {
@@ -406,7 +414,7 @@ export function serveHistory(body, args, tools = null, hintsOf = null) {
       if (raw.length < LAZY_MIN) return c;
       return { ...c, result: { isError: Boolean(c.result.isError ?? c.result.is_error) }, resultSig: hash53(raw) };
     }) };
-  } : (m) => m;
+  };
   if (page?.around || page?.after !== undefined) {
     const presents = body.presents ?? [];
     const count = Math.min(64, intArg(page.count ?? page.tail) || 1);
@@ -435,7 +443,7 @@ export function serveHistory(body, args, tools = null, hintsOf = null) {
   // （from が窓の手前にある）ときは、差分をやめて下の窓の応答を返す。つなぎ直した画面に窓より大きい続きを一度に送らない
   if (from !== null && presentFrom !== null && base <= from && presentBase <= presentFrom && from <= messages.length && presentFrom <= presents.length
     && (!windowed || from >= start)
-    && digestOf(messages, from, (m) => messageSig(view(m)), base) === args.check && digestOf(presents, presentFrom, presentSig, presentBase) === args.presentCheck) {
+    && digestOf(messages, from, (m) => messageSig(view(m)), base) === args.check && digestOf(presents, presentFrom, p => presentSig(beforeCutValue(p)), presentBase) === args.presentCheck) {
     return { ...body, messages: messages.slice(from).map(view), presents: stubAll(presents.slice(presentFrom), presentFrom, lazy, args.exact), from, total: messages.length, base, presentFrom, presentTotal: presents.length, presentBase, ...earlierOf(messages, base, tools) };
   }
   if (!windowed) return { ...body, ...(inputLazy ? { messages: messages.map(view) } : {}), presents: stubAll(presents, 0, lazy), base: 0, total: messages.length, presentBase: 0, presentTotal: presents.length };
@@ -450,7 +458,7 @@ export function serveHistory(body, args, tools = null, hintsOf = null) {
  * 合うときは { older: true, messages, presents, base, presentBase } （手前の分だけ。画面は窓の前につなぐ）
  * view は発言を運ぶ形にする関数（入力を頭だけにする頼み。serveHistory）。画面が持っている発言の署名は運ばれた形で数えているので、照合もその形で数える
  */
-export function serveOlder(body, older, lazy, view = (m) => m) {
+export function serveOlder(body, older, lazy, view = beforeCutValue) {
   const messages = body.messages ?? [], presents = body.presents ?? [];
   const before = intArg(older.before), presentBefore = intArg(older.presentBefore);
   if (before === null || presentBefore === null || before <= 0 || before >= messages.length || presentBefore > presents.length || anchorSig(view(messages[before])) !== older.check) return { stale: true };

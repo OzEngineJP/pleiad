@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import releaseChannel from '../desktop/release-channel.cjs';
 import { compareVersions } from '../web/versions.mjs';
 import {
-  STAMPED_FILES, bumpPackageJson, bumpPackageLock, readBetaBase, releaseCommitParent,
+  STAMPED_FILES, betaBaseAfterStable, bumpPackageJson, bumpPackageLock, readBetaBase, releaseCommitParent,
 } from './release-files.mjs';
 import { UNRELEASED_DIR, aggregateNotes, isShippingPath, validateFragment } from './release-notes-fragments.mjs';
 
@@ -26,6 +26,17 @@ const VERSION_RE = /^\d+\.\d+\.\d+(?:-(?:beta|alpha)\.\d+)?$/;
 export class UsageError extends Error {}
 
 const defaultRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+// 切り出しと同時に origin のブランチが次の β の下限になる。main へ戻すまでの間も同じ式で計算する。
+export function effectiveBetaBase(root) {
+  const base = readBetaBase(root);
+  const refs = git(root, ['for-each-ref', '--format=%(refname)', 'refs/remotes/origin/release/']).out;
+  for (const ref of refs.split(/\r?\n/)) {
+    const version = /^refs\/remotes\/origin\/release\/(\d+\.\d+\.\d+)$/.exec(ref)?.[1];
+    if (version && compareVersions(version, base.base) >= 0) base.base = betaBaseAfterStable(version, base).base;
+  }
+  return base;
+}
 
 function git(root, args, { allowFail = false } = {}) {
   const r = spawnSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -70,7 +81,7 @@ function changedFiles(root, from, to) {
  */
 export function planBeta({ root = defaultRoot, sha, before = null, published = null }) {
   if (!SHA_RE.test(sha ?? '')) throw new UsageError('--sha に 40 桁の commit を指定する');
-  const base = readBetaBase(root);
+  const base = effectiveBetaBase(root);
   const anchor = git(root, ['rev-parse', '--verify', '--quiet', `refs/tags/${base.anchor}^{commit}`], { allowFail: true });
   if (!anchor.ok) throw new Error(`起点のタグ ${base.anchor} が無い（scripts/release-beta-base.json。fetch-depth: 0 でタグごと取る）`);
   if (!git(root, ['merge-base', '--is-ancestor', anchor.out, sha], { allowFail: true }).ok) throw new Error(`起点のタグ ${base.anchor} が ${sha.slice(0, 8)} の祖先でない`);

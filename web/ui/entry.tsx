@@ -28,7 +28,7 @@ import { commentsGet, commentsRemoveSent, commentsSnapshot, commentsWatch } from
 import { inkClearSent, inkEntries, inkMetaSnapshot, inkSnapshot, type InkMetaSnapshot, type InkSnapshot } from './preview/ink';
 import { requestShot, type ShotAsk } from './preview/shot';
 import { mountWaitsBar } from './composer/WaitsBar';
-import { createChannelPosts as mountPosts } from './channels/ChannelPosts';
+import { createChannelPosts as mountPosts, LoadError } from './channels/ChannelPosts';
 import { mountSendingRow } from './channels/SendingRow';
 import { contentsHost, plainHost, createComposerNotices as mountComposerNotices, createThreadComposer as mountThreadComposer } from './channels/ChannelComposer';
 import { getSelfPerson, personSrc, PersonFaceView, subscribeSelfPerson, type PersonFaceProps } from './parts/PersonFace';
@@ -70,7 +70,7 @@ import { presentResendBand } from './history/ResendBand';
 import { presentMermaid } from './history/MermaidDiagram';
 import { registerFoldControls } from './history/FoldControls';
 import { registerCodeCopy } from './history/CodeCopy';
-import { registerMessageRefs } from './history/MessageRefs';
+import { presentPagePreview, registerMessageRefs } from './history/MessageRefs';
 import { presentLatestButton } from './conversation-support/LatestButton';
 import { RailTip } from './conversation-support/RailTip';
 import { TocRows, type TocRow } from './conversation-support/TocRows';
@@ -257,6 +257,12 @@ export { createOpenWaits } from './data/open-waits.mjs';
 export { createConversationSupportOperations } from './data/conversation-support.mjs';
 
 export type MountRoot = typeof createRoot;
+export function loadErrorRow(props: Parameters<typeof LoadError>[0]) {
+  const host = contentsHost();
+  flushSync(() => createRoot(host).render(<LoadError {...props} />));
+  return host;
+}
+
 export const createChannelPosts = mountPosts.bind(null, createRoot);
 export const showSendingRow = mountSendingRow.bind(null, createRoot);
 export const createComposerNotices = mountComposerNotices.bind(null, createRoot);
@@ -786,7 +792,7 @@ export const mountMermaid = mountDetached(presentMermaid);
 // A fresh root every time: the page unmounts when it closes, and an unmounted root cannot be used again
 export const mountTodoPage = mountDetached(presentTodoPage);
 export const installCodeCopy = () => registerCodeCopy(createRoot);
-export const installMessageRefs = () => registerMessageRefs(createRoot);
+export const installMessageRefs = () => registerMessageRefs(createRoot, mountDetached(presentPagePreview));
 export const installFoldControls = () => registerFoldControls(createRoot);
 export const mountOpenDelegate = mountAt((root, props: ComponentProps<typeof OpenDelegate>) => {
   flushSync(() => root.render(<OpenDelegate {...props} />));

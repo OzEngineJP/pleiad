@@ -1,6 +1,6 @@
 // Live completions only: replayed history must never produce desktop alerts.
 import { desktopBridge } from './shell-bridge.mjs';
-import { isOtherHost } from './host-ref.mjs';
+import { isOtherHost, ownHostIdOrNull } from './host-ref.mjs';
 import { t } from './i18n.mjs';
 import { savedTitle } from './saved-text.mjs';
 import { approvalApps, approvalNotice } from './computer-use.mjs';
@@ -191,12 +191,18 @@ export function createNotificationNavigation({ openSession, jumpToMessage, openS
    */
   function open(value, { listed = false, ...options } = {}) {
     if (!value || disposed) return Promise.resolve(false);
+    // 通知のクリックはホストを第 2 引数に、通知からの起動は sessionId と一緒に渡す。
     let target = typeof value === 'string'
-      ? value.startsWith(SETTINGS_TARGET) ? { settings: value.slice(SETTINGS_TARGET.length) } : channelNoticeAddress(value) ?? { sessionId: value }
+      ? value.startsWith(SETTINGS_TARGET) ? { settings: value.slice(SETTINGS_TARGET.length) } : { sessionId: value }
       : value;
-    if (!target.settings && !target.channelId && target.sessionId && !isOtherHost(target.hostId)) {
-      const place = resolveSession(target.sessionId);
-      const asking = !place && !listed ? ensureSession(target.sessionId) : null;
+    const hostId = target.hostId ?? options.hostId;
+    if (!target.channelId && target.sessionId) target = channelNoticeAddress(target.sessionId) ?? target;
+    if (hostId && !target.hostId && !target.settings) target = { ...target, hostId };
+    if (!target.settings && !target.channelId && target.sessionId) {
+      // ほかのホストの会話も、そのホストの行で bot のスレッドかを見る（hostId を添える）
+      const at = isOtherHost(target.hostId) ? target.hostId : null;
+      const place = resolveSession(target.sessionId, at);
+      const asking = !place && !listed ? ensureSession(target.sessionId, at) : null;
       if (asking) return Promise.resolve(asking).then(() => open(value, { ...options, listed: true }));
       if (place?.channelId) target = { ...target, ...place };
       else if (place?.bot) {
@@ -205,6 +211,12 @@ export function createNotificationNavigation({ openSession, jumpToMessage, openS
       }
     }
     if (!target.settings && !target.channelId && !target.sessionId) return Promise.resolve(false);
+    // ほかのホストの設定を指す行（端末の承認待ち・接続先のログイン切れなど）。この窓からそのホストの設定は開けないので、
+    // この PC の同じ名前の面へ倒さず、開けなかったと知らせる
+    if (target.settings && isOtherHost(hostId)) {
+      openFailed();
+      return Promise.resolve(false);
+    }
     const key = JSON.stringify([target.hostId ?? null, target.settings, target.channelId, target.threadId, target.postId, target.sessionId, target.uuid]);
     if (active?.key === key) return active.promise;
     const visit = { key, promise: null };
@@ -351,20 +363,22 @@ export function mountNotificationNavigation(ports) {
     openSessionMessage: target => nativeNavigation.open(target),
     openChannel: target => nativeNavigation.open(target),
     closeDrawer: () => { if (narrowView.matches) setDrawer(false); },
-    resolveSession: id => {
-      const bot = ports.state.sessions.find(session => session.id === id)?.bot;
+    resolveSession: (id, hostId) => {
+      const bot = ports.conversationRows.find(id, hostId ?? '')?.bot;
       if (!bot) return null;
       return bot.channelId ? { channelId: bot.channelId, ...(bot.threadId ? { threadId: bot.threadId } : {}) } : { bot: true };
     },
-    ensureSession: id => !ports.ensureListRows || ports.state.sessions.some(session => session.id === id) ? null : ports.ensureListRows([id]),
+    ensureSession: (id, hostId) => {
+      if (ports.conversationRows.find(id, hostId ?? '')) return null;
+      if (hostId) return ports.hostRows?.ensure(hostId, [id]) ?? null;
+      return ports.ensureListRows?.([id]) ?? null;
+    },
     openFailed: () => notify(t('notify.openFailed')),
-    // このホストのチャンネルの持ち主（channels.get はワークスペースで絞らない。DM は bot の持ち主）へ画面の選択を合わせる。
-    // ほかのホストの行と、読めなかったときは今までどおり開く（書けなければ、書いたときにサーバーが断る）
+    // 通知元でチャンネルの持ち主を確かめる。照会できないときは従来どおり開き、書き込みの可否は送信先が判定する。
     enterWorkspaceOf: async target => {
-      if (isOtherHost(target.hostId)) return true;
       let channel;
       try {
-        channel = await ports.transport.request('invoke', { op: 'channels.get', args: { channelId: target.channelId } });
+        channel = await ports.requestHost('invoke', { hostId: target.hostId ?? ownHostIdOrNull() ?? undefined, op: 'channels.get', args: { channelId: target.channelId } });
       } catch { return true; }
       if (!channel || channel.home) return true;
       return enterWorkspace(storedWorkspace(channel.workspaceId));

@@ -10,6 +10,7 @@ import { channelChoices, channelLookup } from './channel-lookup.mjs';
 // ［試しに動かす］は保存してある内容で走る（routines.run { dryRun: true } は routineId を取る）。新しい下書きは、一時停止のまま作ってから走らせ、
 // 取り消すと消す（作るを押したら再開）。保存済みのルーティンは、直した内容を先に保存してから走らせる。
 // i18n-dynamic: channels:routines.notify.
+import { storedDirectory } from '../items/screen.mjs';
 import { remoteBridge } from '../shell-bridge.mjs';
 import { el } from '../dom.mjs';
 import { t } from '../i18n.mjs';
@@ -21,10 +22,10 @@ import { panel, renderMode, isDanger } from '../composer-controls.mjs';
 import { onlyMode } from './bot-model.mjs';
 import { botIcon } from './bot-icon.mjs';
 import { sideChannels } from './side-model.mjs';
-import { getRoutineStore, invokeRoutineHost, normalizeRoutineHost, routineHostState, routineStoreEvent } from './routine-store.mjs';
+import { getRoutineStore, invokeRoutineHost, normalizeRoutineHost, routineHookUrl, routineHostState, routineStoreEvent } from './routine-store.mjs';
 import { glyph, CLOCK, whenText, stateText, botBlock } from './routine-entry.mjs';
 import * as M from './routine-model.mjs';
-import { isOwnHost } from '../host-ref.mjs';
+import { hostOrOwnOrNull, isOwnHost } from '../host-ref.mjs';
 
 const SHIELD = 'M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z';
 const WARN = ['M12 3.5l9.5 16.5h-19z', 'M12 10v4.5M12 17.2v.3'];
@@ -64,7 +65,9 @@ export function createRoutineSheet(host, { onClose }) {
     sheetHostId = at;
     const routine = detail.routineId ? (fresh?.id ? fresh : store.get(detail.routineId)) : null;
     if (detail.routineId && !routine) return;   // 消えている
-    const made = buildSheet({ host, invokeBase: invokeAt, store, hostId: at, routine, bots: (bl?.bots ?? []).filter((b) => !b.plain), channels: cl?.channels ?? [], channelId: detail.channelId, botId: detail.botId, done: () => {
+    const choices = { bots: bl?.bots ?? [], channels: cl.channels };
+    const { bots, channels } = store.fromPlace ? storedDirectory(host.items, choices) : choices;
+    const made = buildSheet({ host, invokeBase: invokeAt, store, hostId: at, routine, bots: bots.filter(b => !b.plain), channels, channelId: detail.channelId, botId: detail.botId, done: () => {
       if (sheet !== made) return;
       sheet = null;
       if (targetId) onClose();
@@ -101,7 +104,8 @@ export function createRoutineSheet(host, { onClose }) {
       sheet?.onEvent?.(ev);
     },
     show(view) {
-      if (view?.kind === 'bot' && view.id && view.id !== 'new') mountBlock(view.id, view.hostId);
+      const at = hostOrOwnOrNull(view?.hostId);
+      if (view?.kind === 'bot' && view.id && view.id !== 'new' && at && !host.blockedHost?.(at)) mountBlock(view.id, at);
       else { blockRevision++; block.setBot(null); }
     },
     open,
@@ -402,7 +406,7 @@ function buildSheet({ host, invokeBase, store, hostId, routine, bots, channels, 
       trigger: D.trigger, next: nextText(D.trigger), selected: triggerChoice,
       t, update: updateTrigger, choose: chooseTrigger,
       webhook: savedHook ? {
-        url: remoteInfo(remoteBridge(window)) ? null : `${location.origin}/hooks/${encodeURIComponent(savedHook)}`,
+        url: routineHookUrl(current.hostId || hostId, savedHook, host.plusBrowser?.() || remoteInfo(remoteBridge(window)) ? null : location.origin),
         rotate: rotateWebhookSecret, reportError: error => showFail(message(error)),
       } : null,
     });

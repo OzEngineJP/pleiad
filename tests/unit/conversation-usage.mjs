@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { N } from '../lib/dom-stub.mjs';
 import { makeEnv } from '../lib/window-env.mjs';
 import { loadReactView } from '../lib/load-react-view.mjs';
-import { createRoot } from 'react-dom/client';
+import { createRoot } from '../lib/react-views.mjs';
 import { contextInfoOf, contextMetrics, conversationMenuItems, menuMeter } from '../../web/conversation-usage.mjs';
 import { setupHeaderUsage } from '../../web/header-usage.mjs';
 import { PHONE_PATH } from '../../web/voice/view.mjs';
@@ -103,8 +103,7 @@ export default async function(t) {
     t.ok('スマホの使用量シートは使用枠だけを出し（コンテキストは別のシート）、他のエージェントを畳む。PC用の役割に戻して閉じる', true);
   } finally {
     ui?.dispose();
-    if (env) await new Promise(resolve => setImmediate(resolve));
-    env?.restore();
+    await env?.restore();
     globalThis.document = previous; globalThis.window = previousWindow; globalThis.matchMedia = previousMedia;
   }
 }

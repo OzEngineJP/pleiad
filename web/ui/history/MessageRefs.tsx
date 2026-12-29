@@ -14,7 +14,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { hostOf, registerRefPreview, subscribeWaits, toggleRefDetail, waitsSnapshot } from '../composer/waits-hub.mjs';
 import type { MountRoot } from '../entry';
-import { cachedMessageRef, knownPlace, pagePlaceOf, parseMessageLink, resolveMessageRef, resolvePageImage, resolvePlace, shortAddress, whenText } from '../../message-refs.mjs';
+import { cachedMessageRef, configureMessageRefs, knownPlace, pagePlaceOf, parseMessageLink, resolveMessageRef, resolvePageImage, resolvePlace, shortAddress, whenText } from '../../message-refs.mjs';
+import { Dialog, DialogClose } from '../components/Dialog';
 import { markdownPlainLine } from '../../render.mjs';
 import { pageImageMeasureTargets, paintPageImages, refFoldMeasure } from '../../md-decorations.mjs';
 import { paintPageBody, paintQuoteBody } from '../../quote-body.mjs';
@@ -52,7 +53,7 @@ export type RefValue = {
   peek?: PeekEntry[]; image?: string | null;
   /** ページの本文のブロック（4,000 字まで）と、続きがある印。imageIds は本文に出せる画像の添付、images は読み済みの data: URL（最初は右の小さな画像だけ） */
   body?: Loose[]; truncated?: boolean; imageId?: string | null; imageIds?: string[]; images?: Record<string, string>;
-  /** ほかの PC のページ（見るだけ。押しても開かない） */
+  /** ほかの PC のページ（読み取り専用） */
   view?: boolean;
   /** 違うワークスペースのページで、今の画面のまま知らせる（デスクトップ版。住所は出さない） */
   stay?: boolean;
@@ -381,10 +382,10 @@ function PageLoadingCard({ target, box }: { target: Ref; box?: (el: HTMLDivEleme
  * 読むのは開いた（・畳まずに出す）とき。読み終わるまでは同じ位置に場所を取る。
  * 画像で区切られた前後は別々に Markdown にする（表・箇条書きは画像をまたがない）
  */
-function PageBody({ value, foldKey, target }: { value: RefValue; foldKey: () => string | null; target: Ref }) {
+function PageBody({ value, foldKey, target }: { value: RefValue; foldKey?: () => string | null; target: Ref }) {
   const body = useRef<HTMLDivElement>(null);
   const [revealedFor, setRevealedFor] = useState<RefValue | null>(null);
-  const revealed = revealedFor === value;
+  const revealed = !foldKey || revealedFor === value;
   const reveal = useCallback((yes: boolean) => { if (yes) setRevealedFor(value); }, [value]);
   const baseImages = useMemo(() => {
     const first = value.imageId && value.image ? { [value.imageId]: value.image } : {};
@@ -422,6 +423,7 @@ function PageBody({ value, foldKey, target }: { value: RefValue; foldKey: () => 
     if (body.current) paintPageImages(body.current, images);
   }, [images, value]);
 
+  if (!foldKey) return <article className="md present-viewer-markdown" ref={body} />;
   return <RefFold foldKey={foldKey} onRevealChange={reveal}><div ref={body} className="ref-body md-content" /></RefFold>;
 }
 
@@ -585,7 +587,34 @@ function unmountFrom(host: HTMLElement) {
   });
 }
 
-export function registerMessageRefs(makeRoot: MountRoot) {
+function PagePreview({ target, initial, full, from, close }: {
+  target: Ref; initial?: RefValue; full: Promise<RefValue>; from: Element | null; close: () => void;
+}) {
+  const { value, failed } = useResolved<RefValue>(() => ({ promise: full }));
+  const page = value ?? (initial?.state === 'ok' ? initial : undefined);
+  const title = page?.name ?? initial?.name ?? t('workspacePages.actions.untitled');
+  const error = failed || page?.state === 'none' ? t('app.noReply')
+    : page?.kind === 'database' ? t('chat.refs.pageNoAccess')
+    : page && page.state !== 'ok' ? statusOf(page).text : null;
+  return <Dialog className="present-preview-dialog" label={title} onClose={close}
+    opener={from instanceof HTMLElement ? from : undefined}>
+    <div className="present-preview-head">
+      <span className="present-preview-icon"><Glyph markup={pageGlyph(page?.kind)} /></span>
+      <span className="present-preview-title"><b>{title}</b><span>{page?.place ?? initial?.place}</span></span>
+      <DialogClose onClose={close} />
+    </div>
+    <div className="present-preview-body">
+      {error ? <p role="alert">{error}</p> : page ? <PageBody value={page} target={target} /> : <PageLoadingCard target={target} />}
+    </div>
+  </Dialog>;
+}
+
+export function presentPagePreview(root: Root, target: Ref, initial: RefValue | undefined, from: Element | null, full: Promise<RefValue>) {
+  root.render(<PagePreview target={target} initial={initial} from={from} full={full} close={() => root.unmount()} />);
+}
+
+export function registerMessageRefs(makeRoot: MountRoot, previewPage?: (target: Ref, initial: RefValue | undefined, from: Element | null, full: Promise<RefValue>) => void) {
+  if (previewPage) configureMessageRefs({ previewPage });
   if (!globalThis.customElements) return;
   if (!customElements.get('msg-ref-name')) {
     customElements.define('msg-ref-name', class extends HTMLElement {

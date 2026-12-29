@@ -19,4 +19,18 @@ if (location.protocol === 'http:' && location.hostname === '127.0.0.1' && PAGE.t
   ipcRenderer.on('pleiad:preview-view-result', (_event, detail) => {
     window.dispatchEvent(new CustomEvent('pleiad:page-result', { detail }));
   });
+  // 主の画面から開いた別ホストのページは、主の画面と partition も origin も違うので、コメント類の BroadcastChannel が届かない。
+  // このページの origin の知らせを main へ写し、主の画面の知らせをここへ流す（どの view のものを通すかは main、中身の検査は主の画面の web/host-page-frame.mjs）
+  const channels = new Map();
+  for (const name of ['pleiad-preview-comments', 'pleiad-preview-ink', 'pleiad-preview-paper', 'pleiad-preview-shot', 'pleiad.preview']) {
+    const channel = new BroadcastChannel(name);
+    channel.addEventListener('message', async event => {
+      let data = event.data;
+      // Blob は IPC を通らないので、中身のバイトにして渡す（送るときに添える PNG）
+      if (data?.blob instanceof Blob) data = { ...data, blob: undefined, bytes: await data.blob.arrayBuffer() };
+      ipcRenderer.send('pleiad:preview-view-channel', { channel: name, data });
+    });
+    channels.set(name, channel);
+  }
+  ipcRenderer.on('pleiad:preview-view-channel', (_event, message) => channels.get(message?.channel)?.postMessage(message.data));
 }

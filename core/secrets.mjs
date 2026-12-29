@@ -230,7 +230,8 @@ function syncContent(item, secret) {
  * @param {(change: object) => void} [o.onChange]  { items?, keyUses?, layers: ['host'|'account'], use?, synced? }
  */
 export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot = async () => null, accountUid = () => null,
-  now = Date.now, log = () => {}, onChange = () => {}, platform = process.platform, placeWaitMs = 3_000 }) {
+  now = Date.now, log = () => {}, onChange = () => {}, platform = process.platform, placeWaitMs = 3_000,
+  readFile = file => fs.readFile(file, 'utf8') }) {
   const L = {
     host: { file: path.join(dataDir, 'secrets.json'), state: emptyHost(), broken: false, missing: true, empty: emptyHost, clean, brokenCode: 'FILE_BROKEN' },
     account: { file: path.join(dataDir, 'secrets-account.json'), state: emptyAccount(), broken: false, missing: true, empty: emptyAccount, clean: cleanAccount, brokenCode: 'ACCOUNT_FILE_BROKEN' },
@@ -248,7 +249,7 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
 
   async function load(layer) {
     const l = L[layer];
-    try { return { state: l.clean(JSON.parse(await fs.readFile(l.file, 'utf8'))), missing: false }; }
+    try { return { state: l.clean(JSON.parse(await readFile(l.file))), missing: false }; }
     catch (e) {
       if (e.code === 'ENOENT') return { state: l.empty(), missing: true };
       // 壊れた台帳を黙って空で上書きしない
@@ -836,23 +837,33 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
       await emit({ items: [id], layers: [got.layer], use: true });
     },
 
-    /** 画面・リモートへ出す前に伏せる値（秘密の値・パスワード・API キー。8 文字以上。両方の層）。変数は伏せない */
-    async maskValues() {
+    /**
+     * 画面・リモートへ出す前に伏せる値（秘密の値・パスワード・API キー。8 文字以上。両方の層）。変数は伏せない。
+     * strict は、読めない値・壊れた台帳を飛ばさずに例外にする（一覧が欠けたまま出さない所。止まっているクラウドの読み取り）。
+     * 値が保存されていない項目は strict でも飛ばす（伏せる値が無い）。飛ばした件数だけを log に残す
+     */
+    async maskValues({ strict = false } = {}) {
       await ensure();
-      if (maskCache) return maskCache;
+      if (strict) for (const layer of LAYERS) if (L[layer].broken) throw new SecretsError(L[layer].brokenCode);
+      if (maskCache && !strict) return maskCache;
+      const skip = error => { if (strict) throw error; return null; };
       const out = new Set();
+      let missing = 0;
+      const add = v => {
+        // null は値が置かれていない（起きている時と同じく飛ばす）。文字列でない値は壊れているとみなす
+        if (strict && v == null) missing++;
+        else if (strict && typeof v !== 'string') throw new SecretsError('VALUE_UNREADABLE');
+        else if (typeof v === 'string' && v.length >= 8) out.add(v);
+      };
       for (const layer of LAYERS) {
         for (const item of L[layer].state.items) {
           if (item.kind === 'var') continue;
-          const v = await secretValue(layer, item).catch(() => null);
-          if (typeof v === 'string' && v.length >= 8) out.add(v);
+          add(await secretValue(layer, item).catch(skip));
         }
       }
-      const list = await keys()?.list?.().catch(() => null);
-      for (const k of list?.keys ?? []) {
-        const v = await keys()?.keyValue?.(k.id).catch(() => null);
-        if (typeof v === 'string' && v.length >= 8) out.add(v);
-      }
+      const list = await keys()?.list?.().catch(skip);
+      for (const k of list?.keys ?? []) add(await keys()?.keyValue?.(k.id).catch(skip));
+      if (missing) log('secrets.values_missing', { count: missing });
       maskCache = [...out].sort((a, b) => b.length - a.length);
       return maskCache;
     },

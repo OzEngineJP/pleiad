@@ -27,7 +27,7 @@ export function createConversationBrowserWindows(dependencies) {
   let taskChromeRequest = 0;
   // 子の Chrome を閉じている間は、委譲カードの閉じるボタンを押せないようにする。
   const closingChildWindows = new Set();
-  const handoffWaiting = id => [...state.waitingCards.values()].some(ev => ev.sessionId === id && ev.browserHandoff);
+  const handoffWaiting = id => [...(dependencies.waitingCards?.(id) ?? state.waitingCards.values())].some(ev => ev.sessionId === id && ev.browserHandoff);
   /** browser.chromeWindows が返す、この会話の直接の子の窓を委譲カードに出す。 */
   const taskChromeRows = new Map();
   let taskChromeOwner = null;
