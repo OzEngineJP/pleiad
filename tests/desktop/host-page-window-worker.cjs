@@ -166,7 +166,7 @@ async function run() {
       await html.contents.executeJavaScript(`location.href = ${JSON.stringify(localOrigin + '/')}`).catch(() => {});
       await sleep(500);
       assert(html.contents.getURL() === top, 'far: 手元の origin へは移れない');
-      assert(!BrowserWindow.getAllWindows().some(win => win !== main && !isPreview(win) && win.webContents.getURL().startsWith(new URL(top).origin)), 'far: リモートの窓は開いていない');
+      assert(!BrowserWindow.getAllWindows().some(win => win !== main && !isPreview(win) && win.webContents.getURL().startsWith(new URL(top).origin)), 'far: ホストのページをプレビュー以外の窓に出さない');
     }
     if (name === 'far') await paintHidden(html.contents);
     await commentInWindow(name);

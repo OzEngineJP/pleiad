@@ -212,7 +212,7 @@ export function createRemoteSettings(options) {
     workspaceHosts,
     /** 設定のページを開く（Pleiad Plus の設定など） */
     openPage: open,
-    /** ほかの PC へ（デスクトップの手元のアプリだけ。リモートの窓・モバイルの殻・ブラウザーには無い） */
+    /** ほかの PC へ（デスクトップの手元のアプリだけ。モバイルの殻・ブラウザーには無い） */
     hasOtherPcs: Boolean(hostsBridge),
     /** ほかの PC への一覧を、設定の本体の枠へ付ける。付けている間だけ 30 秒ごとに読み直す */
     attachOtherPcs(/** @type {HTMLElement} */ panel) {

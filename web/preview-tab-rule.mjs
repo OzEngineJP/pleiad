@@ -34,13 +34,13 @@ export function frameUrlAllowed(url, origin, ports = []) {
 
 /**
  * タブとして開けるもの（未信頼の入力を検査して整える。通さないものは null）。
- * frame は同じ origin の画面へ iframe、view はリモートの partition の WebContentsView（allowView を渡した PC 版だけ）。
+ * frame は同じ origin の画面へ iframe。別ホストの view は main でのみ作る。
  * chrome は AI のブラウザー（会話の Chrome）の映像のタブ（allowChrome を渡した PC 版だけ）。中身は主の画面が中継する映像なので、
  * URL は見出しに出すだけで読み込まない（http(s) でなくてもよい。about:blank など）
  * @param {any} raw
- * @param {{ origin?: string, allowView?: boolean, allowChrome?: boolean, ports?: number[] }} [options]
+ * @param {{ origin?: string, allowChrome?: boolean, ports?: number[] }} [options]
  */
-export function sanitizeTab(raw, { origin, allowView = true, allowChrome = false, ports = [] } = {}) {
+export function sanitizeTab(raw, { origin, allowChrome = false, ports = [] } = {}) {
   if (!raw || typeof raw !== 'object') return null;
   const title = typeof raw.title === 'string' ? raw.title.slice(0, 200) : '';
   const id = typeof raw.id === 'string' && /^[\w-]{1,64}$/.test(raw.id) ? raw.id : null;
@@ -52,10 +52,7 @@ export function sanitizeTab(raw, { origin, allowView = true, allowChrome = false
   }
   const url = typeof raw.url === 'string' ? raw.url : '';
   if (!SAFE_URL.test(url) || url.length > MAX_URL) return null;
-  if (raw.kind === 'view') {
-    if (!allowView || !PARTITION.test(String(raw.partition))) return null;
-    return { id, kind: 'view', url, title, partition: raw.partition, hostId: typeof raw.hostId === 'string' ? raw.hostId : null };
-  }
+  if (raw.kind === 'view') return null;
   return frameUrlAllowed(url, origin, ports)
     ? { id, kind: 'frame', url, title, sessionId: typeof raw.sessionId === 'string' ? raw.sessionId : null } : null;
 }

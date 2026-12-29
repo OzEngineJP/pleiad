@@ -104,7 +104,7 @@ export default async function (t) {
 
     const pc = repository({ plusBrowser: null });
     await pc.repo.refreshWorktree();
-    t.ok('PC・リモートの窓は今まで通り確かめ、断られたら「確かめられませんでした」にする',
+    t.ok('PC・スマホのアプリは今まで通り確かめ、断られたら「確かめられませんでした」にする',
       pc.calls.worktree === 1 && pc.repo.worktreeCheckState() === 'failed');
   }
 }

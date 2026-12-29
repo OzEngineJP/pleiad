@@ -140,9 +140,6 @@
     }
   },
   "remote": {
-    "windowTitle": "Pleiad — リモート: {{host}}",
-    "overlay": "リモート",
-    "notifyBody": "【{{host}}】{{body}}",
     "hosts": {
       "unknown": "このホストはペアリングされていません"
     }

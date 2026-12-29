@@ -422,7 +422,7 @@ async function fetchBulk(url, noteBytes) {
 
 /**
  * 返事を見る口（会話を開く印 web/history-open.mjs が、開いている間だけ足す）。
- * relay は中継越しの線か（Plus の土台・リモートの窓）。createClientTransport が決める
+ * relay は中継越しの線か（Plus の土台・ほかの PC）。createClientTransport が決める
  */
 export const replyWatch = { listeners: new Set(), relay: false };
 const notifyReply = (reply) => { for (const listener of replyWatch.listeners) listener(reply); };

@@ -16,7 +16,6 @@
 // （512 KiB を base64。応答が背圧になる）→ uploadFinish。切れたら止め、つながり直したら uploadStart をもう一度呼んで
 // 受け取り済みの位置から続ける（トンネルはストリームを持ち越さないので、再開はこの層で行う）。
 // 終わったら、入にしていれば送り先をその会話の作業フォルダーにする（client.mjs の onDone。未送信の会話はその場で、送信済みは次のターンから）。
-import { remoteBridge } from './shell-bridge.mjs';
 import { t, fmt } from './i18n.mjs';
 import { el, svgEl, dialogCloseButton } from './dom.mjs';
 import { createCombo } from './combo.mjs';
@@ -30,11 +29,6 @@ export const IN_FLIGHT = 4;
 // これを超えたら送る前に一文で知らせる（送ることは止めない）
 export const WARN_FILES = 20_000;
 export const WARN_BYTES = 2 * 1024 ** 3;
-
-/** 窓全体が別ホストにつながる場合。主の窓では会話ごとに判断する */
-export function canSendFolders(remote = remoteBridge(globalThis.window)) {
-  return Boolean(remote && typeof remote === 'object' && typeof remote.hostId === 'string' && remote.hostId && remote.shell !== 'mobile');
-}
 
 /** 除外の 1 つを正規表現に。名前（* と ? が使える）はどの階層の要素にも当たる。/ を含めば先頭からのパス */
 export function excludeMatcher(pattern) {

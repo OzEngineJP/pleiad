@@ -1,4 +1,4 @@
-// 本体の窓（desktop/main.cjs）とリモートの窓（desktop/remote-windows.cjs）で共有する renderer 復帰・ログ記録・ダンプ保護。
+// 本体の窓（desktop/main.cjs）の renderer 復帰・ログ記録・ダンプ保護。
 // 短い間に続けて落ちるとき（既定: 60 秒に 3 回）は自動の読み直しを止め、利用者に「読み直す / Pleiad を再起動する」を選ばせる。
 const fs = require('node:fs');
 const path = require('node:path');

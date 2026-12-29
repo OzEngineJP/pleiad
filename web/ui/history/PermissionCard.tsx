@@ -113,8 +113,8 @@ export function SettingApprovalBody({ setting, heading, extra }: {
   </div>;
 }
 
-export function HostApprovalNotice({ title, host, desktop, settled, openDetail }: {
-  title: string; host: string; desktop: boolean; settled?: string; openDetail?: () => void;
+export function HostApprovalNotice({ title, host, client, settled, openDetail }: {
+  title: string; host: string; client: 'mobile' | 'desktop' | 'browser'; settled?: string; openDetail?: () => void;
 }) {
   return <div className={settled ? 'card done' : 'card'}>
     <div className="card-head">
@@ -124,7 +124,8 @@ export function HostApprovalNotice({ title, host, desktop, settled, openDetail }
       {settled && <span className="res">{settled}</span>}
     </div>
     {!settled && <>
-      <p className="relay-note strong">{desktop ? t('chat.approval.relay.hostOnlyDesktop') : t('chat.approval.relay.hostOnly')}</p>
+      <p className="relay-note strong">{client === 'browser' ? t('chat.approval.relay.hostOnlyBrowser')
+        : client === 'desktop' && openDetail ? t('chat.approval.relay.hostOnlyDesktop') : t('chat.approval.relay.hostOnly')}</p>
       <div className="card-actions">
         {openDetail && <Button className="btn btn-quiet" onClick={openDetail}>{t('chat.approval.relay.viewDetail')}</Button>}
         <span className="res" />

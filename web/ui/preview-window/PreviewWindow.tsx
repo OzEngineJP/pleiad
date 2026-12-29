@@ -86,7 +86,7 @@ function popupTabs(): PreviewTab[] {
     const ports = sameOriginOpener() ? (query.get('ports') ?? '').split(',').map(Number).filter(Number.isInteger).slice(0, 4) : [];
     const tabs: PreviewTab[] = [];
     for (const item of (Array.isArray(list) ? list : []).slice(0, MAX_POPUP_TABS)) {
-      const tab = sanitizeTab({ ...item, kind: 'frame', id: undefined }, { origin: location.origin, allowView: false, ports });
+      const tab = sanitizeTab({ ...item, kind: 'frame', id: undefined }, { origin: location.origin, ports });
       if (tab) tabs.push({ ...tab, id: crypto.randomUUID() });
     }
     return tabs;
@@ -360,7 +360,7 @@ export function PreviewWindow({ host }: { host: HTMLElement }) {
       ...(message.ok === true ? { result: message.result ?? null } : { error: String(message.error ?? 'unavailable').slice(0, 200) }) }, location.origin);
   }
 
-  // view のタブ（つなぎ先の画面から開いたもの）は main の WebContentsView で、この画面の上に重なる。メニューを出している間は main に隠してもらう
+  // view のタブ（別ホストのページを開いたもの）は main の WebContentsView で、この画面の上に重なる。メニューを出している間は main に隠してもらう
   const menuOpen = menu != null;
   useEffect(() => { if (desktop) bridge!.overlay?.(menuOpen); }, [menuOpen]);
 

@@ -80,20 +80,13 @@ export default async function (t) {
     });
     const open = (ref, options) => preview.open(ref, element, { sessionId: 's1', ...options });
 
-    // ---- 窓を開ける条件: 窓の橋があり、電話の幅でない（PC 版のつなぎ先の画面も、PC 版が窓の口を渡していれば開ける） ----
+    // ---- 窓を開ける条件: 窓の橋があり、電話の幅でない ----
     t.ok('橋が無いブラウザー版では窓を開けない', previewWindowAvailable() === false);
     globalThis.pleiadDesktop = { previewWindows: {} };
     t.ok('PC 版（窓の橋あり）で窓を開ける', previewWindowAvailable() === true);
     env.setPhone(true);
     t.ok('電話の幅では窓を開けない', previewWindowAvailable() === false);
     env.setPhone(false);
-    globalThis.pleiadRemote = {};
-    t.ok('つなぎ先の画面でも、PC 版が窓の口を渡していれば窓を開ける', previewWindowAvailable() === true);
-    const bridge = globalThis.pleiadDesktop;
-    globalThis.pleiadDesktop = {};
-    t.ok('窓の口を渡さない古い PC 版のつなぎ先の画面では窓を開けない', previewWindowAvailable() === false);
-    globalThis.pleiadDesktop = bridge;
-    delete globalThis.pleiadRemote;
     t.ok('元に戻ると PC 版で窓を開ける', previewWindowAvailable() === true);
 
     // ---- ファイルのリンク（PC 版）: 窓で開く。右パネルのタブは使わない ----
@@ -121,14 +114,7 @@ export default async function (t) {
     reset(); delete globalThis.pleiadDesktop;
     await open({ path: 'D:/work/a.md' });
     t.ok('ブラウザー版は右パネルのタブで開く（窓を試さない）', calls.window.length === 0 && calls.tab.length === 1, JSON.stringify(calls));
-    globalThis.pleiadDesktop = {};
-    globalThis.pleiadRemote = {};
-    reset(); await open({ path: 'D:/work/a.md' });
-    t.ok('窓の口の無いリモート（古い PC 版）は右パネルのタブで開く（窓を試さない）', calls.window.length === 0 && calls.tab.length === 1, JSON.stringify(calls));
     globalThis.pleiadDesktop = { previewWindows: {} };
-    reset(); await open({ path: 'D:/work/a.md' });
-    t.ok('窓の口のあるリモートは手元と同じにプレビューの窓で開く', calls.window.length === 1 && calls.tab.length === 0, JSON.stringify(calls));
-    delete globalThis.pleiadRemote;
     env.setPhone(true); reset();
     await open({ path: 'D:/work/a.md' });
     t.ok('電話の幅は右パネルのタブで開く（窓を試さない）', calls.window.length === 0 && calls.tab.length === 1, JSON.stringify(calls));
@@ -260,7 +246,6 @@ export default async function (t) {
   } finally {
     preview.dispose();
     delete globalThis.pleiadDesktop;
-    delete globalThis.pleiadRemote;
     env.restore();
   }
 }

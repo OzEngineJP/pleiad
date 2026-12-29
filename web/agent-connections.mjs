@@ -126,7 +126,7 @@ export function createAgentAuthentication(dependencies) {
     if (none) line.textContent = t("app.noUsableAgent");
     else if (need.length) {
       const names = need.join(t("app.listSeparator"));
-      // リモートの窓ではログインはホストの PC で行う（行の押し先は設定。一覧の行と同じ言い方にそろえる）
+      // スマホのアプリではログインはホストの PC で行う（行の押し先は設定。一覧の行と同じ言い方にそろえる）
       line.textContent = remoteBridge(window) ? `${names} · ${t("remote.loginOnHostShort")}` : t("app.authNeed", { agents: names });
     }
     dependencies.syncAuthDot();
@@ -171,7 +171,7 @@ export function createAgentAuthentication(dependencies) {
    * そのときだけ、終わりを待てる約束（成功ならログインの状態、失敗・取り消しは reject）を返す
    */
   function authLogin(b, { fromRow = false } = {}) {
-    if (remoteBridge(window)) { sys(html.t("remote.loginOnHost")); return Promise.resolve(null); }   // リモートの窓からは始めない（renderAuth と同じ理由）
+    if (remoteBridge(window)) { sys(html.t("remote.loginOnHost")); return Promise.resolve(null); }   // スマホのアプリからは始めない（renderAuth と同じ理由）
     state.auth.set(b.id, { ...(state.auth.get(b.id) ?? {}), supported: true, pending: true });
     loginActive.set(b.id, Date.now());
     state.authNote.delete(b.id);
@@ -337,7 +337,7 @@ export function createAgentAuthentication(dependencies) {
       // ほかの窓が始めたログインでも、待っている間はカードに［やめる］を出す
       state.auth.set(ev.backend, { ...(state.auth.get(ev.backend) ?? {}), supported: true, pending: true });
       state.authNote.delete(ev.backend);
-      // URL はホストの窓にだけ出す（リモートの窓で開いても、ログインの戻り先はホストの PC。docs/specs/remote-relay.md）
+      // URL はホストの窓にだけ出す（スマホのアプリで開いても、ログインの戻り先はホストの PC。docs/specs/remote-relay.md）
       if (remoteBridge(window)) { renderAuth(); dependencies.onboarding.paint(); return; }
       // URL はサーバ経由とはいえ外から来うる。http(s) だと確かめたものだけリンクにする（web/auth-link-utils.mjs）
       state.authUrl.set(ev.backend, { url: String(ev.url ?? ""), message: ev.message ? String(ev.message) : "" });

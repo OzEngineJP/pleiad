@@ -432,7 +432,6 @@ if (require.main === module) {
           },
           pair: async () => ({ ok: true }),
           cancelPair: async () => ({ ok: true }),
-          open: async (hostId, opts) => ({ ok: true }),
           rename: async (hostId, label, via) => ({ ok: true }),
           remove: async (hostId, via) => ({ ok: true }),
           onCode: (fn) => codeListeners.push(fn),

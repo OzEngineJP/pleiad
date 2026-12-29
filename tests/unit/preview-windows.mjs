@@ -53,7 +53,6 @@ function setup({ platform = 'win32' } = {}) {
     session: { fromPartition: p => ({ partition: p }) },
     screen: { getDisplayMatching: () => ({ workArea: AREA }), getDisplayNearestPoint: () => ({ workArea: AREA }), getCursorScreenPoint: () => ({ ...cursor }) },
     getMain: () => mainWin, origin: () => ORIGIN, external() {}, icon: 'i', platform, log() {},
-    remoteOrigin: id => id === 'h1' ? 'https://relay.example' : null, partitionFor: id => `persist:remote-${id}`,
     setTimeout: (fn, ms) => { const t = { fn, ms, at: clock + ms }; timers.push(t); return t; }, clearTimeout: t => { const i = timers.indexOf(t); if (i >= 0) timers.splice(i, 1); },
     setInterval: (fn, ms) => { const t = { fn, ms, every: true, at: clock + ms }; timers.push(t); return t; }, clearInterval: t => { const i = timers.indexOf(t); if (i >= 0) timers.splice(i, 1); },
     now: () => clock,
@@ -154,11 +153,9 @@ export default async function(t) {
     assert.equal(s.manager.open({ tabs: [] }), null);
     assert.equal(s.manager.open({ tabs: 'x' }), null);
     const view = { kind: 'view', url: 'https://relay.example/a', partition: 'persist:remote-h1', hostId: 'h1' };
-    assert.ok(s.manager.open({ tabs: [view], pinned: true }), 'リモートの接続が開いていれば view を入れられる');
-    assert.equal(s.manager.open({ tabs: [{ ...view, url: 'https://evil.example/a' }], pinned: true }), null, '行き先がそのリレーの origin でなければ断る');
-    assert.equal(s.manager.open({ tabs: [{ ...view, hostId: 'h2', partition: 'persist:remote-h2' }], pinned: true }), null, '接続の窓が無いホストは断る');
-    assert.equal(s.manager.open({ tabs: [{ ...view, partition: 'persist:remote-h9' }], pinned: true }), null, 'partition がホストと合わなければ断る');
-    t.ok('開く入口の検査（外のサイト・リモートの partition と origin）', true);
+    assert.equal(s.manager.open({ tabs: [view], pinned: true }), null);
+    assert.equal(s.manager.open({ tabs: [tab(1), view] }), null);
+    t.ok('外のサイト・画面が組んだ view は開かない', true);
   }
 
   // ---- IPC は信用した窓からだけ ----
@@ -595,7 +592,7 @@ export default async function(t) {
     ea.pinned = false;
     s.mainWin.visible = true; s.manager.mainShown();
     assert.equal(ea.win.visible, false, 'ピンを外した窓は出さない');
-    assert.equal(ea.hiddenWith ?? null, null, '印は外す');
+    assert.equal(ea.hiddenByMain ?? null, null, '印は外す');
     assert.equal(s.manager.entries.has(b), false);
     // 主の窓がまだ最小化のまま show が来ても出さない
     ea.pinned = true; ea.win.visible = true;
@@ -613,7 +610,7 @@ export default async function(t) {
     assert.equal(s.manager.open({ tabs: [tab(6)], pinned: false }), c, 'ピン無しの窓（c）に入る');
     assert.equal(ea.win.visible, false, 'ほかの窓を開いても隠したまま');
     assert.equal(s.manager.open({ tabs: [chrome], pinned: true }), ef.id);
-    assert.equal(ef.win.visible, true, 'その窓を開くときはその場で出す'); assert.equal(ef.hiddenWith ?? null, null);
+    assert.equal(ef.win.visible, true, 'その窓を開くときはその場で出す'); assert.equal(ef.hiddenByMain ?? null, null);
     s.mainWin.restore(); s.manager.mainShown();
     assert.equal(ea.win.visible, true);
     // Windows: 主の窓を最小化しても窓には触らない（OS が親子で隠す）
@@ -621,7 +618,7 @@ export default async function(t) {
     const p = w.manager.open({ tabs: [tab(1)], pinned: true });
     const ep = w.manager.entries.get(p); ep.shown = true; ep.win.visible = true;
     w.mainWin.minimize(); w.manager.mainHidden();
-    assert.equal(ep.win.visible, true); assert.equal(ep.hiddenWith ?? null, null);
+    assert.equal(ep.win.visible, true); assert.equal(ep.hiddenByMain ?? null, null);
     w.mainWin.restore(); w.manager.mainShown();
     assert.equal(ep.win.inactive, undefined); assert.equal(w.raised.length, 0);
     t.ok('Mac: 主の窓の最小化・隠すにピンの窓が連動し、戻すと一緒に隠した窓だけをフォーカスを取らずに前へ出す（Windows は変わらない）', true);

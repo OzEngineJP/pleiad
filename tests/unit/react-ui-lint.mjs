@@ -23,7 +23,7 @@ const formerInventoryPaths = ['docs/migrations/react/legacy-dom-inventory.md'];
 // 名前だけが変わったファイルの違反が「新しく増えた」と数えられないようにする。
 const renamedSinceBase = {
   'web/ply-instructions-card.mjs': 'web/pleiad-instructions-card.mjs', // legacy-name-ok
-  'web/remote-badge.mjs': 'web/remote-shell.mjs', // U-5-1: モバイル殻・リモート窓用の最小抽出
+  'web/remote-badge.mjs': 'web/remote-shell.mjs', // U-5-1: モバイルの殻用の最小抽出
 };
 const renamePath = file => renamedSinceBase[file] ?? file;
 const renameKey = key => {

@@ -7,7 +7,7 @@
 // 窓を閉じても常駐するかは設定ではない。リモートが有効か有効なルーティンがあれば、いつもトレイに残す（desktop/resident.cjs）。
 // 前の版が書いた keepRunning は読まずに捨てる。ファイルには消さずに残す（前の版へ戻したとき、その値で動く）。
 //
-// 設定はサーバーに置く（リモートの窓からも見える・触れる）。実際のトレイとスリープの抑止は Electron の main が持つので、
+// 設定はサーバーに置く。実際のトレイとスリープの抑止は Electron の main が持つので、
 // サーバーは状態が変わるたびに residentSignal を parentPort で送る（desktop/resident.cjs が受ける）。
 // npm start のホストは窓が無いので、そのまま常駐と同じ（この設定は使わない）。
 import path from 'node:path';
