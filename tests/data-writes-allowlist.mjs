@@ -371,6 +371,9 @@ export const DATA_WRITES = [
   { file: 'core/present-file.mjs', sites: 2, targets: [
     { name: 'viz-blobs/<sha256>（一時ファイル copy.<乱数>.tmp に小分けに書いてから名前を変える）', limit: 'PRESENT_MAX_BYTES=500,000,000 バイト（等号を含む。超えたら書きかけを消して断る）。内容アドレスで同じ中身は 1 つ', reason: '提示の時点で確定した原本（可視化の入口）。書き換えない。記録に名前が出ないものは起動の片付けで消す' },
   ] },
+  { file: 'core/external-html.mjs', sites: 1, targets: [
+    { name: 'external-html/<元のパスの要約>/<元の名前>', limit: '1 ファイル TEXT_LIMIT=8 MiB と包み。元のファイルごとに 1 つ。最後に開いてから COPY_KEEP_MS=7 日で消す', reason: 'HTML の断片に包みを付けた、既定のブラウザーで開くための写し。開くたびに置き換える' },
+  ] },
   { file: 'core/agent-browser.mjs', sites: 3, targets: [
     { name: 'agent-browser/<hash>/agent-browser.json', limit: '固定（{ cdp }）', reason: 'エージェントのブラウザー（Chrome の中継）の接続先。ターンごとに上書き' },
     { name: '(置き場の外) %TEMP%/pleiad-ab-<hash>（既存の ply-ab-<hash> も継続）の <セッション名>.config・<セッション名>.pleiad-prestart', limit: '固定（16 桁の指紋・pid）', reason: 'Windows で agent-browser のデーモンを先に起こすときの、CLI が見る設定の指紋と、先に起こした印。デーモンを起こすたびに上書き' },
