@@ -40,7 +40,7 @@ const msOf = (node) => {
  * @param {HTMLElement} o.top  #channelsView > .top（流れの見出し。流れが出ている間は流れの板の頭に置く）
  * @param {(state: string) => void} [o.onState]
  * @param {() => string} [o.resizeLabel]  境目（split の［流れ｜スレッド］の幅の配分）の読み上げ名
- * @param {(listener: () => void) => void} [o.subscribe]  言語が替わったら読み上げ名を付け直す
+ * @param {(listener: () => void) => () => void} [o.subscribe]  言語が替わったら読み上げ名を付け直す
  */
 export function createDeck({ view, body, feed, thread, top, onState = () => {}, resizeLabel = () => '', subscribe = () => {} }) {
   const deck = el('div', 'deck');
@@ -57,7 +57,7 @@ export function createDeck({ view, body, feed, thread, top, onState = () => {}, 
   handle.setAttribute('aria-controls', feed.id || 'chFeed');
   const label = () => handle.setAttribute('aria-label', resizeLabel());
   label();
-  subscribe(label);
+  const unsubscribe = subscribe(label);
   deck.append(feed, thread, handle);
   thread.hidden = false;
 
@@ -139,6 +139,7 @@ export function createDeck({ view, body, feed, thread, top, onState = () => {}, 
 
   return {
     el: deck,
+    dispose() { unsubscribe?.(); },
     get state() { return deck.dataset.deck; },
     get hasThread() { return hasThread; },
     /** スレッドを開く・閉じる */

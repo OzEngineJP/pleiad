@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -466,6 +468,26 @@ async function workspaceSwitchTests(t) {
     t.ok('選んでいない間は undefined', first.get('u1') === undefined);
     first.set('u1', 't1');
     t.ok('保管して、新しく開き直しても同じ値（次の起動）', createWorkspaceSelection({ file: stored }).get('u1') === 't1');
+    if (process.platform === 'win32') {
+      // 置き換えを許さずに開き、親が保存を始める合図を送ってから少しだけ保持する。
+      const reader = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `
+        $ErrorActionPreference = 'Stop'
+        $file = [IO.File]::OpenRead($env:SELECTION_FILE)
+        try {
+          [Console]::WriteLine('ready')
+          [void][Console]::ReadLine()
+          [Threading.Thread]::Sleep(50)
+        } finally { $file.Dispose() }
+      `], { windowsHide: true, env: { ...process.env, SELECTION_FILE: stored } });
+      const closed = once(reader, 'close');
+      const [ready] = await Promise.race([once(reader.stdout, 'data'), closed]);
+      if (String(ready).trim() !== 'ready') throw new Error('workspace reader failed to start');
+      reader.stdin.end('save\n');
+      first.set('u1', 't2', 'organization');
+      const [code] = await closed;
+      t.ok('別のプロセスがファイルを閉じた後、新しい選びと種類が残る',
+        code === 0 && createWorkspaceSelection({ file: stored }).conversationWorkspace('u1') === 't2');
+    }
     t.ok('別の uid には返さず、保管も消す', createWorkspaceSelection({ file: stored }).get('u2') === undefined && !fs.existsSync(stored));
     fs.writeFileSync(stored, '{ broken');
     t.ok('壊れたファイルは「選んでいない」として扱う（止めない）', createWorkspaceSelection({ file: stored }).get('u1') === undefined);

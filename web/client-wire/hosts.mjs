@@ -103,6 +103,7 @@ export function wireHosts({ protocolVersion }) {
           void app.hostConnections.hostConnection(hostId).wake('notice').catch(() => {});
         } });
       },
+      isCloud: () => isCloudHost(hostId),
       bridge: desktopBridge(window).hostConnections, createTransport,
       message: key => t(`app.${key}`), canSend: canSendToRemoteHost(hostId), protocolVersion,
     }),
@@ -203,6 +204,10 @@ export function wireHosts({ protocolVersion }) {
           void app.notificationInbox?.reconnected();
           void app.openWaits?.reconnected();
         }
+        if (state === 'offline' && connection.reason) {
+          app.channelsUi?.hostOffline?.(hostId);
+          app.side?.remoteActivityChanged?.(hostId, { statusChanged: true });
+        }
         prevState = state;
         app.controls?.paint?.();
       });
@@ -221,7 +226,6 @@ export function wireHosts({ protocolVersion }) {
     localRequestHost: app.localRequestHost,
     hostConnections: app.hostConnections,
     localGeneration: () => app.transport.generation,
-    statusMessage: state => hostStatusText(state),
   });
   app.noteSessionHost = app.hostRouter.noteSessionHost;
   app.hostStatusMessage = state => hostStatusText(state);
@@ -307,7 +311,8 @@ export function wireHosts({ protocolVersion }) {
   app.fetchHost = app.hostRouter.fetchForSession;
   // ほかのホストの会話の画像・提示の本文（/local-file・/present-body）を、その会話のホストから読む（web/host-media.mjs）
   installHostMedia(app.hostRouter);
-  addEventListener('pagehide', event => { if (!event.persisted) app.hostConnections.closeAll(); });
+  const connections = app.hostConnections;
+  addEventListener('pagehide', event => { if (!event.persisted) connections.closeAll(); });
 }
 
 /** 同じ番号の別ホストの出来事は、通知元を区別できる欄と別窓にだけ渡す。 */

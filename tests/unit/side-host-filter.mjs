@@ -163,7 +163,9 @@ export default async function (t) {
   } finally { parity.restore(); }
   const pending = installDom();
   try {
-    const side = createSide({});
+    const routines = new N('div');
+    routines.dataset.sec = 'routines';
+    const side = createSide({ channelExtras: () => [routines] });
     const root = pending.els.get('groups');
     side.skeleton();
     side.setDirectory({ hosts: HOSTS, channels: [CHANNELS[1]], bots: [BOTS[1]] });
@@ -173,6 +175,8 @@ export default async function (t) {
     t.ok('自分の会話を待ち、別ホストの会話が空でもチャンネルと bot の行が見える', !!channel() && !!bot());
     side.skeleton();
     t.ok('会話の読み込み中に再描画しても両方の行が残る', !!channel() && !!bot());
+    side.setDirectory({ pending: 'down' });
+    t.ok('保存先の読み込みが失敗してもルーティンの再試行欄を隠さない', Boolean(find(root, n => n === routines)));
   } finally { pending.restore(); }
 
   // ---- ブラウザー・携帯: PC と同じ既定（すべて）。行の添え字は絞っていないときだけ
@@ -529,8 +533,10 @@ export default async function (t) {
     const prevNavigator = globalThis.navigator;
     if (!globalThis.navigator) Object.defineProperty(globalThis, 'navigator', { value: { language: 'ja' }, configurable: true });
     let routinePaints = 0;
+    let copy = null;
     const sidebarHost = {
       ...host,
+      items: { current: () => null, list: kind => kind === 'routine' ? copy : null, onChange: () => () => {} },
       side: {
         setDirectory() {},
         setFace() {},
@@ -544,7 +550,11 @@ export default async function (t) {
       localHost: () => ({ id: OWN, name: 'この PC' }),
       hostStateOf: () => 'ready',
     };
-    const chSide = createChannelsSidebar(sidebarHost, () => ({ tab: 'channels', setDot() {} }));
+    let errorRow;
+    const chSide = createChannelsSidebar(sidebarHost, () => ({ tab: 'channels', setDot() {} }), props => {
+      errorRow = props;
+      return new N('div');
+    });
     await new Promise((r) => setTimeout(r, 20));
     const rtAddBtn = find(secRt, (n) => n.classList.contains('cs-add'));
 
@@ -574,8 +584,34 @@ export default async function (t) {
       remoteRow?.dataset?.id === 'r_remote' && localRow?.dataset?.id === 'r_local',
       JSON.stringify({ remote: remoteRow?.dataset, local: localRow?.dataset }));
     await searchLink.searchPosts('hello');
-    chSide.dispose();
+    // クラウドが止まっても、オンラインの PC に問い合わせ先を変えない。
     const routineStore = getRoutineStore(sidebarHost, OWN);
+    const original = sidebarHost.invokeBase;
+    copy = [{ id: 'r_copy', hostId: STUDIO, name: 'Copy', trigger: { kind: 'interval', minutes: 60 } }];
+    sidebarHost.hostStateOf = id => id === OWN ? 'cloud-stopped' : 'ready';
+    sidebarHost.invokeBase = async () => { throw new Error('stopped'); };
+    const before = sent.length;
+    await routineStore.refresh();
+    const copied = routineStore.get('r_copy');
+    t.ok('停止中も PC が動かす写しの行が並び、PC へ聞きに行かない',
+      find(secRt, n => n.dataset?.id === 'r_copy') && copied?.runsHere === false && copied.nextAt > Date.now()
+      && !sent.slice(before).some(s => s.op === 'routines.list'));
+    copy = null;
+    await routineStore.invalidate({ reset: true });
+    const empty = () => find(secRt, n => n.textContent === translate('channels:side.routinesEmpty'));
+    const failure = errorRow;
+    t.ok('写しも読めないときは失敗と再試行だけを出す', !empty()
+      && failure?.retryLabel === translate('channels:feed.retry') && failure.message === translate('ui:settings.plus.loadFailed'));
+    copy = [];
+    failure?.retry();
+    t.ok('再試行の応答を待つ間は失敗表示を保つ', !empty() && errorRow === failure && routineStore.failed);
+    await routineStore.waitForCurrentList();
+    t.ok('本当に 0 件なら空の表示を出す', Boolean(empty()) && !routineStore.failed);
+    sidebarHost.invokeBase = original;
+    chSide.reconnected();
+    await routineStore.waitForCurrentList();
+    t.ok('再接続でホストの一覧に戻る', !routineStore.fromPlace && Boolean(find(secRt, n => n.dataset?.id === 'r_local')));
+    chSide.dispose();
     const paintsBefore = routinePaints;
     routineStore.put({ id: 'r_after_dispose', name: 'after dispose' });
     t.ok('脇を畳むとルーティンの購読も外れ、後の出来事で描き直さない', routinePaints === paintsBefore, `${routinePaints - paintsBefore} 回`);

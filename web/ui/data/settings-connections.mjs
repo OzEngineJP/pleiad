@@ -20,7 +20,8 @@ export async function openConnections({ target, scope, request, operations, back
     state.auth.set(b.id, auth);
     renderAuth();
   };
-  const refreshAuth = async () => {
+  const refreshAuth = async ({ backend } = {}) => {
+    if (backend) return checkAuthNow(agent(backend));
     await scope.stopped.refresh('setup');
     await Promise.all(backends.map(b => read(b, true)));
   };
@@ -59,7 +60,7 @@ export async function openConnections({ target, scope, request, operations, back
   return { scope, dispose, setup: { recheck: refreshAuth, connections: {
     read: () => state, subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     agentRows, rowAgent: b => b, isRemote: () => true, checkAuthNow, focusTargets, conn, stores,
-    cliSelection: id => cliSelectionSettings(id, { cli, request, renderAuth, name: scope.hostName }),
+    cliSelection: id => cliSelectionSettings(id, { cli, request, renderAuth, refreshAuth, name: scope.hostName }),
     plusSignedIn: () => false,
   } }, usage: { source: usageSource, backends, savedUsage: backend => request('providerUsage', { backend, hostId: target.hostId }),
     endpoints: async id => (await stores.compatEndpoints.load(true)).filter(e => e.agent === id) } };

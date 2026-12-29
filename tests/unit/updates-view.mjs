@@ -1,7 +1,7 @@
 // 設定 › バージョンと更新の画面（web/updates.mjs）: スイッチは操作中も disabled にせず（キーボードの居場所を保つ）押しだけ無視する・
 // 状態の 1 行は role と aria-live を一緒に替える・進みの通知で一覧が外れても前の一覧を保つ（DOM の代役）
 import { createElement } from 'react';
-import { createRoot } from 'react-dom/client';
+import { createRoot } from '../lib/react-views.mjs';
 import { flushSync } from 'react-dom';
 import { loadReactView } from '../lib/load-react-view.mjs';
 import { makeEnv } from '../lib/window-env.mjs';
@@ -335,9 +335,8 @@ export default async function (t) {
     flushSync(() => root.unmount());
     source.dispose();
     globalThis.fetch = oldFetch;
-    await new Promise(resolve => setImmediate(resolve));
     if (savedElement) Object.defineProperty(globalThis, 'HTMLElement', savedElement);
     else delete globalThis.HTMLElement;
-    env.restore();
+    await env.restore();
   }
 }

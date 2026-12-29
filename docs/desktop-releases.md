@@ -17,11 +17,14 @@ GitHub の hosted runner を取得できず job が始まらなかった失敗�
 
 ### 正式版を切る手順
 
-正式版は人が明示したときだけ出す。`--dry-run` で前提を確認する。
+正式版は人が指示したときだけ出す。以下の `X.Y.Z` は出す版に置き換える。初回は旧手順の公開がすべて終わり、新手順が main に入ってから切る。
 
-1. `releases/<version>.json` の原稿を書く。無ければスクリプトが雛形を置いて止まる。別の場所で書いた原稿は `--notes <file>` で取り込む。
-2. `node scripts/release-bump.mjs <版> --stable` でコミットとタグを作る。統合ブランチを早送りしてから版を上げる場合だけ `--from <ブランチ>` を付ける。
-3. 版と原稿を確認し、`node scripts/release-bump.mjs <版> --stable --push-existing` で送る。正式版のタグ送信で `Evaluation release` が起動する。送信だけ失敗した場合も同じコマンドを使う。
+1. **切る**　`gh workflow run release-cut.yml --ref main -f version=X.Y.Z` を実行し、`gh run list -w release-cut.yml` で成功を確認する。既定は全統合試験が通った最新の main。指定するなら `-f sha=<40桁>` を足す。すでに出した β を含む版を選ぶ。
+2. **直す**　先に main に入れる。`git fetch origin` → `git switch -c backport/X.Y.Z origin/release/X.Y.Z` → `git cherry-pick -x <修正のコミット>`（マージコミットなら `-m 1` も付ける）→ `git push -u origin HEAD` → `gh pr create --base release/X.Y.Z --fill`。試験を通して取り込む。
+3. **出す**　`git fetch origin` → `git switch -c release/X.Y.Z origin/release/X.Y.Z`。断片をまとめて `releases/X.Y.Z.json` を書き、`node scripts/release-bump.mjs X.Y.Z --stable --consume-notes-fragments`。確認後に `node scripts/release-bump.mjs X.Y.Z --stable --push-existing` でブランチとタグを一緒に送る。送信失敗時も同じコマンドを使う。タグで起動した `Evaluation release` の公開を確認する。
+4. **戻す**　`git fetch origin --tags` → `git switch -c restore/X.Y.Z origin/main` → `node scripts/release-branch.mjs restore X.Y.Z` → `git add package.json package-lock.json web/release-info*.json scripts/release-beta-base.json releases` → `git commit -m "正式版 X.Y.Z の原稿と版番号を反映"` → `git push -u origin HEAD` → `gh pr create --base main --fill`。取り込み忘れは毎日と次の切り出し時に検出する。
+
+切り出しと β 公開は同時に行わない。切った瞬間から main の β は X.Y.(Z+1) になり、通し番号は main 上の従来の起点から数え続ける。正式版ブランチは削除・作り直しをせず、手動で切らない。GitHub で `release/*` の作成を配布用 App に限定し、削除と強制 push を禁止する。公開後はブランチに追加の変更を入れない。
 
 ### 統合ブランチの試験用に α を出す
 
@@ -49,7 +52,8 @@ GitHub の hosted runner を取得できず job が始まらなかった失敗�
 形式 9（会話のファイルの圧縮）は DB を変えないので、退避を作らず番号だけを進める。会話のファイルは 1 件ずつ、展開して元と同じと確かめてから置き換える。形式 9 にした置き場は前の版では開けない。番号だけを進めた起動では、下の片付けを普段どおり行う。
 形式 10（bot との DM を投稿ごとのスレッドにする。`core/dm-threads-migration.mjs`）は、データベース・形式番号に加えて、触れる DM の投稿の記録と送信待ちも退避する。止まった後のやり直しで取り直す控えにも、移行が足した行を除いた、変える前の記録を入れる。投稿の記録へ集める 1 行を足す → データベースを 1 つのトランザクションで直して済んだ印を書く → 送信待ちを直す → 番号を進める、の順で、どこで止まっても次の起動がやり直して同じ結果になる。データベースが確定する前に止まった置き場は、前の版でそのまま使える。形式 10 にした置き場は前の版では開けない。
 形式 11（bot・チャンネル・見出し・記憶・ルーティン・bot の ToDo の正本を `place.db` に置く。`core/place/first-run.mjs`）は、ログイン中の人とホストの番号が決まった後、使う側を組み立てる前に作り変える。前のファイルは読むだけで消さず、控えにも写す。`place.db` へ書く → 読み戻して比べる → 保存先を覚える `data-place.json` を書く → 控えを作る（前の段の控えがあれば、そこへ前のファイルを足す）→ 番号を進める、の順で、番号が進む前に止まった置き場は、次の起動が `place.db` を捨てて最初から作り直す（前の版でもそのまま使える）。形式 11 にした置き場は前の版では開けない。
-1 回の更新で何段か続けて上がるとき、退避は最初の段の 1 つにまとめる。後の段は、まだ入っていないファイルだけを足し、データベース・形式番号・既にあるファイルは上書きしない。控えを作る途中で失敗したときは、その回に作ったフォルダーを消す。
+1 回の更新で何段か続けて上がるとき、退避は最初の段の 1 つにまとめる。途中の形式番号と一緒に控えの名前を記録し、再起動しても同じ控えに足りないファイルだけを足す。形式 10 に上げる前にデータベースの変更が確定した場合は、変更と一緒に記録した名前を使う。最後の形式番号を書くときは控えの名前を付けない。控えを作る途中で失敗したときは、その回に作ったフォルダーを消す。
+控えには会話の本文が入らず、新しい版が会話のファイルを圧縮し直すため、控えだけでは前の版に戻せない。
 退避（データ置き場の直下の `backup-schema<元の番号>-<日時>/`）は最新の 1 つだけ残す。形式を移さなかった起動の後に、残りを自動で消す（移した起動では何も消さない）。最新は名前の日時で決め、同じ日時なら元の番号、次に末尾の連番が大きい方。消すのは名前の形が完全に一致する本物のフォルダーだけで、リンク・ジャンクションとほかのファイル・フォルダーには触れない。消せなくても起動は続け、ログに残す。
 最低の対応版を上げるときは、`MIN_SUPPORTED` を変え、それより前の移行とその試験を同じ PR で消す。
 アプリの自動ダウングレードは無効。問題があれば修正版の番号を上げて配る。

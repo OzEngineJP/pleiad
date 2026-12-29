@@ -330,6 +330,30 @@ test('posting wakes the channel cloud and waits for its connection before readin
   m.composer.destroy();
 });
 
+test('pagehide でページを保持した後も、接続を閉じる前に最新の下書きを送る', () => {
+  const server = fakeDraftServer();
+  const key = 'th:c1:p1';
+  let atClose: string | undefined;
+  const close = (event: PageTransitionEvent) => {
+    if (!event.persisted) atClose = server.store.get(key);
+  };
+  window.addEventListener('pagehide', close);
+  try {
+    const m = mountThreadComposer({ invoke: server.invoke });
+    m.composer.setDraftKey(key);
+    fireEvent.input(m.prompt, { target: { value: '途中' } });
+    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+    expect(server.store.get(key)).toBe('途中');
+    fireEvent.input(m.prompt, { target: { value: '途中からの続き' } });
+    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }));
+    expect(atClose).toBe('途中からの続き');
+    expect(m.drafts.get(key)?.text).toBe(atClose);
+    expect(saves(server.invoke)).toHaveLength(2);
+  } finally {
+    window.removeEventListener('pagehide', close);
+  }
+});
+
 test.each([true, false])('許可待ちの再読み込みでも端末とホストに下書きが残る（許可 %s）', async allowed => {
   const server = fakeDraftServer();
   const m = mountThreadComposer({ invoke: server.invoke });

@@ -95,6 +95,7 @@ function fakeHost(current: Loose) {
 
 test('停止中の bot 設定は接続が必要な詳細を要求せず停止を示す', async () => {
   const { host, calls } = fakeHost(bot());
+  host.items = { current: () => true, workspaceId: () => null, list: () => [bot()] };
   host.hostStateOf = () => 'cloud-stopped';
   const page = createBotPage(createRoot, host, {
     body, getTop: () => view.querySelector<HTMLElement>('.top'), getChannelsView: () => view,
@@ -275,6 +276,7 @@ function studioLink({ waiting = false, state = 'ready', missing = [] as string[]
   const listeners = new Set<() => void>();
   const link = {
     state,
+    reason: undefined as string | undefined,
     request: vi.fn(async (op: string, args: Loose = {}) => {
       if (link.state !== 'ready') throw Object.assign(new Error(link.state), { state: link.state });
       sent.push([op, args]);
@@ -299,7 +301,7 @@ function studioLink({ waiting = false, state = 'ready', missing = [] as string[]
 
 async function openedOnStudio(link: ReturnType<typeof studioLink>) {
   const { host } = fakeHost(bot({ id: 'b_remote', name: 'Fox' }));
-  const operations = createHostMemoryPageOperations(() => link as any, createBotEnablement);
+  const operations = createHostMemoryPageOperations(() => link as any, createBotEnablement, () => link.reason);
   host.memoryOpsFor = vi.fn(() => operations);
   host.openMemory = vi.fn();
   host.loginMemory = vi.fn();
@@ -392,6 +394,12 @@ test('an offline host keeps the retry and undo buttons, disabled, and reads agai
   await vi.waitFor(() => expect(memoryButton('settings.memory.act.retry')?.disabled).toBe(true));
   expect(memoryButton('settings.memory.changes.undo')?.disabled).toBe(true);
   expect(body.querySelector('.mem-actions .mem-blocked')?.getAttribute('aria-label')).toBe('composer.place.status.offline');
+  link.reason = 'limit';
+  link.change('offline');
+  await vi.waitFor(() => expect(memoryButton('settings.memory.act.retry')?.title).toBe('app.remoteStop.limit.title'));
+  expect(memoryButton('settings.memory.changes.undo')?.title).toBe('app.remoteStop.limit.title');
+  expect(body.querySelector('.mem-actions .mem-blocked')?.getAttribute('aria-label')).toBe('app.remoteStop.limit.title');
+  link.reason = undefined;
   link.change('ready');
   await vi.waitFor(() => expect(memoryButton('settings.memory.act.retry')?.disabled).toBe(false));
   await vi.waitFor(() => expect(memoryButton('settings.memory.changes.undo')?.disabled).toBe(false));

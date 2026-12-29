@@ -452,8 +452,9 @@ export function createPlusLink({ session, verifier, issuer = null, ticketVerifie
         try { out = await issuer.issue({ purpose: 'host', keyPair: identity, hostId: identity.hostId, capabilities: capabilitiesNow() }); }
         catch (e) {
           const v = issueRefusal(e);
-          if (v?.error) throw Object.assign(new Error(v.error.message), { linkError: v.error });
-          if (v?.retry) throw Object.assign(new Error(v.retry.message), { linkRetry: v.retry });
+          const { status, code } = e ?? {};   // ログの理由用（connector.mjs）
+          if (v?.error) throw Object.assign(new Error(v.error.message), { linkError: v.error, status, code });
+          if (v?.retry) throw Object.assign(new Error(v.retry.message), { linkRetry: v.retry, status, code });
           throw e;
         }
       }

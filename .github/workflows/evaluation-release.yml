@@ -25,6 +25,10 @@ concurrency:
   # 新しい先行版の待ち行列は既存タグと分ける。
   group: ${{ github.event_name == 'workflow_dispatch' && !inputs.tag && 'desktop-release-main' || 'desktop-release' }}
   cancel-in-progress: false
+env:
+  # コードの取得はふつう 30 秒以内。まれに通信が止まったまま job の制限時間を使い切るので、60 秒ほとんど進まなければ切り、actions/checkout に取り直させる
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '60'
 jobs:
   # 新しい先行版は PLEIAD_RELEASE_ACTORS に明記した人か、Evaluation release gate（GITHUB_TOKEN。github-actions[bot]）だけ。既存タグは持ち主も扱える。
   # bot の起動は main の ref・tag なし・sha 付きの dispatch だけを通す。公開する版は source の job が「merge queue の全統合試験が緑」の証拠で確かめる（scripts/verified-main.mjs verify）。
@@ -123,6 +127,9 @@ jobs:
             sha="$(git rev-parse --verify --quiet "refs/tags/$RELEASE_TAG^{commit}")" || { echo 'Release tag does not resolve to a commit'; exit 1; }
             [ "$GITHUB_EVENT_NAME" != push ] || [ "$(git rev-parse "$GITHUB_SHA^{commit}")" = "$sha" ] || { echo 'Release tag does not match the pushed commit'; exit 1; }
           fi
+          if [[ "$RELEASE_TAG" == v* ]]; then
+            node scripts/release-branch.mjs check "$RELEASE_TAG" "$sha"
+          fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: startsWith(env.RELEASE_TAG, 'alpha-')
@@ -161,6 +168,7 @@ jobs:
       matrix:
         arch: [x64, arm64]
     name: mac (${{ matrix.arch }})
+    # macos-26 では署名できない（electron-builder が作るキーチェーンを security set-key-partition-list が開けずに落ちる）
     runs-on: ${{ matrix.arch == 'x64' && 'macos-15-intel' || 'macos-15' }}
     # 手元（Apple Silicon）で 1 つの CPU の署名・公証・dmg・zip が約 4.5 分（2026-10-17）。公証の待ちは Apple 次第で揺れるので余裕を持たせる
     timeout-minutes: 45
@@ -186,7 +194,7 @@ jobs:
       - name: Validate release source
         run: |
           if [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]; then
-            git merge-base --is-ancestor HEAD origin/main || { echo 'Release source must be on main'; exit 1; }
+            node scripts/release-branch.mjs check "$RELEASE_TAG" "$SOURCE_SHA" --pinned
           elif [[ "$RELEASE_TAG" =~ ^alpha-v[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$ ]]; then
             [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || { echo 'Alpha releases start from workflow_dispatch on main'; exit 1; }
             git branch -r --contains HEAD --format='%(refname:short)' | grep -q '^origin/integ/' || { echo 'Alpha release source must be on an integ/* branch'; exit 1; }
@@ -358,8 +366,8 @@ jobs:
       - name: Validate release source
         run: |
           if ($env:RELEASE_TAG -cmatch '^v\d+\.\d+\.\d+(-beta\.\d+)?$') {
-            git merge-base --is-ancestor HEAD origin/main
-            if ($LASTEXITCODE -ne 0) { throw 'Release source must be on main' }
+            node scripts/release-branch.mjs check $env:RELEASE_TAG $env:SOURCE_SHA --pinned
+            if ($LASTEXITCODE -ne 0) { throw 'Invalid release branch or version' }
           } elseif ($env:RELEASE_TAG -cmatch '^alpha-v\d+\.\d+\.\d+-alpha\.\d+$') {
             if ($env:GITHUB_EVENT_NAME -ne 'workflow_dispatch') { throw 'Alpha releases start from workflow_dispatch on main' }
             if (!(git branch -r --contains HEAD --format='%(refname:short)' | Where-Object { $_ -like 'origin/integ/*' })) { throw 'Alpha release source must be on an integ/* branch' }
@@ -486,9 +494,9 @@ jobs:
       run:
         shell: powershell
     # 先行版の公開は 1 本ずつ。待ちは最新の 1 本だけ（古い待ちは置き換えられて取り消される）。置き換えられても、公開する前の guard が古い版を出さない。
-    # 正式版・α・手動のやり直しは run ごとの群にして、互いに置き換えない
+    # β は切り出しとも排他する。正式版・αは run ごとの群にして、互いに置き換えない
     concurrency:
-      group: ${{ needs.source.outputs.mode == 'auto' && 'desktop-publish-beta' || format('desktop-publish-{0}', github.run_id) }}
+      group: ${{ contains(needs.source.outputs.tag, '-beta.') && 'desktop-publish-beta' || format('desktop-publish-{0}', github.run_id) }}
       cancel-in-progress: false
     outputs:
       published: ${{ steps.guard.outputs.skip == 'true' && 'false' || 'true' }}
@@ -516,8 +524,8 @@ jobs:
       - name: Validate release source
         run: |
           if ($env:RELEASE_TAG -cmatch '^v\d+\.\d+\.\d+(-beta\.\d+)?$') {
-            git merge-base --is-ancestor HEAD origin/main
-            if ($LASTEXITCODE -ne 0) { throw 'Release source must be on main' }
+            node scripts/release-branch.mjs check $env:RELEASE_TAG $env:SOURCE_SHA --pinned
+            if ($LASTEXITCODE -ne 0) { throw 'Invalid release branch or version' }
           } elseif ($env:RELEASE_TAG -cmatch '^alpha-v\d+\.\d+\.\d+-alpha\.\d+$') {
             if ($env:GITHUB_EVENT_NAME -ne 'workflow_dispatch') { throw 'Alpha releases start from workflow_dispatch on main' }
             if (!(git branch -r --contains HEAD --format='%(refname:short)' | Where-Object { $_ -like 'origin/integ/*' })) { throw 'Alpha release source must be on an integ/* branch' }

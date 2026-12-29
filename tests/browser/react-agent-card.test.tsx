@@ -25,6 +25,7 @@ vi.mock('../../web/i18n.mjs', () => ({
     'composer.model.noList': '一覧がありません',
     'composer.model.cloudStopped': 'クラウドが止まっています · 送ると起動します。起動したあとで、エージェントとモデルを選べます',
     'composer.model.cloudStoppedChip': 'クラウド停止',
+    'channels:bot.hosts.start': '起動する',
     'composer.model.cliUpdate.title': '{{agent}} の更新があります',
     'composer.model.cliUpdate.note': '更新すると、最新のモデルが選べます',
     'composer.model.cliUpdate.noteOn': '{{host}} で更新すると、最新のモデルが選べます',
@@ -140,6 +141,12 @@ test('a stopped cloud shows how to start it instead of the loading marks, and th
   expect(pop.querySelector('.rm-skel')).toBeNull();
   expect(pop.querySelector('[data-key="nav:model"]')).toBeNull();
   expect(stopped.startCloud).not.toHaveBeenCalled();
+  expect(pop.querySelector('[data-key="start-cloud"]')).not.toBeNull();
+  card.paint({ ...target(), startCloud: stopped.startCloud });
+  expect(chip.textContent).toContain('Sonnet 5');
+  expect(pop.querySelector('[data-key="nav:model"]')).not.toBeNull();
+  expect(pop.querySelector('[data-key="start-cloud"]')?.textContent).toContain('起動する');
+  expect(stopped.startCloud).not.toHaveBeenCalled();
   fireEvent.click(pop.querySelector('[data-key="start-cloud"]')!);
   expect(stopped.startCloud).toHaveBeenCalledTimes(1);
 
@@ -147,6 +154,7 @@ test('a stopped cloud shows how to start it instead of the loading marks, and th
   expect(chip.textContent).toContain('Sonnet 5');
   expect(chip.textContent).not.toContain('クラウド停止');
   expect(pop.textContent).not.toContain('送ると起動します');
+  expect(pop.querySelector('[data-key="start-cloud"]')).toBeNull();
   expect(pop.querySelector('[data-key="nav:model"]')).not.toBeNull();
 });
 

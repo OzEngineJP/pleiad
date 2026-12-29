@@ -1,3 +1,4 @@
+import { storedDefinition } from '../../items/screen.mjs';
 import { channelLookup } from '../../channels/channel-lookup.mjs';
 import { desktopBridge } from '../../shell-bridge.mjs';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -660,7 +661,8 @@ function BotPageInner({ host, mountPoints, bind }: {
 
     S.draft = null;
     setDraft(null);
-    if (host.hostStateOf?.(S.hostId) === 'cloud-stopped') {
+    const storedBot = host.items?.workspaceId?.() && storedDefinition(host.items, 'bot', id);
+    if (host.hostStateOf?.(S.hostId) === 'cloud-stopped' && !storedBot) {
       S.bot = null;
       S.gone = true;
       setBot(null);

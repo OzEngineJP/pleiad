@@ -1,6 +1,6 @@
 // 設定 › Pleiad Plus の「同期」: 状態ごとの行とボタン・書式。
 import { createElement } from 'react';
-import { createRoot } from 'react-dom/client';
+import { createRoot } from '../lib/react-views.mjs';
 import { flushSync } from 'react-dom';
 import { makeEnv } from '../lib/window-env.mjs';
 import { loadReactView } from '../lib/load-react-view.mjs';
@@ -51,8 +51,7 @@ export default async function (t) {
     });
   } finally {
     root.unmount();
-    await new Promise(resolve => setImmediate(resolve));
-    env.restore();
+    await env.restore();
   }
 }
 

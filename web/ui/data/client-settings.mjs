@@ -112,9 +112,11 @@ export function createClientSettings(dependencies) {
       event(ev) {
         if (!ev.status) return;
         // 使う実行ファイルが入れ替わった。選べるモデルは版で変わるので、覚えた一覧を捨てて引き直す
+        const finished = status?.update?.state === 'running' && ev.status.update?.state !== 'running';
         const replaced = status && exes(status) !== exes(ev.status);
         status = ev.status; error = ''; tell();
         if (replaced && !selected) forgetVocab(backendId);
+        if (finished) void (selected?.refreshAuth ?? refreshAuth)({ backend: backendId, probe: true });
       },
     };
     cache.set(backendId, source);

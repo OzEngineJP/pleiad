@@ -15,7 +15,16 @@ export const title = 'Plus のセッション: ログインの往復・失敗・
 
 const tick = async (n = 8) => { for (let i = 0; i < n; i++) await new Promise(r => setImmediate(r)); };
 
-async function setup({ env = {}, loginTtlMs = 10 * 60_000, dataDir, appVersion = '0.32.0', optIn } = {}) {
+/** p が ms（実時間）以内に終わらなければ 'pending'。偽の時計は進めない（眠りに待たされているかを見る） */
+function soon(p, ms = 3000) {
+  let timer;
+  return Promise.race([
+    Promise.resolve(p).finally(() => clearTimeout(timer)),
+    new Promise(resolve => { timer = setTimeout(() => resolve('pending'), ms); }),
+  ]);
+}
+
+async function setup({ env = {}, loginTtlMs = 10 * 60_000, dataDir, appVersion = '0.32.0', optIn, fetchFn = fetch } = {}) {
   const plus = await startFakePlus();
   const dir = dataDir ?? await fs.mkdtemp(path.join(os.tmpdir(), 'ply-plus-'));
   const secrets = createSecretStore({ file: path.join(dir, 'plus-secrets.json'), cipher: plainCipher });
@@ -23,7 +32,7 @@ async function setup({ env = {}, loginTtlMs = 10 * 60_000, dataDir, appVersion =
   const opened = [];
   const config = createPlusConfig({ env: { PLEIAD_PLUS_API: plus.url, ...env }, dataDir: dir, appVersion, now: clock.now, optIn });
   const logs = [];
-  const session = createPlusSession({ config, secrets, log: line => logs.push(line), openExternal: u => opened.push(u), now: clock.now, timers: clock, loginTtlMs, fetchFn: fetch, appVersion });
+  const session = createPlusSession({ config, secrets, log: line => logs.push(line), openExternal: u => opened.push(u), now: clock.now, timers: clock, loginTtlMs, fetchFn, appVersion });
   const events = [];
   session.onChange(ev => events.push(ev));
   return { plus, dir, config, secrets, clock, opened, session, events, logs };
@@ -608,5 +617,103 @@ export default async function (t) {
     const back = await session.status();
     t.ok('読めるようになった後の retryLocked で、ログイン中に戻って知らせる', back.signedIn === true && back.error == null && events.some(e => e.type === 'config'), JSON.stringify(back.error));
     await plus.close();
+  }
+
+  // ---- 14. 更新が失敗して眠っている間の要求は、眠りを切り上げる（直前の失敗から 2 秒は空ける） ----
+  {
+    let broken = false;
+    let attempts = 0;
+    const fetchFn = async (url, init) => {
+      if (new URL(url).pathname === '/v1/token') {
+        attempts++;
+        if (broken) throw new TypeError('fetch failed');
+      }
+      return fetch(url, init);
+    };
+    const { plus, session, clock } = await signedInSession({ fetchFn });
+    attempts = 0;
+    broken = true;
+    // force: true は「手元の ID トークンは使えない」要求（期限切れと同じ取り直しの経路）
+    const first = session.getIdToken({ force: true }).then(() => 'ok', e => e.code);
+    for (let i = 0; i < 200 && !attempts; i++) await tick();
+    await tick(20);
+    broken = false;                  // 回線はすぐ戻った
+    await clock.advance(500);
+    const burst = [...Array(5)].map(() => session.getIdToken({ force: true }).then(() => 'ok', e => e.code));
+    await tick(20);
+    t.ok('失敗から 2 秒以内の要求が続いても、更新は増えない', attempts === 1, `attempts=${attempts}`);
+    await clock.advance(1500);
+    const results = await soon(Promise.all([first, ...burst]));
+    t.ok('眠っている間の要求で、60 秒を待たずにやり直して返る', results !== 'pending' && results.every(r => r === 'ok') && attempts === 2,
+      `${JSON.stringify(results)} attempts=${attempts}`);
+    if (results === 'pending') { await clock.advance(60_000); await first; }
+
+    // 要求が無ければ今までどおり 60 秒待つ。要求で早く起きた分は、諦めるまでの長さを縮めない
+    attempts = 0;
+    broken = true;
+    let gaveUp = null;
+    const second = session.getIdToken({ force: true }).then(() => 'ok', e => (gaveUp = e.code));
+    for (let i = 0; i < 200 && !attempts; i++) await tick();
+    await tick(20);
+    await clock.advance(59_000);
+    await tick(20);
+    t.ok('要求が無ければ 60 秒はやり直さない', attempts === 1, `attempts=${attempts}`);
+    await clock.advance(1000);
+    for (let i = 0; i < 200 && attempts < 2; i++) await tick();
+    for (let i = 0; i < 8; i++) {
+      await tick(20);
+      await clock.advance(2000);
+      void session.getIdToken({ force: true }).catch(() => {});
+      await new Promise(r => setTimeout(r, 30));
+    }
+    t.ok('要求が続いても、5 回を使い切ってすぐに諦めない', gaveUp === null && attempts > 5, `gaveUp=${gaveUp} attempts=${attempts}`);
+    for (let i = 0; i < 10 && gaveUp === null; i++) { await clock.advance(60_000); await new Promise(r => setTimeout(r, 30)); }
+    t.ok('失敗が続けば、今までと同じ長さで諦める', await soon(second) === 'network');
+    await plus.close();
+  }
+
+  // ---- 15. 設定（/v1/auth/config）は覚えがあれば期限切れでもすぐ返し、裏で 1 本だけ読み直す ----
+  {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-plus-swr-'));
+    const clock = fakeClock(Date.now());
+    let state = 'on';
+    let hang = false;
+    let calls = 0;
+    const waiting = [];
+    const reply = () => new Response(JSON.stringify({ state, visibility: 'public', minClient: {} }), { status: 200 });
+    const fetchFn = async () => { calls++; return hang ? new Promise(resolve => waiting.push(resolve)) : reply(); };
+    const make = () => createPlusConfig({ env: { PLEIAD_PLUS_API: 'http://127.0.0.1:1' }, dataDir: dir, appVersion: '0.32.0', now: clock.now, fetchFn });
+    const config = make();
+    await config.get();
+    hang = true;
+    await clock.advance(5 * 60_000 + 1);
+    const [a, b] = [await soon(config.get(), 500), await soon(config.get(), 500)];
+    t.ok('期限切れの覚えをすぐ返す', a?.state === 'on' && b?.state === 'on', `${a?.state ?? a} ${b?.state ?? b}`);
+    t.ok('裏の読み直しは 1 本だけ', calls === 2, `calls=${calls}`);
+    const c = await soon(make().get(), 500);
+    t.ok('起動直後はファイルの写しをすぐ返す', c?.state === 'on', String(c?.state ?? c));
+    state = 'maintenance';
+    for (const resolve of waiting.splice(0)) resolve(reply());
+    await new Promise(r => setTimeout(r, 100));
+    const d = await soon(config.get(), 500);
+    t.ok('読み直した値は次から使う', d?.state === 'maintenance', String(d?.state ?? d));
+  }
+  {
+    // 読み直しで state・minClient が変わったら、セッションが知らせる（画面と判定に届く）
+    for (const [label, change, check] of [
+      ['state', plus => { plus.state.state = 'maintenance'; }, status => status.state === 'maintenance'],
+      ['minClient', plus => { plus.state.minClient = { desktop: '9.0.0' }; }, status => status.needsUpdate === true],
+    ]) {
+      const { plus, session, clock, events } = await signedInSession();
+      await session.status();
+      change(plus);
+      events.length = 0;
+      await clock.advance(5 * 60_000 + 1);
+      await session.status();
+      for (let i = 0; i < 100 && !events.some(e => e.type === 'config'); i++) await new Promise(r => setTimeout(r, 20));
+      t.ok(`裏の読み直しで ${label} が変わったら config を知らせる`, events.some(e => e.type === 'config' && check(e.status)),
+        JSON.stringify(events.map(e => e.type)));
+      await plus.close();
+    }
   }
 }

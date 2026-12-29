@@ -1,6 +1,8 @@
 import { remoteInfo } from './remote-shell.mjs';
 import { versionReload } from './interrupt.mjs';
 
+export const DISCONNECT_DELAY_MS = 1500;
+
 // 接続の状態の見せ方。困っているときだけ、困り方で 2 段に分けて出す。
 //
 //   切れた（自動で戻る見込みがある）: 1.5 秒続いたら、脇の下と入力欄の上に同じ一行「接続が切れました。再接続しています…」。
@@ -35,7 +37,7 @@ import { versionReload } from './interrupt.mjs';
 const STOP_STATES = new Set(['revoked', 'reapprove', 'removed', 'blocked', 'limit', 'update', 'signed-out']);
 
 export function createConnectionStatus({ present, announce, t, time, check, reconnect, onChange = () => {}, leave = null,
-  delay = 1500, retryMs = 1500, minBusy = 500, doneMs = 6000, setTimer = setTimeout, clearTimer = clearTimeout, now = () => Date.now() }) {
+  delay = DISCONNECT_DELAY_MS, retryMs = 1500, minBusy = 500, doneMs = 6000, setTimer = setTimeout, clearTimer = clearTimeout, now = () => Date.now() }) {
   let phase = 'online';     // online | down（自動で戻る見込み）| stale（トークンが古い）
   let shown = false;        // 切れた一行を出したか（1.5 秒続いた）
   let socketOpen = false;   // 今の WebSocket が一度でも開いたか

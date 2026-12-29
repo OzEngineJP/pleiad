@@ -15,6 +15,7 @@ try {
   fixture = await startMultiHostScreenFixture({ localOptions: { join: desktop.keep, prefs: { rowsNoticeShown: ['relay'] } },
     remoteOptions: [{ join: desktop.join, prefs: { rowsNoticeShown: ['relay'] } }] });
   browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
+  let localThread;
   for (const side of ['local', 'remote']) {
     const { client, server } = fixture[side];
     // 中継への接続後に画面が受け取るホスト ID でリンクを作る。
@@ -40,7 +41,18 @@ try {
     const page = await browser.newPage({ viewport: { width: 1360, height: 860 } });
     page.setDefaultTimeout(9000);
     await desktop.attach(page);
-    await page.addInitScript(multiHostInitScript(fixture));
+    await page.addInitScript(multiHostInitScript(fixture) + `
+      const mode = new URLSearchParams(location.search).get('connection');
+      const bridge = window.plyDesktop.hostConnections;
+      const connect = bridge.open;
+      const wait = new Promise(resolve => { window.connectPeer = resolve; });
+      bridge.open = async (...args) => {
+        // PC 版の橋は、相手が止まっていても口を返し、止まっていることは status で伝える
+        if (mode === 'offline') return { ok: true, hostId: args[0], url: 'http://127.0.0.1:1/?token=offline', status: { state: 'host-offline' } };
+        if (mode === 'late') { window.connectingPeer = true; await wait; }
+        return connect(...args);
+      };
+    `);
     await page.goto(fixture.url + '#pleiad/channels/channel/' + channelId);
     await page.locator('html[data-agent-gate="off"]').waitFor();
     await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
@@ -82,6 +94,40 @@ try {
     const mark = fixture.proxy.mark();
     await group.locator('[data-thread="' + archive.id + '"]').click();
     await check('archive', message(reply.id), mark, archive.id);
+    const thread = dest.split('?')[0];
+    if (side === 'local') localThread = { hash: thread, postId: same.id };
+    for (const mode of side === 'local' ? ['ready'] : ['ready', 'late', 'offline']) for (const [name, link] of [
+      ['path', thread.replace('/channel/', '/host/' + hostId + '/channel/')],
+      ['query', '&host=' + hostId + thread],
+      ['post', '&host=' + hostId + dest],
+    ]) {
+      const start = fixture.proxy.mark();
+      await page.goto('about:blank');
+      await page.goto(fixture.url + '&connection=' + mode + link);
+      await page.locator('html[data-agent-gate="off"]').waitFor();
+      await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
+      if (mode === 'offline') {
+        await page.locator('#chThread').getByText(/オフライン/).waitFor();
+        assert.ok(!fixture.proxy.since(start).local.some(c => c.args?.op === 'channels.read' && c.args.args.threadId === root.id));
+        await shot(mode + '-' + name);
+        continue;
+      }
+      if (mode === 'late') {
+        await page.waitForFunction(() => window.connectingPeer);
+        await page.locator('#chFeed').waitFor();
+        await page.evaluate(() => window.connectPeer());
+      }
+      const jump = name === 'post';
+      await check(mode + '-' + name, jump ? message(target.id).and(page.locator('.flash')) : message(same.id), start, root.id, jump ? target.id : undefined);
+      assert.equal(new URL(page.url()).searchParams.has('host'), false);
+      if (side === 'remote' && mode === 'ready' && jump) {
+        await page.evaluate(hash => { location.hash = hash; }, localThread.hash);
+        await message(localThread.postId).waitFor();
+        await page.reload();
+        await message(localThread.postId).waitFor();
+        assert.equal(new URL(page.url()).hash, localThread.hash);
+      }
+    }
     await page.close();
   }
 } finally {

@@ -46,6 +46,7 @@ import { hostOrOwnOrNull, isOtherHost, ownHostIdOrNull } from '../host-ref.mjs';
 import { signalComposerSurfacesChanged } from '../rows-privacy-placement.mjs';
 import { hostAt } from './host-at.mjs';
 import { createFeedOthers, rowUnread } from './feed-others.mjs';
+import { failedLoad } from './retry-load.mjs';
 import { channelSchedules, startHostOf, startTarget } from './start-host.mjs';
 import { createWorkPlaces } from './work-places.mjs';
 
@@ -397,7 +398,7 @@ export function createFeed(services) {
     // チャンネルとダイレクトメッセージの通話
     if (calls) x(updateCall());
     const at = hostOrOwnOrNull(S.hostId);   // 自分のホストが無い画面で PC が全部止まっていれば、ルーティンを聞く相手が無い
-    if (at && ch.kind !== 'direct' && !ch.archivedAt) x(headingButton(host, ch, at));   // ［ルーティン n］（W5）
+    if (at && !host.blockedHost?.(at) && ch.kind !== 'direct' && !ch.archivedAt) x(headingButton(host, ch, at));   // ［ルーティン n］（W5）
     paintPlaceholder();
     composer.setDisabled(Boolean(ch.archivedAt), t('channels:feed.archived'));
   }
@@ -493,11 +494,11 @@ export function createFeed(services) {
     S.personOf = null;
     posts.show({ loading: t('channels:feed.loading') });
     // 読み元のホストから読めない時は、定義を保存先から読み（web/items/screen.mjs の storedRead）、そのホストのスレッドも行から並べる
-    const stored = host.readsStored?.(S.hostId) ?? false;
-    others.open(id, stored ? null : S.hostId);
     try {
       const [channel] = await Promise.all([host.invoke('channels.get', { channelId: id }), loadBots()]);
       if (seq !== S.seq) return;
+      const stored = channel?.fromPlace || host.readsStored?.(S.hostId);
+      others.open(id, stored ? null : S.hostId);
       if (around) viewPref = { ...viewPref, view: 'posts' };
       // ボードを見ているなら投稿の本文は読まない。カードは目次（channels.threads）の要約から描き、投稿へ戻したときに読む
       const board = !around && channel?.kind === 'channel' && Array.isArray(channel.threadStatuses) && viewPref.view === 'board';
@@ -526,7 +527,7 @@ export function createFeed(services) {
       if (!around) toBottom();
       fillLog(seq);
       markRead();
-      if (stored) retryLoad = () => load(id, around);
+      if (stored) retryLoad = { ready: () => load(id, around) };
     } catch (err) {
       if (seq !== S.seq) return;
       showLoadError(err, () => load(id));
@@ -534,9 +535,9 @@ export function createFeed(services) {
   }
   let retryLoad = null;   // 読めなかった時の読み直し。ホストがつながったら呼ぶ（hostReady）
   function showLoadError(err, retry) {
-    retryLoad = retry;
-    posts.show({ error: { message: host.offlineText?.(err) ?? t('channels:feed.loadFailed', { error: err?.message ?? String(err) }),
-      retryLabel: t('channels:feed.retry'), retry } });
+    retryLoad = failedLoad({ host, state: S, error: err, pane: posts, read: retry,
+      loading: { loading: t('channels:feed.loading') },
+      message: () => host.offlineText?.(err) ?? t('channels:feed.loadFailed', { error: err?.message ?? String(err) }) });
   }
   const olderMark = () => `${S.nextBefore}\n${others.mark()}`;
   /** 低い投稿ばかりだとスクロールできず前の投稿に届かないので、画面が埋まるまで続きを読む（読めなければ止める） */
@@ -1736,7 +1737,8 @@ export function createFeed(services) {
     /** ホストの一覧が変わった: 始めるホストのチップと、送れるかを描き直す */
     hostsChanged() { startSig = ''; paintStart(); },
     reconnected() { if (boardOn()) void loadRows(); },
-    hostReady() { retryLoad?.(); },
+    hostOffline() { retryLoad?.paint?.(); startSig = ''; paintStart(); },
+    hostReady() { retryLoad?.ready(); },
     /** 予定（schedule.json）が動いた: 入力欄の上の「送信予定」（流れへの投稿の予定）を描き直す */
     schedulesChanged() { composer.paintSchedules(); },
     /** 接続先の登録が変わった（ログインが済んだ・切れた）: 切れているかの印と、待っている行の送り直し */

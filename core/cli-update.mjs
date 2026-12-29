@@ -7,8 +7,8 @@ import { AGENTS } from './backends/agents.mjs';
 import { compareCliVersions, executableCommand, installCommandOf } from './cli-installation.mjs';
 import { runBackground } from './process.mjs';
 
-/** 1 回の更新の上限。本体の取得（200 MB ほど）が遅い回線でも終わる長さで、返ってこない CLI を残さないための止め */
-export const CLI_UPDATE_TIMEOUT_MS = 5 * 60_000;
+/** 1 回の更新の上限。本体の取得（300 MB ほど）が遅い回線でも終わる長さで、返ってこない CLI を残さないための止め */
+export const CLI_UPDATE_TIMEOUT_MS = 20 * 60_000;
 /** 更新した直後の最初の起動の上限。ウイルス対策の走査で、ふだんの版の読み取りより長くかかる */
 const FIRST_START_TIMEOUT_MS = 30_000;
 const OUTPUT_CHARS = 64_000;

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createClientTransport, createTransport } from '../../web/transport.mjs';
 import { createPlusHostTransport } from '../../web/plus-host-transport.mjs';
+import { createHostConnections } from '../../web/host-connection.mjs';
 import { createHostMemory } from '../../web/plus-host-memory.mjs';
 import { workspaceHostsFromPlus, pickerHosts, defaultMainHost } from '../../web/workspace-hosts.mjs';
 
@@ -454,6 +455,68 @@ scenario('the base is the cloud host even when PCs are listed first or already a
     [[otherPc.id, undefined], [pc.id, true], [cloud.id, undefined]]);
   assert.deepEqual(transport.hosts, transport.status.hosts);
 });
+
+for (const [discover, stopped] of [[true, false], [true, true], [false, false]]) {
+  scenario(`a PC lists the ${stopped ? 'stopped' : 'running'} base cloud ${discover ? 'after personalHosts' : 'during connect'}`, async t => {
+    const mine = { ...cloud, id: 'cloudonezzzzzzzzzzzzzzzzzz', status: stopped ? 'offline' : 'ready' };
+    const hostMemory = createHostMemory({ storage: null });
+    hostMemory.used(basicAccount.accountId, personal.id, pc);
+    const catalog = Promise.withResolvers();
+    let hold = !discover;
+    const { transport, mounts, requests } = fixture(t, { hosts: [pc, mine], hostMemory,
+      send({ path }) {
+        if (hold && path.startsWith('/session/hosts?')) {
+          hold = false;
+          return catalog.promise;
+        }
+        if (path === '/session/cloud-host/personal') return json(stopped ? { state: 'stopped' }
+          : { ...cloudRunning, relayHostId: mine.id });
+      },
+    });
+    const connections = createHostConnections({ local: transport, plus: transport });
+    t(() => connections.closeAll());
+    const states = [], frames = [];
+    let early;
+    t(transport.subscribeHosts(() => {
+      for (const host of transport.status.hosts) {
+        const connection = connections.hostConnection(host.id);
+        if (host.id !== mine.id || early) continue;
+        early = connection;
+        states.push(early.state);
+        t(early.onState(state => states.push(state)));
+        t(early.subscribe(frame => frames.push(frame.kind)));
+      }
+    }));
+
+    const connect = () => transport.connect({ tenantId: personal.id });
+    let connecting;
+    if (discover) {
+      const listed = await transport.personalHosts({ account: basicAccount, tenant: personal });
+      assert.equal(listed.hosts[0].approved, true);
+    } else {
+      connecting = connect();
+      await until(() => !hold);
+    }
+    assert.equal(connections.hostConnection(pc.id).kind, 'peer');
+    await until(() => mounts.length > 0);
+    assert.ok(!transport.status.host);
+    assert.ok(early);
+    catalog.resolve(json({ hosts: [pc, mine] }));
+    await (connecting ?? connect());
+    if (stopped) {
+      assert.equal(mounts.length, 1);
+      assert.ok(!requests.some(request => request.method === 'POST'));
+    } else {
+      const socket = await open(mounts[1]);
+      socket.frame(hostReady);
+      await waitForStatus(transport, 'ready');
+    }
+    assert.ok(!states.includes('no-access'), states.join(','));
+    assert.equal(early, connections.hostConnection(mine.id));
+    assert.equal(states.at(-1), stopped ? 'cloud-stopped' : 'ready');
+    if (!stopped) assert.ok(frames.includes('ready'));
+  });
+}
 
 scenario('a PC window fills its own iframe over its own connection, is remembered when ready and forgotten when it refuses', async t => {
   const hostMemory = createHostMemory({ storage: null });

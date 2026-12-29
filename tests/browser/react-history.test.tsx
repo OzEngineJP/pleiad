@@ -149,6 +149,32 @@ test('release hands over the bodies of a pane about to be emptied: the roots unm
   outside.remove();
 });
 
+test('disposing history unmounts the activity and released rows exactly once even before idle', () => {
+  const host = document.createElement('div');
+  const row = document.createElement('div');
+  host.append(row);
+  const unmounts: number[] = [];
+  const history = createHistoryBodies(host, () => {
+    const index = unmounts.push(0) - 1;
+    return { render: vi.fn(), unmount: () => { unmounts[index]++; } };
+  });
+  let idle!: () => void;
+  vi.stubGlobal('requestIdleCallback', (run: () => void) => { idle = run; });
+  try {
+    history.runningTools(document.createElement('div'));
+    history.project(row, <b>text</b>);
+    history.release(host);
+    expect(unmounts).toEqual([0, 0]);
+    history.dispose();
+    expect(unmounts).toEqual([1, 1]);
+    idle();
+    expect(unmounts).toEqual([1, 1]);
+  } finally {
+    vi.unstubAllGlobals();
+    history.dispose();
+  }
+});
+
 test('the editing band keeps focus during draft changes and restores the original draft after cancellation', async () => {
   const view = render(<form><div className="cbox"><div className="crow">
     <textarea /><button type="button">Send</button>

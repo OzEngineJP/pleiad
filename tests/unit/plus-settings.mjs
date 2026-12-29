@@ -1,7 +1,7 @@
 // 設定 › アカウント・ワークスペース（web/ui/frame/settings/PlusSettings.tsx・plus-page.tsx）:
 // 状態ごとの行とボタン、送るコマンド、アカウントから使用量・ストレージを外しワークスペースへ置いた構成、個人でメンバー・管理を隠すこと、承認の窓
 import { createElement } from 'react';
-import { createRoot } from 'react-dom/client';
+import { createRoot } from '../lib/react-views.mjs';
 import { flushSync } from 'react-dom';
 import { makeEnv } from '../lib/window-env.mjs';
 import { loadReactView } from '../lib/load-react-view.mjs';
@@ -218,8 +218,7 @@ export default async function (t) {
       }
     } finally {
       mounted?.();
-      await new Promise(resolve => setImmediate(resolve));
-      env.restore();
+      await env.restore();
     }
   }
 
@@ -370,8 +369,7 @@ export default async function (t) {
       t.ok('「再試行」は plusStatus を refresh: true で呼び直す', retried === 1);
     } finally {
       mounted?.();
-      await new Promise(resolve => setImmediate(resolve));
-      env.restore();
+      await env.restore();
     }
   }
 
@@ -455,10 +453,9 @@ export default async function (t) {
     } finally {
       dispose?.();
       unmount?.();
-      await new Promise(resolve => setImmediate(resolve));
       if (savedElement) Object.defineProperty(globalThis, 'HTMLElement', savedElement);
       else delete globalThis.HTMLElement;
-      env.restore();
+      await env.restore();
     }
   }
 }

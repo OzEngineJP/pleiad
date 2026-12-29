@@ -4,7 +4,7 @@
 //   いつ      開いた時（閉じていた間に終わった通話・直された投稿をまとめて合わせ直す）、通話の終わりの行が届いた時、
 //             写した通話のスレッドの投稿が直された・消された時、開いているホストを SYNC_MS ごとに。
 //   画面      スレッドの「通話が終わりました」の下の「開く」の行（saved）と、ブロックの頭のチャンネル（pleiad:open-call-thread）。
-import { hostOrOwn, isOwnHost, ownHostId, ownHostIdOrNull } from '../host-ref.mjs';
+import { hostOrOwn, isOwnHost, ownHostIdOrNull } from '../host-ref.mjs';
 
 /** 開いているホストに、新しく終わった通話が無いか見る間隔 */
 export const SYNC_MS = 60_000;
@@ -14,7 +14,7 @@ export const WINDOW_MS = 14 * 24 * 60 * 60_000;
 export const OPEN_THREAD_EVENT = 'pleiad:open-call-thread';
 
 /**
- * @param {object} host web/channels/index.mjs の host（invokeOn・navigate・hostConnections・ownHostId・openPage・plusBrowser）
+ * @param {object} host web/channels/index.mjs の host（invokeBase・invokeOn・navigate・hostConnections・ownHostId・openPage・plusBrowser）
  * @param {object} [deps] 試験用の差し替え（now・setTimeout・clearTimeout・setInterval・clearInterval・target）
  */
 export function createCallPagesSync(host, deps = {}) {
@@ -43,7 +43,7 @@ export function createCallPagesSync(host, deps = {}) {
     const pages = [];
     const batch = 200; // callPages.info の上限
     for (let i = 0; i < ids.length; i += batch) {
-      const result = await host.invokeOn(ownHostId(), 'callPages.info', { callIds: ids.slice(i, i + batch) });
+      const result = await host.invokeBase('callPages.info', { callIds: ids.slice(i, i + batch) });
       pages.push(...result.pages);
     }
     return new Map(pages.filter(p => p.room && hostKey(p.hostId) === at).map(p => [p.callId, p]));
@@ -67,7 +67,7 @@ export function createCallPagesSync(host, deps = {}) {
           const args = { version: CALL_VERSION, callId: call.callId, offset, limit: POST_LIMIT };
           const tx = parseCallOutput('call.transcript', args, await host.invokeOn(at, 'call.transcript', args));
           if (disposed) return;
-          const result = await host.invokeOn(ownHostId(), 'callPages.save', PageChunk.parse({
+          const result = await host.invokeBase('callPages.save', PageChunk.parse({
             hostId: at, call, selfId: tx.selfId, selfName: host.conversationCalls.selfName(at),
             posts: tx.posts, offset, complete: tx.nextOffset === null, ...(dm && { dm }),
           }));
@@ -148,7 +148,7 @@ export function createCallPagesSync(host, deps = {}) {
   async function openCallThread({ call, channel, thread, host: from } = {}) {
     if (!channel || !thread) return;
     if (call) {
-      const info = await host.invokeOn(ownHostId(), 'callPages.info', { callIds: [call] }).catch(() => null);
+      const info = await host.invokeBase('callPages.info', { callIds: [call] }).catch(() => null);
       const matches = info?.pages.filter(p => p.pageId && p.channelId === channel && (p.threadId ?? p.startId) === thread);
       if (!matches || matches.length > 1 || (!matches.length && !from)) return;
       const p = matches[0];
