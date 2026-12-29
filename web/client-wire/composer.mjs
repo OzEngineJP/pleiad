@@ -29,6 +29,7 @@ export function wireComposer() {
   // 第2組の配線。後で初期化・更新される値は、操作が呼ばれた時点で読む。
   app.composerPorts = {
     get $() { return app.$; },
+    get hostAccounts() { return app.hostAccounts; },
     get accountList() { return app.accountList; },
     get accountOptionsOf() { return app.accountOptionsOf; },
     get activeBackendId() { return app.activeBackendId; },

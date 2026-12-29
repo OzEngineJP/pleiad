@@ -10,6 +10,7 @@ import { createSessionStore } from '../../web/session-store.mjs';
 import { createHostAgents, fitChoiceToHost, fitChangesToHost, newConversationCwd, pickHostBackend } from '../../web/host-agents.mjs';
 import { createClientRuntime } from '../../web/client-runtime.mjs';
 import { createSessionSettings } from '../../web/ui/data/session-settings.mjs';
+import { createHostAccounts } from '../../web/host-accounts.mjs';
 import { endpointOf } from '../../web/agent-connections.mjs';
 import { setOwnHostSource } from '../../web/host-ref.mjs';
 import { portRows } from '../lib/conversation-rows.mjs';
@@ -23,6 +24,40 @@ const settle = async () => { for (let i = 0; i < 8; i++) await tick(); };
 export default async function (t) {
   setOwnHostSource(() => 'hostownzzzzzzzzzzzzl56od73');
   t.after?.(() => setOwnHostSource(null));
+  {
+    const local = {}, id = 'hostbzzzzzzzzzzzzzzq4kuqxt', reads = [];
+    const connection = {
+      state: 'ready', kind: 'peer', cloud: true, ready: { browserAccess: 'conversation' },
+      async command(name) {
+        reads.push(name);
+        if (name === 'compatEndpoints') return { endpoints: [{ id: 'e', name: 'B', agent: 'fake' }] };
+        if (name === 'providerUsage') return { quota: { windows: [{ usedPercent: 76 }] } };
+        throw new Error('unsupported');
+      },
+    };
+    const hosts = createHostAccounts({ local, connectionOf: () => connection,
+      agents: () => ({ capsOn: () => ({ accounts: 'agent', compatEndpoints: true }) }),
+      onChange() {}, repaint() {} });
+    t.ok('手元は同じ控え。会話だけの権限では登録も使用量も読まない',
+      hosts.of('hostownzzzzzzzzzzzzl56od73') === local && !hosts.of(id) && !reads.length);
+    connection.ready.browserAccess = 'remote';
+    const b = hosts.of(id);
+    await b.loadAccounts('fake');
+    t.ok('未対応の一覧を空の登録として扱わない', !b.hasAccounts('fake'));
+    await b.compatEndpoints.load();
+    await hosts.of(id).compatEndpoints.load();
+    t.ok('互換の一覧を共有し、使用量はまだ読まない', b.endpointLabel('e') === 'B' && reads.join() === 'invoke,compatEndpoints');
+    b.activate(true);
+    await b.usageSource.load('fake');
+    b.activate(false);
+    hosts.changed(id, { type: 'usageChanged' });
+    connection.state = 'cloud-stopped';
+    await hosts.of(id).compatEndpoints.load();
+    t.ok('停止中は起こさず、最後に読めた登録と使用量を出す',
+      hosts.of(id).endpointLabel('e') === 'B' && b.usageSource.get('fake').quota.windows[0].usedPercent === 76 && reads.length === 3);
+    hosts.forget(id);
+    t.ok('控えがない停止中のホストでは出さない', !hosts.of(id));
+  }
   // ---- 一覧の鍵と問い合わせ: ほかのホストはホストを足して分ける。手元は今までと同じ形 ----
   {
     const local = vocabKey({ backend: 'codex', account: '', cwd: '/w' });
@@ -325,7 +360,7 @@ async function openRemoteRow(t) {
 
 /**
  * ほかのホストの開いている会話の入力欄: そのホストの既定ではなく、その会話のエージェント・モデル・エフォート・モード（予約があれば次のターン）を出す。
- * 読むのは開いている会話の分だけ。使用量の札は手元の PC のものしか出せないので隠す。手元の会話は今までどおり
+ * 読むのは開いている会話の分だけ。使用量を読めないホストでは札を隠す。手元の会話は今までどおり
  */
 async function openRemoteConversation(t) {
   const globals = { document: globalThis.document, window: globalThis.window };
@@ -413,7 +448,7 @@ async function openRemoteConversation(t) {
       sessionReads.length === 1 && sessionReads[0].op === 'sessions.get' && sessionReads[0].args.sessionId === 'remote-1' && sessionReads[0].hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt',
       JSON.stringify(sessionReads));
     t.ok('送るときは、そのホストに保存済みの設定で送る印（remote）を付ける', choice.remote === true);
-    t.ok('使用量の札は手元の PC のものしか出せないので隠す', usage.length > 0 && usage.every(u => u.hidden === true), JSON.stringify(usage));
+    t.ok('使用量を読めないホストでは札を隠す', usage.length > 0 && usage.every(u => u.hidden === true), JSON.stringify(usage));
 
     // 予約の知らせ（そのホストから届いた nextSettings）を重ねると、次のターンの値を出す
     openRemote.patch('remote-1', { nextSettings: { backend: 'codex', model: 'gpt-host' } });
@@ -528,7 +563,7 @@ async function mainControlsOnRemoteHost(t) {
     const view = mounted.get();
     t.ok('エージェントの一覧は、そのホストの一覧（手元にだけあるエージェントを出さない）',
       view.backends.map(b => b.id).join() === 'codex' && view.backend === 'codex' && view.destination.backendLabel('codex') === 'Codex (host-b)', JSON.stringify(view.backends));
-    t.ok('使用量・アカウントは手元のものなので、ほかのホストでは出さない', view.backendUsage('codex') === null && view.backendHasAccounts('codex') === false);
+    t.ok('登録を読めないホストでは手元の使用量・アカウントを出さない', view.backendUsage('codex') === null && view.backendHasAccounts('codex') === false);
 
     vocabReads.length = 0; effortReads.length = 0;
     await controls.syncTopbar({ list: false });

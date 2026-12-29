@@ -1,6 +1,6 @@
 import { createCandidateQueries } from './candidate-queries.mjs';
 import { ownHostId } from './host-ref.mjs';
-import { createAccountRequestCache } from './account-utils.mjs';
+import { connectionRequests, createAccountRequestCache } from './account-utils.mjs';
 import { createEffortsLoader, modelsRequest, vocabKey } from './composer-vocab.mjs';
 import { syncRequest, joinReply, OPEN_MESSAGES, WINDOW_MESSAGES, WINDOW_BYTES } from './history-sync.mjs';
 import { createUsageSource } from './usage.mjs';
@@ -74,12 +74,7 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
   const usage = createUsageSource((command, args) => restricted() ? Promise.resolve(null) : request(command, args), {
     readUsage: args => restricted() ? Promise.resolve(null) : usageReads.get(args),
   });
-  const connections = {
-    claude: createAccountRequestCache({ read: () => restricted() ? {} : request('claudeAccounts') }),
-    accounts: createAccountRequestCache({ read: async backend => restricted() ? []
-      : (await request('invoke', { op: 'accounts.list', args: { backend } })).accounts ?? [] }),
-    endpoints: createAccountRequestCache({ read: () => restricted() ? {} : request('compatEndpoints') }),
-  };
+  const connections = connectionRequests(request, restricted);
   const worktrees = candidates('worktree', key => request('worktreeCheck', JSON.parse(key)));
   const gitStatus = candidates('gitStatus', ([args]) => request('gitStatus', args), { staleTime: 2_000, gcTime: 60_000 });
   const folders = candidates('folders', path => request('listDirs', { path }), { staleTime: 0, gcTime: 0 });

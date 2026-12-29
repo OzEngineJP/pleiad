@@ -535,6 +535,7 @@ export function mountSessionSidebar(ports) {
     void otherRows.sync();
   });
   const sidebars = createHostSidebars({
+    createSidebarActions, getAccounts: id => ports.hostAccounts?.of(id),
     mount: ports.mountHostSidebar, otherRows, requestHost, sideNote, t,
     getAgents: () => ports.hostAgents,
     currentHostId: ports.currentHostId, currentId: () => state.current, openRemote: () => ports.openRemote,

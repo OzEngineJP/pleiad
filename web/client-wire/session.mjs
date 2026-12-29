@@ -1,3 +1,4 @@
+import { createHostAccounts } from '../host-accounts.mjs';
 // 入口（web/client.mjs）が順に呼ぶ配線: 効き・認証・設定・接続の選択・使用量・左の一覧・会話の選択。
 // 元の client.mjs（分ける前）の L1024–1215 の文を、順序のまま移した。最上位の名前は共有の表 app（client-app.mjs）に載る。
 import { remoteBridge } from '../shell-bridge.mjs';
@@ -110,6 +111,7 @@ export function wireSession() {
   // 人間が入力する箇所は同時に候補も出す。
 
   app.mainSessionSettings = mountMainSessionSettings({
+    get hostAccounts() { return app.hostAccounts; },
     get conversationRows() { return app.conversationRows; },
     currentActivity: id => app.currentActivity(id),
     transport: app.hostTransport, state: app.state, composerWait: app.composerWait, $: app.$, labelOf: app.labelOf,
@@ -157,6 +159,12 @@ export function wireSession() {
   // 使用量の取得は設定の「使用量」とヘッダーのチップで共有する（同じエージェントの取得が走っていれば相乗り）。
   // 入力欄の controls は作る時点で get() を呼ぶ（承認モードのチップの when）ので、それより前に作る
   app.usageSource = app.sessionStore.usage;
+  app.hostAccounts = createHostAccounts({
+    local: { ...app.connectionChoices, compatEndpoints: app.compatEndpoints, usageSource: app.usageSource, connections: app.sessionStore.connections },
+    connectionOf: id => app.hostConnections.hostConnection(id), agents: () => app.hostAgents,
+    onChange: () => { app.sessionStore.invalidateHeader(); app.syncTopbar?.().catch(() => {}); },
+    repaint: () => { if (app.controls?.panels.model.open) app.controls.paint(); },
+  });
   ({ setupComposerUsage: app.setupComposerUsage, usageLogin: app.usageLogin } = createComposerUsage({
     $: app.$, source: app.usageSource, getBackends: () => app.state.backends, claudeAccounts: app.claudeAccounts, accountList: app.accountList,
     openSettings: () => { void app.settingsConnection.openSettings('setup', ['usage']); },
@@ -200,6 +208,7 @@ export function wireSession() {
   };
 
   app.sessionSidebar = mountSessionSidebar({
+    get hostAccounts() { return app.hostAccounts; },
     mountHostSidebar: overrides => app.mountHostSidebar(overrides),
     get hostAgents() { return app.hostAgents; }, get openRemote() { return app.openRemote; },
     get loadVocab() { return app.loadVocab; }, get effortsLoader() { return app.effortsLoader; },

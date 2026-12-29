@@ -163,6 +163,7 @@ export function wireHosts({ protocolVersion }) {
           app.hostStartup?.hostCapabilities?.(null, hostId).catch(() => {});
           // つなぎ直したホストのエージェントの一覧は読み直す（入れた・直したエージェントを入力欄に出す。web/host-agents.mjs）
           app.hostAgents?.forget(hostId);
+          app.hostAccounts?.forget(hostId);
           app.openRemote?.retry(hostId);
           // そのホストの行の全部の欄（中断した会話の帯・作業場所の候補・子の会話の開き方が使う）
           void app.hostRows.load(hostId, { startedAt: connection.ready?.startedAt });
@@ -179,6 +180,7 @@ export function wireHosts({ protocolVersion }) {
           app.approvals?.disconnectHost?.(hostId);
           // 口が切れたホストの稼働状況は残さない（ワークスペースの切り替えでも ready → 接続し直しになる）
           app.hostActivity?.drop(hostId);
+          if (!connection.cloud) app.hostAccounts?.forget(hostId);
           app.hostRows.drop(hostId);
         }
         prevState = state;
@@ -351,6 +353,7 @@ export function onRemoteHostMessage(hostId, m) {
     // 種類ごとの扱いは remote-events.mjs の表が決める。channel は sessionId が無くても hostId を添えて渡す（受ける側 web/channels/index.mjs が
     // 見ているホストと違う面へは渡さない。捨てると、別のホストのチャンネルで bot の返事が開き直すまで出ない）。host（prefs・remotePairing・
     // plusStatus・usageChanged など）は、相手の値が手元の設定・承認の画面・通知を上書きするので、会話の id があっても捨てる
+    app.hostAccounts?.changed(hostId, ev);
     const policy = remoteEventPolicy(ev.type);
     if (policy === 'channel') return app.onEvent(savedEvent({ ...ev, hostId }), false, hostId);
     if (policy === 'host' || typeof ev.sessionId !== 'string' || !ev.sessionId) return;
