@@ -1,6 +1,7 @@
 import { useHostView } from '../SettingsHost';
-import { useShows } from '../../patterns/useShows';
-import { useLayoutEffect, useReducer, useRef, type ReactNode } from 'react';
+import { SelectedHostKind, useShows } from '../../patterns/useShows';
+import { useContext, useLayoutEffect, useReducer, useRef, type ReactNode } from 'react';
+import { accountLoginShown } from '../../../setting-shows.mjs';
 import { flushSync } from 'react-dom';
 import { Button } from '../../components/Button';
 import { Glyph } from '../../components/Glyph';
@@ -135,6 +136,12 @@ function SdkNote({ st, sdk, primary, remote, agent, kit, t }: {
   </>;
 }
 
+/** 別のホストを選んでいる間の、できないログインの案内。away はアカウントのログインならこの画面からできる。クラウドには「その前」が無い */
+function loginElsewhere(away: boolean, cloud: boolean, name: string, t: Translate) {
+  if (away) return cloud ? t('settingsHost.cloudCliAuth') : t('settingsHost.cliAuth', { name });
+  return cloud ? t('settingsHost.cloudAuth', { name }) : t('settingsHost.auth', { name });
+}
+
 /** 1 つのエージェント。行（状態・版・操作）と、閉じたままでも見える知らせと、開いた中（接続先・実行ファイル） */
 function AgentCard({ b, st, near, accounts, endpoints, hasConns, source, toUpdate, nodeRef, t }: {
   b: Backend; st: Auth; near: Step; accounts: boolean; endpoints: boolean; hasConns: boolean;
@@ -144,6 +151,7 @@ function AgentCard({ b, st, near, accounts, endpoints, hasConns, source, toUpdat
   const agent = source.rowAgent(b);
   const host = useHostView();
   const shows = useShows();
+  const cloud = useContext(SelectedHostKind) === 'cloud';
   const remote = source.isRemote();
   const body = kit.bodyOf(agent);
   const sdk = sdkKey(st);
@@ -175,8 +183,8 @@ function AgentCard({ b, st, near, accounts, endpoints, hasConns, source, toUpdat
     missing && <span key="missing" data-part="missing">{exe.tr('missingRow')}</span>,
     usable && <span key="state" data-part="state">{line.text}</span>,
     st.installed === false && !shows('agents.install') ? <span key="installAt">{t('settingsHost.install', { name: host.name ?? '' })}</span>
-      // 開いた中では、アカウントのログインも出していないので理由を添える
-      : !shows('agents.cli') && (noLogin || (conn.openAgent === b.id && (st.loggedIn || accounts))) && <span key="loginAt">{t('settingsHost.auth', { name: host.name ?? '' })}</span>,
+      // 開いた中では、出していないログイン（CLI のログインと、手元で終えられない方式のアカウント）の理由を添える
+      : !shows('agents.cli') && (noLogin || (conn.openAgent === b.id && (st.loggedIn || accounts))) && <span key="loginAt">{loginElsewhere(accountLoginShown(b, shows), cloud, host.name ?? '', t)}</span>,
     usable && account && <span key="account" data-part="account">{account}</span>,
     exe.cli?.hostName && <span key="host" className="agent-host" data-part="host"><Glyph markup={HOST} /><span>{exe.cli.hostName}</span></span>,
     unreadable ? <span key="version" data-part="unreadable">{exe.tr('unreadable')}</span>

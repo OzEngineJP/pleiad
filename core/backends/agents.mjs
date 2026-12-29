@@ -38,6 +38,9 @@ import path from 'node:path';
  * contextAt   エージェントが自分で読む指示・Skills・MCP の設定を読み込む時点。'turn' は始まっている会話にも次のターンから届く、
  *             'conversation' は会話を始めるときだけ読む（始まっている会話には届かない）。画面の保存の知らせが引く
  * logoutConfirm     CLI のログインの［ログアウト］を押したとき、画面が外す前にカードの中で確かめる文の鍵（web の ui の辞書）。null なら確かめずに外す
+ * accountLoginAway  追加アカウントのログインを、エージェントが動くホストと別の端末のブラウザーで終えられる方式。'code' は URL を開いて出たコードを貼る、
+ *             'device' は端末コード。null はそのホストの前でしか終えられない（相手の localhost に戻る・相手の端末でコマンドを打つ）。設定で別のホストを選んでいる間の
+ *             ログイン・追加のボタンは、これがあるエージェントだけに出る（web/setting-shows.mjs の accountLoginShown）
  * shellDefault  エージェントのシェルのツールの既定（設定 shellTool）。'native' はエージェントのもの、'ply' は Pleiad の pleiad_shell だけ
  *             （能力の印 nativeShellOff が無いエージェントは 'native' のまま）
  * shellTools  シェルのコマンドを走らせるネイティブのツールの名前（tool.start の name。大文字と小文字を区別する）。長いコマンドの知らせ・
@@ -141,6 +144,7 @@ export const AGENTS = {
     shellDefault: 'native',
     contextAt: 'turn',
     logoutConfirm: null,
+    accountLoginAway: 'code',
   },
   codex: {
     module: './codex.mjs',
@@ -158,6 +162,7 @@ export const AGENTS = {
     shellDefault: 'native',
     contextAt: 'turn',
     logoutConfirm: null,
+    accountLoginAway: null,
   },
   antigravity: {
     module: './antigravity.mjs',
@@ -182,6 +187,7 @@ export const AGENTS = {
     shellDefault: 'native',
     contextAt: 'conversation',
     logoutConfirm: 'conn.logoutConfirm.antigravity',
+    accountLoginAway: null,
   },
   opencode: {
     module: './opencode.mjs',
@@ -207,6 +213,7 @@ export const AGENTS = {
     shellDefault: 'ply',
     contextAt: 'turn',
     logoutConfirm: null,
+    accountLoginAway: null,
   },
   devin: {
     module: './devin.mjs',
@@ -231,6 +238,7 @@ export const AGENTS = {
     shellDefault: 'native',
     contextAt: 'turn',
     logoutConfirm: null,
+    accountLoginAway: null,
   },
   copilot: {
     module: './copilot.mjs',
@@ -256,6 +264,7 @@ export const AGENTS = {
     shellDefault: 'native',
     contextAt: 'turn',
     logoutConfirm: null,
+    accountLoginAway: 'device',
   },
   grok: {
     module: './grok.mjs',
@@ -281,6 +290,7 @@ export const AGENTS = {
     shellDefault: 'native',
     contextAt: 'conversation',
     logoutConfirm: null,
+    accountLoginAway: null,
   },
   'pleiad-agent': {
     module: './pleiad-agent.mjs',
@@ -299,6 +309,7 @@ export const AGENTS = {
     shellDefault: 'native',
     contextAt: 'turn',
     logoutConfirm: null,
+    accountLoginAway: null,
   },
   fake: {
     module: './fake.mjs',
@@ -316,10 +327,11 @@ export const AGENTS = {
     shellDefault: 'native',
     contextAt: 'turn',
     logoutConfirm: null,
+    accountLoginAway: null,
   },
 };
 
-export const DESCRIPTOR_KEYS = Object.freeze(['module', 'bundledPackage', 'shortLabel', 'brand', 'cli', 'idleCompaction', 'rebuildIdleMinutes', 'contextSources', 'hooksAs', 'hooksVia', 'hookEvents', 'shellTools', 'shellDefault', 'contextAt', 'logoutConfirm']);
+export const DESCRIPTOR_KEYS = Object.freeze(['module', 'bundledPackage', 'shortLabel', 'brand', 'cli', 'idleCompaction', 'rebuildIdleMinutes', 'contextSources', 'hooksAs', 'hooksVia', 'hookEvents', 'shellTools', 'shellDefault', 'contextAt', 'logoutConfirm', 'accountLoginAway']);
 
 /** 能力や契約を定義するエージェント。試験専用の fake は除く。 */
 export const REGISTERABLE_AGENT_IDS = Object.freeze(Object.keys(AGENTS).filter((id) => id !== 'fake'));
@@ -377,6 +389,6 @@ export const agentShortNames = (ids) => Object.fromEntries([...ids].map((id) => 
 /** 画面に渡す記述（describeBackends に載せる分） */
 export function agentPresentation(id) {
   const a = agentOf(id);
-  return { shortLabel: a?.shortLabel ?? null, brand: a?.brand ? { ...a.brand } : null, idleCompaction: idleCompactionKey(id), contextAt: a?.contextAt ?? null, logoutConfirm: a?.logoutConfirm ?? null,
+  return { shortLabel: a?.shortLabel ?? null, brand: a?.brand ? { ...a.brand } : null, idleCompaction: idleCompactionKey(id), contextAt: a?.contextAt ?? null, logoutConfirm: a?.logoutConfirm ?? null, accountLoginAway: a?.accountLoginAway ?? null,
     shellDefault: a?.shellDefault === 'ply' ? 'ply' : 'native' };
 }

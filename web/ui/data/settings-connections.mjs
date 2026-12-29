@@ -3,10 +3,15 @@ import { createConnectionController } from './connections/connection-controller.
 import { createRowKit } from '../../agent-row-core.mjs';
 import { createUsageSource } from '../../usage-source.mjs';
 import { connectionRequests } from '../../account-utils.mjs';
+import { openExternalLink } from '../../link-open.mjs';
+import { remoteBridge } from '../../shell-bridge.mjs';
+import { awayLogin } from './connections/away-login.mjs';
 import { t } from '../../i18n.mjs';
 
 // 一覧の編集状態・取得中の要求・使用量の期限は、この設定画面の宛先に閉じる。
-export async function openConnections({ target, scope, request, operations, backends, prefs, cliSelectionSettings }) {
+export async function openConnections({ target, scope, request, operations, backends: listed, prefs, cliSelectionSettings }) {
+  // スマホのアプリからはログインを始めない（web/agent-connections.mjs の authLogin と同じ）
+  const backends = remoteBridge(globalThis.window) ? listed.map(b => ({ ...b, accountLoginAway: null })) : listed;
   const state = { backends, prefs, auth: new Map(), authNote: new Map(), authUrl: new Map(), logoutNote: new Map() };
   const listeners = new Set();
   const renderAuth = () => listeners.forEach(fn => fn());
@@ -34,7 +39,7 @@ export async function openConnections({ target, scope, request, operations, back
   const usageSource = createUsageSource(request);
   const connections = connectionRequests(request, () => false, () => target.hostId);
   const choices = createConnectionChoices({
-    state, capsOf, labelOf, requestHost: request, agentConnections: conn, renderAuth, usageSource,
+    state, capsOf, labelOf, requestHost: awayLogin({ target, request }), loginHost: { away: true, openUrl: openExternalLink }, agentConnections: conn, renderAuth, usageSource,
     connIsDefault: conn.connIsDefault, setConnDefault: conn.setConnDefault, frame: { settingsPageOpen: () => true },
     sessionStore: { connections, invalidateHeader: noop }, forgetVocab: noop, effortsLoader: { invalidate: noop },
     syncTopbar: async () => {}, $: () => null,
@@ -54,10 +59,18 @@ export async function openConnections({ target, scope, request, operations, back
       void Promise.all(backends.filter(b => capsOf(b.id).accounts).map(b => choices.loadAccounts(b.id))).then(() => conn.repaintConn()).catch(noop);
       return;
     }
+    // ログインの進み具合は、この宛先の保管だけへ渡す（手元の画面の保管には渡らない）
+    if (ev.type === 'claudeLogin') return stores.claudeAccounts.loginEvent(ev);
+    if (ev.type === 'auth' && ev.accountId) return stores.agentAccounts.authEvent(ev);
     if (ev.type === 'auth' && agent(ev.backend)) void checkAuthNow(agent(ev.backend));
     renderAuth();
   });
-  const dispose = () => { off(); usageSource.dispose(); listeners.clear(); };
+  // 宛先を替えた・ページを離れた: 進み具合を受け取れなくなるので、走っているログインはやめる
+  const dispose = () => {
+    off(); listeners.clear(); usageSource.dispose();
+    stores.claudeAccounts.cancelFlow();
+    void stores.agentAccounts.cancelFlow();
+  };
   try {
     await Promise.all(backends.map(b => read(b, false)));
   } catch (error) { dispose(); throw error; }

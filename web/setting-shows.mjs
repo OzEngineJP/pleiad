@@ -104,5 +104,11 @@ export function shows(name, at = current) {
   return !(at.remote && (nearbyOnly.has(name) || atDevice.has(name))) && rule.screens.includes(at.screen) && rule.hosts.includes(at.host);
 }
 
+/**
+ * アカウントのログイン・追加のボタンを出すか。別のホストを選んでいる間は、手元のブラウザーで終えられる方式のエージェント
+ * （core/backends/agents.mjs の accountLoginAway。古いホストは返さないので出ない）だけ。show は今の画面の判定（useShows）
+ */
+export const accountLoginShown = (agent, show = shows) => show('agents.cli') || Boolean(agent?.accountLoginAway);
+
 /** 左の列の ID で引く。固定のページに無い ID（登録された項目・Plus の契約の項目）は、この判定では隠さない */
 export const pageShown = (id, at = current) => !RULES.has(`page.${id}`) || shows(`page.${id}`, at);
