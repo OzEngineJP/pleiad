@@ -94,7 +94,9 @@ export function setupVoice({ token, invoke, openSettings, openChatVoiceSocket, c
   loadSettings();
 
   const supported = () => Boolean(navigator.mediaDevices?.getUserMedia && globalThis.AudioWorkletNode && globalThis.AudioContext);
-  const usable = () => available() && supported();
+  const usable = (voice) => (voice ? Boolean(voice()) : available()) && supported();
+  let startedHost;
+  const sameHost = rec => startedHost === rec.slot.voice?.()?.hostId;
   const canStart = (rec) => rec.slot.canStart?.() !== false;
 
   // ---- 状態の表示
@@ -112,7 +114,7 @@ export function setupVoice({ token, invoke, openSettings, openChatVoiceSocket, c
     // つないでいる間（startedAt が 0）は 0:00。1970 年からの経過を出さない
     const time = on ? fmtTime(engine.startedAt ? Math.floor((now() - engine.startedAt) / 1000) : 0) : '';
     const bot = !on && rec.slot.botCall?.();
-    return { on, time, update: bot?.update, hidden: (bot ? !bot.run : !usable()) || !canStart(rec), label: on ? t('voice.call.endAt', { time }) : t('voice.call.start') };
+    return { on, time, update: bot?.update, hidden: (bot ? !bot.run : !usable(rec.slot.voice)) || !canStart(rec), label: on ? t('voice.call.endAt', { time }) : t('voice.call.start') };
   }
 
   function paint(rec) {
@@ -183,7 +185,7 @@ export function setupVoice({ token, invoke, openSettings, openChatVoiceSocket, c
     if (!canStart(rec)) return;
     const bot = rec.slot.botCall?.();
     if (bot) return bot.run?.();
-    if (!usable()) return;
+    if (!usable(rec.slot.voice)) return;
     if (!passesVoice()) {
       // 古いモバイルのアプリは通話の音声の接続を断る。マイクを求めて失敗させず、アプリの更新を知らせる（設定 › 通話にも同じ案内）
       for (const r of recs) { r.board.callStarted(); r.controls.hideNote(); }
@@ -196,12 +198,14 @@ export function setupVoice({ token, invoke, openSettings, openChatVoiceSocket, c
     active = rec;
     deniedRec = null; deniedReason = null;
     for (const r of recs) { r.board.callStarted(); r.controls.hideNote(); }   // 次の通話を始めたら、通話の状態の一行・聞き取れなかった行は消える
+    const voice = rec.slot.voice?.();
+    startedHost = voice?.hostId;
     startedSignal = chatSignal();
     startedTarget = rec.slot.target();
     startedKey = keyOf(startedTarget);
     paintAll();
     const attempt = ++startSequence;
-    const ok = await engine.start(startedTarget);
+    const ok = await engine.start(startedTarget, voice?.openChatVoiceSocket);
     if (active !== rec || startSequence !== attempt) return;
     if (!ok) {
       if (active === rec) active = null;
@@ -253,7 +257,7 @@ export function setupVoice({ token, invoke, openSettings, openChatVoiceSocket, c
   /** 見ている会話が別のものに変わったら通話を終える。新しい会話の id が決まっただけなら、読み上げる会話の対象を更新する */
   function watchTarget() {
     if (!active || !engine.active) return;
-    if (!canStart(active)) { engine.cancelTurn(); engine.end('readonly'); return; }
+    if (!canStart(active) || !sameHost(active)) { engine.cancelTurn(); engine.end('readonly'); return; }
     const key = keyOf(active.slot.target());
     if (key === startedKey) return;
     const was = startedKey;
@@ -307,7 +311,7 @@ export function setupVoice({ token, invoke, openSettings, openChatVoiceSocket, c
   function onTurn(rec, text, ended = false) {
     if (!canStart(rec)) return;
     // 音声だけ切れた場合は残りを送る。画面が切れたら次の接続に持ち越さない。
-    if (openChatVoiceSocket && (!startedSignal || startedSignal.aborted || startedSignal !== chatSignal())) return;
+    if (!sameHost(rec) || (openChatVoiceSocket && (!startedSignal || startedSignal.aborted || startedSignal !== chatSignal()))) return;
     if (ended) { onLeaveTurn(rec, text); return; }
     rec.cut = false;
     rec.board.turnSent();   // 次の発言を送った: 読み上げの失敗の一行は消える
@@ -318,8 +322,9 @@ export function setupVoice({ token, invoke, openSettings, openChatVoiceSocket, c
     // 送り先は確定した今の会話（キューの順番を待つ間に画面が別の会話へ移っても、話していた会話へ送る）
     const target = rec.slot.target();
     const signal = chatSignal();
+    const host = startedHost;
     sendQueue.push(() => {
-      if (signal?.aborted) return;
+      if (signal?.aborted || host !== rec.slot.voice?.()?.hostId) return;
       if (!canStart(rec)) throw new Error(t('ui:deletedBotReadOnly'));
       // 新しい会話の欄で話し、その会話の id が順番を待つ間に決まった（watchTarget が startedTarget を更新した）なら、その会話へ
       const fresh = target?.kind === 'chat' && !target.sessionId && startedTarget?.kind === 'chat' && startedTarget.sessionId;
@@ -350,7 +355,8 @@ export function setupVoice({ token, invoke, openSettings, openChatVoiceSocket, c
     const here = !target || keyOf(target) === keyOf(rec.slot.target());
     say(t('voice.live.sent'));
     const signal = chatSignal();
-    sendQueue.push(() => signal?.aborted ? undefined : (here ? rec.slot.send(text, target ?? rec.slot.target()) : sendTo(rec, target, text))).then(
+    const host = startedHost;
+    sendQueue.push(() => signal?.aborted || host !== rec.slot.voice?.()?.hostId ? undefined : (here ? rec.slot.send(text, target ?? rec.slot.target()) : sendTo(rec, target, text))).then(
       () => { if (!signal?.aborted && !here) say(t('voice.note.sentOnLeave')); },
       (e) => {
         if (signal?.aborted) return;
@@ -419,7 +425,7 @@ export function setupVoice({ token, invoke, openSettings, openChatVoiceSocket, c
         bubbleActive: () => liveBubble.active,
         status: (view) => {
           // i18n-dynamic: voice.note.
-          if (view) controls.showNote({ text: t(`voice.note.${view.key}`, view.params), settings: view.settings && !openChatVoiceSocket });
+          if (view) controls.showNote({ text: t(`voice.note.${view.key}`, view.params), settings: view.settings && !openChatVoiceSocket && !slot.voice?.()?.openChatVoiceSocket });
           else controls.hideNote();
           syncWatch();
         },

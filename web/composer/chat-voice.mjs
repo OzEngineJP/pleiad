@@ -19,15 +19,20 @@ export function createChatVoice(ports) {
     return { voiceDelivery };
   }
 
-  // The workspace picker and router use the real host id for the base host.
-  const chatSignal = () => ports.plusHost?.chatVoiceSignal;
+  // 会話のホストが許した声だけを使う。チャンネルの通話やスレッドの音声入力とは別に判定する。
+  function voice() {
+    const hostId = ports.mainHostId?.();
+    if (!hostId) return null;
+    if (isOwnHost(hostId)) return ports.runtime.voice
+      ? { hostId, openChatVoiceSocket: ports.openChatVoiceSocket, signal: ports.plusHost?.chatVoiceSignal } : null;
+    const connection = ports.hostConnections.hostConnection(hostId);
+    const openChatVoiceSocket = connection.openChatVoiceSocket;
+    return openChatVoiceSocket ? { hostId, openChatVoiceSocket, signal: connection.chatVoiceSignal } : null;
+  }
+  const chatSignal = () => voice()?.signal;
   function sameHost(id) {
-    if (!ports.plusHost) return true;
-    const here = host => isOwnHost(host) || (host && host === ports.plusHost.status.host?.id);
-    if (!ports.runtime.voice || !here(ports.mainHostId?.())) return false;
-    if (!id) return true;
-    const owner = ports.sessionHost(id);
-    return owner == null ? id === ports.freshSessionId : here(owner);
+    const source = voice();
+    return !!source && (!id || id === ports.freshSessionId || ports.sessionHost(id) === source.hostId);
   }
 
   function initVoice() {
@@ -42,10 +47,11 @@ export function createChatVoice(ports) {
   }
 
   function mountVoice() {
-    voiceUi.dictation.mount(ports.chatComposer, () => ports.current, () => sameHost(ports.current) && !ports.retiredHere(),
-      () => ({ place: ports.current ? { sessionId: ports.current } : null }));
+    voiceUi.dictation.mount(ports.chatComposer, () => JSON.stringify([ports.mainHostId(), ports.current]), () => sameHost(ports.current) && !ports.retiredHere(),
+      () => ({ place: ports.current ? { sessionId: ports.current } : null }), voice);
     chatCall = voiceUi.mount({
       id: 'chat',
+      voice,
       canStart: () => !ports.retiredHere() && sameHost(ports.current),
       botCall() {
         const id = ports.current;

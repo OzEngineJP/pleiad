@@ -268,6 +268,15 @@ export function createDesktopHostConnection(hostId, {
     request: transport.request,
     /** 通話の声（web/voice/link.mjs）の口。通話の controller が手元以外のホストの声に使う */
     createVoiceLink: options => createVoiceLink({ ...options, openChatVoiceSocket: openVoiceSocket }),
+    get openChatVoiceSocket() {
+      // cloudCallVoice だけの参加者には、AI との通話・音声入力は許されない。
+      const frame = ready;
+      if (frame?.voice !== 1 && frame?.cloudChatVoice !== 1) return undefined;
+      return mode => {
+        if (ready !== frame) throw new Error('Host voice unavailable');
+        return openVoiceSocket(mode);
+      };
+    },
     /** command の出来事だけを渡す（ready はこの口の中で処理し、手元の ready の流れへ流さない） */
     subscribe(listener) {
       return transport.subscribe((frame, generation) => {
