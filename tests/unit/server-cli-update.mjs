@@ -5,6 +5,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { pathKey } from '../../core/cli-launcher.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 import { setUpdateMode, updateRuns, writeUpdatableCli } from '../lib/fake-updatable-cli.mjs';
@@ -37,7 +38,7 @@ export default async function (t) {
     PLEIAD_BACKENDS: 'claude,codex', PLEIAD_CLI_PUBLISHED_REGISTRY: `http://127.0.0.1:${registry.address().port}`,
     HOME: home, USERPROFILE: home, CODEX_HOME: path.join(home, '.codex'), CLAUDE_CONFIG_DIR: path.join(home, '.claude'),
     LOCALAPPDATA: path.join(home, 'AppData', 'Local'), APPDATA: path.join(home, 'AppData', 'Roaming'),
-    PATH: [claudeDir, codexDir].join(path.delimiter), PLEIAD_CODEX_BIN: '', PLEIAD_CLAUDE_BIN: '',
+    [pathKey(process.env)]: [claudeDir, codexDir].join(path.delimiter), PLEIAD_CODEX_BIN: '', PLEIAD_CLAUDE_BIN: '',
     FAKE_CODEX_LOG: path.join(scratch, 'fake-codex.jsonl'), FAKE_CODEX_STATE_DIR: stateDir,
   };
   const dataDir = path.join(scratch, 'data');

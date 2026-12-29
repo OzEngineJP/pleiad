@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { cliUpdateEnv, cliUpdateHelp, cliUpdatePlan, updateCli } from '../../core/cli-update.mjs';
 import { inspectCliSelection, installCommandOf } from '../../core/cli-installation.mjs';
+import { pathKey } from '../../core/cli-launcher.mjs';
 import { pidIsGone } from '../../core/process.mjs';
 import { waitFor } from '../lib/holder-harness.mjs';
 import { setUpdateMode, updateRuns, writeUpdatableCli } from '../lib/fake-updatable-cli.mjs';
@@ -26,7 +27,7 @@ export default async function (t) {
       fs.mkdirSync(home, { recursive: true });
       const exe = writeUpdatableCli(bin, 'claude', OLD, NEW);
       setUpdateMode(bin, mode);
-      const env = { ...process.env, PATH: bin, HOME: home, USERPROFILE: home, APPDATA: path.join(home, 'roaming'), LOCALAPPDATA: path.join(home, 'local'),
+      const env = { ...process.env, [pathKey(process.env)]: bin, HOME: home, USERPROFILE: home, APPDATA: path.join(home, 'roaming'), LOCALAPPDATA: path.join(home, 'local'),
         PLEIAD_DATA: path.join(dir, 'data'), PLEIAD_CLAUDE_BIN: '', CLAUDE_CONFIG_DIR: path.join(dir, 'elsewhere'), CLAUDECODE: '1', CLAUDE_CODE_OAUTH_TOKEN: 'x', DISABLE_UPDATES: '0' };
       // 候補は偽の CLI の置き場だけにする（この PC に入っている本物を候補にしない）
       const inspect = (options = {}) => {
