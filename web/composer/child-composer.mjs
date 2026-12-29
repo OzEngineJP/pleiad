@@ -13,7 +13,7 @@ export function createChildComposer(ports) {
   // 下書き・添付・送信中・送信待ちは子ごと。送る核・送信待ちの行・チップ・日時の面はメインと同じ部品
   const workEfforts = createEffortsView({ loader: ports.effortsLoader });
   const workControls = createWorkControls({
-    row: (id) => ports.sessions.find(s => s.id === id),
+    row: (id) => ports.conversationRows.find(id),
     item: (id) => (workComposer?.childId === id ? workComposer.item : null),
     pending: ports.pendingChoice,
     backends: () => ports.backends,
@@ -33,7 +33,7 @@ export function createChildComposer(ports) {
     repaint: () => { workComposer?.paintControls(); ports.syncWorkUsage(); ports.syncWorkResume(); },
     fail: (error, kind) => workComposer?.say(kind === 'mode' ? t('chat.sys.modeSaveFailed', { error }) : t('chat.settingsHold.settings', { error }), true),
     empty: ports.noEfforts,
-    measured: (id) => ports.sessions.find(s => s.id === id)?.contextWindow?.windowTokens ?? null,
+    measured: (id) => ports.conversationRows.find(id)?.contextWindow?.windowTokens ?? null,
   });
   const workComposer = createWorkComposer({
     get connStatus() { return ports.connStatus; },
@@ -50,7 +50,7 @@ export function createChildComposer(ports) {
       filePreview: { open: (...a) => ports.filePreview.open(...a) } },
     adopt: (owner, item) => ports.adoptAttachment(owner, item),
     notify: (text) => notify(text),
-    agentLang: (id) => ports.sessions.find(s => s.id === id)?.agentLocale ?? uiLang,
+    agentLang: (id) => ports.conversationRows.find(id)?.agentLocale ?? uiLang,
     format: { attachedKey: ports.attachedKey, attachmentLine },
     send: { accept: ports.acceptChatMessage, limitOp: ports.limitOp, randomId, receipts: ports.receipts, saveReceipts: ports.saveReceipts, refreshOutbox: ports.refreshOutbox,
       // 子の吹き出しの「送りかけ」の表示（メインと同じ。paintReceiptRow）
@@ -63,7 +63,7 @@ export function createChildComposer(ports) {
     // 押した時の子の設定（メインの captureSendSettings と同じ形。サーバーが届ける前にこの値で会話を整える）
     captureSettings: (id) => {
       const s = workControls.selection(id);
-      const row = ports.sessions.find(x => x.id === id);
+      const row = ports.conversationRows.find(id);
       if (!s.backend || !row) return undefined;
       return { backend: s.backend, account: s.endpoint ? '' : s.account ?? '', endpoint: s.endpoint ?? '', cwd: s.cwd ?? '', model: s.model ?? '', effort: s.effort ?? '', mode: s.mode ?? '',
         worktreePending: Boolean(row.worktreePending) };

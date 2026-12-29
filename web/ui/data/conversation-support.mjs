@@ -31,7 +31,7 @@ export function createConversationSupportOperations(request, { knownHostOf, curr
   }
   return {
     markCompletionsRead,
-    resume: sessionId => request('resume', { sessionId }),
+    resume: (sessionId, hostId) => request('resume', { sessionId, ...(hostId ? { hostId } : {}) }),
     closeChrome: sessionId => request('chromeCloseWindow', { sessionId }),
     chromeWindows: sessionId => invoke('browser.chromeWindows', { sessionId }),
     findSubagent: (sessionId, toolId) => request('findSubagent', { sessionId, toolId }),

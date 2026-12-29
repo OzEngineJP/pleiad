@@ -182,7 +182,7 @@ export async function startMultiHostProxy({ local, remoteHosts }) {
     /** main の一覧で、そのホストがつながっていることにするか（次に画面が一覧を受けた時から） */
     setOnline(hostId, online) { hosts[hostId].online = online; },
     /** ホストを立て直した（token は同じ） */
-    setPort(hostId, port) { hosts[hostId].port = port; },
+    setPort(hostId, port) { (hosts[hostId] ?? local).port = port; },
     async whileDisconnected(hostId, run) {
       const peer = [...connections.keys()].find(socket => connections.get(socket) === hostId);
       if (!peer) throw new Error('host is not connected');

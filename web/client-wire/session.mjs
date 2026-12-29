@@ -82,6 +82,8 @@ export function wireSession() {
 
   app.noAgent = null;
   app.agentAuthentication = createAgentAuthentication({
+    get conversationRows() { return app.conversationRows; },
+    requestHost: (command, args) => app.requestHost(command, args),
     currentActivity: id => app.currentActivity(id),
     openSettings: app.openSettings,
     get claudeAccounts() { return app.claudeAccounts; }, forgetVocab: app.forgetVocab,
@@ -108,6 +110,7 @@ export function wireSession() {
   // 人間が入力する箇所は同時に候補も出す。
 
   app.mainSessionSettings = mountMainSessionSettings({
+    get conversationRows() { return app.conversationRows; },
     currentActivity: id => app.currentActivity(id),
     transport: app.hostTransport, state: app.state, composerWait: app.composerWait, $: app.$, labelOf: app.labelOf,
     worktreeNextText: app.worktreeNextText, capsOf: app.capsOf, conversationRequests: app.conversationRequests,
@@ -262,6 +265,7 @@ export function wireSession() {
     presetDraftHost: (hostId) => app.presetDraftHost?.(hostId),
     noteSessionHost: app.noteSessionHost,
     get openRemote() { return app.openRemote; },
+    get conversationRows() { return app.conversationRows; }, get hostRows() { return app.hostRows; },
     hostOfSession: (id) => app.hostRouter.hostOfSession(id),
     sessionHost: (id) => app.hostRouter?.knownHostOfSession(id) ?? null,
     currentHostId: () => app.hostRouter?.currentHostId ?? ownHostIdOrNull(),

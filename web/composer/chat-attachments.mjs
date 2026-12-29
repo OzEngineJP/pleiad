@@ -102,7 +102,7 @@ export function createChatAttachments(ports) {
     // + → 「この端末から / ホストから」のメニュー（web/attach-menu.mjs）。ホストの PC の画面でも同じ面を出す。
     // 「ファイル…」は隠した file input。選んだものはドロップ・貼り付けと同じ列に入る。フォルダーを送るのはリモートの窓だけ
     ports.attachMenu = setupAttachMenu({
-      button: ports.$("attach"), sources: () => currentAttachSources() ?? { folder: false }, upload: folderUpload, pickFiles: () => ports.$("fileIn").click(), recent: ports.cwdOptions, listFiles: ports.conversationRequests.attachments.listFiles,
+      button: ports.$("attach"), sources: () => currentAttachSources() ?? { folder: false }, upload: folderUpload, pickFiles: () => ports.$("fileIn").click(), recent: () => ports.cwdOptions(ports.hostAgents?.isRemote(ports.mainHostId?.()) ? ports.hostRows?.rows(ports.mainHostId()) ?? [] : undefined), listFiles: ports.conversationRequests.attachments.listFiles,
       hostName: () => remoteHostDisplay(remoteBridge(window), ports.runtime.hostCaps?.hostName),
       startDir: () => ports.cwd.trim(),
       attachHost: (files) => { if (attachHostFiles(files)) ports.$("prompt").focus(); },
@@ -190,7 +190,7 @@ export function createChatAttachments(ports) {
       onDone: async (dest, sessionId, { makeCwd = true } = {}) => {
         if (!makeCwd) return "other";   // 送り先は送る面の「applied.other」が知らせる
         if (sessionId === (ports.current ?? null)) {
-          const unsent = !sessionId || ports.sessions.find((s) => s.id === sessionId)?.unsent;
+          const unsent = !sessionId || ports.conversationRows.find(sessionId)?.unsent;
           await applyCwd(dest);
           return unsent ? "now" : "next";
         }
@@ -209,7 +209,7 @@ export function createChatAttachments(ports) {
     const attachedKey = (path) => `p:${normalizeAttachmentPath(path)}`;
     const attachedByPath = (path) => ports.chatAttach.byPath(path);
     /** 添付の印の言語（会話の言語。まだ決まっていない会話は画面の言語） */
-    const composerAgentLang = () => ports.sessions.find(s => s.id === ports.current)?.agentLocale ?? uiLang;
+    const composerAgentLang = () => ports.conversationRows.current()?.agentLocale ?? uiLang;
     return { attachedKey, attachedByPath, composerAgentLang };
   }
 

@@ -20,7 +20,11 @@ export function wireComposer() {
   // ほかのホストで開いている会話の行（入力欄のエージェント・モデルなど）。開いている 1 つだけをそのホストから読む
   app.openRemote = createOpenRemoteSession({
     request: (command, args) => app.requestHost(command, args),
-    changed: (id) => { if (app.sessionAccess.currentId() === id) app.syncTopbar?.().catch(() => {}); },
+    changed: (id) => {
+      if (app.sessionAccess.currentId() !== id) return;
+      app.syncTopbar?.().catch(() => {});
+      app.syncRunState?.();   // 閲覧用・対応を終えた会話の入力欄は、行が読めてから閉じる
+    },
   });
   // 第2組の配線。後で初期化・更新される値は、操作が呼ばれた時点で読む。
   app.composerPorts = {
@@ -95,6 +99,9 @@ export function wireComposer() {
     get requestHost() { return app.requestHost; },
     get hostAgents() { return app.hostAgents; },
     get openRemote() { return app.openRemote; },
+    get conversationRows() { return app.conversationRows; },
+    get currentCapsOf() { return app.currentCapsOf; },
+    get hostRows() { return app.hostRows; },
     get otherRows() { return app.otherRows; },
     get mainHostId() { return app.mainHostId; },
     get placeHold() { return app.placeHold; },

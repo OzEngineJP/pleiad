@@ -118,6 +118,15 @@ export function runVocab(host) {
 }
 
 /** エージェントの名前（host の backends の一覧から。無ければ id） */
+/**
+ * 今見ている面（スレッド・流れ）の会話の行。ほかのホストの面の会話は手元の一覧に無いので、そのホストの行の控え（web/host-rows.mjs）から読む
+ * （手元の一覧へ倒すと、同じ番号の別の会話を引く）
+ */
+export function viewRows(host) {
+  const at = host.viewHostId?.();
+  return at ? host.hostRows?.rows(at) ?? [] : host.state?.sessions ?? [];
+}
+
 export const backendLabelOf = (host, id) => host.state?.backends?.find((b) => b.id === id)?.label ?? id ?? '';
 
 // ---------------------------------------------------------------- 入力欄の読むだけの札

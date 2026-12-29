@@ -83,7 +83,8 @@ export function wirePanels() {
     get browserSettings() { return app.browserSettings; }, syncAttachButton: app.syncAttachButton, renderAttached: app.renderAttached,
     conversationContext: (...args) => app.conversationContext(...args), canCompactHere: app.canCompactHere, requestCompaction: app.requestCompaction, cancelScheduledCompaction: app.cancelScheduledCompaction, historyActions: app.historyActions,
     renderSessions: app.renderSessions,
-    get headerUsage() { return app.headerUsage; }, capsOf: app.capsOf, get copy() { return app.copy; },
+    get headerUsage() { return app.headerUsage; }, capsOf: app.currentCapsOf, get copy() { return app.copy; },
+    get conversationRows() { return app.conversationRows; }, get otherRows() { return app.otherRows; },
     callEntry: () => app.chatVoice?.callEntry() ?? null,
   });
   ({ panels: app.panels, reportPanelError: app.reportPanelError, filePreview: app.filePreview,
@@ -153,7 +154,7 @@ export function wirePanels() {
     get settingsConnection() { return app.settingsConnection; }, get showSidebarMenu() { return app.showSidebarMenu; },
     // チャンネルのスレッド・DM の［ログインし直す］（CLI のログイン。web/channels/index.mjs の accountLogin）
     authLogin: (...args) => app.authLogin?.(...args), cancelAuthLogin: (backend) => { void app.historyActions?.cancelLogin?.(backend)?.catch?.(() => {}); },
-    get ensureListRows() { return app.ensureListRows; },
+    get ensureListRows() { return app.ensureListRows; }, get hostRows() { return app.hostRows; },
     // 終わった通話のページ（web/call/pages.mjs）: スレッドの「開く」の行が開く先と、写さない画面（Plus のブラウザー）
     openPage: (pageId) => app.frame?.navigate?.({ area: 'pages', path: [pageId] }), plusBrowser: Boolean(app.plusBrowser),
   }));
@@ -162,7 +163,7 @@ export function wirePanels() {
   const invokeOnHost = (hostId, op, args = {}) => app.requestHost('invoke', { op, args, hostId });
   ({ notificationInbox: app.notificationInbox } = mountClientNotificationInbox({
     uiStore: app.uiStore, conversationSupport: app.conversationSupport, openNotificationTarget: app.openNotificationTarget, state: app.state,
-    narrowView: app.narrowView, createNotificationInbox, registerNotificationArea, hosts: notificationHosts, invokeOn: invokeOnHost,
+    narrowView: app.narrowView, createNotificationInbox, registerNotificationArea, hosts: notificationHosts, invokeOn: invokeOnHost, conversationRows: app.conversationRows,
   }));
   // 開いたあなた待ちの 1 つの元（入力欄の上の「あなた待ち」・脇の ◆・ToDo の ◆。web/ui/data/open-waits.mjs）
   app.openWaits = createOpenWaits({ store: app.uiStore, invoke: app.conversationSupport.invoke, hosts: notificationHosts, invokeOn: invokeOnHost,
@@ -172,7 +173,7 @@ export function wirePanels() {
     open: (target) => app.openNotificationTarget(target),
     send: (hostId, args) => app.requestHost('sendMessage', { ...args, hostId }),
     drop: (id, outcome) => app.openWaits.drop(id, outcome),
-    titleOf: (id) => { const title = app.state.sessions.find((s) => s.id === id)?.title; return title && title !== '(no title)' ? title : ''; },
+    titleOf: (id) => { const title = app.conversationRows.find(id)?.title; return title && title !== '(no title)' ? title : ''; },
     // 見ている会話・チャンネルのホスト（チャンネルの面はチャンネルのホスト、会話は会話のホスト）。ほかの PC なら質問した発言のリンクにそのホストを載せる
     hostId: () => (app.uiStore.getState().frame.route.area === 'channels' ? app.nativeAddress?.hostId : app.hostRouter?.currentHostId) ?? ownHostIdOrNull(),
   });

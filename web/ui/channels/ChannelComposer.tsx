@@ -10,6 +10,7 @@ import { ContextStripMeter, ContextStripStatus } from '../history/ContextUsage';
 import { presentResendBand } from '../history/ResendBand';
 import { mountWorkspacePlace } from '../composer/WorkspacePlacePop';
 import { panel as panelRaw } from '../../composer-controls.mjs';
+import { viewRows } from '../../channels/agent-run.mjs';
 import { buildThreadContextView } from '../../channels/thread-context.mjs';
 import { mountMentionList } from './MentionList';
 import { getSelfPerson, personSrc } from '../parts/PersonFace';
@@ -682,7 +683,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     // プレビューで付けたコメントと書き込みは、送る文の末尾に [コメント N 件] として足す（メインの会話と同じ）。コメント・書き込みだけでも送れる
     const scope = commentScope?.() ?? null;
     const notes = scope ? host.previewComments?.get(scope) ?? [] : [];
-    const agentLang = host.state?.sessions?.find((s: Loose) => s.id === session()?.sessionId)?.agentLocale ?? lang;
+    const agentLang = viewRows(host).find((s: Loose) => s.id === session()?.sessionId)?.agentLocale ?? lang;
     // 送る前の写し。送れた後で、写した分だけを消す（送れなかったとき・送っている間に足した分は残す）
     const sentPreview = scope && host.previewComments?.snapshot ? { scope, sent: host.previewComments.snapshot(scope) } : null;
     const inks = scope ? sentInks(notes, inkEntries(scope, sentPreview?.sent?.ink ?? null, sentPreview?.sent?.inkMeta ?? null)) : [];

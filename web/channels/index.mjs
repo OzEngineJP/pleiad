@@ -116,10 +116,20 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   // 予定の全件（schedule.json の kind: 'send' と 'post'）。client の schedules の出来事のたびに入れ替わる。スレッドの入力欄の上の行が host.schedules() で読む
   let scheduleEntries = [];
   host.schedules = () => scheduleEntries;
-  // ほかのホストの面の会話の行は手元の一覧に無い。行を足してもらう口（手元の一覧を読み直す）は、手元の面でだけ使う
+  // ほかのホストの面の会話の行は手元の一覧に無い。行を足してもらう口は、そのホストの行の控え（web/host-rows.mjs）を読む
   const ensureListRowsBase = host.ensureListRows;
   if (typeof ensureListRowsBase === 'function') {
-    host.ensureListRows = (ids) => (viewHostId && !isOwnHost(viewHostId) ? Promise.resolve(false) : ensureListRowsBase(ids));
+    host.ensureListRows = (ids) => {
+      const at = viewHostId && !isOwnHost(viewHostId) ? viewHostId : null;
+      if (!at) return ensureListRowsBase(ids);
+      const missing = (ids ?? []).filter(id => !host.hostRows?.find(at, id));
+      if (!missing.length) return Promise.resolve(false);
+      return Promise.resolve(host.hostRows?.ensure(at)).then(() => {
+        const added = missing.some(id => host.hostRows?.find(at, id));
+        if (added) each('sessionRowsLoaded');   // 手元の sessionsRefreshed と違い、届いた知らせの値は捨てずに描き直すだけ
+        return added;
+      });
+    };
   }
   // ToDo（スレッドの頭、bot のページ）: ほかのホストの面なら、読み書き・作った会話を開く先をそのホストにする（呼んだ時の面で決める）
   const todoBase = host.todo;
@@ -851,14 +861,21 @@ export function mountClientChannels(ports) {
         // ほかのホストの面では、手元の一覧（行・名前）を読まず、そのホストの会話として開く
         openSession: async (sessionId) => {
           const at = remoteHost();
-          if (at) return nativeNavigation.open({ sessionId, hostId: at });
+          if (at) {
+            // そのホストの行で bot のスレッドの会話かを見る（手元の一覧は引かない）
+            await ports.hostRows?.ensure(at);
+            const remoteBot = ports.hostRows?.find(at, sessionId)?.bot;
+            return nativeNavigation.open(remoteBot?.channelId
+              ? { channelId: remoteBot.channelId, hostId: at, ...(remoteBot.threadId ? { threadId: remoteBot.threadId } : {}) }
+              : { sessionId, hostId: at });
+          }
           if (!state.sessions?.some(s => s.id === sessionId)) await ensureListRows([sessionId]);
           const bot = state.sessions?.find(s => s.id === sessionId)?.bot;
           return nativeNavigation.open(bot?.channelId ? { channelId: bot.channelId, ...(bot.threadId ? { threadId: bot.threadId } : {}) } : { sessionId });
         },
         waitMark: sessionId => todoWaitShown(activityForHost(remoteHost(), state, hostActivity, ownHostIdOrNull()), sessionId),
-        sessionTitle: (sessionId) => (remoteHost() ? '' : originTitle(state, sessionId)),
-        ensureRows: (ids) => (remoteHost() ? Promise.resolve(false) : ensureListRows(ids)),
+        sessionTitle: (sessionId) => originTitle(remoteHost() ? { sessions: ports.hostRows?.rows(remoteHost()) } : state, sessionId),
+        ensureRows: (ids) => (remoteHost() ? Promise.resolve(ports.hostRows?.ensure(remoteHost())).then(() => false) : ensureListRows(ids)),
         ...o,
         invoke: (op, args, options) => o.invokeOn(remoteHost(), op, args, {}, options),
         login: conversationSupport.plusLogin, notify, labelOf, logo: (backend) => backendLogo(backend, ''),

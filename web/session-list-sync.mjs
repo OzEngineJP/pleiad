@@ -595,6 +595,7 @@ export function mountSessionSidebar(ports) {
   return {
     sidebarActions, channelActions, overlays, side, listLoaded, threadIndex,
     loadThreadIndex, renderSessions, otherRows, carryNotice, listVisible,
+    otherRowMenu: (row, x, y) => otherRowActions.menu(row, x, y),
     dispose() {
       offWorkspace();
       offAccount?.();

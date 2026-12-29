@@ -209,7 +209,7 @@ export function mountMainSessionSettings(ports) {
     composerWait.hold(`✕ ${reason}`, actions);
   }
   function paintSettingsNotice() {
-    const s = state.sessions.find(s => s.id === state.current);
+    const s = ports.conversationRows.current();
     const next = s?.nextSettings;
     const pendingWorktree = Boolean(s?.unsent && s.worktreePending);
     // main が返答を終えて裏だけを待っている間（ターンの phase が waiting）は、送信が予約より先に今のターンへ届く（途中送信）。
@@ -354,7 +354,7 @@ export function mountMainSessionSettings(ports) {
     }
   };
   $("cancelSettings").onclick = () => {
-    const s = state.sessions.find(s => s.id === state.current);
+    const s = ports.conversationRows.current();
     if (s?.unsent && s.worktreePending) {
       s.worktreePending = false;
       reserveSettings({ worktreePending: false });

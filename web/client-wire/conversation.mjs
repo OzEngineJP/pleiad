@@ -11,6 +11,8 @@ import { createClientAgents } from '../client-agents.mjs';
 import { createHostAgents } from '../host-agents.mjs';
 import { createConversationRepository } from '../repository-status.mjs';
 import { createConversationCompaction } from '../ui/side-tools/conversation-context.mjs';
+import { createConversationRows } from '../conversation-rows.mjs';
+import { isOwnHost } from '../host-ref.mjs';
 import { app } from '../client-app.mjs';
 import { agentLogo } from '../side.mjs';
 
@@ -36,8 +38,24 @@ export function wireConversation() {
   app.sessionStore = createSessionStore({ cmd: app.requestHost, conversationOnly: () => app.runtime.conversationOnly });
   ({ outboxes: app.outboxes, receipts: app.receipts, saveReceipts: app.saveReceipts, refreshOutbox: app.refreshOutbox, settleReceipt: app.settleReceipt, cancelReceipt: app.cancelReceipt, receiptFor: app.receiptFor, sendingIds: app.sendingIds, unsentLocal: app.unsentLocal, conversationWrites: app.conversationWrites } = app.chatDelivery.initDelivery());
   app.sessionAccess = createSessionAccess(app.uiStore, app.sessionStore);
+  // 開いている会話のエージェントでできること。ほかのホストの会話は、そのホストのエージェントの一覧から読む（手元の値で代わりをしない）
+  app.currentCapsOf = id => {
+    const host = app.conversationRows.hostOf(app.sessionAccess.currentId());
+    return host ? app.hostAgents?.capsOn(host, id) ?? {} : app.capsOf(id);
+  };
+  // 会話の行は、自分のホストもほかのホストもここから引く（web/conversation-rows.mjs）
+  app.conversationRows = createConversationRows({
+    list: app.sessionAccess.sessions, currentId: app.sessionAccess.currentId,
+    currentHost: () => app.hostRouter?.currentHostId, isOwnHost,
+    knownHost: id => app.hostRouter?.knownHostOfSession(id),
+    held: (id, hostId) => app.openRemote?.peek(id, hostId),
+    hostRow: (hostId, id) => app.hostRows?.find(hostId, id),
+  });
   app.agents = createClientAgents({
     sessions: app.sessionAccess.sessions, currentId: app.sessionAccess.currentId, getDefaultBackend: () => app.state.backendId,
+    currentRow: () => app.conversationRows.current(),
+    remoteHost: () => app.conversationRows.hostOf(app.sessionAccess.currentId()),
+    remoteDefaultBackend: hostId => app.hostAgents?.defaultOn(hostId),
     fetchBackends: () => app.conversationRequests.backends(), beforeBrands: () => app.renameHandoffCards(),
     onBackends(backends) {
       app.state.backendId = backends.some(b => b.id === app.state.prefs.backend)
@@ -146,6 +164,8 @@ export function wireConversation() {
     get controls() { return app.controls; },
     get conversationRequests() { return app.conversationRequests; },
     get conversationSupport() { return app.conversationSupport; },
+    get conversationRows() { return app.conversationRows; },
+    get hostRows() { return app.hostRows; },
     createAbortConfirmation,
     // 動いている委譲の子の増減の合図（中断の確かめを開いている間、本文の子の数を描き直す）。解除する関数を返す
     watchBackground: (listener) => { app.channelTaskListeners.add(listener); return () => app.channelTaskListeners.delete(listener); },
@@ -232,7 +252,8 @@ export function wireConversation() {
   }));
 
   app.conversationCompaction = createConversationCompaction({
-    state: app.state, capsOf: app.capsOf, selectedBackend: app.selectedBackend, retiredHere: app.retiredHere,
+    state: app.state, capsOf: app.currentCapsOf, selectedBackend: app.selectedBackend, retiredHere: app.retiredHere,
+    currentRow: () => app.conversationRows.current(),
     get narrowView() { return app.narrowView; }, paintMoreEntry: app.paintMoreEntry, historyActions: app.historyActions, select: app.select, sys: (...args) => app.sys(...args),
     get onboarding() { return app.onboarding; },
   });
@@ -241,6 +262,7 @@ export function wireConversation() {
   ({
     paintable: app.paintable, paintCompactions: app.paintCompactions, closedQuestions: app.closedQuestions, acceptCompaction: app.acceptCompaction, acceptRebuild: app.acceptRebuild,
   } = createHistoryBoundaries({
+    get conversationRows() { return app.conversationRows; },
     $: app.$, get append() { return app.append; }, canCompactHere: app.canCompactHere, get filePreview() { return app.filePreview; }, fitPrompt: app.fitPrompt,
     historyBodies: app.historyBodies, paintContextStrip: app.paintContextStrip, paintedFloor: app.paintedFloor, requestCompaction: app.requestCompaction, state: app.state, submit: app.submit, thread: app.thread,
     agentLogo, get labelOf() { return app.labelOf; },

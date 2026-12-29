@@ -52,10 +52,11 @@ export function createConversationPanels(dependencies) {
     createRoot, mountLinkStatus, request: requestHost,
     currentSession: () => state.current,
     visibleSession,
-    workingDirectory: id => (id && id !== state.current ? state.sessions.find(session => session.id === id)?.cwd : null) ?? state.cwd,
+    workingDirectory: id => (id && id !== state.current ? dependencies.conversationRows.find(id)?.cwd : null) ?? state.cwd,
     getContext: anchor => dependencies.channelsUi.contextForPanel(anchor) ?? workContext(anchor ?? (inWorkModal() ? $('workBody') : null))
       ?? { sessionId: state.current, at: anchor?.closest('.m')?.dataset.at },
-    knownSession: id => state.sessions.some(session => session.id === id),
+    // 右の欄の行が指す会話は、欄を出している会話と同じホストのもの
+    knownSession: id => Boolean(dependencies.conversationRows.find(id, hostOfSession(visibleSession()) ?? '')),
     useFile: (file, id, element) => {
       if (inWorkModal(element) || dependencies.dialogPanelId === id) return dependencies.workComposer?.insert({ files: [file] });
       if (!attachHostFiles([file])) return false;
@@ -87,7 +88,7 @@ export function createConversationPanels(dependencies) {
     },
     contextOptions: {
       mountChanges: mountContextChanges, mountAmount: mountContextAmount, mountPlace: mountContextPlace, mountInstructions: mountContextInstructions,
-      session: () => state.sessions.find(s => s.id === state.current) ?? null,
+      session: () => dependencies.conversationRows.current(),
       info: () => state.contextInfoId === state.current ? state.contextInfo : null,
       refreshInfo: force => refreshContextInfo({ force }), openSettings: openContextPage, labelOf,
       isRunning: () => Boolean(state.current && dependencies.isRunningHere()),
@@ -297,7 +298,9 @@ export function createConversationPanels(dependencies) {
     // ToDo の未確認の変更（AI が変えた項目）も、狭い画面では ⋮ の点で知らせる（web/session-todo.mjs）
     const changed = narrowView.matches && !!state.current && (!!state.contextInfo?.changed?.differs || (repository.git?.dirty ?? 0) > 0 || dependencies.sessionTodo.hasUnseen());
     // 「…」は一覧に載っている会話だけ（脇の行の「…」と同じメニュー）。700px 以下は新しい会話でも出す。通話の入口が ⋮ だけのため（2026-12-09）
-    const listed = state.sessions.some(x => x.id === state.current);
+    // ほかのホストの会話は、700px を超える幅では脇の同じ行のメニューを開く（web/history/title.mjs）ので、脇の行があるかで決める
+    const host = dependencies.conversationRows.hostOf(state.current);
+    const listed = Boolean(host ? dependencies.otherRows?.find(host, state.current) : dependencies.conversationRows.current());
     updateHeaderEntry('more', { hidden: !listed && !narrowView.matches, changed });
   }
 
@@ -370,7 +373,9 @@ export function createConversationPanels(dependencies) {
           saving = true; failure = ''; paint();
           try {
             const saved = await historyActions.setAutoCompactionOff(sessionId, off);
-            info.session.autoCompactionOff = saved.off; renderSessions();
+            // 行がまだ読めていなくても、保存は済んでいる（失敗と言わない）
+            if (info.session) info.session.autoCompactionOff = saved.off;
+            renderSessions();
           } catch (e) { failure = t('compaction.settingFailed', { error: e.message }); }
           finally {
             saving = false;
@@ -559,12 +564,14 @@ export function createConversationPanels(dependencies) {
       // 取り込みを頼む: 取り込む役（委譲の子なら依頼元、人が分けた会話ならその会話）へ依頼文を送る
       ask: async (row) => {
         if (!row.mergeSessionId) return null;
-        const title = state.sessions.find((s) => s.id === row.mergeSessionId)?.title ?? '';
+        // 依頼先は、欄を出している会話と同じホストの会話
+        const host = hostOfSession(visibleSession()) ?? '';
+        const title = dependencies.conversationRows.find(row.mergeSessionId, host)?.title ?? '';
         const messageId = randomId();
-        await requestHost('sendMessage', { sessionId: row.mergeSessionId, messageId, prompt: askText(row) });
-        return { title: title === '(no title)' ? '' : title, messageId, sessionId: row.mergeSessionId };
+        await requestHost('sendMessage', { sessionId: row.mergeSessionId, messageId, prompt: askText(row), ...(host && !isOwnHost(host) ? { hostId: host } : {}) });
+        return { title: title === '(no title)' ? '' : title, messageId, sessionId: row.mergeSessionId, ...(host && !isOwnHost(host) ? { hostId: host } : {}) };
       },
-      unask: (sent) => requestHost('messageAction', { sessionId: sent.sessionId, messageId: sent.messageId, action: 'cancel' }).then(() => true, () => false),
+      unask: (sent) => requestHost('messageAction', { sessionId: sent.sessionId, messageId: sent.messageId, action: 'cancel', ...(sent.hostId ? { hostId: sent.hostId } : {}) }).then(() => true, () => false),
       archive: sideTools.worktrees.archive,
       restore: (row, ref, sessionId = state.current) => sideTools.worktrees.restore(sessionId, ref).then(() => true, () => false),
     };

@@ -9,6 +9,7 @@ import { createSessionSettings } from '../../web/ui/data/session-settings.mjs';
 import { createClientRuntime } from '../../web/client-runtime.mjs';
 import { endpointOf } from '../../web/agent-connections.mjs';
 import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
+import { testRows } from '../lib/conversation-rows.mjs';
 
 export const name = 'agent-accounts-ui';
 export const title = 'Account request cache, composer account policy and client synchronization keep stale responses apart (the panel itself: tests/browser/react-agent-accounts.test.tsx)';
@@ -89,6 +90,7 @@ export default async function test(t) {
       const sessionStore = createSessionStore({ cmd: effortCmd });
       const runtime = createClientRuntime({ isConnected: () => true });
       const ports = { ...state, runtime, sessionStore, draftView: () => ({}), endpointOf,
+        get conversationRows() { return testRows(ports); },
         vocabKey, vocabReady, defaultModelOf, effortsLoader, effortsView, noEfforts: () => ({ '': {} }),
         justCreated: () => false, activeBackendId: () => 'codex', turnSettings: createSessionSettings({}),
         capsOf: () => ({ accounts: 'agent', compatEndpoints: false }),

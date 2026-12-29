@@ -39,7 +39,7 @@ import { announce } from '../message-actions.mjs';
 import { penGlyph, saveTail } from '../resend-band.mjs';
 import { removePost, watchRemovals, maskPending, shownRows } from './post-removal.mjs';
 import { show as showRow, hide as hideRow, swap as swapRow } from '../motion.mjs';
-import { runVocab } from './agent-run.mjs';
+import { runVocab, viewRows } from './agent-run.mjs';
 import { ARCHIVE_STATUS } from './thread-statuses.mjs';
 import { threadMenuItems, statusMenuItems, threadWrites, threadActs, UNDO_MS } from './thread-menu.mjs';
 import { hostOrOwnOrNull, isOtherHost, ownHostIdOrNull } from '../host-ref.mjs';
@@ -267,7 +267,7 @@ export function createFeed(services) {
     marksOf: (id) => threadMarks('post', id),
     // 一覧を閉じて一部だけ読んでいる間は行が無いことがある: 足してもらい、届いたら名前を描き直す
     sessionTitle: (id) => {
-      const title = host.state?.sessions?.find((s) => s.id === id)?.title ?? null;
+      const title = viewRows(host).find((s) => s.id === id)?.title ?? null;
       if (title == null && id) void host.ensureListRows?.([id]).then((added) => { if (added && S.ready && !root.hidden) repaintAll(); });
       return title;
     },

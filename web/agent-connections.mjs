@@ -311,7 +311,7 @@ export function createAgentAuthentication(dependencies) {
     if (!data || state.current !== sessionId || !m.isConnected) return false;
     const index = data.messages.findIndex((x) => x.uuid === m.dataset.uuid);
     if (index < 0) return confirm();
-    const tail = tailInfo(data.messages, index, { running: (dependencies.currentActivity?.() ?? state).runningIds.has(sessionId), forkOnly: Boolean(state.sessions.find((x) => x.id === sessionId)?.delegation) });
+    const tail = tailInfo(data.messages, index, { running: (dependencies.currentActivity?.() ?? state).runningIds.has(sessionId), forkOnly: Boolean(dependencies.conversationRows.find(sessionId)?.delegation) });
     if (tail.users > 0 || tail.running || tail.forkOnly || tail.files) return confirm();
     return rewindSend({ m, source: sessionId, tail, text: data.messages[index].text ?? '', attached: messageAttachments(data, index),
       after: auto ? () => placeResentNote(auth, agent) : null });
@@ -384,12 +384,21 @@ export function createAgentAuthentication(dependencies) {
    */
   function noteEndpointFailure(card, result, sessionId = state.current) {
     if (!card || !(result?.isError ?? result?.is_error) || !/^(WebSearch|webSearch|web_search)$/.test(card.dataset?.tool ?? "")) return;
-    const s = state.sessions.find((x) => x.id === sessionId);
-    const e = s?.compatEndpoint ? dependencies.compatEndpoints.get(s.compatEndpoint) : null;
-    if (!e || card.querySelector(".tc-endpoint-note")) return;
-    const note = el("p", "tc-endpoint-note", t("chat.endpoint.noWebSearch", { name: e.name }));
+    const s = dependencies.conversationRows.find(sessionId);
+    if (!s?.compatEndpoint) return;
+    const host = dependencies.conversationRows.hostOf(sessionId);
+    if (!host) return paintEndpointNote(card, dependencies.compatEndpoints.get(s.compatEndpoint), e => openAgentConns(e.agent));
+    // ほかのホストの会話の接続先は、そのホストの一覧から名前を引く。接続先の設定はその PC のものなので、「詳細」はそこを開く口へ案内する
+    dependencies.requestHost('compatEndpoints', { hostId: host })
+      .then(r => paintEndpointNote(card, r?.endpoints?.find(e => e.id === s.compatEndpoint), () => dependencies.settingsConnection.openSettings('remote')))
+      .catch(() => {});
+  }
+
+  function paintEndpointNote(card, endpoint, openDetails) {
+    if (!endpoint || card.querySelector(".tc-endpoint-note")) return;
+    const note = el("p", "tc-endpoint-note", t("chat.endpoint.noWebSearch", { name: endpoint.name }));
     const more = el("button", "clink", t("chat.endpoint.details")); more.type = "button";
-    more.onclick = () => openAgentConns(e.agent);
+    more.onclick = () => openDetails(endpoint);
     note.append(" ", more);
     card.append(note);   // 畳んだ詳細（details）の外に置く。畳んでいても見える
   }

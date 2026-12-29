@@ -50,7 +50,7 @@ export function createChatVoice(ports) {
       botCall() {
         const id = ports.current;
         if (!id) return null;
-        const session = ports.sessions.find(s => s.id === id);
+        const session = ports.conversationRows.find(id);
         return ports.channelsUi?.botCall(ports.hostOfSession(id), session?.bot);
       },
       header: document.querySelector('body > main > header.top'), headerBefore: ports.$('todoEntry'),
@@ -80,7 +80,7 @@ export function createChatVoice(ports) {
       canSend: sameHost, signal: chatSignal,
       operations: ports.conversationRequests, randomId, freshId: () => ports.freshSessionId, delivery: voiceDelivery,
       currentId: () => ports.current,
-      isDeletedBot: id => ports.sessions.find(s => s.id === id)?.deletedBot,
+      isDeletedBot: id => ports.conversationRows.find(id)?.deletedBot,
       ensureSession: async () => {
         const id = ports.current ?? await (ports.creatingSession ?? ports.startNew());
         return ports.current === id ? id : null;
