@@ -7,6 +7,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { pathKey } from '../../core/cli-launcher.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
+import { waitFor } from '../lib/holder-harness.mjs';
 import { open } from '../lib/ws-client.mjs';
 import { setUpdateMode, updateRuns, writeUpdatableCli } from '../lib/fake-updatable-cli.mjs';
 
@@ -37,7 +38,8 @@ export default async function (t) {
   const env = {
     PLEIAD_BACKENDS: 'claude,codex', PLEIAD_CLI_PUBLISHED_REGISTRY: `http://127.0.0.1:${registry.address().port}`,
     HOME: home, USERPROFILE: home, CODEX_HOME: path.join(home, '.codex'), CLAUDE_CONFIG_DIR: path.join(home, '.claude'),
-    LOCALAPPDATA: path.join(home, 'AppData', 'Local'), APPDATA: path.join(home, 'AppData', 'Roaming'),
+    // Windows のストアにある実物は候補に含めない。
+    LOCALAPPDATA: '', APPDATA: path.join(home, 'AppData', 'Roaming'),
     [pathKey(process.env)]: [claudeDir, codexDir].join(path.delimiter), PLEIAD_CODEX_BIN: '', PLEIAD_CLAUDE_BIN: '',
     FAKE_CODEX_LOG: path.join(scratch, 'fake-codex.jsonl'), FAKE_CODEX_STATE_DIR: stateDir,
   };
@@ -69,7 +71,18 @@ export default async function (t) {
     const pressed = [a.cmd('cliUpdate', { backend: 'claude' }), a.cmd('cliUpdate', { backend: 'claude' }), b.cmd('cliUpdate', { backend: 'claude' })];
     await b.waitFor(statusEvent('claude', s => s.update?.state === 'running'), { ms: WAIT, from: fromB });
     t.ok('更新中は、押していない画面にも出る', true);
-    await fs.writeFile(path.join(claudeDir, 'go'), '');
+    await waitFor(() => updateRuns(claudeDir).length > before);
+    await fs.unlink(claude);
+    try {
+      const during = await b.cmd('cliSelectionStatus', { backend: 'claude' });
+      const auth = await b.cmd('authStatus', { backend: 'claude', probe: true });
+      const setup = await b.cmd('onboardingStatus');
+      t.ok('入れ替え中も更新前の版を返す', during.effective?.version === OLD);
+      t.ok('入れ替え中も認証の確認で未インストールにしない', auth.installed === true);
+      t.ok('入れ替え中もセットアップではインストール済み', setup.agents.find(x => x.id === 'claude')?.installed === true);
+    } finally {
+      await fs.writeFile(path.join(claudeDir, 'go'), '');
+    }
     const results = await Promise.all(pressed);
     t.ok('重なった操作: 1 回だけ走り、全部が同じ結果を受け取る', updateRuns(claudeDir).length === before + 1 && results.every(r => r.effective.version === NEW && r.update === null && r.newerVersion === null),
       JSON.stringify({ runs: updateRuns(claudeDir).length - before, results: results.map(r => r.update) }));
@@ -102,6 +115,12 @@ export default async function (t) {
     t.ok('手で選んだ古い版で動いている', status.mode === 'custom' && status.effective.version === OLD && Boolean(status.runningExecutable?.path), JSON.stringify({ mode: status.mode, running: status.runningExecutable }));
     status = await a.cmd('cliUpdate', { backend: 'codex' });
     t.ok('手で選んだ実行ファイル: 選んだパスのまま、切り替えを待つ', status.effective.version === NEW && status.mode === 'custom' && status.pending?.automatic === false && status.pending.path === status.selected, JSON.stringify({ pending: status.pending, running: status.runningExecutable }));
+
+    writeUpdatableCli(claudeDir, 'claude', OLD, NEW);
+    setUpdateMode(claudeDir, 'remove');
+    status = await a.cmd('cliUpdate', { backend: 'claude' });
+    const missing = await b.cmd('authStatus', { backend: 'claude' });
+    t.ok('失敗してファイルが戻らなければ未インストールになる', !status.effective && missing.installed === false);
 
     // ---- 環境変数で固定した実行ファイルには出さず、呼ばれても走らせない。前の失敗・更新中も残らない
     writeUpdatableCli(claudeDir, 'claude', OLD, NEW);

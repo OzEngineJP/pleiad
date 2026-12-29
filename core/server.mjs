@@ -6023,7 +6023,7 @@ async function cliSelectionStatus(backendId) {
   const state = cliSelectionState(backend.id);
   const publishedVersion = readPublishedCliVersion(backend.id);
   refreshPublishedCli(backend.id);
-  const info = await backend.cliSelection.inspect({ log: () => {}, publishedVersion });   // 探索は 1 回。下の状態（動いている版との比べ）にも同じ結果を渡す
+  const info = state.beforeUpdate?.info ?? await backend.cliSelection.inspect({ log: () => {}, publishedVersion });   // 探索は 1 回。下の状態（動いている版との比べ）にも同じ結果を渡す
   const running = runningCliConversations(backend.id).length;
   return fillCliExecutableState(backend, info, {
     mode: info.mode,
@@ -6204,7 +6204,11 @@ async function updateCliNow(backendId) {
   const backend = cliSelectionBackend(backendId);
   if (!backend) throw new Error(t('agents.unknown'));
   const state = cliSelectionState(backend.id);
-  state.updating ??= runCliUpdate(backend, state).finally(() => { state.updating = null; });
+  state.updating ??= runCliUpdate(backend, state).finally(() => {
+    state.beforeUpdate = null;
+    state.lastAuth = null;
+    state.updating = null;
+  });
   await state.updating;
   return emitCliStatus(backend.id);
 }
@@ -6215,7 +6219,10 @@ async function runCliUpdate(backend, state) {
   const info = inspect();
   if (!info.newerVersion || info.mode === 'env' || !cliUpdatePlan(backend.id, info.effective)?.runnable) return;
   state.updateFailure = null;
-  // 更新中の印（state.updating）が置かれてから流す
+  // npm が実行ファイルを外している間も、画面には更新直前の状態を返す。更新の成否の判定は実物を読む。
+  const installed = installation(backend.id);
+  // 認証をここで取り直すと、入れ替える直前に Codex のプロセスを起動してしまう。
+  state.beforeUpdate = { info, installed, auth: state.lastAuth ?? { supported: true, ...installed } };
   await Promise.resolve();
   await emitCliStatus(backend.id);
   const result = await updateCli(backend.id, { inspect }).catch(() => ({ ok: false, reason: 'failed' }));
@@ -8650,6 +8657,8 @@ const opsAgents = {
   // 認証はエージェントごとに持ち方が違う。持たないものは supported:false を返す（web はボタンごと隠す）
   authStatus: async (id, probe = false) => {
     const backend = await pickBackend(null, id);
+    const before = cliSelections.get(backend.id)?.beforeUpdate;
+    if (before) return { backend: backend.id, status: before.auth };
     const installed = installation(backend.id, { forceProbe: probe });
     // Claude Agent SDK の取得の状態（Claude だけ。配布物は SDK を持たない）。CLI の有無・ログインと別に出す
     const sdk = backend.sdk ? { sdk: backend.sdk.status() } : {};
@@ -8663,7 +8672,9 @@ const opsAgents = {
     const expired = auth.loggedIn && authExpired.has(backend.id) ? { expired: true } : {};
     // Pleiad に登録したアカウント（トークン・資格情報）で会話が走る人は、CLI のログインが無くても使えるかもしれない（画面は「使えるかもしれない」に数える）
     const accountReady = !auth.loggedIn && (await accountRows(backend).catch(() => [])).some(a => a.ready) ? { accountReady: true } : {};
-    return { backend: backend.id, status: { supported: true, ...installed, ...auth, ...where, ...expired, ...accountReady, ...sdk } };
+    const status = { supported: true, ...installed, ...auth, ...where, ...expired, ...accountReady, ...sdk };
+    if (backend.cliSelection) cliSelectionState(backend.id).lastAuth = status;
+    return { backend: backend.id, status };
   },
 };
 
@@ -17114,7 +17125,7 @@ wss.on("connection", (ws, req) => {
         case "onboardingStatus":
           return reply(true, {
             homeDir: os.homedir(),
-            agents: listBackends().map(b => ({ id: b.id, label: b.label, description: b.description ?? "", ...installation(b.id) })),
+            agents: listBackends().map(b => ({ id: b.id, label: b.label, description: b.description ?? "", ...(cliSelections.get(b.id)?.beforeUpdate?.installed ?? installation(b.id)) })),
             ...(await readOnboarding()),
             ...(BOOT_ENV.PLEIAD_KIND === 'cloud' && { skipOnboarding: true }),
           });
