@@ -54,7 +54,7 @@ export const STOPPED_CLOUD_AGENTS = [
       "handover": true,
       "browser": true,
       "plyControl": true,
-      "secrets": false,
+      "secrets": true,
       "visualize": true,
       "hooks": true,
       "usage": false,
