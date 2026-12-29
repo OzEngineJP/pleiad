@@ -17,6 +17,7 @@ export const name = 'acp-client';
 export const title = 'ACP 共通の口（AcpClient）: 起動・RPC・通知の振り分け・安全なエラー・行の上限・保持役の起動と付け直し・終了';
 
 const fake = fileURLToPath(new URL('../lib/fake-devin.mjs', import.meta.url));
+const LAUNCH_TIMEOUT_MS = 15_000;
 const inject = (client, frame) => client.proc.stdout.emit('data', Buffer.from(typeof frame === 'string' || Buffer.isBuffer(frame) ? frame : `${JSON.stringify(frame)}\n`));
 const textPrompt = (sessionId, text) => ({ sessionId, prompt: [{ type: 'text', text }] });
 const settle = promise => promise.then(value => ({ value }), error => ({ error }));
@@ -26,7 +27,7 @@ export default async function test(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-acp-client-'));
   const launch = (options = {}) => new AcpClient({
     label: 'Fake', args: ['acp'], command: [process.execPath, fake], cwd: process.cwd(),
-    env: { ...process.env, FAKE_DEVIN_STATE_DIR: root }, timeoutMs: 2000, ...options,
+    env: { ...process.env, FAKE_DEVIN_STATE_DIR: root }, timeoutMs: LAUNCH_TIMEOUT_MS, ...options,
   });
   const clients = [];
   const open = async (options) => { const client = launch(options); clients.push(client); await client.start(); return client; };

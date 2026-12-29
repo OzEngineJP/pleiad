@@ -85,7 +85,10 @@ export function createWorkControls(h) {
     const modes = vocab?.modes ?? {};
     // 委譲で worktree を割り当てられた子は、作業場所を「元の場所 ⑂ worktree」で読み取りだけ出す（戻す・替えるは出さない）
     const endpoint = s.backend ? h.endpointView(s.backend, s.endpoint) : null;
-    const wt = h.item(childId)?.worktree;
+    const item = h.item(childId);
+    // タスクの承認モードは表示だけに使う。行が無いときの送信はサーバーの保存値に任せる。
+    const mode = s.mode || item?.mode || '';
+    const wt = item?.worktree;
     const split = wt?.origin ? { origin: wt.origin, branch: wt.branch ?? '', path: wt.path ?? '' } : null;
     return {
       cwd: s.cwd, recent: h.recent(), cwdDisabled: Boolean(split),
@@ -97,7 +100,7 @@ export function createWorkControls(h) {
         measured: h.measured?.(childId) ?? null, known: endpoint?.row?.options?.contextTokens ?? null, value: s.contextLimit, loading: !vocab }),
       accounts: s.backend ? h.accounts(s.backend, s.account, s.model || models['']?.resolvesTo) : null, account: s.account,
       endpoint,
-      modes, modesPending: !vocab, mode: s.mode || (Object.keys(modes)[0] ?? ''),
+      modes, modesPending: !vocab || !mode, mode,
       // 子のエージェントは決まっている。面の頭にはロゴと名前だけを出す（Channels のスレッドの面と同じ）
       destination: { sent: true, bot: null, backendLabel: h.labelOf },
       git: null, worktree: split ? { current: split, canSplit: false } : null, worktreePending: false, worktreeBusy: null, worktreeCheck: 'confirmed',

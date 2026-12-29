@@ -3,6 +3,7 @@
 // バックエンドが本文そのものを題として返す会話（Claude の firstPrompt・Codex の preview・Antigravity の最初の発言）に使う。
 // 人が付けた題（customTitle・保存済みの title）には通さない。
 import { ATTACHMENT_LINE } from '../web/timeline.mjs';
+import { beforeCut } from '../web/before-cut.mjs';
 
 const TITLE_LIMIT = 80;
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
@@ -35,7 +36,8 @@ export function promptTitle(text, { limit = TITLE_LIMIT, firstLine = false } = {
   let firstAttachment = '';
   let fence = null;
   let length = 0;
-  const source = String(text ?? '');
+  // 記号を外して切る前に伏せる（外した後・切った後の字は、秘密の値と一致しなくなる）
+  const source = beforeCut(String(text ?? ''));
   const line = /([^\r\n]*)(?:\r\n?|\n|$)/g;
   const plain = (raw) => plainLine(firstLine ? raw.replace(/!\[[^\]]*\]\([^)]*\)/g, '') : raw);
   scan: while (line.lastIndex < source.length) {

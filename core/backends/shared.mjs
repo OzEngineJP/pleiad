@@ -1,6 +1,7 @@
 // バックエンドが共通で使う小さな定数と道具。SDK にもネットワークにも依存しない。
 import { PR_URL } from "../git-timeline.mjs";
 import { isPleiadDelegateToolName } from "../../web/delegate-result.mjs";
+import { beforeCut } from "../../web/before-cut.mjs";
 
 // ツールの結果は数百 KB になることがある。表示に要るのは行数・件数・成否と先頭だけなので
 // （web/render.mjs の applyToolResult は全文を出さない）、**履歴に残す時点で**切っておく。
@@ -23,7 +24,9 @@ export function cutToolResult(name, result, notice) {
  * （gh pr create は作った PR の URL を最後に出す。切ると履歴から PR が拾えなくなる。docs/specs/web.md）。
  */
 export function cutText(text, max, notice) {
-  const s = String(text ?? "");
+  let s = String(text ?? "");
+  if (s.length <= max) return s;
+  s = beforeCut(s);   // 切れ目にまたがる秘密の値の前半を残さない
   if (s.length <= max) return s;
   const urls = [...s.slice(max).matchAll(new RegExp(PR_URL.source, "g"))];
   return s.slice(0, max) + notice + (urls.length ? `

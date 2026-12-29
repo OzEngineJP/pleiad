@@ -38,6 +38,7 @@ export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
     plyInstructions: true,
     plyControl: true,
     plyShell: true,
+    secrets: true,           // 値は pleiad_shell の環境変数にだけ入る（自前のシェルは持たない）。CLI には名前の一覧の文だけを渡す
     nativeShellOff: impossible('The stdio integration uses the Pleiad shell and does not expose the native shell', 'design'),
     nativeMcpOff: impossible('The stdio integration only loads MCP servers provided by Pleiad', 'design'),
     compatEndpoints: true,
