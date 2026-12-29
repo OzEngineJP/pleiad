@@ -738,6 +738,47 @@ test('adding a level opens its name for editing, and ten levels are the most', a
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'routing.settings.addLevel' }).disabled).toBe(true);
 });
 
+// ---- 作業の種類
+
+test('a kind row picks a level per difficulty, edits its name and description, and is added and deleted with a confirmation', async () => {
+  const server = createServer();
+  const { showMenu } = await mount(server);
+  const cells = () => [...document.querySelectorAll<HTMLButtonElement>('.rt-cell')];
+  fireEvent.click(cells()[0]);
+  const levels = showMenu.mock.calls.at(-1)![2] as { checked: boolean; onClick: () => void }[];
+  expect(levels.map(level => level.checked)).toEqual([true, false]);
+  await act(async () => { levels[1].onClick(); });
+  await waitFor(() => expect(server.stored.table.trivial).toEqual(['t2', 't1', 't2']));
+
+  const kindButtons = () => [...document.querySelectorAll<HTMLButtonElement>('.rt-kind')];
+  fireEvent.click(kindButtons()[0]);
+  const deleteButton = () => screen.getByRole<HTMLButtonElement>('button', { name: 'routing.settings.kindDelete' });
+  // 最後の 1 つは消せない
+  expect(deleteButton().disabled).toBe(true);
+  const nameField = screen.getByLabelText<HTMLInputElement>('routing.settings.kindName');
+  fireEvent.change(nameField, { target: { value: 'Chores' } });
+  fireEvent.blur(nameField);
+  await waitFor(() => expect(server.stored.kinds[0].name).toBe('Chores'));
+  const description = document.querySelector<HTMLTextAreaElement>('.rt-kind-card textarea')!;
+  expect(description.maxLength).toBe(300);
+  fireEvent.change(description, { target: { value: 'Small jobs' } });
+  fireEvent.blur(description);
+  await waitFor(() => expect(server.stored.kinds[0].desc).toBe('Small jobs'));
+
+  fireEvent.click(screen.getByRole('button', { name: 'routing.settings.kindAdd' }));
+  await waitFor(() => expect(kindButtons()).toHaveLength(2));
+  const added = server.stored.kinds[1].id;
+  expect(server.stored.table[added]).toEqual(['t2', 't2', 't2']);
+  fireEvent.click(deleteButton());
+  await waitFor(() => expect(document.activeElement?.textContent).toBe('routing.settings.delCancel'));
+  fireEvent.click(screen.getByRole('button', { name: 'routing.settings.delCancel' }));
+  expect(kindButtons()).toHaveLength(2);
+  fireEvent.click(deleteButton());
+  fireEvent.click(screen.getByRole('button', { name: 'routing.settings.delYes' }));
+  await waitFor(() => expect(kindButtons()).toHaveLength(1));
+  expect(server.stored.kinds.map((kind: Json) => kind.name)).toEqual(['Chores']);
+});
+
 // ---- タブ（段 2 の枠が 1 つずつ開く。上のスイッチと警告は共有する）
 
 test('a tab shows only its own body under the shared switch, and a warning moves to the tab that fixes it', async () => {

@@ -1576,6 +1576,9 @@ test('computer access saves enabled/allowAllApps flags, adds apps, and hides lis
         alwaysAllowed: [expect.objectContaining({ id: 'exe:c:/windows/system32/notepad.exe', kind: 'exe', name: 'Notepad' })],
       }),
     });
+    expect(screen.getByText('C:\\Windows\\System32\\notepad.exe')).toBeDefined();
+    await act(async () => { fireEvent.click(document.querySelector('.oa-ent .oa-remove')!); });
+    expect(host.request).toHaveBeenLastCalledWith('setPref', { key: 'computerUse', value: expect.objectContaining({ alwaysAllowed: [] }) });
     await act(async () => { fireEvent.change(access, { target: { value: 'always' } }); });
     expect(host.request).toHaveBeenCalledWith('setPref', {
       key: 'computerUse',

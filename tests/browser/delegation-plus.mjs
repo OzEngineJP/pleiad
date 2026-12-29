@@ -1,7 +1,7 @@
-// 設定 › 委譲「委譲先の自動選択に使うキー」の打鍵（実ブラウザー）:
-//   ラジオは 1 つだけ選べる。Pleiad Plus が上・OpenRouter が下。状態ごとの右（メール・上限の文言・ログインの案内・
-//   「Pleiad Plus を使っていません」）と選べるか。Plus を選ぶと OpenRouter の印が消え、その逆も。
-//   未ログインの「ログイン」は Plus のログイン（外に開く URL を記録）を始める。state: off / PLEIAD_PLUS=0 では行ごと出ない。
+// 設定 › 委譲 › 詳細「使う AI」の打鍵（実ブラウザー）:
+//   1 つの選択に Pleiad Plus・登録したキー・「キーを登録…」が並び、選べるのは 1 つだけ。Plus の状態（メール・上限・未契約）は
+//   メニューの項目の 2 行目に、選んだ Plus が使えない理由と直す操作は行の説明に出る。
+//   未ログインの「Pleiad Plus にログイン…」は Plus のログイン（外に開く URL を記録）を始める。state: off / PLEIAD_PLUS=0 では Plus を出さない。
 // 偽の Plus（tests/lib/fake-plus.mjs）だけと話す。実行: node tests/browser/delegation-plus.mjs
 //   DELEG_PLUS_SHOTS=<ディレクトリ> で場面ごとの画像を撮る。
 import fs from 'node:fs';
@@ -50,10 +50,25 @@ async function nextExternal() {
   }
 }
 
-const plusRow = page => page.locator('#delegationPanel .rm-opt', { hasText: 'Pleiad Plus' });
-const orRow = page => page.locator('#delegationPanel .rm-opt', { hasText: 'OpenRouter' });
-const checked = async loc => (await loc.getAttribute('aria-checked')) === 'true';
-const selectable = async loc => (await loc.getAttribute('aria-disabled')) !== 'true';
+const aiRow = page => page.locator('#delegationPanel .setting-row', { has: page.locator('.ai-choice-btn:not(.rt-judge)') });
+const aiButton = page => page.locator('#delegationPanel .ai-choice-btn:not(.rt-judge)');
+const chosen = async page => (await aiButton(page).innerText()).trim();
+const menuItems = page => page.getByRole('menu', { name: '使う AI' }).locator(':is([role=menuitem],[role=menuitemradio])');
+/** 選択を開いて項目を読む。keep でなければ Esc で閉じる */
+async function choices(page, { keep = false } = {}) {
+  if (!(await menuItems(page).count())) await aiButton(page).click();
+  await menuItems(page).first().waitFor();
+  const list = await menuItems(page).evaluateAll(rows => rows.map(row => ({ name: row.querySelector('.lbl').textContent,
+    note: row.querySelector('.note')?.textContent ?? '', checked: row.getAttribute('aria-checked') === 'true',
+    selectable: !row.disabled && row.getAttribute('aria-disabled') !== 'true' })));
+  if (!keep) { await page.keyboard.press('Escape'); await menuItems(page).first().waitFor({ state: 'detached' }); }
+  return list;
+}
+const plusOf = list => list.find(one => one.name === 'Pleiad Plus') ?? null;
+async function pick(page, name) {
+  await choices(page, { keep: true });
+  await menuItems(page).filter({ hasText: name }).first().click();
+}
 
 async function prepareHost({ port, token }) {
   const client = await open({ port, token });
@@ -75,7 +90,9 @@ async function newPage(ctx, url) {
 async function openDelegation(page) {
   await page.locator('#settings').click();
   await page.locator('#settingsNav #delegationTab').click();
-  await page.waitForSelector('#delegationPanel .rm-opts');
+  const detail = page.locator('#settingsView').getByRole('tab', { name: '詳細', exact: true });
+  if (await detail.count()) await detail.click();
+  await aiButton(page).waitFor();
 }
 
 try {
@@ -102,7 +119,7 @@ try {
     let signedIn = false;
     for (let i = 0; i < 150; i++) { if ((await admin.cmd('plusStatus')).signedIn) { signedIn = true; break; } await new Promise(r => setTimeout(r, 100)); }
     if (!signedIn) throw new Error('plusStatus.signedIn にならない ' + JSON.stringify(await admin.cmd('plusStatus')));
-    await page.waitForSelector('#delegationPanel .rm-opt >> text=user@example.com', { timeout: 15_000 });
+    await until(async () => plusOf(await choices(page))?.note.includes('user@example.com'), '入り直したメール');
     await ext.close();
   }
   /** 設定 › Pleiad Plus のログイン・ログアウトで入れ替える（行の無い状態を作るとき） */
@@ -128,61 +145,56 @@ try {
     throw new Error(`timeout: ${label} ${JSON.stringify(last ?? null)}`);
   };
 
-  // ---- 1. ログインしていない: 「ログインしていません · ログイン」・選べない ----
+  // ---- 1. ログインしていない: Plus は選べず、「Pleiad Plus にログイン…」が並ぶ ----
   {
-    const row = plusRow(page);
-    ok('未ログイン: Pleiad Plus の行が OpenRouter の上', (await page.locator('#delegationPanel .rm-opt').first().innerText()).includes('Pleiad Plus'));
-    ok('未ログイン: 「ログインしていません · ログイン」', (await row.innerText()).includes('ログインしていません') && (await row.innerText()).includes('ログイン'));
-    ok('未ログイン: 選べない・印も無い', !(await selectable(row)) && !(await checked(row)));
-    ok('未ログイン: OpenRouter は「キーを選ぶ」', (await orRow(page).innerText()).includes('キーを選ぶ'));
+    const list = await choices(page);
+    ok('未ログイン: 先頭は「Pleiad Plus にログイン…」', list[0]?.name === 'Pleiad Plus にログイン…', JSON.stringify(list));
+    ok('未ログイン: Pleiad Plus は選べる項目に無い', !plusOf(list), JSON.stringify(list));
+    ok('未ログイン: キーが無ければ「使わない」のままで、「キーを登録…」がある', (await chosen(page)) === '使わない' && list.at(-1).name === 'キーを登録…', JSON.stringify(list));
+    ok('選ぶ前から、何をどこへ送るかを出す', (await aiRow(page).innerText()).includes('依頼文と作業の種類を OpenRouter に送ります'), await aiRow(page).innerText());
     await shot(page, 'signed-out');
   }
 
-  // ---- 2. 行の「ログイン」→ Plus のログインが始まる ----
+  // ---- 2. 「Pleiad Plus にログイン…」→ Plus のログインが始まる ----
   {
-    await plusRow(page).locator('button[data-fk="plusLogin"]').dispatchEvent('click');   // 行は aria-disabled でもリンクは押せる
+    await pick(page, 'Pleiad Plus にログイン…');
     const loginUrl = await nextExternal();
-    ok('行の「ログイン」は Plus のログインを始める（外へ開く）', loginUrl.startsWith(`${plus.url}/login`), loginUrl);
+    ok('「Pleiad Plus にログイン…」は Plus のログインを始める（外へ開く）', loginUrl.startsWith(`${plus.url}/login`), loginUrl);
     const ext = await ctx.newPage();
     plus.state.accounts['user-1'] = PLUS_ACCOUNT;
     for (let i = 0; i < 3 && !(await ext.goto(loginUrl, { waitUntil: 'commit', timeout: 10_000 }).then(() => true).catch(() => false)); i++);
     await ext.waitForURL('**/callback*', { timeout: 15_000 }).catch(() => {});
-    await until(async () => (await plusRow(page).innerText()).includes('user@example.com'), 'メールが見える');
+    await until(async () => plusOf(await choices(page))?.note.includes('user@example.com'), 'メールが見える');
     await ext.close();
   }
 
   // ---- 3. plus（自動で両方に plus が選ばれる）----
   {
-    const row = plusRow(page);
-    ok('plus: メールが出る・選べる・印がつく', (await row.innerText()).includes('user@example.com') && (await selectable(row)) && (await checked(row)));
-    ok('plus: OpenRouter の印は消える', !(await checked(orRow(page))));
-    ok('plus: 案内「委譲先の自動選択に Pleiad Plus を使います」は設定 › Pleiad Plus に出る', true); // 案内そのものは plus-settings の試験
+    const one = plusOf(await choices(page));
+    ok('plus: メールが出る・選べる・印がつく', one.note.includes('user@example.com') && one.selectable && one.checked, JSON.stringify(one));
+    ok('plus: 選択の名前は Pleiad Plus で、Plus 経由で送ることを出す', (await chosen(page)) === 'Pleiad Plus' && (await aiRow(page).innerText()).includes('Pleiad Plus 経由で OpenRouter に送ります'), await aiRow(page).innerText());
     await shot(page, 'plus');
   }
 
   // ---- 4. OpenRouter のキーを登録して選ぶ → plus の印が消える ----
   {
     await admin.cmd('setApiKey', { provider: 'openrouter', key: KEY });
-    // apiKeysChanged → refresh → 描き直しが済んでから開く（pop の選択肢に登録したキーが入るまで）
-    const openPop = async () => {
-      await orRow(page).click();
-      return page.locator('#delegationPanel .ak-pop .li').allInnerTexts();
-    };
-    await until(async () => {
-      const items = await openPop();
-      if (items.some(x => x.includes('OpenRouter') && !x.includes('登録'))) return true;
-      if (await page.locator('#delegationPanel .ak-pop').count()) await page.keyboard.press('Escape');
-      await page.waitForTimeout(300);
-      return false;
-    }, '選択肢に登録したキー', 60000);
-    await page.locator('#delegationPanel .ak-pop .li', { hasText: 'OpenRouter' }).first().click();
-    await until(async () => await checked(orRow(page)), 'OpenRouter に印', 60000);
-    ok('OpenRouter を選ぶと plus の印が消える', !(await checked(plusRow(page))));
-    ok('OpenRouter の行に選んだキーが出る', (await orRow(page).innerText()).includes('登録済み') || (await orRow(page).innerText()).includes('OpenRouter'));
-    // もう一度 Plus を選ぶ → OpenRouter の印が消える
-    await plusRow(page).click();
-    await until(async () => await checked(plusRow(page)), 'plus に印', 60000);
-    ok('plus を選ぶと OpenRouter の印が消える', !(await checked(orRow(page))));
+    // apiKeysChanged → refresh → 描き直しが済むと、選択肢に登録したキーが入る
+    const keyRow = list => list.find(one => one.note.startsWith('OpenRouter · '));
+    await until(async () => keyRow(await choices(page)), '選択肢に登録したキー', 60000);
+    const name = keyRow(await choices(page)).name;
+    await pick(page, name);
+    await until(async () => (await chosen(page)) === name, 'キーを選ぶ', 60000);
+    const list = await choices(page);
+    ok('キーを選ぶと plus の印が消える', keyRow(list).checked && !plusOf(list).checked, JSON.stringify(list));
+    ok('キーを選ぶと、送り先と「キーを管理」を出す', (await aiRow(page).innerText()).includes('OpenRouter に送ります') && (await aiRow(page).innerText()).includes('キーを管理'), await aiRow(page).innerText());
+    // もう一度 Plus を選ぶ → キーの印が消える（打鍵で: Enter で開き、Pleiad Plus を Enter で選ぶ）
+    await aiButton(page).focus();
+    await page.keyboard.press('Enter');
+    await menuItems(page).filter({ hasText: 'Pleiad Plus' }).first().focus();
+    await page.keyboard.press('Enter');
+    await until(async () => (await chosen(page)) === 'Pleiad Plus', 'plus を選ぶ', 60000);
+    ok('plus を選ぶとキーの印が消える', !keyRow(await choices(page)).checked);
     await shot(page, 'plus-chosen');
   }
 
@@ -190,16 +202,16 @@ try {
   await signOut();
   await signInViaEntrance({ ...PLUS_ACCOUNT, usage: { credits: 500, resetAt: '2026-12-01T00:00:00+09:00' } });
   {
-    const tx = await plusRow(page).innerText();
-    ok('上限: メールと「今月の上限に達しました（… に戻ります）」', tx.includes('user@example.com') && tx.includes('今月の上限に達しました') && tx.includes('に戻ります'), tx);
-    ok('上限: 選べる（選んだままにできる）', await selectable(plusRow(page)));
+    const one = plusOf(await choices(page));
+    ok('上限: メールと「今月の上限に達しました（… に戻ります）」', one.note.includes('user@example.com') && one.note.includes('今月の上限に達しました') && one.note.includes('に戻ります'), JSON.stringify(one));
+    ok('上限: 選べる（選んだままにできる）', one.selectable);
+    ok('上限: 行の説明にも理由と「アカウントを管理」', /今月の上限に達しました[^]*アカウントを管理/.test(await aiRow(page).innerText()), await aiRow(page).innerText());
     await shot(page, 'limit');
   }
 
-  // ---- 6. plus を選んだままログアウト → 印は残る・効き目は「キーが無い」 ----
+  // ---- 6. plus を選んだままログアウト → 選択は残る・効き目は「キーが無い」 ----
   {
-    const row = plusRow(page);
-    if (!(await checked(row))) await row.click();
+    if ((await chosen(page)) !== 'Pleiad Plus') await pick(page, 'Pleiad Plus');
     await signOut();
     // 保存先が Plus のログアウトは、ログインの入口へ戻る（states.md「ログアウト（保存先が Plus）」）。
     // ［この PC に保存して始める］で画面が開き直るので、同じ設定を開き直して確かめる
@@ -208,9 +220,10 @@ try {
     await page.locator('.plus-entrance-panel button:has-text("この PC に保存して始める")').click();
     await reopened;
     await openDelegation(page);
-    await until(async () => (await plusRow(page).innerText()).includes('ログインしていません'), 'ログインしていません');
-    ok('ログアウト: plus の印は残る・行は選べない', (await checked(plusRow(page))) && !(await selectable(plusRow(page))));
-    ok('ログアウト: 効き目の行は「キーが無い」と同じ（難しさを「中」と扱う）', (await page.locator('#delegationPanel').innerText()).includes('キーが登録されていない'));
+    await until(async () => (await aiRow(page).innerText()).includes('ログインしていません'), 'ログインしていません');
+    const one = plusOf(await choices(page));
+    ok('ログアウト: plus の選択は残る・選び直せない', one.checked && !one.selectable && (await chosen(page)) === 'Pleiad Plus', JSON.stringify(one));
+    ok('ログアウト: 効き目は「キーが無い」と同じ（難しさを「中」と扱う）', (await page.locator('#settingsView').innerText()).includes('難しさをいつも「中」として選びます'), await page.locator('#settingsView').innerText());
     await shot(page, 'plus-checked-signedout');
   }
 
@@ -220,10 +233,9 @@ try {
   await plusLogin({ ...BASE_ACCOUNT, status: 'free', plan: null, limits: null, usage: null, sync: null });
   await reopenedByLogin;
   await openDelegation(page);
-  await until(async () => (await plusRow(page).innerText()).includes('Pleiad Plus を使っていません'), 'free の文言');
+  await until(async () => plusOf(await choices(page))?.note.includes('Pleiad Plus を使っていません'), 'free の文言');
   {
-    const row = plusRow(page);
-    ok('free: 「Pleiad Plus を使っていません」・選べない', !(await selectable(row)));
+    ok('free: 「Pleiad Plus を使っていません」・選べない', !plusOf(await choices(page)).selectable);
     await shot(page, 'free');
   }
 
@@ -234,23 +246,23 @@ try {
   await page.waitForSelector('.plus-entrance-panel :text("アカウントが停止されています")', { timeout: 15_000 });
   await page.locator('.plus-entrance-panel button:has-text("この PC に保存して始める")').click();
   await page.waitForSelector('.plus-entrance-panel', { state: 'detached' });
-  await until(async () => (await plusRow(page).innerText()).includes('Pleiad Plus を使っていません'), 'disabled の文言');
-  ok('disabled: 「Pleiad Plus を使っていません」・選べない', !(await selectable(plusRow(page))));
+  await until(async () => plusOf(await choices(page))?.note.includes('Pleiad Plus を使っていません'), 'disabled の文言');
+  ok('disabled: 「Pleiad Plus を使っていません」・選べない', !plusOf(await choices(page)).selectable);
   await shot(page, 'disabled');
   await signOut();
 
-  // ---- 9. state: off → 行ごと出ない ----
+  // ---- 9. state: off → 選択肢に Plus を出さない ----
   {
     plus.state.state = 'off';
     await admin.cmd('plusLogin').catch(() => {});   // config を取り直させる（off で断られる）
-    await until(async () => (await plusRow(page).count()) === 0, 'off で行が消える');
-    ok('state:off → Pleiad Plus の行ごと出さない', await orRow(page).isVisible(), '委譲の設定が開いていない');
+    await until(async () => (await choices(page)).every(one => !one.name.includes('Pleiad Plus')), 'off で消える');
+    ok('state:off → 選択肢に Pleiad Plus もログインも出さない', (await choices(page)).some(one => one.name === 'キーを登録…'), '選択が開いていない');
     await shot(page, 'state-off');
     plus.state.state = 'on';
   }
   await ctx.close();
 
-  // ---- 10. PLEIAD_PLUS=0 → 行ごと出ない ----
+  // ---- 10. PLEIAD_PLUS=0 → 選択肢に Plus を出さない ----
   {
     const dataDir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-deleg-plus-off-'));
     const capture2 = path.join(dataDir2, 'external.log');
@@ -260,7 +272,8 @@ try {
       await prepareHost(server2);
       const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 1000 }, locale: 'ja-JP' });
       const page2 = await newPage(ctx2, `http://127.0.0.1:${server2.port}/?token=${server2.token}`);
-      ok('PLEIAD_PLUS=0 → Pleiad Plus の行ごと出さない', (await plusRow(page2).count()) === 0 && (await orRow(page2).count()) === 1);
+      const list = await choices(page2);
+      ok('PLEIAD_PLUS=0 → 選択肢に Pleiad Plus もログインも出さない', list.length > 0 && list.every(one => !one.name.includes('Pleiad Plus')), JSON.stringify(list));
       await ctx2.close();
     } finally {
       await server2.stop().catch(() => {});

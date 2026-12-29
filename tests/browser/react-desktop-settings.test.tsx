@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useMemo } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { ScopedSection } from '../../web/ui/frame/settings-scope';
 import { desktopSettingsEntries } from '../../web/ui/frame/desktopSettings';
 import { createDelegationPageOperations } from '../../web/ui/data/delegation-page-settings.mjs';
+import { ShellToolSettings } from '../../web/ui/frame/settings/ShellToolSettings';
 
 afterEach(cleanup);
 
@@ -222,4 +223,37 @@ test('delegation does not read while no folder is chosen, and shows the choose-a
   fireEvent.click(seg()[0]);
   await screen.findByRole('switch', { name: 'routing.settings.enable' });
   expect(screen.queryByText('routing.settings.folderPick')).toBeNull();
+});
+
+test('the shell page lists only agents whose own shell can be turned off, waits for the saved value, and shows a failed save', async () => {
+  let release = () => {};
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let fail = false;
+  const saved: Record<string, string> = { codex: 'ply' };
+  const invoke = vi.fn(async (op: string, args: Record<string, any> = {}) => {
+    if (op === 'settings.get') { await held; return { value: { ...saved } }; }
+    if (fail) throw new Error('save unavailable');
+    Object.assign(saved, args.value);
+    return { ok: true };
+  });
+  const agents = [
+    { id: 'claude', label: 'Claude Code', capabilities: { nativeShellOff: true } },
+    { id: 'codex', label: 'Codex', capabilities: {} },
+    { id: 'opencode', label: 'OpenCode', shellDefault: 'ply', capabilities: { nativeShellOff: true } },
+  ];
+  render(<ShellToolSettings source={{ agents: () => agents, invoke }} t={key => key} />);
+  const switches = () => screen.getAllByRole<HTMLButtonElement>('switch');
+  expect(screen.getByText('Claude Code')).toBeDefined();
+  expect(screen.queryByText('Codex')).toBeNull();
+  expect(switches().every(one => one.disabled)).toBe(true);
+  await act(async () => { release(); });
+  await waitFor(() => expect(switches().every(one => !one.disabled)).toBe(true));
+  expect(switches().map(one => one.getAttribute('aria-checked'))).toEqual(['false', 'true']);
+  await act(async () => { fireEvent.click(switches()[0]); });
+  expect(invoke).toHaveBeenCalledWith('settings.set', { key: 'shellTool', scope: 'host', value: { claude: 'ply' } });
+  await waitFor(() => expect(switches()[0].getAttribute('aria-checked')).toBe('true'));
+  fail = true;
+  await act(async () => { fireEvent.click(switches()[1]); });
+  await waitFor(() => expect(screen.getByRole('status').textContent).toBe('settings.shell.saveFailed'));
+  expect(switches()[1].getAttribute('aria-checked')).toBe('true');
 });
