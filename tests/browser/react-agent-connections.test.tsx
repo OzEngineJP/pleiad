@@ -346,7 +346,7 @@ test('an updated custom executable supplies both versions even when the running 
   mount(source);
   const card = row('codex');
   fireEvent.click(card.querySelector('.bin-more')!);
-  await waitFor(() => expect(card.querySelector('.bp-res')?.textContent).toBe('0.177.3'), { timeout: 3000 });
+  await waitFor(() => expect(card.querySelector('.bp-res')?.textContent).toBe('0.177.3'));
   view.status = { ...view.status, effective: { path, version: '0.180.0' }, runningExecutable: { path } } as any;
   act(notify);
   expect(view.probe).not.toHaveBeenCalled();

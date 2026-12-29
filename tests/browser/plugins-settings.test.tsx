@@ -613,7 +613,7 @@ test('外部サービス: ログインの設定は今までの保存先（setPly
   const input = container.querySelector('input') as HTMLInputElement;
   fireEvent.change(input, { target: { value: 'https://example.invalid/meta.json' } });
   fireEvent.submit(input.closest('form') as HTMLFormElement);
-  await waitFor(() => expect(request).toHaveBeenCalledWith('setPlyMcpSettings', { clientMetadataUrl: 'https://example.invalid/meta.json' }), { timeout: 3000 });
+  await waitFor(() => expect(request).toHaveBeenCalledWith('setPlyMcpSettings', { clientMetadataUrl: 'https://example.invalid/meta.json' }));
 });
 
 test('ゲートは変わらない: 画面が使うのは今までの命令だけで、人の画面に承認の札は出さない', async () => {
