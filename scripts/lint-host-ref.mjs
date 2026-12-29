@@ -18,6 +18,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripComments } from '../tests/lint-data-paths.mjs';
 import ts from 'typescript';
+import { destinationOf } from '../web/host-destinations.mjs';
+import { direct } from '../tests/lib/pending-destinations.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -91,12 +93,52 @@ function sidebarStateLines(source) {
   return lines;
 }
 
+// 直に呼ぶ所は画面を開かなくても検査する。変数・展開・関数で渡す引数はルーターで検査する。
+function missingDestinations(file, source) {
+  if (!/\b(request|requestHost|invoke)\b/.test(source)) return [];
+  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest);
+  const hits = [];
+  const field = (obj, key) => obj?.properties?.find(p => p.name?.text === key);
+  const indirect = obj => obj && (!ts.isObjectLiteralExpression(obj) || obj.properties.some(ts.isSpreadAssignment));
+  function check(call) {
+    const fn = call.expression.name?.text ?? call.expression.text;
+    if (!['request', 'requestHost', 'invoke'].includes(fn)) return;
+    // host.invoke はホストを選んだ後の口。invoke(op)(args) は関数を作るだけ。
+    if (fn === 'invoke' && (!ts.isIdentifier(call.expression) || file === 'web/ui/data/side-tools.mjs')) return;
+    const [first, args] = call.arguments;
+    if (!first || !ts.isStringLiteralLike(first)) return;
+    const wrapped = first.text === 'invoke';
+    const op = wrapped || fn === 'invoke';
+    const name = wrapped ? field(args, 'op')?.initializer?.text : first.text;
+    const rule = destinationOf(op ? 'op' : 'command', name);
+    if (!name || rule.kind !== 'host') return;
+    const inner = wrapped ? field(args, 'args')?.initializer : args;
+    if (indirect(args) || indirect(inner) || field(args, 'hostId') || field(args, 'sessionId') || field(inner, 'sessionId')) return;
+    hits.push({ name, line: tree.getLineAndCharacterOfPosition(call.getStart(tree)).line + 1 });
+  }
+  function visit(node) {
+    if (ts.isCallExpression(node)) check(node);
+    ts.forEachChild(node, visit);
+  }
+  visit(tree);
+  return hits;
+}
+
 /** リポジトリ全体。problems が空なら合格 */
 export function lintRepo(root = ROOT) {
   const files = listFiles(root);
   const problems = [];
   for (const file of files) {
     const source = readFileSync(path.join(root, file), 'utf8');
+    const pending = direct[file.slice('web/'.length)]?.split(' ') ?? [];
+    for (const { name, line } of missingDestinations(file, source)) {
+      const index = pending.indexOf(name);
+      if (index >= 0) {
+        pending.splice(index, 1);
+        continue;
+      }
+      problems.push({ file, line, message: `${file}:${line}: ${name} に hostId か sessionId を渡す` });
+    }
     if (file === 'web/side.mjs') {
       for (const line of sidebarStateLines(source)) {
         problems.push({ file, line, message: `${file}:${line}: ホストの接続状態は絞り込みの候補の hint（hostHint）と、行の「オフライン」にだけ出す` });
@@ -115,6 +157,10 @@ export function selftest() {
   const check = (label, actual, want) => { if (JSON.stringify(actual) !== JSON.stringify(want)) fails.push(`${label}: ${JSON.stringify(actual)} / ${JSON.stringify(want)}`); };
   const names = (text, file = 'web/x.mjs') => findAliases(text, file).map((hit) => hit.rule);
   const alias = RULES[0].name;
+  const missing = source => missingDestinations('web/x.mjs', source).map(hit => hit.name);
+  check('読み取りの宛先なし', missing("ports.request('gitStatus', { cwd }); requestHost('listDirs');"), ['gitStatus', 'listDirs']);
+  check('操作の宛先なし', missing("request('invoke', { op: 'files.listDirs', args: {} });"), ['files.listDirs']);
+  check('宛先あり', missing("request('invoke', { op: 'git.status', args: { sessionId } }); request('gitStatus', { hostId });"), []);
   check('絞り込みの候補', sidebarStateLines('function hostHint(h) { return hostStatusText(h.state); } const o = { hint: hostHint(h) };'), []);
   check('行のオフライン', sidebarStateLines('row(hostStatusText("offline"));'), []);
   check('一覧の状態表示', sidebarStateLines('empty(hostStateWord(s));\nrow(hostStatusText(s));\nrow(hostHint(h));'), [1, 2, 3]);

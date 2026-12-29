@@ -82,7 +82,7 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
   };
   const worktrees = candidates('worktree', key => request('worktreeCheck', JSON.parse(key)));
   const gitStatus = candidates('gitStatus', ([args]) => request('gitStatus', args), { staleTime: 2_000, gcTime: 60_000 });
-  const folders = candidates('folders', path => request('listDirs', { path }), { staleTime: 0, gcTime: 0 });
+  const folders = candidates('folders', path => request('listDirs', { path, hostId: ownHostId() }), { staleTime: 0, gcTime: 0 });
   const gitRoots = new Map();
   const lineages = createAccountRequestCache({ read: id => request('lineage', { sessionId: id }), accept: result => Boolean(result) });
   let header = null;

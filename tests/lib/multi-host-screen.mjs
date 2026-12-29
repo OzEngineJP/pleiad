@@ -12,6 +12,7 @@ import { once } from 'node:events';
 import { execFileSync } from 'node:child_process';
 import WebSocket, { WebSocketServer } from 'ws';
 import { listenLocal } from './listen-local.mjs';
+import { pendingNames } from './pending-destinations.mjs';
 import { startServer } from './server.mjs';
 import { open } from './ws-client.mjs';
 import { writeConversationIndex, writeSessions } from './data-store.mjs';
@@ -309,6 +310,7 @@ export function multiHostInitScript(fixture) {
   const tokens = Object.fromEntries(fixture.remotes.map(host => [host.hostId, host.server.token]));
   const clouds = Object.fromEntries(fixture.remotes.filter(host => host.cloud).map(host => [host.hostId, host.cloud.state]));
   return `(() => {
+    window.__pleiadPendingDestinations = new Set(${JSON.stringify(pendingNames)});
     const tokens = ${JSON.stringify(tokens)};
     const cloud = Object.fromEntries(Object.entries(${JSON.stringify(clouds)}).map(([id, state]) => [id, { state, wakes: 0, opens: [], waiters: [] }]));
     const listeners = new Set();
