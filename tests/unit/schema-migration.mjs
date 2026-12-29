@@ -3,6 +3,7 @@
 // 最低の対応版の形式（6）は今の形式まで上がる。新しい版の形式は開かない。形式が今の番号でも、DB が使えなければ止める。
 // 更新前の控え（backup-schema*）は最新の 1 つだけ残して消す。変換した起動では消さない
 import fs from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { ensureDataSchema, ensureDataSchemaSync, openData, DATA_SCHEMA, FILES_SCHEMA, MIN_SUPPORTED } from '../../core/data-schema.mjs';
@@ -104,6 +105,22 @@ export default async function (t) {
       await fs.writeFile(path.join(bad, 'data-schema.json'), '{"schema":8}\n');
       await fs.writeFile(dbPath(bad), 'this is not a sqlite database');
       t.ok('形式 8 でも DB が使えなければ止め、番号を変えない', await ensureDataSchema(bad).then(() => false, () => true) && (await schemaOf(bad)) === 8);
+    }
+
+    for (const kind of ['missing', 'outside', 'link', 'file']) {
+      const dir = await tmp(`invalid-${kind}`);
+      await ensureDataSchema(dir);
+      const outside = await tmp(`outside-${kind}`);
+      const backup = kind === 'outside' ? '../outside-outside' : 'backup-schema8-20260101-000000';
+      if (kind === 'link') await fs.symlink(outside, path.join(dir, backup), 'junction');
+      if (kind === 'file') await fs.writeFile(path.join(dir, backup), '');
+      await fs.writeFile(path.join(dir, 'data-schema.json'), JSON.stringify({ schema: 10, backup }));
+      const db = openRaw(dbPath(dir));
+      try {
+        const made = createSchemaBackup(dir, db, { from: 10, now: new Date() });
+        t.ok(`控えの指定が無効（${kind}）なら新しく作る`, path.basename(made).startsWith('backup-schema10-')
+          && await schemaOf(made) === 10 && !(await fs.readdir(outside)).length);
+      } finally { db.close(); }
     }
 
     // ---- 同じプロセスで続けて取る控え
@@ -281,6 +298,51 @@ export default async function (t) {
         for (const end of ['-wal', '-shm']) await fs.rm(path.join(restore, `pleiad.db${end}`), { force: true });
         return restore;
       };
+      // 起動ごとにプロセスを替え、控えの記憶を引き継がない。
+      const boot = (dir, stop = '') => {
+        const script = `
+          import { ensureDataSchemaSync } from './core/data-schema.mjs';
+          import { firstRun } from './core/place/first-run.mjs';
+          import { migrateSchema6To7, migrateSchema7To8, pruneSchemaBackups } from './core/schema-migration.mjs';
+          import { openItemStore } from './relay/items/sqlite.mjs';
+          const [dataDir, stop] = process.argv.slice(1);
+          if (stop === '7') migrateSchema6To7(dataDir);
+          else if (stop === '8') migrateSchema7To8(dataDir);
+          else {
+            ensureDataSchemaSync(dataDir, { step: name => { if (name === stop) process.exit(42); } });
+            if (stop === '10') process.exit(42);
+            await firstRun({ dataDir, hostId: 'h'.repeat(26), prefs: {}, ownerUid: 'a', openStore: file => openItemStore({ file }),
+              now: () => { if (stop === 'ledger') process.exit(42); return new Date(); } });
+            if (stop === '11') process.exit(42);
+            await pruneSchemaBackups(dataDir);
+          }`;
+        const result = spawnSync(process.execPath, ['--input-type=module', '--eval', script, dir, stop],
+          { cwd: new URL('../../', import.meta.url), encoding: 'utf8' });
+        if (result.status !== (stop && !['7', '8'].includes(stop) ? 42 : 0)) throw new Error(result.stderr || String(result.error ?? stop));
+      };
+      for (const stop of ['backup', 'committed', '10', 'ledger', '11', '6→8']) {
+        const schema = stop === '6→8' ? 6 : 8;
+        const dir = await tmp(`stop-${stop}`);
+        await oldHome(dir);
+        await writeDm(dir, schema);
+        const file = path.join(dir, 'data-schema.json');
+        await fs.writeFile(file, JSON.stringify({ schema }));
+        const before = await Promise.all(compareFiles.map(name => read(path.join(dir, name))));
+        const car = carOf(dir);
+        if (schema === 6) { boot(dir, '7'); boot(dir, '8'); }
+        else boot(dir, stop);
+        if (stop === 'ledger') t.ok('保存先を書いた後、番号 11 の前で停止', await schemaOf(dir) === 10
+          && !!(await fs.stat(path.join(dir, 'place.db'))).size && !!(await read(path.join(dir, 'data-place.json'))));
+        boot(dir);
+        boot(dir);
+        const names = (await fs.readdir(dir)).filter(n => n.startsWith('backup-schema'));
+        const kept = path.join(dir, names[0]);
+        const after = await Promise.all(compareFiles.map(name => read(path.join(kept, name))));
+        t.ok(`${stop} で停止し再起動を重ねても、形式 ${schema} の控えだけが残り、投稿・送信待ち・会話の所属・前のファイルが変わらない`,
+          names.length === 1 && names[0].startsWith(`backup-schema${schema}-`) && JSON.stringify(before) === JSON.stringify(after)
+          && JSON.stringify(carOf(kept)) === JSON.stringify(car), names.join());
+        t.ok(`${stop} から移行完了後は控えの名前を残さない`, await schemaOf(dir) === DATA_SCHEMA && !Object.hasOwn(JSON.parse(await read(file)), 'backup'));
+      }
       for (const schema of [6, 7, 8, 9, 10]) {
         const dir = await tmp(`upgrade-${schema}`);
         await oldHome(dir);

@@ -17,12 +17,13 @@ import { isDeepStrictEqual } from 'node:util';
 import { agentT, localeInfo } from './i18n.mjs';
 import { assertNotGuarded } from './test-guard.mjs';
 import { dbPath, checkDb, loadSqlite, memoryStateTable, threadTable, transaction } from './db.mjs';
-import { createSchemaBackup, mergeThreadTodoRows, replaceFileSync, writeSchemaFile } from './schema-migration.mjs';
+import { createSchemaBackup, firstSchemaBackup, mergeThreadTodoRows, replaceFileSync, writeSchemaFile } from './schema-migration.mjs';
 import { foldLines, gatherable } from './channels/store.mjs';
 import { applyThreadPatch, emptyThread, threadKey } from './channels/threads.mjs';
 import { threadTodoScopeId } from './bots/todo-scope.mjs';
 
 const DONE = ['schema', 'dm-threads'];
+const BACKUP = ['schema', 'dm-threads-backup'];
 const INBOX = path.join('channels', 'inbox.json');
 const logName = (channelId) => path.join('channels', `${channelId}.jsonl`);
 
@@ -266,7 +267,8 @@ export function migrateSchema9To10(dir, { now = new Date(), from = 9, step = () 
         step('posts');
         transaction(db, () => {
           moveRows(db, plan, now);
-          marks.save([[...DONE, now.getTime()]]);
+          // 確定後に止まると、次の起動は控えを作る段を通らずに番号を進める。
+          marks.save([[...DONE, now.getTime()], [...BACKUP, path.basename(result.backup)]]);
           step('rows');
         });
         step('committed');
@@ -274,7 +276,7 @@ export function migrateSchema9To10(dir, { now = new Date(), from = 9, step = () 
     }
     moveInbox(dir, db);
     step('inbox');
-    writeSchemaFile(dir, 10);
+    writeSchemaFile(dir, 10, firstSchemaBackup(dir, marks.get(...BACKUP)));
     return result;
   } finally { db.close(); }
 }
