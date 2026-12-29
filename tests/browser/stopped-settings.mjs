@@ -138,5 +138,24 @@ test('settings on a stopped personal cloud', { timeout: 150_000 }, async t => {
   await until(async () => JSON.stringify(await cloud.client.cmd('plyInstructions')).includes('Keep this draft'), 'saved instruction');
   await until(async () => JSON.stringify(await cloud.client.cmd('invoke', { op: 'secrets.list', args: {} })).includes('TEST_DRAFT'), 'saved secret');
   assert.equal(wakes.length, 5);
+
+  // 停止中もクラウドの列だけを出し、行全体の入切とは別に保存する。
+  await start();
+  await go('instructions');
+  const row = section('instructions').locator('.cx-row').filter({ hasText: 'Fixture instruction' });
+  const chip = row.locator('.cx-ags [data-agent]');
+  await chip.waitFor();
+  assert.equal(await chip.getAttribute('data-agent'), 'pleiad-agent');
+  assert.equal(await chip.getAttribute('aria-pressed'), 'true');
+  const instruction = async () => (await cloud.client.cmd('plyInstructions')).items.find(i => i.name === 'Fixture instruction');
+  await chip.click();
+  assert.equal(await chip.getAttribute('aria-busy'), 'true');
+  assert.equal(await chip.getAttribute('aria-pressed'), 'false');
+  assert.deepEqual((await instruction()).agents, ['pleiad-agent']);
+  await wake(5, true);
+  await until(async () => (await instruction()).agents.length === 0, 'saved Pleiad Agent switch');
+  assert.equal((await instruction()).on, true);
+  await row.locator('[data-agent="pleiad-agent"][aria-pressed=false]:not([aria-busy=true])').waitFor();
+  assert.equal(wakes.length, 6);
   assert.deepEqual(errors, []);
 });
