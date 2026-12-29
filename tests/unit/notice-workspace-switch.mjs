@@ -131,15 +131,21 @@ export default async function (t) {
     const calls = [];
     const { notificationNavigation } = mountNotificationNavigation({
       narrowView: { matches: false },
-      transport: { request: async (command, { op, args }) => {
-        calls.push([command, op, args.channelId]);
+      requestHost: async (command, { hostId, op, args }) => {
+        calls.push([hostId, command, op, args.channelId]);
         return { workspaceId: 'tenant-b' };
-      } },
-      nativeNavigation: { open: target => calls.push([sw.getState().current, target.threadId]) },
+      },
+      nativeNavigation: { open: target => calls.push([target.hostId, sw.getState().current, target.threadId]) },
     });
-    await notificationNavigation.open({ channelId: 'dev', threadId: 'thread' });
-    t.ok('通知のチャンネルの所属先を取得し、その組織でスレッドを開く',
-      JSON.stringify(calls) === JSON.stringify([['invoke', 'channels.get', 'dev'], ['tenant-b', 'thread']]), JSON.stringify(calls));
+    for (const hostId of [undefined, 'hostbzzzzzzzzzzzzzzq4kuqxt']) {
+      sw.set({ current: 'personal-id' });
+      calls.length = 0;
+      await notificationNavigation.open({ channelId: 'dev', threadId: 'thread', hostId });
+      const expected = [[hostId, 'invoke', 'channels.get', 'dev'], [hostId, 'tenant-b', 'thread']];
+      t.ok('通知元で所属先を取得し、その組織で同じホストのスレッドを開く',
+        JSON.stringify(calls) === JSON.stringify(expected), JSON.stringify(calls));
+    }
+    notificationNavigation.dispose();
   } finally {
     // 監視を外しても選択は残るので、未読み込み・個人・組織の別も含めて先に戻す。
     sw.set({ status: previous === undefined ? 'loading' : 'ready', current: previous ?? 'personal-id' });
