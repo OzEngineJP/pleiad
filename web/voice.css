@@ -228,12 +228,19 @@
 }
 
 /* 設定 › 音声 */
-.vc-models select { width:176px; min-width:0; text-overflow:ellipsis; }
+/* 閉じた選択欄は 1 行。長い選択肢（英語の容量つき）では、名前の側を狭めて欄を広げる */
+.vc-models select { min-width:176px; max-width:300px; white-space:nowrap; }
 .vc-models select::picker(select) { max-width:min(360px, 94vw); }
 .vc-models option { white-space:normal; overflow-wrap:anywhere; }
-.vc-license { margin:6px 0 0; font-size:var(--fs-s); color:var(--ink-weak); overflow-wrap:anywhere; }
-.vc-warning { display:flex; align-items:center; gap:8px; margin:8px 0 0; font-size:var(--fs-s); font-weight:600; color:var(--ink-strong); }
+/* 出典と利用制限のリンクは、まわりの弱い字に溶かす（下線で押せることが分かる） */
+.vc-license .md-link { color:inherit; }
+.vc-license .md-link:hover { color:var(--ink); }
+/* ページの先頭の知らせ（bot が通話で返事できない・アプリの更新が要る・読めなかった）と、その場の操作 */
+.setting-error.vc-warning { display:flex; align-items:center; gap:0 8px; margin:8px 0 0; }
 .vc-warning .btn { flex:none; font-weight:400; }
+.vc-choose.btn { color:var(--ink-blue); } /* allow-blue: 選ぶ欄へ移る操作 */
+.setting-note.vc-saved { margin-top:14px; }
+.vc-saved:empty { display:none; }
 @media (max-width:700px) {
-  .vc-license, .vc-warning { font-size:var(--fs-meta); }
+  .vc-warning { font-size:var(--fs-meta); }
 }

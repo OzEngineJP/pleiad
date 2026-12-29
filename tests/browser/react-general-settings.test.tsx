@@ -60,7 +60,7 @@ test('shows both downloads before selecting high quality playback', async () => 
     supported: true, phase: 'idle', preparing: false, downloadBytes: 2300000000, fallbackBytes: 120500000,
   } });
   render(<VoiceSettings source={{ keys, unavailable: undefined, read, save: vi.fn(), onChange: () => () => {} }} t={translate} />);
-  expect(await screen.findByRole('option', { name: /2.3 GB/ })).toBeDefined();
+  expect(await screen.findByRole('option', { name: '高い（初回 約 2.3 GB）' })).toBeDefined();
   expect(screen.getByText(/代読用.*121 MB/)).toBeDefined();
 });
 

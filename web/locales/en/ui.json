@@ -5934,7 +5934,6 @@
       "models": {
         "engine": "Playback quality",
         "standard": "Standard (Supertonic 3)",
-        "download": "High (Qwen3-TTS 1.7B, about 2.3 GB on first use)",
         "extra": "High quality also downloads about {{mb}} MB for Supertonic 3 as a fallback.",
         "progress": "Downloading {{model}} · {{percent}}%",
         "fallback": "Using standard playback for now.",
@@ -5946,13 +5945,12 @@
         "network": "Download failed. Check your connection.",
         "fallbackFailed": "Supertonic 3 is unavailable. Check your connection and disk space. You can still read the transcript.",
         "startFailed": "Could not prepare Qwen3-TTS.",
-        "tts": "Speech · Supertonic 3 · BigScience OpenRAIL-M",
+        "ttsHelp": "Standard uses Supertonic 3. High uses Qwen3-TTS 1.7B on your GPU.",
+        "tts": "Playback models:",
         "restrictions": "Use restrictions (Attachment A)",
         "sttEngine": "Recognition accuracy",
         "sttHelp": "Standard uses Nano. High uses the 2B model on your GPU.",
         "sttStandard": "Standard",
-        "sttHigh": "High",
-        "sttDownload": "High (about {{size}} on first use)",
         "sttFallback": "Using standard recognition for now.",
         "sttStartFailed": "Could not prepare the high-accuracy (2B) model.",
         "voice": "Voice",
@@ -5960,7 +5958,8 @@
         "auto": "Auto (the display language)",
         "ja": "Japanese",
         "en": "English",
-        "high": "High (Qwen3-TTS 1.7B)"
+        "high": "High",
+        "highDownload": "High (about {{size}} on first use)"
       },
       "modelSection": "Speech recognition and playback",
       "callSection": "Calls and dictation",
