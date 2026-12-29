@@ -74,6 +74,11 @@ export default async function (t) {
       && JSON.stringify(settings) === JSON.stringify([['one', remote], ['two', remote]]), JSON.stringify(settings));
 
     app.state.current = 's1';
+    const trees = [], windows = [];
+    app.conversationPanels = { worktreeEvent: (ev, host) => trees.push([ev.sessionId, host]) };
+    app.panels = { windowBrowserEvent: (ev, host) => {
+      if (ev.type === 'chromeWindow') windows.push([ev.sessionId, host]);
+    } };
     const todo = { type: 'todosChanged', sessionId: 's1' };
     t.ok('同じ番号の別ホストの出来事は隔離し、会話の ToDo だけ通知元に印を残す',
       handleOtherHostSessionEvent(todo, remote)
@@ -82,6 +87,13 @@ export default async function (t) {
       && !handleOtherHostSessionEvent(todo, 'local')
       && !handleOtherHostSessionEvent({ ...todo, sessionId: 's2' }, remote)
       && JSON.stringify(todos) === JSON.stringify([['s1', remote]]));
+    t.ok('同じ番号の別ホストの作業ツリーと別窓の映像は、それぞれ送信元を添えて渡す',
+      handleOtherHostSessionEvent({ ...todo, type: 'worktreesChanged' }, remote)
+      && handleOtherHostSessionEvent({ ...todo, type: 'chromeWindow' }, remote)
+      && JSON.stringify(trees) === JSON.stringify([['s1', remote]])
+      && JSON.stringify(windows) === JSON.stringify([['s1', remote]]));
+    app.conversationPanels = prevApp.conversationPanels;
+    app.panels = prevApp.panels;
     app.state.current = null;
     const wrong = [];
     for (const [type, policy] of Object.entries(REMOTE_EVENT_POLICY)) {

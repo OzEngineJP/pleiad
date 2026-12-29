@@ -294,11 +294,12 @@ export function wireHosts({ protocolVersion }) {
   addEventListener('pagehide', event => { if (!event.persisted) app.hostConnections.closeAll(); });
 }
 
-/** 開いている会話と同じ番号でも別ホストの出来事は混ぜない。会話の ToDo だけは通知元に印を残す。 */
+/** 同じ番号の別ホストの出来事は、通知元を区別できる欄と別窓にだけ渡す。 */
 export function handleOtherHostSessionEvent(ev, sourceHost) {
   if (!ev.sessionId || ev.sessionId !== app.state.current || !app.hostRouter) return false;
   if (app.hostRouter.matchesCurrent(sourceHost, ev.sessionId)) return false;
   if (ev.type === 'todosChanged' && ev.scopeKind !== 'bot') app.sessionTodo.onEvent(ev, sourceHost);
+  if (ev.type === 'worktreesChanged') app.conversationPanels?.worktreeEvent(ev, sourceHost);
   // 主の画面で同じ番号の会話を見ていても、別窓の映像の見出し・持ち手は元の接続で更新する。
   app.panels?.windowBrowserEvent?.(ev, sourceHost);
   return true;
