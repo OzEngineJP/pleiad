@@ -18,7 +18,7 @@ export function github(repo, gh, graphql = ghGraphql) {
       'pageInfo{hasPreviousPage} nodes{__typename ... on RemovedFromMergeQueueEvent{id reason}}}}', number).pullRequest,
     queue() {
       const entries = query('mergeQueue(branch:"main"){entries(first:100){pageInfo{hasNextPage} ' +
-        'nodes{position state jump headCommit{oid} pullRequest{number headRefOid}}}}').mergeQueue.entries;
+        'nodes{position state pullRequest{number headRefOid}}}}').mergeQueue.entries;
       if (entries.pageInfo.hasNextPage) throw Error('列が長すぎて全件を確認できません');
       return entries.nodes.sort((a, b) => a.position - b.position);
     },
@@ -41,12 +41,15 @@ export function github(repo, gh, graphql = ghGraphql) {
     },
     runs: () => JSON.parse(gh('run', 'list', '-R', repo, '--workflow', 'test.yml', '--event', 'merge_group',
       '--limit', '50', '--json', 'databaseId,headBranch,headSha,status,createdAt,conclusion,url')),
-    enqueue(id, head, front) {
+    enqueue(id, head) {
       const data = graphql('mutation($id:ID!,$head:GitObjectID!){enqueuePullRequest(input:{' +
-        'pullRequestId:$id,expectedHeadOid:$head' + (front ? ',jump:true' : '') + '}){mergeQueueEntry{id}}}', { id, head });
+        'pullRequestId:$id,expectedHeadOid:$head}){mergeQueueEntry{id}}}', { id, head });
       if (!data.enqueuePullRequest?.mergeQueueEntry?.id) throw Error('列への登録を確認できません');
     },
-    dequeue: id => graphql('mutation($id:ID!){dequeuePullRequest(input:{pullRequestId:$id}){clientMutationId}}', { id }),
+    dequeue(id) {
+      const data = graphql('mutation($id:ID!){dequeuePullRequest(input:{pullRequestId:$id}){clientMutationId}}', { id });
+      if (!data.dequeuePullRequest) throw Error('列からの除外を確認できません');
+    },
     report(number, sha) {
       const run = this.runs().find(r => parsePrFromRef(r.headBranch)?.pr === number && (!sha || r.headSha === sha));
       if (!run) return console.error('列の試験記録が見つかりません #' + number);
@@ -63,16 +66,37 @@ export function github(repo, gh, graphql = ghGraphql) {
   };
 }
 
-export function shouldWait(entries, runs, now) {
-  return entries.some(e => {
-    if (e.jump || e.state === 'QUEUED') return false;
-    const run = runs.find(r => r.headSha === e.headCommit?.oid && parsePrFromRef(r.headBranch)?.pr === e.pullRequest.number);
-    return e.state !== 'AWAITING_CHECKS' || !run || run.status === 'completed'
-      || !(now - Date.parse(run.createdAt) <= 240_000);
-  });
+// 登録を確認できた後だけ元の列を動かす。復旧対象はこの実行で外せたものに限る。
+export async function monitor(api, batch, numbers, pause = sleep, now = Date.now) {
+  const removed = [];
+  try {
+    await waitForBatch(api, batch, pause, now, () => {
+      for (const number of numbers) {
+        const p = api.read(number);
+        if (p.state !== 'OPEN' || p.mergeQueueEntry?.state !== 'QUEUED') continue;
+        if (api.includesHead && !api.includesHead(p)) throw Error('#' + number + ' の先端が変わりました');
+        api.dequeue(p.id);
+        removed.push(p);
+        console.log('列から外しました #' + number);
+      }
+    });
+  } catch (error) {
+    for (const original of removed) {
+      try {
+        const p = api.read(original.number);
+        if (p.state !== 'OPEN' || p.mergeQueueEntry) continue;
+        if (p.headRefOid !== original.headRefOid || p.baseRefName !== 'main') throw Error('先端または取り込み先が変わりました');
+        api.enqueue(original.id, original.headRefOid);
+        console.log('列に戻しました #' + original.number);
+      } catch (err) {
+        console.error('列に戻せませんでした #' + original.number, err.message);
+      }
+    }
+    throw error;
+  }
 }
 
-export async function monitor(api, batch, front, pause = sleep, now = Date.now) {
+async function waitForBatch(api, batch, pause, now, replaceQueued) {
   const deadline = now() + timeoutMs;
   const read = () => {
     const p = api.read(batch.number);
@@ -84,6 +108,7 @@ export async function monitor(api, batch, front, pause = sleep, now = Date.now) 
   for (;;) {
     const p = read();
     if (p.state !== 'OPEN' || p.mergeQueueEntry || p.timelineItems.nodes.length) {
+      if (p.state === 'OPEN' && p.mergeQueueEntry) api.beforeEnqueue?.();
       first = p;
       break;
     }
@@ -92,12 +117,7 @@ export async function monitor(api, batch, front, pause = sleep, now = Date.now) 
     if (failed?.length) throw Error('必須検査の失敗 ' + failed.join(', '));
     if (!pending && p.mergeable === 'MERGEABLE') {
       api.beforeEnqueue?.();
-      if (front && shouldWait(api.queue(), api.runs(), now())) {
-        if (now() >= deadline) throw Error('先頭への登録待ちが時間切れです');
-        await pause(intervalMs);
-        continue;
-      }
-      api.enqueue(p.id, p.headRefOid, front);
+      api.enqueue(p.id, p.headRefOid);
       // 登録直後、最初の読み取りより前に外れた場合も今回の除外として扱う。
       first = { ...p, mergeQueueEntry: { state: 'QUEUED' } };
       break;
@@ -105,6 +125,7 @@ export async function monitor(api, batch, front, pause = sleep, now = Date.now) 
     if (now() >= deadline) throw Error('登録待ちが時間切れです');
     await pause(intervalMs);
   }
+  if (first.state === 'OPEN' && first.mergeQueueEntry) replaceQueued();
   let sha;
   // 再開時には過去の除外も数え、二度目の再登録をしない。
   const result = await waitForPr({
@@ -116,7 +137,7 @@ export async function monitor(api, batch, front, pause = sleep, now = Date.now) 
     },
     retryInvalid: batch.timelineItems.nodes.length ? undefined : (id, head) => {
       api.beforeEnqueue?.();
-      api.enqueue(id, head, false);
+      api.enqueue(id, head);
     },
     sleep: pause, now, intervalMs, timeoutMs,
     onStatus: s => console.log('#' + batch.number, s.status ?? s.result),

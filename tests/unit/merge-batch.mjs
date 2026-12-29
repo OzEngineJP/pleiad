@@ -2,8 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { body, ensureBase, integrate, options, plan, select } from '../../scripts/merge-batch.mjs';
-import { github, monitor, shouldWait } from '../../scripts/merge-batch-queue.mjs';
+import { body, ensureBase, integrate, options, plan, recheck, select } from '../../scripts/merge-batch.mjs';
+import { github, monitor } from '../../scripts/merge-batch-queue.mjs';
 
 export const name = 'merge-batch';
 export const title = '列の変更をまとめ、試験中の変更を守りながら取り込む';
@@ -38,17 +38,19 @@ export default async function (t) {
   try { selected([]); } catch (err) { stopped = err.message.includes('#51'); }
   t.ok('開いているまとめがあれば止まる', stopped);
 
-  const sha = 'a'.repeat(40);
-  const running = { ...queue[6], headCommit: { oid: sha } };
-  const run = { headBranch: 'gh-readonly-queue/main/pr-7-' + sha, headSha: sha, createdAt: new Date(0).toISOString(), status: 'in_progress' };
-  t.ok('4分を過ぎると待つ', !shouldWait([running], [run], 240000) && shouldWait([running], [run], 240001));
-  t.ok('完了後・記録不明は待つ', shouldWait([running], [{ ...run, status: 'completed' }], 1)
-    && shouldWait([running], [], 1) && shouldWait([{ ...running, state: 'MERGEABLE' }], [run], 1));
-  t.ok('先頭に入ったものは待たない', !shouldWait([{ ...running, jump: true }], [], 500000));
+  const merged = { ...pr(1), state: 'MERGED' };
+  const canContinue = current => {
+    try {
+      recheck({ ...api, openBatch: () => null, read: () => current }, [pr(1)]);
+      return true;
+    } catch { return false; }
+  };
+  t.ok('同じ先端で取り込み済みなら続け、変更・取り下げは止める', canContinue(merged)
+    && !canContinue({ ...merged, headRefOid: 'changed' }) && !canContinue({ ...merged, state: 'CLOSED' }));
 
   const batch = { ...pr(55), mergeQueueEntry: null };
   const removed = id => ({ ...batch, timelineItems: { nodes: [{ __typename: 'RemovedFromMergeQueueEvent', id, reason: 'invalid_merge_commit' }] } });
-  const reads = [batch, batch, removed('one'), removed('one'), pr(55), removed('two')];
+  const reads = [batch, removed('one'), removed('one'), pr(55), removed('two')];
   const calls = [];
   let reports = 0;
   const fake = github('owner/project', () => { throw Error('unexpected gh'); }, (q, vars) => {
@@ -57,14 +59,46 @@ export default async function (t) {
   });
   let failed = false;
   try {
-    await monitor({ ...fake, read: () => reads.shift(), checks: () => ({}), queue: () => [running],
-      runs: () => reads.length === 5 ? [] : [run], report() { reports++; } }, batch, true, async () => {}, () => 1);
+    await monitor({ ...fake, read: () => reads.shift(), checks: () => ({}),
+      report() { reports++; } }, batch, [], async () => {}, () => 1);
   } catch (err) { failed = err.message.includes('invalid_merge_commit'); }
-  t.ok('最初だけ先頭へ、直後の除外も末尾に一度だけ戻す', failed && reports === 1 && calls.length === 2
-    && calls[0][0].includes('jump:true') && !calls[1][0].includes('jump') && calls.every(([q, v]) => q.includes('expectedHeadOid') && v.head === 'head'));
+  t.ok('登録直後の除外も末尾に一度だけ戻す', failed && reports === 1 && calls.length === 2
+    && calls.every(([q, v]) => !q.includes('jump') && q.includes('expectedHeadOid') && v.head === 'head'));
   const resumed = [pr(55), { ...batch, state: 'MERGED' }];
-  await monitor({ ...fake, read: () => resumed.shift() }, batch, false, async () => {});
+  await monitor({ ...fake, read: () => resumed.shift() }, batch, [], async () => {});
   t.ok('列にいるまとめは再登録せずに待つ', calls.length === 2);
+
+  async function simulate(reject) {
+    const events = [];
+    const originals = [pr(1), pr(2), pr(3), pr(4)];
+    originals[1].mergeQueueEntry.state = 'AWAITING_CHECKS';
+    originals[2].mergeQueueEntry = null;
+    const states = [batch, removed('first'), removed('first'), removed('last')];
+    const service = {
+      read: n => n === 55 ? states.shift() : originals[n - 1],
+      checks: () => ({}),
+      enqueue(id, head) {
+        events.push('+' + id + '/' + head);
+        if (reject) throw Error('registration');
+      },
+      dequeue(id) {
+        events.push('-' + id);
+        originals.find(p => p.id === id).mergeQueueEntry = null;
+      },
+      report() {},
+    };
+    try {
+      await monitor(service, batch, [4, 2, 3, 1], async () => {}, () => 1);
+    } catch (err) {
+      if (!err.message.includes(reject ? 'registration' : 'invalid_merge_commit')) throw err;
+    }
+    return events;
+  }
+  const events = await simulate(false);
+  t.ok('登録後に待機中だけを外し、試験中と列の外には触れない', events.slice(0, 3).join() === '+p55/head,-p4,-p1');
+  t.ok('まとめの再登録後も失敗したら外した順に先端を指定して戻す',
+    events.join() === '+p55/head,-p4,-p1,+p55/head,+p4/head,+p1/head');
+  t.ok('登録失敗時は誰も外さない', (await simulate(true)).join() === '+p55/head');
 
   // 二つの枝が独立に互いの先端を取り込むと、どちらも共通の祖先になる。
   const dir = mkdtempSync(path.join(tmpdir(), 'merge-batch-test-'));

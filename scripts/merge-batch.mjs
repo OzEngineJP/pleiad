@@ -1,5 +1,5 @@
-// node scripts/merge-batch.mjs [--queue | 番号...] [--dry-run] [--front]
-// node scripts/merge-batch.mjs --resume 番号 [--front]
+// node scripts/merge-batch.mjs [--queue | 番号...] [--dry-run]
+// node scripts/merge-batch.mjs --resume 番号
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -10,7 +10,7 @@ import { loadRegistry } from '../tests/lib/runner-plan.mjs';
 import { pick } from '../tests/lib/harness.mjs';
 import { failedSuitesFromLog } from './comment-merge-group-failure.mjs';
 import { github, monitor } from './merge-batch-queue.mjs';
-import { resolveRepo } from './pr-wait.mjs';
+import { batchNumbers, resolveRepo } from './pr-wait.mjs';
 import { removeWorktreeSafely } from './worktree-remove.mjs';
 
 const LIMIT = 10;
@@ -25,11 +25,11 @@ export function options(args) {
   const queue = args.includes('--queue');
   const resume = args.includes('--resume');
   const dry = !args.length || args.includes('--dry-run');
-  if (args.some(a => !['--front', '--queue', '--resume', '--dry-run'].includes(a) && !/^[1-9]\d*$/.test(a))
+  if (args.some(a => !['--queue', '--resume', '--dry-run'].includes(a) && !/^[1-9]\d*$/.test(a))
     || (queue && numbers.length) || (resume && (numbers.length !== 1 || dry))
     || (!dry && !queue && !numbers.length) || numbers.some(n => !Number.isSafeInteger(n)))
-    throw Error('使い方: merge-batch.mjs [--queue | 番号... | --resume 番号] [--dry-run] [--front]');
-  return { numbers: [...new Set(numbers)], auto: !numbers.length, dry, resume, front: args.includes('--front') };
+    throw Error('使い方: merge-batch.mjs [--queue | 番号... | --resume 番号] [--dry-run]');
+  return { numbers: [...new Set(numbers)], auto: !numbers.length, dry, resume };
 }
 
 export function guard(api) {
@@ -161,10 +161,11 @@ export function body(prs) {
     ...[...issues].map(n => 'Closes #' + n)].join('\n');
 }
 
-function recheck(api, prs) {
+export function recheck(api, prs) {
   guard(api);
   for (const p of prs) {
     const current = api.read(p.number);
+    if (current.state === 'MERGED' && current.baseRefName === 'main' && current.headRefOid === p.headRefOid) continue;
     const checks = api.checks(p.number);
     if (exclusion(current, false) || current.headRefOid !== p.headRefOid || checks.pending || checks.failed?.length)
       throw Error('#' + p.number + ' の先端または検査結果が変わりました。選び直してください');
@@ -224,15 +225,16 @@ export async function prepare(api, args, git, gh, repo, makeGit = dir => command
   }
 }
 
-async function finish(api, git, batch, front) {
+async function finish(api, git, batch) {
   const branch = batch.headRefName;
-  const match = /^batch\/(\d+(?:-\d+){1,9})-([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/.exec(branch);
-  if (!match || batch.isCrossRepository || batch.baseRefName !== 'main') throw Error('対象外のまとめです');
+  const numbers = batchNumbers(branch);
+  if (!numbers.length || batch.isCrossRepository || batch.baseRefName !== 'main') throw Error('対象外のまとめです');
   console.log('再開: node scripts/merge-batch.mjs --resume ' + batch.number);
-  const numbers = match[1].split('-').map(Number);
   // 検査待ち・再開中にも元の PR が更新され得る。再登録の直前も照合する。
+  const verified = new Map();
   const checked = {
     ...api,
+    includesHead: p => verified.get(p.number) === p.headRefOid,
     beforeEnqueue() {
       git('fetch', '--no-tags', 'origin', 'refs/pull/' + batch.number + '/head');
       if (git('rev-parse', 'FETCH_HEAD') !== batch.headRefOid) throw Error('まとめの先端が変わりました');
@@ -241,10 +243,11 @@ async function finish(api, git, batch, front) {
       for (const n of numbers) {
         const head = heads.get('refs/pull/' + n + '/head');
         if (!head || git('merge-base', head, batch.headRefOid) !== head) throw Error('#' + n + ' の先端を確認できません');
+        verified.set(n, head);
       }
     },
   };
-  await monitor(checked, batch, front);
+  await monitor(checked, batch, numbers);
   git('fetch', '--no-tags', 'origin', 'main');
   git('merge-base', '--is-ancestor', batch.headRefOid, main);
   const missing = [];
@@ -252,10 +255,6 @@ async function finish(api, git, batch, front) {
     const p = api.read(number);
     console.log('#' + number, p.state);
     if (p.state !== 'MERGED') missing.push(number);
-    if (p.mergeQueueEntry) {
-      git('merge-base', '--is-ancestor', p.headRefOid, batch.headRefOid);
-      api.dequeue(p.id);
-    }
   }
   const ref = 'refs/heads/' + branch;
   if (git('ls-remote', 'origin', ref)) git('push', '--force-with-lease=' + ref + ':' + batch.headRefOid, 'origin', ':' + ref);
@@ -269,7 +268,7 @@ async function run() {
   const gh = command(process.cwd(), 'gh');
   const api = github(repo, gh);
   const batch = args.resume ? api.read(args.numbers[0]) : await prepare(api, args, git, gh, repo);
-  if (batch) await finish(api, git, batch, args.front);
+  if (batch) await finish(api, git, batch);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

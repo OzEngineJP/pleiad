@@ -89,6 +89,22 @@ export function parsePositiveNumber(name, text, fallback) {
   return value;
 }
 
+export function batchNumbers(branch) {
+  const match = /^batch\/(\d+(?:-\d+){1,9})-([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/.exec(branch);
+  return match ? match[1].split('-').map(Number) : [];
+}
+
+async function openBatches(repo) {
+  const { stdout } = await execFileAsync('gh', [
+    'api', '--paginate', 'repos/' + repo + '/pulls?state=open&base=main&per_page=100',
+    '--jq', '.[] | select(.head.repo.id == .base.repo.id and (.head.ref | startswith("batch/"))) | [.number,.head.ref] | @tsv',
+  ], { encoding: 'utf8', windowsHide: true });
+  return stdout.trim().split(/\r?\n/).filter(Boolean).map(line => {
+    const [number, branch] = line.split('\t');
+    return { number: Number(number), branch };
+  });
+}
+
 function latestRemoval(pr) {
   const nodes = pr?.timelineItems?.nodes ?? [];
   return nodes.filter(node => node?.__typename === 'RemovedFromMergeQueueEvent').at(-1) ?? null;
@@ -161,7 +177,7 @@ function statusLine({ number, repo, status, pr, entry, removal, elapsedSeconds }
 }
 
 /** read() が repository（defaultBranchRef と pullRequest）を返す待ち本体。時計と sleep は試験で差し替える。 */
-export async function waitForPr({ read, retryInvalid, repo, number, timeoutMs, intervalMs, now = Date.now, sleep: sleepImpl = sleep, onStatus = () => {} }) {
+export async function waitForPr({ read, batches, retryInvalid, repo, number, timeoutMs, intervalMs, now = Date.now, sleep: sleepImpl = sleep, onStatus = () => {} }) {
   if (typeof read !== 'function') throw new TypeError('read is required');
   const start = now();
   const deadline = start + timeoutMs;
@@ -172,7 +188,11 @@ export async function waitForPr({ read, retryInvalid, repo, number, timeoutMs, i
   for (;;) {
     const repoState = await read();
     const pr = repoState?.pullRequest;
-    const state = classifyPr(pr);
+    let state = classifyPr(pr);
+    if (batches && state.result === 'removed' && state.removal.reason === 'manual') {
+      const batch = (await batches()).find(b => batchNumbers(b.branch).includes(pr.number));
+      if (batch) state = { done: false, status: 'batch #' + batch.number, removal: state.removal };
+    }
     if (state.entry && !queued) queued = pr;
     // 以前の除外履歴、別の変更、手動解除には触れない。GitHub の必須検査は再登録後も同じ。
     const candidate = retryInvalid && !retried && queued && state.result === 'removed'
@@ -241,6 +261,7 @@ async function main() {
   const intervalMs = parsePositiveNumber('interval-seconds', args['interval-seconds'], DEFAULT_INTERVAL_SECONDS) * 1000;
   const result = await waitForPr({
     read: () => readPr({ repo, number }),
+    batches: () => openBatches(repo),
     retryInvalid: args['retry-invalid'] ? enqueuePr : undefined,
     repo, number, timeoutMs, intervalMs,
     onStatus: state => {
