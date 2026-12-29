@@ -54,18 +54,49 @@ export default async function (t) {
   connection.dispose();
   t.ok('購読を残さない', !hosts[a].size());
 
-  const plus = { ...link(), status: { state: 'cloud-stopped', host: { id: b, kind: 'cloud' } },
-    subscribeStatus: () => () => {} };
-  const hostConnections = createHostConnections({ local: plus, plus });
+  let peer, state, localId = a;
+  const local = { ...link(), connected: true, request: async () => ({}) };
+  const hostConnections = createHostConnections({ local, localHostId: () => localId, desktop: {
+    create() {
+      peer = { ...link(), state: 'cloud-stopped', request: async () => ({}),
+        onState(fn) { state = next => fn({ state: next }); return () => {}; } };
+      return peer;
+    },
+  } });
   const wake = Promise.withResolvers();
-  const pool = createSettingsTargets({ hostConnections, settle: () => wake.promise, send: () => sent.push(b) });
+  const calls = [];
+  const pool = createSettingsTargets({ hostConnections, settle: () => wake.promise,
+    send: command => calls.push(command) });
   const cloud = pool.settingsTarget(b);
+  const heard = [];
+  cloud.subscribe(frame => heard.push(frame.event.type));
   const save = cloud.request('setPref', { key: 'enabled', value: true }).catch(() => false);
-  hostConnections.closeHost(b);
+  state('removed');
   t.ok('登録を外した時点で失敗として残す', Boolean(cloud.pending.getSnapshot().jobs[0]?.error));
   wake.resolve();
   await save;
   cloud.pending.getSnapshot().jobs[0]?.retry();
-  t.ok('削除したホストに再送しない', sent.length === 3 && pool.pendingCounts().total === 1);
+  t.ok('削除したホストに再送しない', !calls.length && pool.pendingCounts().total === 1);
+  const previous = peer;
+  hostConnections.closeHost(b);
+  const reopened = hostConnections.hostConnection(b);
+  state('ready');
+  previous.emit('prefs');
+  peer.emit('settingsChanged');
+  cloud.pending.getSnapshot().jobs[0]?.retry();
+  await cloud.request('prefs');
+  await cloud.request('setPref');
+  t.ok('作り直した口で読み書き・再試行・購読', calls.join() === 'setPref,prefs,setPref'
+    && heard.join() === 'settingsChanged' && !pool.pendingCounts().total && !previous.size());
+  const states = [];
+  reopened.onState(next => states.push(next));
+  hostConnections.closeHost(b);
+  t.ok('切り替えだけでは許可を失わない', !states.includes('no-access'));
+  pool.settingsTarget(b);
+  localId = b;
+  hostConnections.hostConnection(b);
+  local.emit('prefs');
+  t.ok('hello の後は手元から受け取る', heard.join() === 'settingsChanged,prefs' && cloud.state === 'ready');
   pool.dispose();
+  hostConnections.closeAll();
 }

@@ -46,7 +46,7 @@ function writes(command, args) {
 const unavailable = () => t('app.hostNotice.capacity.title');
 
 /** 設定を離れても残る、接続ごとの待ち行列。起動と送信を分け、起動待ちの先頭も差し替えられるようにする。 */
-export function createStoppedSettings({ host, settle, send, reason = unavailable }) {
+export function createStoppedSettings({ host, settle, send, reason = unavailable, reconnectForRetry = undefined }) {
   const listeners = new Set();
   const jobs = new Map();
   const reads = new Map();
@@ -64,7 +64,7 @@ export function createStoppedSettings({ host, settle, send, reason = unavailable
   function sync() {
     // 1 つの行列は最後まで同じホストを受け持つ。画面で選ぶホストが替わっても捨てない
     if (!offState) offState = host?.onState?.(sync);
-    if (hostAccessLost(host?.state)) {
+    if (!host || hostAccessLost(host.state)) {
       flight = null;
       for (const job of jobs.values()) if (!job.started && !job.view.error) fail(job, unavailable());
     }
@@ -124,7 +124,8 @@ export function createStoppedSettings({ host, settle, send, reason = unavailable
     const previous = jobs.get(key);
     const promise = new Promise((resolve, reject) => {
       jobs.set(key, { key, view: { ...view, key, retry: () => {
-        if (jobs.get(key)?.view.error) void enqueue(key, view, run, true).catch(() => {});
+        if (!host) reconnectForRetry?.();
+        if (host && jobs.get(key)?.view.error) void enqueue(key, view, run, true).catch(() => {});
       } }, run, resolve, reject, retrying });
     });
     if (previous && !previous.started) previous.resolve(promise);
@@ -196,6 +197,14 @@ export function createStoppedSettings({ host, settle, send, reason = unavailable
     };
   }
   sync();
-  return { forSection, refresh, sync, waiting, dispose: () => offState?.(), getSnapshot: () => snapshot,
+  function reconnect(next) {
+    offState?.();
+    offState = null;
+    host = next;
+    reads.clear();
+    revision++;
+    sync();
+  }
+  return { forSection, refresh, sync, reconnect, waiting, dispose: () => offState?.(), getSnapshot: () => snapshot,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); } };
 }

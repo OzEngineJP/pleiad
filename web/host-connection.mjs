@@ -143,6 +143,8 @@ async function localHttp(path, { method = 'GET', headers = {}, body = null, sign
  */
 export function createHostConnections({ localHostId = '', local, plus = null, desktop = null, onOpen = null, isCloudHost = null, stoppedRead = null, fetch: send = globalThis.fetch } = {}) {
   const entries = new Map();
+  const observers = new Set();
+  const notify = (id, connection) => { for (const listener of observers) listener(id, connection); };
   // Plus のブラウザーでは、この画面の口（local）は土台のクラウドのホストそのもの。土台の実 ID も手元の別名にして 1 つの口にまとめる
   const screenIsBase = Boolean(plus && local === plus);
   const localIdNow = () => (typeof localHostId === 'function' ? localHostId() : localHostId) || '';
@@ -350,9 +352,7 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
       /** つなぎ直す（承認のあとや error の再試行） */
       retry() { return kind === 'peer' || kind === 'desktop' ? peer?.retry?.() : isBaseLink() ? plus.retry() : undefined; },
       approve() { if (kind === 'peer') peer?.approve?.(); else if (isBaseLink()) plus.approve(); },
-      close(removed = false) {
-        // 初回の起動で仮の接続を閉じるときは、実 ID への引き継ぎを妨げない。
-        if (removed) set('no-access');
+      close() {
         for (const dispose of disposers) dispose();
         disposers = [];
         listeners.clear();
@@ -386,7 +386,10 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
             entries.delete(key);
             entry.close();
           });
-        } else onOpen?.(key, entry);
+        } else {
+          notify(key, entry);
+          onOpen?.(key, entry);
+        }
       }
       return entry;
     },
@@ -405,9 +408,12 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
     /** 開いているすべての口 */
     openHosts() { return [...entries.keys()].filter(isHostId); },
     /** 口を閉じる（状態の覚えは呼び出し側が持つ） */
+    onConnection(listener) { observers.add(listener); return () => observers.delete(listener); },
     closeHost(hostId) {
-      entries.get(hostId)?.close(true);
+      const entry = entries.get(hostId);
       entries.delete(hostId);
+      notify(hostId, null);
+      entry?.close();
     },
     closeAll() { for (const entry of entries.values()) entry.close(); entries.clear(); },
   };
