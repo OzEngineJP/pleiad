@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { createAutoCompactionSettings } from '../../data/auto-compaction-settings.mjs';
+import { useSettingChanges } from '../../patterns/SettingSave';
 import { SettingRow, type SettingSource } from '../../patterns/SettingRow';
 import { useSettingScope } from '../settings-scope';
 import type { Translate } from '../types';
@@ -21,6 +22,7 @@ export function AutoCompactionSettings({ source, t }: {
   source: ReturnType<typeof createAutoCompactionSettings>;
   t: Translate;
 }) {
+  const changes = useSettingChanges();
   const scope = useSettingScope();
   const { prefs, backends } = useSyncExternalStore(source.subscribe, source.getSnapshot);
   const [read, setRead] = useState<Read>();
@@ -40,7 +42,7 @@ export function AutoCompactionSettings({ source, t }: {
       if (alive && result) setRebuild({ value: result.value === true, source: result.source });
     }, () => {});
     return () => { alive = false; };
-  }, [scope, revision, seen]);
+  }, [scope, revision, seen, changes.revision]);
 
   if (!scope) return null;
   const host = scope.scope === 'host';
@@ -53,6 +55,7 @@ export function AutoCompactionSettings({ source, t }: {
   async function run(change: () => Promise<unknown>) {
     setError('');
     try { await change(); setRevision(value => value + 1); } catch (failure) {
+      if ((failure as { settingFailed?: boolean }).settingFailed) return;
       setError(String((failure as Error)?.message ?? failure));
     }
   }
@@ -68,11 +71,11 @@ export function AutoCompactionSettings({ source, t }: {
       locked={!host} sourceNote={host ? undefined : t('contextRebuild.hostOnly')} source={rebuildSource}
       reset={host && rebuild?.source === 'host' ? { onReset: () => void run(() => scope.reset('contextRebuild')) } : undefined}
       toggle={{ checked: host ? rebuild?.value === true : prefs.contextRebuild === true, name: t('contextRebuild.name'),
-        onChange: () => void run(() => scope.set('contextRebuild', !(rebuild?.value === true))) }} />
-    <SettingRow item="compaction.auto" label={t('compaction.autoEnabled')} className={rebuilding ? 'off-part' : undefined}
+        onChange: next => void run(() => scope.set('contextRebuild', next)) }} />
+    <SettingRow item="compaction.auto" saveKey="compaction.auto.enabled" label={t('compaction.autoEnabled')} className={rebuilding ? 'off-part' : undefined}
       source={sourceOf('enabled')} reset={resetOf('enabled')} locked={rebuilding}
       toggle={{ checked: enabledOf(value), name: t('compaction.autoEnabled'),
-        onChange: () => void run(() => scope.set('compaction.auto', { enabled: !enabledOf(value) })) }} />
+        onChange: next => void run(() => scope.set('compaction.auto', { enabled: next })) }} />
     <p className={`mp-note${rebuilding ? ' off-part' : ''}`}>{t('compaction.fixedValues')}</p>
     <h4 className="auto-compaction-sub">{t('compaction.perAgent')}</h4>
     <div className={`auto-compaction-agents${rebuilding ? ' off-part' : ''}`}>
@@ -80,10 +83,10 @@ export function AutoCompactionSettings({ source, t }: {
         const agent = value[backend.id];
         if (backend.idleCompaction !== backend.id || !agent || typeof agent !== 'object') return null;
         const params = { agent: backend.label };
-        return <SettingRow item="compaction.auto" key={backend.id} label={backend.label}
+        return <SettingRow item="compaction.auto" saveKey={'compaction.auto.' + backend.id} key={backend.id} label={backend.label}
           source={sourceOf(backend.id)} reset={resetOf(backend.id)} locked={rebuilding}
           toggle={{ checked: enabledOf(agent), name: t('compaction.agentEnabled', params),
-            onChange: () => void run(() => scope.set('compaction.auto', { [backend.id]: { enabled: !enabledOf(agent) } })) }} />;
+            onChange: next => void run(() => scope.set('compaction.auto', { [backend.id]: { enabled: next } })) }} />;
       })}
       {backends.filter(backend => !backend.capabilities?.compact).map(backend =>
         <p className="mp-note auto-compaction-managed" key={backend.id}>{t('compaction.agentAutoManaged', { agent: backend.label })}</p>)}

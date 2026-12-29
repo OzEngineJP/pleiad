@@ -4,6 +4,7 @@ import { ScopeHeaderBar, type ScopeFolderItem, type SettingScope } from '../patt
 
 /** 範囲つきの設定の読み書きの口（#336 の settings.get・settings.set・settings.reset）と、フォルダーの候補 */
 export interface SettingsScopeSource {
+  stopped?: ReturnType<typeof import('../data/stopped-settings.mjs').createStoppedSettings> | null;
   invoke: (op: string, args?: Record<string, unknown>) => Promise<any>;
   /** 設定が変わった出来事（prefs・settingsChanged）で、フォルダーの一覧の「変更 n 件」を読み直す */
   subscribe?: (listener: (event: { type?: string }) => void) => () => void;
@@ -29,6 +30,7 @@ export interface SettingScopeValue {
 }
 
 /** 本文が呼ぶと、その項目を「範囲を読む項目」にする。戻り値は取り消し（本文が外れたとき） */
+export const useCurrentScope = () => useContext(ScopeContext)?.value;
 const ScopeContext = createContext<{ value: SettingScopeValue; claim: () => () => void } | null>(null);
 
 /**
@@ -173,14 +175,15 @@ export function ScopedSection({ scopes, source, folders, title, icon, heading, p
   const value = useMemo<SettingScopeValue>(() => {
     const where = scope === 'folder' ? { scope, folder } : { scope };
     const invoke = (op: string, args: Record<string, unknown>) =>
-      source ? source.invoke(op, { ...args, ...where }) : Promise.reject(new Error('settings scope is not available'));
+      source?.stopped ? source.stopped.forSection(id)('invoke', { op, args: { ...args, ...where } })
+        : source ? source.invoke(op, { ...args, ...where }) : Promise.reject(new Error('settings scope is not available'));
     return {
       scope, folder, scopes: group.split(',') as SettingScope[],
       get: key => invoke('settings.get', { key }),
       set: (key, next, options = {}) => invoke('settings.set', { key, value: next, ...options }),
       reset: (key, options = {}) => invoke('settings.reset', { key, ...options }),
     };
-  }, [scope, folder, source, group]);
+  }, [scope, folder, source, group, id]);
   const context = useMemo(() => ({ value, claim }), [value, claim]);
   const slot = useContext(BandSlotContext);
   const showBand = claimedHere && holder;

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useSettingChanges } from '../../patterns/SettingSave';
 import { SettingRow } from '../../patterns/SettingRow';
 import type { Translate } from '../types';
 
@@ -16,6 +17,7 @@ export interface ShellToolSource {
  * エージェントのシェルを切って pleiad_shell だけを使うかを、切れるエージェントごとに選ぶ
  */
 export function ShellToolSettings({ source, t }: { source: ShellToolSource; t: Translate }) {
+  const changes = useSettingChanges();
   const [stored, setStored] = useState<Choices>();
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState('');
@@ -31,7 +33,7 @@ export function ShellToolSettings({ source, t }: { source: ShellToolSource; t: T
       if (alive) setStored(value && typeof value === 'object' ? value as Choices : {});
     }, () => {});
     return () => { alive = false; };
-  }, [source, revision]);
+  }, [source, revision, changes.revision]);
 
   if (!agents.length) return null;
   async function choose(agent: Agent, pleiadOnly: boolean) {
@@ -40,6 +42,7 @@ export function ShellToolSettings({ source, t }: { source: ShellToolSource; t: T
       await source.invoke('settings.set', { key: 'shellTool', scope: 'host', value: { [agent.id]: pleiadOnly ? 'ply' : 'native' } });
       setRevision(value => value + 1);
     } catch (failure) {
+      if ((failure as { settingFailed?: boolean }).settingFailed) return;
       setError(t('settings.shell.saveFailed', { error: String((failure as Error)?.message ?? failure) }));
     }
   }
@@ -49,11 +52,11 @@ export function ShellToolSettings({ source, t }: { source: ShellToolSource; t: T
     {agents.map(agent => {
       const own = stored?.[agent.id];
       const pleiadOnly = (own ?? agent.shellDefault ?? 'native') === 'ply';
-      return <SettingRow item="shellTool" key={agent.id} label={t('settings.shell.plyOnly', { agent: agent.label })}
+      return <SettingRow item="shellTool" saveKey={'shellTool.' + agent.id} key={agent.id} label={t('settings.shell.plyOnly', { agent: agent.label })}
         description={t('settings.shell.description')}
         source={own ? { kind: 'local', scopeName: t('pattern.scope.host') } : { kind: 'default' }}
         toggle={{ checked: pleiadOnly, name: t('settings.shell.plyOnly', { agent: agent.label }), disabled: !stored,
-          onChange: () => void choose(agent, !pleiadOnly) }} />;
+          onChange: next => void choose(agent, next) }} />;
     })}
     <p className="mp-note rm-strong" role="status" aria-live="polite">{error}</p>
   </section>;

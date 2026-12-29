@@ -283,7 +283,7 @@ export function HooksSettings({ source }: { source: PluginsSource }) {
       if (v.state === 'na' || v.state === 'hide' || !v.cell) return <AgentChip key={a} agent={a} cell={null} name={name} />;
       const locked = v.state === 'lockon' || v.state === 'lockoff';
       return <AgentChip key={a} agent={a} name={name} ariaLabelKey="hooks.matrix.runAria" cell={v.cell}
-        onToggle={locked ? undefined : () => toggleCell(row, a)} />;
+        saveKey={row.key} onToggle={locked ? undefined : () => toggleCell(row, a)} />;
     });
     return <div key={row.key}>
       <div className={`cx-row ag${row.on ? '' : ' off'}`} data-key={row.key}>
@@ -306,7 +306,7 @@ export function HooksSettings({ source }: { source: PluginsSource }) {
           fixed={Boolean(row.rowFixed) && !row.rowChangeableOn} fixedReason={lockedReasons(row)}
           disabledReason={row.switchable ? null
             : (hookTip(row.switchLock ?? {}) ?? t('context.lockReason.own', { agent: agentName(row.switchLock?.agent ?? row.agent ?? '') }))}
-          onToggle={() => toggleRow(row)} />
+          saveKey={row.key} onToggle={() => toggleRow(row)} />
         <AgentStrip name={name} solo={row.group === 'admin' || Object.values(row.cells).filter(c => c.mode !== 'none').length === 1}>{strip}</AgentStrip>
       </div>
       {ask?.key === row.key && askBox(find(row.key) ?? row, ask)}

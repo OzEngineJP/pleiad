@@ -55,6 +55,7 @@ export function SetupSettings({ options, usage, agent, t }: {
     try {
       await options.recheck();
     } catch (cause) {
+      if ((cause as { settingFailed?: boolean }).settingFailed) return;
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       checking.current = false;

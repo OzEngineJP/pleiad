@@ -1,3 +1,4 @@
+import { useSettingChanges } from '../../patterns/SettingSave';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { createDeviceSettings } from '../../data/device-settings.mjs';
 import { keySelect, registerForm, statusLine, manageLink, keepFocus } from '../../../api-key-ui.mjs';
@@ -11,6 +12,7 @@ type Keys = Awaited<ReturnType<Source['listKeys']>>;
 const preserveFocus = keepFocus as unknown as (root: HTMLElement, wanted: string) => () => void;
 
 export function useDeviceSettingsPage<T>(source: Pick<Source, 'onChange'>, load: () => Promise<T>, enabled = true) {
+  const { revision: settingsRevision } = useSettingChanges();
   const revision = useRef(0);
   // 開いている間の区切り。閉じた・source が替わった後に届いた結果は出さない
   const epoch = useRef(0);
@@ -34,7 +36,7 @@ export function useDeviceSettingsPage<T>(source: Pick<Source, 'onChange'>, load:
     void refresh();
     const unsubscribe = source.onChange(() => { void refresh(); });
     return () => { epoch.current++; revision.current++; unsubscribe(); };
-  }, [source, enabled, refresh]);
+  }, [source, enabled, refresh, settingsRevision]);
   return { value, refresh };
 }
 

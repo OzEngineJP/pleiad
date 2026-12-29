@@ -54,6 +54,16 @@
   overflow-wrap: anywhere;
 }
 
+.setting-row-actions .cx-sw[aria-checked=true] > .run {
+  left: auto;
+  right: 3px;
+}
+
+.setting-save-error {
+  color: var(--danger);
+  white-space: normal;
+}
+
 .setting-row-actions {
   flex: none;
   display: inline-flex;

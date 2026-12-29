@@ -8,10 +8,12 @@ import type { SettingScope } from '../../../patterns/ScopeHeaderBar';
 import { SettingResetButton, type SettingReset } from '../../../patterns/SettingRow';
 import { Button } from '../../../components/Button';
 import { RunningMark } from '../../../components/RunningMark';
+import { SaveResult, useSettingChanges } from '../../../patterns/SettingSave';
 import { TriSwitch } from './controls';
 
 /** プラグインの節が使う口。コマンドは今までの人の画面と同じもの（ゲートは変えない） */
 export interface PluginsSource {
+  requestFor?: (section: string) => PluginsSource['request'];
   request: (command: string, args?: Record<string, unknown>) => Promise<any>;
   subscribe?: (listener: (event: { type?: string; phase?: string; name?: string; message?: string }) => void) => () => void;
   openDelegation?: () => void;
@@ -99,13 +101,14 @@ export function useLoad<T>(source: PluginsSource, load: () => Promise<T>, deps: 
     }
     return queued.current;
   }, [start]);
+  const { revision } = useSettingChanges();
   const reload = useCallback(() => request(false), [request]);
   useEffect(() => {
     running.current = null; queued.current = null;
     if (!enabled) { ticket.current += 1; setData(null); setError(null); return undefined; }
     void reload();
     return () => { ticket.current += 1; running.current = null; queued.current = null; };
-  }, [enabled, reload, ...deps]);
+  }, [enabled, reload, revision, ...deps]);
   useEffect(() => source.subscribe?.(event => {
     if (!enabled) return;
     if (event?.type === 'settingsChanged' || event?.type === 'claudeAccountsChanged'
@@ -132,6 +135,7 @@ export function useStatus() {
       if (typeof text === 'string' && text) say(text); else clear();
       return true;
     } catch (e) {
+      if ((e as { settingFailed?: boolean }).settingFailed) return false;
       say(t('context.saveFailed', { error: (e as Error).message }), true);
       return false;
     }
@@ -174,7 +178,8 @@ export type SwitchNext = 'off' | 'restore' | 'on';
  * 値は変わらないので元の位置に戻る（失敗の知らせは呼び出し側の useStatus().run が出す）。
  * onToggle が Promise を返さないときは待ちを出さない
  */
-export function usePendingToggle<S>(onToggle: (() => unknown) | undefined, flipped: S) {
+export function usePendingToggle<S>(onToggle: (() => unknown) | undefined, flipped: S, saveKey?: string) {
+  const job = useSettingChanges().jobs.find(item => saveKey && item.row === saveKey);
   const [pending, setPending] = useState<{ value: S } | null>(null);
   const busy = useRef(false);
   const alive = useRef(true);
@@ -188,6 +193,8 @@ export function usePendingToggle<S>(onToggle: (() => unknown) | undefined, flipp
     const done = () => { busy.current = false; if (alive.current) setPending(null); };
     (result as Promise<unknown>).then(done, done);
   }, [onToggle, flipped]);
+  if (job?.error) return { pending: null, click: job.retry, error: job };
+  if (job?.toggle) return { pending: { value: (typeof flipped === 'string' ? String(job.value) : job.value) as S }, click: job.toggle };
   return { pending, click };
 }
 
@@ -197,12 +204,12 @@ function PendingMark() {
 }
 
 /** 行の全体のスイッチ。一部だけオンなら横棒、押しても残る鍵つきのオンがあれば小さな鍵 */
-export function WholeSwitch({ state, next, name, fixed, fixedReason, disabledReason, onToggle }: {
-  state: SwitchState; next: SwitchNext; name: string; fixed?: boolean; fixedReason?: string | null;
+export function WholeSwitch({ saveKey, state, next, name, fixed, fixedReason, disabledReason, onToggle }: {
+  saveKey?: string; state: SwitchState; next: SwitchNext; name: string; fixed?: boolean; fixedReason?: string | null;
   disabledReason?: string | null; onToggle: () => void | Promise<unknown>;
 }) {
   useEffect(() => { if (disabledReason || fixedReason) ensureLockTips(); }, [disabledReason, fixedReason]);
-  const { pending, click } = usePendingToggle<SwitchState>(onToggle, next === 'off' ? 'false' : 'true');
+  const { pending, click, error } = usePendingToggle<SwitchState>(onToggle, next === 'off' ? 'false' : 'true', saveKey);
   const shown = pending ? pending.value : state;
   const stateText = t(`context.rowSwitch.state.${state}`);
   if (disabledReason) {
@@ -212,12 +219,12 @@ export function WholeSwitch({ state, next, name, fixed, fixedReason, disabledRea
       {fixed && <LockGlyph />}
     </TriSwitch>;
   }
-  return <TriSwitch state={shown} onClick={click} aria-busy={pending ? true : undefined} data-pending={pending ? '' : undefined}
+  return <><SaveResult job={error} /><TriSwitch state={shown} onClick={click} aria-busy={pending ? true : undefined} data-pending={pending ? '' : undefined}
     aria-label={t('context.rowSwitch.aria', { name, state: stateText, next: t(`context.rowSwitch.next.${next}`) })}>
     {pending && <PendingMark />}
     {fixed && !pending && <LockGlyph tip={fixedReason} pass />}
     {fixed && fixedReason && <span hidden>{spokenLockReason(fixedReason)}</span>}
-  </TriSwitch>;
+  </TriSwitch></>;
 }
 
 export interface ChipCell {
@@ -231,12 +238,12 @@ export interface ChipCell {
 }
 
 /** エージェントごとのアイコン（押すとそのエージェントで使う・使わない）。cell が null なら空き */
-export function AgentChip({ agent, cell, name, ariaLabelKey = 'context.matrix.agentAria', onToggle, mixed }: {
-  agent: string; cell: ChipCell | null; name: string; ariaLabelKey?: string; onToggle?: () => void | Promise<unknown>; mixed?: boolean;
+export function AgentChip({ saveKey, agent, cell, name, ariaLabelKey = 'context.matrix.agentAria', onToggle, mixed }: {
+  saveKey?: string; agent: string; cell: ChipCell | null; name: string; ariaLabelKey?: string; onToggle?: () => void | Promise<unknown>; mixed?: boolean;
 }) {
   const label = agentName(agent);
   useEffect(() => { if (cell?.locked) ensureLockTips(); }, [cell?.locked]);
-  const { pending, click } = usePendingToggle<boolean>(onToggle, !cell?.on);
+  const { pending, click, error } = usePendingToggle<boolean>(onToggle, !cell?.on, saveKey && saveKey + '/' + agent);
   if (!cell) return <span className="cx-ag none" aria-hidden="true" />;
   const base = t(ariaLabelKey, { agent: label, name });
   if (cell.locked) {
@@ -246,13 +253,13 @@ export function AgentChip({ agent, cell, name, ariaLabelKey = 'context.matrix.ag
       <AgentMark agent={agent} /><LockGlyph />
     </Button>;
   }
-  return <Button className={`cx-ag be-${agent}`} data-agent={agent}
+  return <><SaveResult job={error} /><Button className={`cx-ag be-${agent}`} data-agent={agent}
     aria-pressed={pending ? pending.value : mixed ? 'mixed' : cell.on}
     aria-busy={pending ? true : undefined} data-pending={pending ? '' : undefined}
     aria-label={base} title={label} onClick={onToggle ? click : undefined}>
     <AgentMark agent={agent} />
     {pending && <PendingMark />}
-  </Button>;
+  </Button></>;
 }
 
 /** 押せるアイコンが 1 つも無い（空きだけ）ときは empty の印を付ける */

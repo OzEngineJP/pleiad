@@ -1,3 +1,4 @@
+import { useSettingChanges } from '../../../patterns/SettingSave';
 import { remoteBridge } from '../../../../shell-bridge.mjs';
 import { useEffect, useRef, useState } from 'react';
 import { t, fmt } from '../../../../i18n.mjs';
@@ -90,6 +91,7 @@ function OriginMarks({ row }: { row: Row }) {
 
 /** 外部 MCP。Pleiad に登録したものだけを、エージェントごとに渡す・渡さないで切り替える */
 export function McpSettings({ source }: { source: PluginsSource }) {
+  const { stopped } = useSettingChanges();
   // 「ブラウザでログイン」を出すか。出さない所では、登録済みの行は残してボタンを出さず、編集と追加はトークンから
   const browserLogin = useShows()('mcp.browserLogin');
   const place = usePluginPlace();
@@ -227,8 +229,10 @@ export function McpSettings({ source }: { source: PluginsSource }) {
     if (!value.name.trim()) return t('mcp.error.name');
     const name = value.name.trim();
     try {
+      const queued = stopped && !value.existing;
+      if (queued) setDraft(null);
       const result = await source.request('savePlyMcp', { name, value: built, mode: value.existing ? 'edit' : 'add', revision: registry?.revision });
-      setDraft(null);
+      if (!queued) setDraft(null);
       setOpened(prev => new Set(prev).add(name));
       if (result?.oauthReset) note(name, { text: t('mcp.oauthReset') });
       if (!value.existing && built.auth === 'oauth') await login(name);
@@ -292,7 +296,7 @@ export function McpSettings({ source }: { source: PluginsSource }) {
               </span>
             </span>
             <WholeSwitch state={state} next={next} name={called} fixed={Boolean(row.rowFixed) && !changeable}
-              fixedReason={joinLockReasons(fixedReasons)} disabledReason={disabledReason} onToggle={() => toggleRow(row)} />
+              fixedReason={joinLockReasons(fixedReasons)} disabledReason={disabledReason} saveKey={row.key} onToggle={() => toggleRow(row)} />
             <AgentStrip name={called} solo={row.kind !== 'config'}>
               {matrix.agents.map(a => {
                 const cell = row.cells[a];
@@ -301,7 +305,7 @@ export function McpSettings({ source }: { source: PluginsSource }) {
                   cell={{ locked: true, on: cell.state === 'on', mode: cell.mode, tip: cell.tip, reason: cell.reason }} />;
                 if (cell.state === 'off' && !on) return <AgentChip key={a} agent={a} cell={null} name={called} ariaLabelKey="mcp.matrix.agentAria" />;
                 return <AgentChip key={a} agent={a} name={called} ariaLabelKey="mcp.matrix.agentAria" cell={{ on: cell.state === 'on' }}
-                  onToggle={() => toggleCell(row, a)} />;
+                  saveKey={row.key} onToggle={() => toggleCell(row, a)} />;
               })}
             </AgentStrip>
           </div>

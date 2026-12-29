@@ -1,6 +1,7 @@
 import { useEffect, useState, type MouseEvent } from 'react';
 import { Button } from '../../components/Button';
 import { SettingRow, type SettingSource } from '../../patterns/SettingRow';
+import { useSettingChanges } from '../../patterns/SettingSave';
 import { useSettingScope } from '../settings-scope';
 import type { Translate } from '../types';
 
@@ -39,7 +40,14 @@ function Chevron() {
  */
 export function ChatDefaultsSettings({ source, t }: { source: ChatDefaultsSource; t: Translate }) {
   const scope = useSettingScope();
-  const [rows, setRows] = useState<Partial<Record<Key, Read>>>({});
+  const [saved, setRows] = useState<Partial<Record<Key, Read>>>({});
+  const rows = { ...saved };
+  const changes = useSettingChanges();
+  for (const job of changes.jobs) {
+    if (scope && scope.scope !== 'workspace' && job.row && job.value !== undefined) {
+      rows[job.row as Key] = { value: job.value, source: scope.scope };
+    }
+  }
   const [vocab, setVocab] = useState<Vocab>({});
   const [efforts, setEfforts] = useState<Record<string, { label?: string }>>({});
   const [revision, setRevision] = useState(0);
@@ -63,21 +71,21 @@ export function ChatDefaultsSettings({ source, t }: { source: ChatDefaultsSource
       if (alive) setRows(Object.fromEntries(list.filter(([, read]) => read)));
     });
     return () => { alive = false; };
-  }, [scope, folderMissing, revision]);
+  }, [scope, folderMissing, revision, changes.revision]);
 
   useEffect(() => {
     if (!agentId) { setVocab({}); return; }
     let alive = true;
     source.loadVocab(agentId).then(next => { if (alive) setVocab(next ?? {}); }, () => { if (alive) setVocab({}); });
     return () => { alive = false; };
-  }, [source, agentId]);
+  }, [source, agentId, changes.revision]);
 
   useEffect(() => {
     if (!agentId) { setEfforts({}); return; }
     let alive = true;
     source.loadEfforts({ backend: agentId, model: modelId }).then(next => { if (alive) setEfforts(next ?? {}); }, () => { if (alive) setEfforts({}); });
     return () => { alive = false; };
-  }, [source, agentId, modelId]);
+  }, [source, agentId, modelId, changes.revision]);
 
   if (!scope) return null;
   if (folderMissing) return <p className="mp-note chat-defaults-note">{t('settings.chatDefaults.pickFolder')}</p>;
@@ -97,6 +105,7 @@ export function ChatDefaultsSettings({ source, t }: { source: ChatDefaultsSource
   async function run(change: () => Promise<unknown>) {
     setError('');
     try { await change(); setRevision(value => value + 1); } catch (failure) {
+      if ((failure as { settingFailed?: boolean }).settingFailed) return;
       setError(String((failure as Error)?.message ?? failure));
     }
   }

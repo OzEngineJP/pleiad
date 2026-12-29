@@ -4,9 +4,9 @@ import { shellPassesVoice } from '../../../remote-shell.mjs';
 import type { createDeviceSettings } from '../../data/device-settings.mjs';
 import { Button } from '../../components/Button';
 import { DelayedWait } from '../../components/DelayedWait';
-import { Switch } from '../../components/Switch';
 import { DatabaseSelect as Select } from '../../components/WorkspaceDatabaseControls';
 import { SettingRow } from '../../patterns/SettingRow';
+import { useSettingChanges } from '../../patterns/SettingSave';
 import { useShows } from '../../patterns/useShows';
 import type { Translate } from '../types';
 import { OpenRouterSettings, useDeviceSettingsPage } from './OpenRouterSettings';
@@ -16,6 +16,7 @@ type Defaults = ReturnType<typeof normalizeVoiceSettings>;
 type Settings = { [Key in keyof Defaults]: Defaults[Key] extends string ? string : Defaults[Key] extends boolean ? boolean : number };
 type VoicePatch = { [Key in keyof Settings]?: Settings[Key] | null };
 export function VoiceSettings({ source, t, focusReply }: { focusReply?: boolean; source: ReturnType<typeof createDeviceSettings>['voice']; t: Translate }) {
+  const changes = useSettingChanges();
   const shows = useShows();
   const localModels = shows('voice.localModels');
   const callSummary = shows('voice.callSummary');
@@ -54,7 +55,10 @@ export function VoiceSettings({ source, t, focusReply }: { focusReply?: boolean;
   // 読めるまでは待ちの動きだけ出す（空のページにしない）
   if (value === undefined) return <>{appUpdate}{waiting}</>;
   const status = value.status;
-  const settings: Settings | undefined = status?.settings;
+  const settings: Settings | undefined = status?.settings && { ...status.settings };
+  for (const job of changes.jobs) {
+    if (settings && job.row?.startsWith('voice.') && !job.error) Object.assign(settings, { [job.row.slice('voice.'.length)]: job.value });
+  }
   const selected = settings?.ttsModel === LOCAL_QWEN;
   const useQwen = selected && tts?.supported;
   // クラウドのホストの通話は Qwen3-TTS で読む。候補は Qwen の話者で、値は PC の声と別の欄（cloudVoice）
@@ -82,6 +86,10 @@ export function VoiceSettings({ source, t, focusReply }: { focusReply?: boolean;
     try { await refresh(); } finally { setRetrying(false); }
   }
   async function save(patch: VoicePatch) {
+    if (changes.stopped || changes.jobs.length) {
+      await source.save(patch).then(() => refresh(), () => {});
+      return;
+    }
     if (busy.current) return;
     busy.current = true;
     try { await source.save(patch); setMessage(t('voice.settings.saved')); }
@@ -93,7 +101,7 @@ export function VoiceSettings({ source, t, focusReply }: { focusReply?: boolean;
     {appUpdate}
     {settings && <>
       <section className="nf-section"><div className="nf-card">
-        <SettingRow item="voice" className="nf-row" label={t('voice.settings.models.language')}>
+        <SettingRow item="voice" saveKey="voice.language" className="nf-row" label={t('voice.settings.models.language')}>
           <Select aria-label={t('voice.settings.models.language')} value={settings.language === 'ja' || settings.language === 'en' ? settings.language : 'auto'}
             onChange={event => void save({ language: event.currentTarget.value })}>
             <option value="auto">{t('voice.settings.models.auto')}</option>
@@ -140,7 +148,7 @@ export function VoiceSettings({ source, t, focusReply }: { focusReply?: boolean;
             {tts.supported ? t('pending.retry') : t('voice.settings.models.recheck')}
           </Button>
         </div>}
-        <SettingRow item="voice" className="nf-row" label={t('voice.settings.models.voice')}>
+        <SettingRow item="voice" saveKey={'voice.' + voiceKey} className="nf-row" label={t('voice.settings.models.voice')}>
           <Select aria-label={t('voice.settings.models.voice')} value={settings[voiceKey]}
             onChange={event => void save({ [voiceKey]: event.currentTarget.value })}>
             {(cloud || useQwen ? QWEN_VOICES : TTS_VOICES).map(voice => <option key={voice} value={voice}>{voice}</option>)}
@@ -173,16 +181,13 @@ export function VoiceSettings({ source, t, focusReply }: { focusReply?: boolean;
       {/* 終わったチャンネルの通話を「この PC › 通話の記録」のページに残すか（web/call/pages.mjs・core/call/pages.mjs） */}
       <section className="nf-section"><div className="nf-card">
         {/* 音声入力の文字を整える（core/voice/dictate-polish.mjs）。通話の返事のキーを使うので、選んでいなければ押せない */}
-        {keys && <SettingRow item="voice" className="nf-row" label={t('voice.settings.polishDictation')}
-          description={selectedKey ? t('voice.settings.polishDictationHint') : t('voice.settings.polishDictationNoKey')}>
-          <Switch aria-label={t('voice.settings.polishDictation')} checked={!!selectedKey && settings.polishDictation !== false} disabled={!selectedKey}
-            onClick={() => void save({ polishDictation: settings.polishDictation === false })} />
-        </SettingRow>}
-        <SettingRow item="voice" className="nf-row" label={callSummary ? t('voice.settings.callSummary') : t('voice.settings.callPages')}
-          description={callSummary ? t('voice.settings.callSummaryHint') : t('voice.settings.callPagesHint')}>
-          <Switch aria-label={callSummary ? t('voice.settings.callSummary') : t('voice.settings.callPages')} checked={settings.callPages !== false}
-            onClick={() => void save({ callPages: settings.callPages === false })} />
-        </SettingRow>
+        {keys && <SettingRow item="voice" saveKey="voice.polishDictation" className="nf-row" label={t('voice.settings.polishDictation')}
+          description={selectedKey ? t('voice.settings.polishDictationHint') : t('voice.settings.polishDictationNoKey')}
+          toggle={{ checked: !!selectedKey && settings.polishDictation !== false, disabled: !selectedKey,
+            onChange: next => void save({ polishDictation: next }) }} />}
+        <SettingRow item="voice" saveKey="voice.callPages" className="nf-row" label={callSummary ? t('voice.settings.callSummary') : t('voice.settings.callPages')}
+          description={callSummary ? t('voice.settings.callSummaryHint') : t('voice.settings.callPagesHint')}
+          toggle={{ checked: settings.callPages !== false, onChange: next => void save({ callPages: next }) }} />
       </div></section>
     </>}
     <p className="mp-state vc-status" role="status">{settings ? message : t('voice.settings.loadFailed', { error: value.error || t('app.noReply') })}</p>

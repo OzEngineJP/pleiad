@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
+import { SettingSection } from '../patterns/SettingSave';
 import { LazySettingBody } from './LazySettingBody';
 import { SettingsNavigation } from './SettingsNavigation';
 import { desktopSettingsEntries, type DesktopSettingsSources } from './desktopSettings';
@@ -346,9 +347,9 @@ function SettingsPanels({ route, settings, plus, plusSections, desktopSettings, 
                 pageTitle={(groupSize.get(section.scopes.join(',')) ?? 0) > 1 && category
                   ? ({ scope }) => <h3 className="settings-heading">{t(`settings.scopeTitle.${scope}`, { name: t(category[1]) })}</h3> : undefined}
                 title={heading(false)} icon={icon} heading={heading(true)}>
-                {section.body}
+                <SettingSection connection={scopeSource?.stopped} id={section.id}>{section.body}</SettingSection>
               </ScopedSection>
-              : <>{heading(true)}{section.body}</>}
+              : <>{heading(true)}<SettingSection connection={scopeSource?.stopped} id={section.id}>{section.body}</SettingSection></>}
           </section>;
         });
         // 同じ範囲の項目が続く間は 1 つの連なり。帯は連なりの上端に貼りつく

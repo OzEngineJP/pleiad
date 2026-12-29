@@ -111,35 +111,42 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
   // 帯の右: フォルダーの範囲の「変更 n 件・戻す」。4 画面で同じもの（帯は 1 つ）
   const bandActions = context ? ({ scope, folder }: { scope: string; folder?: string }) => scope === 'folder' && folder
     ? <Suspense fallback={null}><PlaceStatus source={context} folder={folder} /></Suspense> : null : undefined;
+  const pluginSource = (section: string) => context?.requestFor
+    ? { ...context, request: context.requestFor(section) } : context!;
   if (context) entries.push({
     id: 'instructions', group: 'application', get label() { return t('settings.nav.instructions'); }, scopes: ['account', 'host', 'folder'], bandActions,
     loadBody: async () => {
       const { InstructionsSettings } = await import('./settings/plugins/InstructionsSettings');
-      return () => <InstructionsSettings source={context} />;
+      const source = pluginSource('instructions');
+      return () => <InstructionsSettings source={source} />;
     },
   }, {
     id: 'skills', group: 'application', get label() { return t('settings.nav.skills'); }, scopes: ['account', 'host', 'folder'], bandActions,
     loadBody: async () => {
       const { SkillsSettings } = await import('./settings/plugins/SkillsSettings');
-      return () => <SkillsSettings source={context} />;
+      const source = pluginSource('skills');
+      return () => <SkillsSettings source={source} />;
     },
   }, {
     id: 'mcp', group: 'application', get label() { return t('settings.nav.mcp'); }, scopes: ['account', 'host', 'folder'], bandActions,
     loadBody: async () => {
       const { McpSettings } = await import('./settings/plugins/McpSettings');
-      return () => <McpSettings source={context} />;
+      const source = pluginSource('mcp');
+      return () => <McpSettings source={source} />;
     },
   }, {
     id: 'hooks', group: 'application', get label() { return t('settings.nav.hooks'); }, scopes: ['account', 'host', 'folder'], bandActions,
     loadBody: async () => {
       const { HooksSettings } = await import('./settings/plugins/HooksSettings');
-      return () => <HooksSettings source={context} />;
+      const source = pluginSource('hooks');
+      return () => <HooksSettings source={source} />;
     },
   }, {
     id: 'services', group: 'application', get label() { return t('settings.nav.services'); },
     loadBody: async () => {
       const { ServicesSettings } = await import('./settings/plugins/ServicesSettings');
-      return () => <ServicesSettings source={context} />;
+      const source = pluginSource('services');
+      return () => <ServicesSettings source={source} />;
     },
   });
   const { device, updates } = sources;

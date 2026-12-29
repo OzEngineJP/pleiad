@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useSettingChanges } from '../../patterns/SettingSave';
 import { Button } from '../../components/Button';
 import { UsageConnection, type UsageConnectionData } from '../../components/UsageConnection';
 import { fmt } from '../../../i18n.mjs';
@@ -123,12 +124,14 @@ function EndpointUsage({ endpoints, t }: { endpoints: Endpoint[]; t: Translate }
 }
 
 export function UsageSettings({ source, backends, endpoints, onUsageLogin, onAccountLogin, current, t }: UsageSettingsOptions & { t: Translate }) {
+  const { stopped, refresh: wake } = useSettingChanges();
   const [results, setResults] = useState<Record<string, Usage>>({});
   const [endpointRows, setEndpoints] = useState<Record<string, Endpoint[]>>({});
   const [, update] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const refresh = useRef<(force?: boolean) => Promise<void>>(async () => {});
   useEffect(() => {
+    if (stopped) return;
     let active = true;
     let reading = false;
     const endpointRequests = new Map<string, number>();
@@ -167,14 +170,15 @@ export function UsageSettings({ source, backends, endpoints, onUsageLogin, onAcc
       stopResults();
       stopState();
     };
-  }, [source, backends, endpoints]);
-  const force = (backend: string) => source.load(backend, { force: true }).catch(() => {});
+  }, [source, backends, endpoints, stopped]);
+  const fetchSaved = () => void wake?.().catch(() => {});
+  const force = (backend: string) => stopped ? fetchSaved() : source.load(backend, { force: true }).catch(() => {});
   return <>
     <div className="usage-screen-head"><h3>{t('settings.nav.usage')}</h3>
-      <Button className="btn" id="refreshUsage" disabled={refreshing} onClick={() => void refresh.current(true)}>{t('settings.usage.refresh')}</Button>
+      <Button className="btn" id="refreshUsage" disabled={refreshing} onClick={stopped ? fetchSaved : () => void refresh.current(true)}>{t('settings.usage.refresh')}</Button>
     </div>
     <div id="usageCards" aria-live="polite">
-      {!backends.length && <p className="usage-note">{t('usage.waiting')}</p>}
+      {!backends.length && !stopped && <p className="usage-note">{t('usage.waiting')}</p>}
       {backends.map(({ id, label }) => {
         const result: Usage | null = results[id] ?? source.get(id);
         const request = source.state(id);
@@ -190,7 +194,8 @@ export function UsageSettings({ source, backends, endpoints, onUsageLogin, onAcc
             {result.quota.checkedAt && !(result.quota.accounts ?? [result.quota]).some(a => a.connections?.some(c => c.staleSince)) &&
               <p className="usage-note">{t('usage.checkedAt', { when: fmt.dateTime(result.quota.checkedAt) })}</p>}
             <EndpointUsage endpoints={endpointRows[id] ?? []} t={t} /><LocalUsage local={result.local} t={t} />
-          </> : <p className="usage-note">{request.failed ? t('usage.failed') : t('usage.loading')}</p>}
+          </> : stopped ? <Button className="btn" onClick={fetchSaved}>{t('stopped.fetch')}</Button>
+            : <p className="usage-note">{request.failed ? t('usage.failed') : t('usage.loading')}</p>}
         </section>;
       })}
     </div>

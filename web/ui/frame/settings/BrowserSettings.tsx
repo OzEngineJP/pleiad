@@ -1,3 +1,5 @@
+import { applySettingLocally, resetSettingLocally } from '../../data/browser-settings.mjs';
+import { useSettingChanges } from '../../patterns/SettingSave';
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
 import { Button } from '../../components/Button';
 import { Checkbox } from '../../components/Checkbox';
@@ -311,7 +313,13 @@ function ChromeProfiles({ prefs, profiles, save, reset, t }: {
 export function BrowserSettings({ available, source, computer, focusConfirmation, focusProfile, t }: BrowserSettingsOptions & {
   focusConfirmation?: boolean; focusProfile?: boolean; t: Translate;
 }) {
-  const { prefs, chromeCapability, chromeWaiting, hostRevision } = useSyncExternalStore(source.subscribe, source.getSnapshot);
+  const { prefs: saved, chromeCapability, chromeWaiting, hostRevision } = useSyncExternalStore(source.subscribe, source.getSnapshot);
+  const { jobs } = useSettingChanges();
+  let prefs = saved;
+  for (const job of jobs) {
+    if (!job.row || job.error) continue;
+    prefs = job.value === undefined ? resetSettingLocally(prefs, job.row) : applySettingLocally(prefs, job.row, job.value);
+  }
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [chrome, setChrome] = useState<ChromeState | null>(null);
   const [blocked, setBlocked] = useState(blockedPreviewOrigins);
@@ -328,11 +336,11 @@ export function BrowserSettings({ available, source, computer, focusConfirmation
 
   const save = (key: string, value: unknown, keepError = false) => {
     if (!keepError) setError('');
-    return source.setSetting(key, value).catch(err => setError(t('settings.browser.saveFailed', { error: err.message })));
+    return source.setSetting(key, value).catch(err => { if (!err.settingFailed) setError(t('settings.browser.saveFailed', { error: err.message })); });
   };
   const reset = (key: string) => {
     setError('');
-    return source.resetSetting(key).catch(err => setError(t('settings.browser.saveFailed', { error: err.message })));
+    return source.resetSetting(key).catch(err => { if (!err.settingFailed) setError(t('settings.browser.saveFailed', { error: err.message })); });
   };
   const saveSites = (next: Site[]) => void save('browserSites', next);
   // 切り替えた行は、一覧の元の位置のまま。新しいサイトだけ末尾に足す
