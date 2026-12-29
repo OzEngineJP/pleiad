@@ -122,6 +122,7 @@
   "remote-noise.mjs": 1,
   "remote-other-plus.cjs": {"seconds": 8, "node": true},
   "remote-satellite.mjs": 18,
+  "host-parity-list.mjs": 15,
   "remote-thread-jump.mjs": 15,
   "remote-voice.mjs": 36,
   "remote-workspace-pages.mjs": 5,

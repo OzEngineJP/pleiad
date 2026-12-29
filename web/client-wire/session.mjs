@@ -200,6 +200,10 @@ export function wireSession() {
   };
 
   app.sessionSidebar = mountSessionSidebar({
+    mountHostSidebar: overrides => app.mountHostSidebar(overrides),
+    get hostAgents() { return app.hostAgents; }, get openRemote() { return app.openRemote; },
+    get loadVocab() { return app.loadVocab; }, get effortsLoader() { return app.effortsLoader; },
+    get labelOf() { return app.labelOf; }, get syncTopbar() { return app.syncTopbar; },
     requestHost: app.requestHost, uiStore: app.uiStore, state: app.state, sideNote: app.sideNote, frame: app.frame,
     readCompletions: app.readCompletions, backendLabels: app.backendLabels,
     createSidebarActions, createChannelActions, createClientOverlays, mountRecentSearch, createSidebarViewport,
