@@ -346,15 +346,23 @@ export default async function(t) {
     assert.equal(seen[0].hostId, H, '頼みを処理する所まで、ページのホストを渡す');
     const asked = [];
     const handle = createPageRequestHandler({
-      operations: { files: {} }, currentSession: () => 'far', knownSession: () => true, hostOfSession: id => (id === 'far' || id === 'far2' ? H : OWN),
-      useText: text => asked.push(['text', text]), worktrees: { ask: row => { asked.push(['ask', row.mergeSessionId]); return true; }, unask: ask => { asked.push(['unask', ask.sessionId]); return true; } },
+      operations: { files: {}, git: (op, at) => {
+        assert.equal(op, 'gitWorktrees');
+        assert.deepEqual(at, { sessionId: 'far', hostId: H });
+        return { worktrees: { rows: [{ leftover: { id: 'tree', mergeSessionId: 'far2' } }] } };
+      } }, currentSession: () => 'far', hostOfSession: id => (id === 'far' || id === 'far2' ? H : OWN),
+      useText: text => asked.push(['text', text]), worktrees: {
+        ask: (row, host) => { asked.push(['ask', row.mergeSessionId, host]); return { sessionId: row.mergeSessionId, messageId: 'sent', hostId: host }; },
+        unask: ask => { asked.push(['unask', ask.sessionId, ask.hostId]); return true; },
+      },
     });
     assert.equal(await handle({ type: 'use-text', text: 'x' }, { sessionId: 'far', hostId: H }), true);
     await assert.rejects(handle({ type: 'use-text', text: 'x' }, { sessionId: 'near', hostId: H }), /unavailable/, '別ホストのページは、手元の会話を名乗れない');
     await assert.rejects(handle({ type: 'worktree', action: 'ask', row: { mergeSessionId: 'near' } }, { sessionId: 'far', hostId: H }), /unavailable/, '手元の会話へ頼みを送らせない');
-    await assert.rejects(handle({ type: 'worktree', action: 'unask', ask: { sessionId: 'near', messageId: 'm' } }, { sessionId: 'far', hostId: H }), /unavailable/);
-    assert.equal(await handle({ type: 'worktree', action: 'ask', row: { mergeSessionId: 'far2' } }, { sessionId: 'far', hostId: H }), true);
-    assert.deepEqual(asked, [['text', 'x'], ['ask', 'far2']]);
+    assert.equal(await handle({ type: 'worktree', action: 'unask', ask: { sessionId: 'near', messageId: 'm' } }, { sessionId: 'far', hostId: H }), false);
+    const receipt = await handle({ type: 'worktree', action: 'ask', row: { id: 'tree', mergeSessionId: 'near' } }, { sessionId: 'far', hostId: H });
+    assert.equal(await handle({ type: 'worktree', action: 'unask', ask: { ...receipt, sessionId: 'near' } }, { sessionId: 'far', hostId: H }), true);
+    assert.deepEqual(asked, [['text', 'x'], ['ask', 'far2', H], ['unask', 'far2', H]]);
     t.ok('別ホストのページの頼みは、そのホストの会話にだけ効く', true);
 
     setOwnHostSource(() => OWN);

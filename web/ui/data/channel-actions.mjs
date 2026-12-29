@@ -1,6 +1,6 @@
 import { ownHostId } from '../../host-ref.mjs';
 /** Create the operations shared by the Channels body and sidebar. */
-export function createChannelActions(request, { hostId } = {}) {
+export function createChannelActions(request, { hostId, zoneFor } = {}) {
   // 手元の面（null）も宛先を明示する。添付の sessionId はチャンネルの ID で、別のホストの会話と重なりうる。
   const bound = hostId !== undefined;
   const hostNow = typeof hostId === 'function' ? hostId : () => hostId;
@@ -40,10 +40,12 @@ export function createChannelActions(request, { hostId } = {}) {
     organizeThreads: ({ hostId, ...args }) => invokeOn(hostId, 'channels.organizeThreads', args),
     reportPresence: (visible, sessionId, shownAt, host) => request('presence', withHost({ slot: 'channel', visible, sessionId, shownAt }, host)),
     async scheduleEnvironment(hostZone, host) {
-      const status = await request('remoteStatus', withHost({}, host)).catch(() => null);
+      const target = withHost({}, host);
+      const status = await request('remoteStatus', target).catch(() => null);
+      if (zoneFor) hostZone = zoneFor(target.hostId, hostZone);
       const resident = status?.resident;
       return { persistent: !resident?.available || Boolean(status?.enabled), hostZone };
     },
-    forHost: nextHost => createChannelActions(request, { hostId: nextHost }),
+    forHost: nextHost => createChannelActions(request, { hostId: nextHost, zoneFor }),
   };
 }

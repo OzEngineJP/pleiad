@@ -45,7 +45,7 @@ const UNUSED = ['armedChip', 'draftSaved', 'armedNote', 'draftFail', 'connNote',
  * @param {(childId: string) => { cwd?: string, mode?: string }} h.sendOptions 送るときに添える作業場所・承認モード
  * @param {(childId: string) => object|undefined} h.captureSettings 押した時の子の設定（メインの captureSendSettings と同じ形。決められなければ undefined）
  * @param {{ get: (childId: string) => object, on: Record<string, (childId: string, ...args: any[]) => void> }} h.controls チップ（モデル・effort・作業場所・承認モード）
- * @param {{ schedules: (id: string) => object[], cancelSchedule: (id: string) => Promise<any>, sendScheduledNow: (id: string) => Promise<any> }} h.outbox 送信予定（送信待ちは会話の中の吹き出し）
+ * @param {{ schedules: (id: string) => object[], cancelSchedule: (id: string, hostId: string) => Promise<any>, sendScheduledNow: (id: string, hostId: string) => Promise<any> }} h.outbox 送信予定（送信待ちは会話の中の吹き出し）
  * @param {() => Promise<object>} h.environment 送信の日時の面の前提（常駐しているか）
  * @param {(childId: string) => string} h.cwdOf スキル候補を引く作業場所（添付のメニューでホストのファイルを最初に開く場所でもある）
  * @param {() => string} h.hostName 添付のメニューの見出しに出すホストの名前
@@ -324,11 +324,11 @@ export function createWorkComposer(h) {
   };
   const scheduleActions = {
     get sendBlocked() { return h.connStatus?.sendBlocked; },
-    now: async (entry) => { await h.outbox.sendScheduledNow(entry.id); },
-    cancel: async (entry) => { await h.outbox.cancelSchedule(entry.id); },
+    now: async (entry) => { await h.outbox.sendScheduledNow(entry.id, entry.hostId); },
+    cancel: async (entry) => { await h.outbox.cancelSchedule(entry.id, entry.hostId); },
     edit: async (entry) => {
       const id = childId;
-      const taken = await h.outbox.cancelSchedule(entry.id);
+      const taken = await h.outbox.cancelSchedule(entry.id, entry.hostId);
       if (childId !== id) return;
       const args = taken?.entry?.args ?? entry.args ?? {};
       restoreText(args.prompt ?? '', (args.attachments ?? []).map((a) => ({ path: a.path, name: a.name, kind: 'file', mime: a.mime ?? '', from: 'host' })));

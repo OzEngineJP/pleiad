@@ -156,11 +156,12 @@ export function createConversationDelivery({ storage, commands, generation, sett
 }
 
 /** Owns scheduled messages and prevents in-flight reads from replacing newer events. */
-export function createConversationSchedules({ invoke, generation, changed = () => {} }) {
+export function createConversationSchedules({ invoke, generation, changed = () => {}, hostFor, remoteEntries }) {
   let entries = [];
   let revision = 0;
   let disposed = false;
   const armed = new Map();
+  const key = id => JSON.stringify([hostFor?.(id), id ?? '']);
 
   function publish(next) {
     entries = next ?? [];
@@ -181,16 +182,20 @@ export function createConversationSchedules({ invoke, generation, changed = () =
       publish(next);
     },
     forSession(id) {
-      return entries.filter(item => item.kind === 'send' && item.sessionId === id).sort((a, b) => a.at - b.at);
+      const hostId = hostFor?.(id);
+      if (hostFor && !hostId) return [];
+      const source = hostId && !isOwnHost(hostId) ? remoteEntries(hostId) : entries;
+      return source.filter(item => item.kind === 'send' && item.sessionId === id)
+        .map(item => hostId ? { ...item, hostId } : item).sort((a, b) => a.at - b.at);
     },
     sidebar() {
       return sidebarSchedules(entries);
     },
-    arm: (id, at) => armed.set(id ?? '', at),
-    armed: id => armed.get(id ?? ''),
-    disarm: id => armed.delete(id ?? ''),
-    sendNow: id => invoke('sessions.sendScheduledNow', { id }),
-    cancel: id => invoke('sessions.cancelSchedule', { id }),
+    arm: (id, at) => armed.set(key(id), at),
+    armed: id => armed.get(key(id)),
+    disarm: id => armed.delete(key(id)),
+    sendNow: (id, hostId) => invoke('sessions.sendScheduledNow', { id }, undefined, hostId),
+    cancel: (id, hostId) => invoke('sessions.cancelSchedule', { id }, undefined, hostId),
     dispose() { disposed = true; armed.clear(); },
   };
 }

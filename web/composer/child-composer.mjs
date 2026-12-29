@@ -76,7 +76,7 @@ export function createChildComposer(ports) {
       cancelSchedule: ports.schedules.cancel,
       sendScheduledNow: ports.schedules.sendNow,
     },
-    environment: () => ports.channelActions.scheduleEnvironment(ports.runtime.hostTimeZone),
+    environment: async () => ports.channelActions.scheduleEnvironment(ports.runtime.hostTimeZone, ports.hostOfSession(workComposer.childId)),
     cwdOf: (id) => workControls.selection(id).cwd || '',
     backendOf: (id) => workControls.selection(id).backend || '',
     hostName: () => remoteHostDisplay(remoteBridge(window), ports.runtime.hostCaps?.hostName),

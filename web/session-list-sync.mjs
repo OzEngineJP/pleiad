@@ -431,7 +431,10 @@ export function mountSessionSidebar(ports) {
     shown: async () => (await requestHost('invoke', { op: 'settings.get', args: { key: 'rowsNoticeShown' }, hostId: ownHostIdOrNull() })).value,
   });
   const syncStores = () => { void otherRows.sync(); void screenItems()?.sync(); void carryNotice(); };
-  const channelActions = createChannelActions(requestHost);
+  const channelActions = createChannelActions(requestHost, {
+    zoneFor: (id, localZone) => isOtherHost(id)
+      ? ports.hostConnections.hostConnection(id).ready?.hostTimeZone ?? null : localZone,
+  });
   const overlays = createClientOverlays({ closeSidebarPops: () => side.closePops() });
 
   /** 会話の一覧が画面に出ているか（設定を開いていない・狭い画面は引き出しが開いている・広い画面は脇を閉じていない） */

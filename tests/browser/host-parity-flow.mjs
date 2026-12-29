@@ -42,7 +42,9 @@ async function seed(host, key) {
     }, `${key} ${label} thread session`);
     return { threadId: root.id, sessionId };
   };
-  return { key, names, channel, first: await thread('first'), second: await thread('second') };
+  await invoke('routines.create', { name: '起動' + key, prompt: 'echo:test', channelId: channel.id,
+    botId: bot.id, trigger: { kind: 'webhook' }, paused: true });
+  return { key, names, channel, invoke, first: await thread('first'), second: await thread('second') };
 }
 
 const desktopDir = await mkdtemp(path.join(os.tmpdir(), 'pleiad-desktop-hosts-'));
@@ -56,6 +58,7 @@ try {
   const b = await seed(fixture.remote, 'b');
   // 手元の別の会話。どの操作でも、この会話の下書きは空のまま
   const { sessionId: chatSession } = await fixture.local.client.runTurn({ backend: 'fake', cwd: fixture.local.cwd, prompt: 'echo:OTHER CHAT' });
+  const { sessionId: remoteChat } = await fixture.remote.client.runTurn({ backend: 'fake', cwd: fixture.remote.cwd, prompt: 'echo:REMOTE CHAT' });
 
   browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
   const page = await browser.newPage({ viewport: { width: 1360, height: 860 } });
@@ -249,6 +252,36 @@ try {
     await closePanel();
   });
 
+  for (const [label, seeded, sessionId] of [['手元', a, chatSession], ['ほかのホスト', b, remoteChat]]) {
+    const { invoke, key } = seeded;
+    await scenario(label + ': 入力欄の予定から取り消し・編集・今すぐ送信ができる', async () => {
+      const at = Date.now() + 24 * 60 * 60 * 1000;
+      const actions = ['取り消す', '編集', '今すぐ送る'];
+      for (const [i, action] of actions.entries()) {
+        await invoke('sessions.scheduleSend', { sessionId, prompt: 'echo:' + action + key, at: at + i * 60_000 });
+      }
+      await page.locator('#faceChats').click();
+      await page.locator(seeded === a ? '#groups .row[data-session="' + sessionId + '"]' : '[data-remote-session="' + sessionId + '"]').click(WAIT);
+      for (const [i, action] of actions.entries()) {
+        await page.locator('#outbox').getByText(action, { exact: true }).first().click(WAIT);
+        await until(async () => (await invoke('sessions.schedules', {})).length === actions.length - i - 1, action);
+        if (action === '編集') await page.waitForFunction(text => {
+          const prompt = document.querySelector('#prompt');
+          return (prompt.value ?? prompt.textContent).includes(text);
+        }, action + key, WAIT);
+      }
+    });
+    await scenario(label + ': 外部起動用アドレスは画面を配ったホストでだけ表示する', async () => {
+      await page.locator('#faceChannels').click();
+      await page.locator('[data-key="c:' + seeded.channel.id + '"]').click(WAIT);
+      await page.locator('button[title*="このチャンネルのルーティン"]:visible').click(WAIT);
+      await page.getByText('起動' + key).filter({ visible: true }).last().click(WAIT);
+      await page.locator('#rsRotateSecret').waitFor(WAIT);
+      assert.equal(await page.locator('#rsWebhookUrl').isVisible(), seeded === a);
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape');
+    });
+  }
   assert.deepEqual(pageErrors, []);
 } catch (error) {
   failures.push(`fixture: ${error?.stack ?? error}`);

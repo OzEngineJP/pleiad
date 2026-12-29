@@ -309,8 +309,9 @@ export function createClientWorkDetail(dependencies) {
 
   /** ホストに任せたタスクの「⇄ ホスト名」の印（リモートのバッジと同じ差しの青）。ホストがオフラインの間は中抜きの丸（色だけに頼らず title と読み上げ名にも）。docs/specs/remote-relay.md */
   function hostMark(host) {
-    const online = dependencies.state.work.remoteHosts?.[host?.hostId]?.online !== false;
-    const name = dependencies.state.work.remoteHosts?.[host?.hostId]?.name ?? host?.name ?? "";
+    const info = hostInfo(host?.hostId);
+    const online = info?.online !== false;
+    const name = info?.name ?? host?.name ?? "";
     const mark = el("span", `host-mark${online ? "" : " off"}`, t("chat.approval.relay.host", { host: name }));
     mark.title = online ? name : `${name} (${t("chat.approval.relay.hostOffline")})`;
     if (!online) mark.setAttribute("aria-label", `${t("chat.approval.relay.host", { host: name })} (${t("chat.approval.relay.hostOffline")})`);
@@ -321,7 +322,7 @@ export function createClientWorkDetail(dependencies) {
 
   let hostSeen;
 
-  const hostInfo = (hostId) => dependencies.state.work.remoteHosts?.[hostId] ?? null;
+  const hostInfo = (hostId) => childActivity().work?.remoteHosts?.[hostId] ?? null;
 
   const hostOnlineNow = (hostId) => hostInfo(hostId)?.online !== false;
 
@@ -761,7 +762,7 @@ export function createClientWorkDetail(dependencies) {
     if (!held.ok && info?.online && info.view !== true) return ledgerThread(item, t('dialog.work.readFailed', { error: t('dialog.work.hostViewUnsupported') }));
     const args = { taskId: item.taskId, hostId: item.host.hostId };
     const cursor = held.ok ? hostViewCursor(held) : null;
-    const r = await dependencies.conversationSupport.hostTaskView(args, cursor).catch(() => ({ state: 'failed' }));
+    const r = await dependencies.conversationSupport.hostTaskView(args, cursor, dependencies.bg.scope?.hostId).catch(() => ({ state: 'failed' }));
     probe?.load(held);
     marks.readAt = performance.now();
     const rootId = item.hostDescendant ? item.rootTaskId : item.taskId;
