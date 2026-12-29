@@ -256,7 +256,7 @@ export function ImportDialog({ layer, rows, recent, chooseFolder, t, onImport, o
     confirmLabel={t('secrets.import.submit', { count: going.length })} confirmDisabled={busy || !going.length}
     onConfirm={() => void submit()} onClose={onClose} error={error}>
     {host.button && <Field label={t('settingsHost.env')}>
-      <input type="file" onChange={async event => {
+      <Input type="file" onChange={async event => {
         const file = event.currentTarget.files?.[0];
         event.currentTarget.value = '';
         if (!file) return;
