@@ -146,21 +146,25 @@ async function webSearchParity(t) {
     const note = async hostId => {
       const { state, rows } = place({ id: 'c', compatEndpoint: 'e1' }, hostId);
       const endpoint = { id: 'e1', name: 'compat-name', agent: 'claude' };
-      const asked = [];
+      const asked = [], opened = [];
       const auth = createAgentAuthentication({ state, conversationRows: rows,
         // 手元の一覧は、ほかのホストの接続先を持たない
         compatEndpoints: { get: id => (hostId ? undefined : id === 'e1' ? endpoint : undefined) },
         requestHost: async (command, args) => { asked.push({ command, args }); return { endpoints: [endpoint] }; },
+        openNotificationTarget: target => opened.push(target),
         settingsConnection: { openSettings: () => {} }, settingsOperations: {}, capsOf: () => ({}), $: () => new N('div') });
       const card = new N('div');
       card.dataset.tool = 'WebSearch';
       card.querySelector = () => null;
       auth.noteEndpointFailure(card, { isError: true }, 'c');
       await new Promise(resolve => setImmediate(resolve));
-      return { text: card.textContent, asked };
+      card.children.at(-1).children.at(-1).onclick();
+      return { text: card.textContent, asked, opened };
     };
     const a = await note(''), b = await note(OTHER);
     t.ok('Web 検索が失敗した理由と「詳細」は、A と B で同じ', a.text.includes('compat-name') && a.text === b.text, JSON.stringify({ a: a.text, b: b.text }));
+    t.ok('詳細からその PC のエージェントを開く', [a, b].every(r => r.opened[0]?.settings === 'conn:claude')
+      && a.opened[0].hostId === OWN && b.opened[0].hostId === OTHER);
     t.ok('接続先の名前は、会話のホストの一覧から引く', a.asked.length === 0 && b.asked[0]?.command === 'compatEndpoints' && b.asked[0].args.hostId === OTHER,
       JSON.stringify(b.asked));
   } finally {

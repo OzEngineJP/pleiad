@@ -53,7 +53,7 @@ body.settings .settings-menu{display:block;flex:1;min-height:0;overflow-y:auto;o
 .settings-scope-bar .scope-header-bar-folder .scope-btn{max-width:220px}
 .settings-scope-bar .scope-btn .nm{flex:0 1 auto;min-width:0;overflow:hidden;font-weight:400;text-overflow:ellipsis}
 .settings-page-actions{display:flex;align-items:center;flex-wrap:wrap;gap:var(--sp-1) var(--sp-2);min-width:0;margin-inline-start:auto}
-.scoped > .settings-page-actions{margin-inline-start:0}
+.settings-host + .settings-page-actions,.scoped > .settings-page-actions{margin-inline-start:0}
 .settings-page-actions:empty,.settings-page-lead:empty{display:none}
 .settings-tabs.shared-tablist{flex-wrap:nowrap;gap:var(--sp-1);margin:10px calc(-1 * var(--sp-1)) 0;padding:2px 0;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none}
 .settings-tabs::-webkit-scrollbar{display:none}
@@ -97,3 +97,28 @@ body.settings .settings-menu{display:block;flex:1;min-height:0;overflow-y:auto;o
   .settings-tabs.shared-tablist{margin-inline:calc(-1 * var(--sp-4));padding-inline:var(--sp-3)}
   .settings-tab{min-height:40px;font-size:var(--fs-ui)}
 }
+
+.settings-host.btn{display:inline-flex;align-items:center;gap:6px;max-width:min(18em,60vw);min-width:0;font-weight:400;border-radius:var(--r-pill)}
+.settings-page-title>.settings-host,.setting-section .settings-host,.settings-host-state strong+.btn{background:var(--surface-2);padding:0 10px;min-height:var(--hit);font-size:var(--fs-ui);width:max-content}
+.settings-host span{min-width:0;max-width:10em;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.settings-host .i,.settings-host-menu .i{width:15px;height:15px;flex:none}
+.settings-page-title>.settings-host{margin-inline-start:auto}
+.setting-section-head h4>.settings-host{margin-inline-start:-10px}
+.settings-lane .settings-host.btn.away{font-weight:600;color:var(--ink-blue)}
+.settings-host-menu{border-radius:var(--r-l);box-shadow:0 6px 22px var(--shadow);width:min(336px,calc(100vw - 16px));padding:6px;background:var(--surface-paper)}
+.settings-host-menu :is(.plist,.chead,.host-picker-child-cell){display:none}
+.settings-host-menu .host-picker-grid{grid-template-columns:1fr}
+.settings-host-menu .host-picker-option{display:flex;align-items:center;gap:10px;min-height:52px;padding:7px 10px;border-radius:var(--r-m)}
+.settings-host-menu .host-picker-option:hover{background:var(--surface-hover)}
+.settings-host-menu .host-picker-option .tick{order:1;margin-left:auto;color:var(--ink-blue)}
+.settings-host-menu .cbody{min-width:0;overflow-wrap:anywhere}
+.settings-host-menu .sub,.settings-host-state small{display:block;font-weight:400;color:var(--ink-weak);font-size:var(--fs-s)}
+.settings-host-state{display:flex;align-items:center;gap:var(--sp-2);margin-block:var(--sp-2);color:var(--ink-weak);font-size:var(--fs-s)}
+.settings-host-state strong{flex:1;color:var(--ink-strong)}
+.settings-host-state .btn{flex:none}
+.settings-page-lead[inert],.settings-page-body[inert],.setting-section>[inert]{opacity:.5}
+.setting-section-actions > .btn.settings-host:last-child{margin-right:0}
+.settings-host-menu .host-picker-option .sub{white-space:normal}
+.settings-revoke{display:flex;align-items:center;gap:var(--sp-2);padding:var(--sp-3);background:var(--surface-2);border-radius:var(--r-l);font-size:var(--fs-s);line-height:1.6}
+.settings-revoke strong{flex:1;overflow-wrap:anywhere}
+.settings-revoke .btn{flex:none}

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { t } from '../../../../i18n.mjs';
 import { Button } from '../../../components/Button';
 import { SettingsPageLead } from '../../settings-page-slots';
-import { baseName, requestScan, useLoad, usePluginPlace, useStatus, type PluginsSource } from './shared';
+import { inheritedFrom, baseName, requestScan, useLoad, usePluginPlace, useStatus, type PluginsSource } from './shared';
 
 type Entry = {
   id: string; path: string; missing?: boolean; parent?: { id: string; path: string } | null;
@@ -26,7 +26,7 @@ export function PlaceStatus({ source, folder }: { source: PluginsSource; folder:
   const total = entry?.changes?.total ?? 0;
   const roots = entry?.changes?.roots ?? 0;
   const missing = Boolean(entry?.missing);
-  const from = entry?.parent ? t('context.scope.fromParent', { name: baseName(entry.parent.path) }) : t('settings.plugins.fromHost');
+  const from = inheritedFrom(entry?.parent?.path, usePluginPlace().hostName);
   const name = baseName(folder);
   if (!data) return null;
   const remove = () => status.run(async () => {

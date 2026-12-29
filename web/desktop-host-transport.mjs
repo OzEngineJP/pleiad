@@ -1,5 +1,5 @@
 // デスクトップの手元の窓から、ホストごとの端末内プロキシへ張る口（U-1-0）。
-// main（desktop/remote-windows.cjs）が信頼済みの窓にだけ返す URL とトークンで /ws へつなぎ、
+// main（desktop/remote-hosts.cjs）が信頼済みの窓にだけ返す URL とトークンで /ws へつなぎ、
 // HTTP は GET/HEAD を端末内プロキシから直接の stream で読み、それ以外は main の橋（hostConnections.http）で取る。
 
 import { DISCONNECT_DELAY_MS } from './connection-status.mjs';
@@ -149,7 +149,7 @@ export function createDesktopHostConnection(hostId, {
     retryTimer = setTimeout(() => { if (!closed && mine === run) void start(); }, Math.round(base * jitter));
   }
 
-  async function http(path, { method = 'GET', headers = {}, body = null, signal } = {}) {
+  async function http(path, { method = 'GET', headers = {}, body = null, signal, streamOnly = false } = {}) {
     // GET/HEAD は端末内プロキシが返す Response をそのまま返す（本体を base64 や 1 つの配列にしない）。
     // 端末内プロキシは token 付きの GET/HEAD にだけ CORS を開ける（core/remote/device-proxy.mjs）
     const direct = directHttpUrl(endpoint, path);
@@ -158,9 +158,10 @@ export function createDesktopHostConnection(hostId, {
         return await fetch(direct, { method, headers, signal, credentials: 'omit', cache: 'no-store' });
       } catch (error) {
         // 直読みできない構成（試験の仮の口・一部の古いプロキシ）だけ、従来の main の橋に退く
-        if (signal?.aborted) throw error;
+        if (streamOnly || signal?.aborted) throw error;
       }
     }
+    if (streamOnly) throw new Error('Host stream unavailable');
     const bodyBase64 = typeof body === 'string' ? bytesToBase64(new TextEncoder().encode(body))
       : body instanceof Uint8Array ? bytesToBase64(body) : undefined;
     const started = run;

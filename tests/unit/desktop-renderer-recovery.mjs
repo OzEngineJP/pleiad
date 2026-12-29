@@ -1,8 +1,8 @@
-// main / リモートの窓の renderer 復帰・ログ記録・ローカル crashReporter の単体試験と vm 結合試験。
+// mainの renderer 復帰・ログ記録・ローカル crashReporter の単体試験と vm 結合試験。
 //   - 60 秒に 3 回の連続クラッシュ打ち切り、clean-exit・破棄済み・終了処理中の無視
 //   - did-fail-load の token 伏せ（isMainFrame のみ）・unresponsive/responsive・child-process-gone の記録
 //   - desktop.log の 1MB 境界での .old ローテーションと再起動なしでのダンプ上限管理（件数・容量・attachments 掃除）
-//   - main.cjs / remote-windows.cjs が同じ renderer-recovery.cjs を使い、ポート/トークン更新後の最新 URL で読み直すこと
+//   - main.cjs が renderer-recovery.cjs を使い、ポート/トークン更新後の最新 URL で読み直すこと
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import os from 'node:os';
@@ -20,8 +20,6 @@ const desktopDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '.
 const mainSource = fs.readFileSync(new URL('../../desktop/main.cjs', import.meta.url), 'utf8');
 const { createDesktopLog, redactUrlTokens, redactLogText } = require('../../desktop/desktop-log.cjs');
 const recovery = require('../../desktop/renderer-recovery.cjs');
-const { createRemoteWindows } = require('../../desktop/remote-windows.cjs');
-const { createWindowTrust } = require('../../desktop/window-trust.cjs');
 const devIdentity = require('../../desktop/dev-identity.cjs');
 const paths = require('../../core/paths.cjs');
 const workerMessages = require('../../desktop/worker-messages.cjs');
@@ -235,7 +233,7 @@ function runMainForRecovery({
     './call-window.cjs': { attachCallWindows() {} },
     './call-toast.cjs': createRequire(import.meta.url)('../../desktop/call-toast.cjs'),
     './preview-windows.cjs': { createPreviewWindows: () => ({ attach() {}, start() {}, mainFocused() {}, mainHidden() {}, mainShown() {}, reconnect() {}, closeAll() {} }) },
-    './remote-windows.cjs': { createRemoteWindows: () => ({ attach: () => {}, attachWorker: () => {}, handleArgv: () => false }) },
+    './remote-hosts.cjs': { createRemoteHosts: () => ({ attach: () => {}, attachWorker: () => {} }) },
     './browser-partition-cleanup.cjs': { clearOldBrowserPartition: () => Promise.resolve() },
     './agent-browser-bin.cjs': { prepareAgentBrowserBin: () => null },
     './shell-env.cjs': { applyLoginShellEnv: async () => false },
@@ -694,7 +692,7 @@ export default async function (t) {
       const running = await runMainForRecovery({
         updateRestartNotice: true,
         handover: 'on',
-        argv: ['Ply.exe', '--hidden', '--remote-hosts', '--remote-hosts=1', 'pleiad://plus/enable', 'PLEIAD://pair', '--no-sandbox'],
+        argv: ['Ply.exe', '--hidden', 'pleiad://plus/enable', 'PLEIAD://pair', '--no-sandbox'],
         onDialog: () => ({ response: dialogChoice }),
       });
       t.ok('起動の早い段階で uploadToServer: false の crashReporter を有効にする',
@@ -745,8 +743,7 @@ export default async function (t) {
         running.calls.relaunches.length === 1
         && relaunch.execPath === 'C:\\inst\\StorePly.exe'
         && !relaunch.args.includes('--hidden')
-        && !relaunch.args.includes('--remote-hosts')
-        && !relaunch.args.some(a => a.startsWith('--remote-hosts=') || /^pleiad:\/\//i.test(a))
+        && !relaunch.args.some(a => /^pleiad:\/\//i.test(a))
         && relaunch.args.includes('--no-sandbox')
         && running.calls.quits === 1,
         JSON.stringify({ relaunches: running.calls.relaunches, quits: running.calls.quits }));
@@ -926,114 +923,10 @@ export default async function (t) {
       }
     }
 
-    // 6. リモートの窓 (desktop/remote-windows.cjs): 共通の復帰と最新 proxy URL の利用・close 時抑止・辞書
+    // 6. 復帰ダイアログの辞書
     {
       await initDesktopI18n({ systemLanguage: 'ja' });
       setLocale('ja');
-      const hostId = 'abcdefghijklmnopqrstuvwxyz';
-      const hostId2 = 'bcdefghijklmnopqrstuvwxyza';
-      const loads = [];
-      const trustUpdates = [];
-      const logs = [];
-      let proxyState = { port: 51001, token: 'remote-tok-1' };
-      const proxyUrl = () => `http://127.0.0.1:${proxyState.port}/?token=${proxyState.token}`;
-      let restarts = 0;
-      const remoteWinHolder = [];
-      class FakeRemoteBrowserWindow extends EventEmitter {
-        constructor() {
-          super();
-          this.webContents = new EventEmitter();
-          this.webContents.setWindowOpenHandler = () => {};
-          this.webContents.session = { setPermissionRequestHandler: () => {} };
-          this.webContents.send = () => {};
-          this.webContents.reload = () => {};
-          this._destroyed = false;
-          remoteWinHolder.push(this);
-        }
-        isDestroyed() { return this._destroyed; }
-        isMinimized() { return false; }
-        removeMenu() {}
-        show() {}
-        focus() {}
-        setOverlayIcon() {}
-        setTitleBarOverlay() {}
-        loadURL(u) { loads.push(u); return Promise.resolve(); }
-      }
-      const trust = createWindowTrust();
-      const origUpdate = trust.update.bind(trust);
-      trust.update = (win, patch) => { trustUpdates.push(patch.origin); return origUpdate(win, patch); };
-      const ses = { setPermissionRequestHandler: () => {} };
-      const recs = [
-        { hostId, hostName: 'desk', relayUrl: 'https://relay.example.net', via: 'own', port: 51001 },
-        { hostId: hostId2, hostName: 'desk2', relayUrl: 'https://relay.example.net', via: 'own', port: 51002 },
-      ];
-      const fakeDevice = {
-        on() {},
-        async list() { return recs; },
-        pickHostRecord(rows, id) { return rows.find(r => r.hostId === id) || null; },
-        // 窓はホストの線（AI の口と同じ 1 本）を持つ。経路は線の via
-        async open() { return { port: proxyState.port, url: proxyUrl(), link: { via: 'own' }, status: { state: 'connected' } }; },
-        async proxy(id) { return id === hostId || id === hostId2 ? { url: proxyUrl() } : null; },
-        async close() {},
-      };
-      const rw = createRemoteWindows({
-        app: { getPath: () => path.join(dir, 'userData'), isPackaged: false, getVersion: () => '1.2.3' },
-        BrowserWindow: FakeRemoteBrowserWindow,
-        session: { fromPartition: () => ses },
-        ipcMain: { handle() {}, on() {} },
-        nativeImage: { createFromDataURL: () => null },
-        nativeTheme: { shouldUseDarkColors: false, on() {} },
-        Notification: class {},
-        Menu: {},
-        safeStorage: {},
-        trust,
-        icon: 'icon.png',
-        external: () => {},
-        createDevice: () => fakeDevice,
-        desktopLog: { info: m => logs.push(['info', m]), warn: m => logs.push(['warn', m]), error: m => logs.push(['error', m]) },
-        onLoopPrompt: async () => 'restart',
-        onRestart: async () => { restarts++; },
-        isQuitting: () => false,
-        startedAt: Date.now() - 1000,
-      });
-      await rw.openHost(hostId, { sessionId: 'sess-init' });
-      const rwin = remoteWinHolder[0];
-      t.ok('リモートの窓を開くときは proxy.url + &open で開く', loads[0] === 'http://127.0.0.1:51001/?token=remote-tok-1&open=sess-init');
-
-      // プロキシのポートとトークンが入れ替わった状態で renderer が落ちる
-      proxyState = { port: 59999, token: 'remote-tok-NEW' };
-      rwin.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 11 });
-      await tick();
-      t.ok('リモートの窓の復帰は落ちた時点の古い URL ではなく最新の proxy(hostId).url を使い trust も更新する',
-        loads.length === 2 && loads[1] === 'http://127.0.0.1:59999/?token=remote-tok-NEW' && trustUpdates.includes('http://127.0.0.1:59999'),
-        JSON.stringify({ loads, trustUpdates }));
-
-      rwin.webContents.emit('did-fail-load', {}, -105, 'ERR_NAME_NOT_RESOLVED', proxyUrl(), true);
-      t.ok('リモートの窓の did-fail-load でも remote:<hostId> と伏せた token を残す',
-        logs.some(([lvl, m]) => lvl === 'warn' && m.includes(`window=remote:${hostId}`) && m.includes('token=[redacted]') && !m.includes('remote-tok-NEW')));
-
-      rwin.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 12 });
-      await tick();
-      rwin.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 13 });
-      await tick();
-      t.ok('リモートの窓でも 3 回連続で打ち切って onRestart を呼ぶ', restarts === 1 && loads.length === 3);
-
-      // 閉じ始めた直後（close 発火、closed 前）に落ちても復帰しない
-      await rw.openHost(hostId2);
-      const rwin2 = remoteWinHolder[1];
-      const loadsBeforeRemoteClose = loads.length;
-      rwin2.emit('close');
-      rwin2.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 15 });
-      await tick();
-      t.ok('リモートの窓が close を受けた直後は closed 前でも復帰しない', loads.length === loadsBeforeRemoteClose && restarts === 1);
-
-      // 閉じた後は render-process-gone に反応しない
-      rwin.emit('closed');
-      rwin._destroyed = true;
-      rwin.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 14 });
-      await tick();
-      t.ok('リモートの窓を閉じた後は復帰も再起動もしない', loads.length === loadsBeforeRemoteClose && restarts === 1);
-
       t.ok('ja / en 辞書に連続クラッシュダイアログの文言が揃っている',
         realT('renderer.reload', { lng: 'ja' }) === '読み直す'
         && realT('renderer.restart', { lng: 'ja' }) === 'Pleiad を再起動する'

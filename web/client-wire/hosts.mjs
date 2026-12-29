@@ -117,8 +117,8 @@ export function wireHosts({ protocolVersion }) {
   const stoppedRead = createStoppedCloudAccess({
     scope: () => app.plusHost?.status?.tenant?.id ?? currentWorkspaceId() ?? '',
     onRunning: hostId => { void Promise.resolve(app.hostConnections.hostConnection(hostId).retry()).catch(() => {}); },
-    // 設定の保存値を読むのはブラウザー版だけ。PC 版の設定の画面は手元の設定を出す
-    savedSettings: () => Boolean(app.plusHost),
+    // PC 版で別のクラウドの保存値を読むのは、設定の宛先に選んだときだけ。
+    savedSettings: hostId => Boolean(app.plusHost || app.settingsConnection?.target().hostId === hostId),
     async read(hostId, kind, params, signal) {
       const browserRow = (app.plusHost?.status?.hosts ?? app.mainControls?.plusHosts?.() ?? []).find(host => host?.id === hostId);
       const desktopRow = app.state?.work?.remoteHosts?.[hostId];
@@ -326,6 +326,8 @@ export function wireHosts({ protocolVersion }) {
 export function handleOtherHostSessionEvent(ev, sourceHost) {
   if (!ev.sessionId || ev.sessionId !== app.state.current || !app.hostRouter) return false;
   if (app.hostRouter.matchesCurrent(sourceHost, ev.sessionId)) return false;
+  // PC 版の通知は表示中の会話と番号が重なっても、発生元の PC で表示と重複を判定する。
+  if (app.desktopNotices && ['completionReady', 'permission', 'loginExpired'].includes(ev.type)) return false;
   if (ev.type === 'todosChanged' && ev.scopeKind !== 'bot') app.sessionTodo.onEvent(ev, sourceHost);
   if (ev.type === 'worktreesChanged') app.conversationPanels?.worktreeEvent(ev, sourceHost);
   // 主の画面で同じ番号の会話を見ていても、別窓の映像の見出し・持ち手は元の接続で更新する。

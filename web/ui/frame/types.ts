@@ -3,6 +3,7 @@ import type { SettingScope } from '../patterns/ScopeHeaderBar';
 import type { SettingsScopeSource } from './settings-scope';
 
 export interface AppRoute {
+  hostId?: string;
   area: string;
   path: readonly string[];
 }
@@ -27,6 +28,7 @@ export interface FrameArea {
   label: string;
   icon: ReactNode;
   List?: ComponentType<FrameSectionProps>;
+  ListTitle?: ComponentType<FrameSectionProps & { label: string }>;
   Body?: ComponentType<FrameSectionProps>;
   providesHeader?: boolean;
   activate?: () => void;

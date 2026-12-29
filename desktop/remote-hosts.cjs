@@ -1,14 +1,20 @@
-// デスクトップ版のホスト一覧・ペアリング・埋め込み接続プロキシ管理（desktop/remote-windows.cjs から分離）。
+// デスクトップ版のホスト一覧・ペアリング・埋め込み接続プロキシ管理。
 // 窓を持たない接続管理（一覧・署名・暗号化設定・hostConnections IPC・worker への agent bridge）を担う。
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { pathToFileURL } = require('node:url');
 const { t } = require('./i18n.cjs');
+const { createHostPages } = require('./host-pages.cjs');
 const { createRowStores } = require('./row-stores.cjs');
 
 const HOST_ID = /^[a-z2-7]{26}$/;
 const PUSH_DEBOUNCE_MS = 150; // 状態変化をまとめて送る待ち時間
+
+function partitionFor(hostId) {
+  if (!HOST_ID.test(String(hostId))) throw new Error('invalid hostId');
+  return `persist:remote-${hostId}`;
+}
 
 /** 一覧・タイトルに出す名前。利用者が付けた名前 → ホストの名乗り → hostId の頭 */
 function displayName(rec) {
@@ -34,24 +40,15 @@ function publicStatus(status, connectedAt = null) {
 }
 
 /** ほかのホストにつなぐ一覧の 1 行。device.list() の行から、秘密でも内部でもないものだけ */
-function hostRow(rec, { windowOpen = false } = {}) {
+function hostRow(rec) {
   return { hostId: rec.hostId, name: displayName(rec), hostName: rec.hostName ?? '', label: rec.label ?? '',
     relay: relayLabel(rec.relayUrl), state: rec.state ?? 'closed',
-    lastConnectedAt: rec.lastConnectedAt ?? null, pairedAt: rec.pairedAt ?? null, windowOpen,
+    lastConnectedAt: rec.lastConnectedAt ?? null, pairedAt: rec.pairedAt ?? null,
     via: rec.via ?? 'own',
     ...(rec.state === 'unpaired' ? { plusOnline: rec.plusOnline } : {}),
     platform: rec.platform ?? 'desktop',
     agentAllowed: rec.agent?.allowed === true, agentState: rec.agent?.state ?? 'offline',
     ...(rec.cloud === true ? { cloud: true } : {}) };
-}
-
-const LOOPBACK_V4 = /^127(?:\.\d{1,3}){3}$/;
-
-/** localhost・ループバック。WHATWG の URL が正規化した hostname（IPv6 は [] 付き）を受ける */
-function isLoopbackHost(hostname) {
-  const h = String(hostname ?? '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
-  return h === 'localhost' || h.endsWith('.localhost') || LOOPBACK_V4.test(h) || h === '0.0.0.0'
-    || h === '::1' || h === '::' || h.startsWith('::ffff:127.') || h.startsWith('::ffff:7f');
 }
 
 function readRemoteSettings(dir) {
@@ -81,8 +78,7 @@ function writeRemoteSettings(dir, settings) {
 function createRemoteHosts(deps) {
   const { app, ipcMain, safeStorage, trust, workerRequest = null, desktopLog = null,
     maxHttpBytes = 36 * 1024 * 1024, httpTimeoutMs = 60_000,
-    hasHostHold = () => false, onStatusChange = () => {}, onRenameHost = () => {},
-    onBeforeRemoveHost = () => {}, onDisablePlus = () => {},
+    pageTabs = { shows: () => false, drop: () => {} },
     // クラウドの起動待ちの時計（試験で差し替える）
     now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout } = deps;
   const platform = deps.platform ?? process.platform;
@@ -92,7 +88,7 @@ function createRemoteHosts(deps) {
   const connectedAt = new Map();    // hostId -> 最後につながった時刻（ms）
   const MAX_HTTP_BYTES = maxHttpBytes;
   const HTTP_TIMEOUT_MS = httpTimeoutMs;
-  let devicePromise = null, pairing = null, pushTimer = null, agentBridge = null, windowOpenProbe = null;
+  let devicePromise = null, pairing = null, pushTimer = null, agentBridge = null;
   // Plus の一覧（GET）から覚えたクラウドのホストの ID。settings.cloudHostId をまだ書いていない人でも、
   // 止まったクラウドを「止まったクラウド」として選べるようにする（覚えるだけで、起こす op は呼ばない）
   const knownClouds = new Map();
@@ -130,8 +126,11 @@ function createRemoteHosts(deps) {
     return true;
   }
 
+  const pages = createHostPages({ session: deps.session, partitionFor, device, opened: hasEmbeddedOwner, onStale: pageTabs.drop });
+  function releasePages(hostId) { void closeIfUnheld(hostId); }
+
   async function closeIfUnheld(hostId) {
-    if (embeddedOwners.has(hostId) || hasHostHold(hostId)) return;
+    if (embeddedOwners.has(hostId) || pageTabs.shows(hostId)) return;
     try { await (await device()).close(hostId); } catch {}
   }
 
@@ -235,7 +234,7 @@ function createRemoteHosts(deps) {
   function onStatus(s) {
     if (s.state === 'connected' && s.migrated !== true) connectedAt.set(s.hostId, Date.now());
     const pub = publicStatus(s, connectedAt.get(s.hostId) ?? null);
-    onStatusChange(s, pub);
+    if (s.state === 'revoked' || s.state === 'removed') pages.drop(s.hostId);
     const owners = embeddedOwners.get(s.hostId);
     if (owners) {
       for (const sender of [...owners]) {
@@ -254,7 +253,7 @@ function createRemoteHosts(deps) {
     pushTimer = setTimeout(async () => {
       pushTimer = null;
       try {
-        const hosts = await listHosts({ isWindowOpen: windowOpenProbe ?? (() => false) });
+        const hosts = await listHosts();
         const plus = await getPlusMeta();
         for (const win of localWindows()) win.webContents.send('pleiad:hosts-changed', { hosts, plus });
       } catch {}
@@ -267,7 +266,7 @@ function createRemoteHosts(deps) {
     s.plus.use = Boolean(use);
     writeRemoteSettings(remoteDir, s);
     if (!s.plus.use) {
-      onDisablePlus();
+      pages.dropVia('plus');
       try {
         const d = await device();
         const recs = await d.list();
@@ -474,7 +473,7 @@ function createRemoteHosts(deps) {
     };
   }
 
-  async function listHosts({ fresh = false, isWindowOpen = () => false } = {}) {
+  async function listHosts({ fresh = false } = {}) {
     const d = await device();
     const localHosts = await d.list();
     const s = readRemoteSettings(remoteDir);
@@ -492,7 +491,7 @@ function createRemoteHosts(deps) {
       const isPlus = rec.via === 'plus';
       if (isPlus && !plusUse) continue;
       seenHostIds.add(`${rec.hostId}:${rec.via ?? 'own'}`);
-      result.push(hostRow({ ...rec, ...(isCloudHost(rec.hostId) ? { cloud: true } : {}) }, { windowOpen: isWindowOpen(rec.hostId) }));
+      result.push(hostRow({ ...rec, ...(isCloudHost(rec.hostId) ? { cloud: true } : {}) }));
     }
 
     if (plusUse && plusRes?.hosts) {
@@ -513,7 +512,7 @@ function createRemoteHosts(deps) {
           lastConnectedAt: null,
           via: 'plus',
           ...(ph.kind === 'cloud' ? { cloud: true } : {}),
-        }, { windowOpen: false }));
+        }));
       }
     }
     return result;
@@ -538,14 +537,13 @@ function createRemoteHosts(deps) {
     return { ok: false, code, ...(['tenant_host_limit', 'capacity', 'tenant_credit_exhausted'].includes(e?.reason) ? { reason: e.reason } : {}), message: CONNECTION_FAILURE_TEXT[code]?.() ?? 'host connection failed' };
   };
 
-  function attach({ isWindowOpen = () => false } = {}) {
-    windowOpenProbe = isWindowOpen;
+  function attach() {
     ipcMain.handle('pleiad:hosts-init', async event => {
       trust.check(event, ['local']);
       try {
         const d = await device();
         const storage = await d.store.storageStatus().catch(() => ({ encrypted: false }));
-        const [hosts, plus] = await Promise.all([listHosts({ isWindowOpen }), getPlusMeta()]);
+        const [hosts, plus] = await Promise.all([listHosts(), getPlusMeta()]);
         return { ok: true, deviceName: os.hostname(), encrypted: Boolean(storage.encrypted), hosts, plus };
       } catch (e) { return fail(e); }
     });
@@ -553,7 +551,7 @@ function createRemoteHosts(deps) {
       trust.check(event, ['local']);
       try {
         const fresh = Boolean(opts?.fresh);
-        const [hosts, plus] = await Promise.all([listHosts({ fresh, isWindowOpen }), getPlusMeta({ fresh })]);
+        const [hosts, plus] = await Promise.all([listHosts({ fresh }), getPlusMeta({ fresh })]);
         return { ok: true, hosts, plus };
       } catch (e) { return fail(e); }
     });
@@ -704,8 +702,6 @@ function createRemoteHosts(deps) {
       trust.check(event, ['local']);
       try {
         await (await device()).rename(hostId, String(label ?? ''), via);
-        const rec = (await (await device()).list()).find(h => h.hostId === hostId && (h.via ?? 'own') === via);
-        onRenameHost(hostId, displayName(rec), via);
         pushHosts();
         return { ok: true };
       } catch (e) { return fail(e); }
@@ -719,7 +715,7 @@ function createRemoteHosts(deps) {
           const result = await workerRequest('plus-remove-host', { hostId, uid }, { timeoutMs: 20000 });
           if (!result?.ok) return { ok: false, reauth: result?.reauth };
         }
-        onBeforeRemoveHost(hostId, via);
+        pages.drop(hostId);
         await (await device()).remove(hostId, via);
         await agentBridge?.refresh();
         pushHosts();
@@ -727,6 +723,7 @@ function createRemoteHosts(deps) {
       } catch (e) { return fail(e); }
     });
 
+    require('./window-drafts.cjs').attachWindowDrafts(deps, { device, hasEmbeddedOwner }, partitionFor);
     createRowStores({ device, workerRequest, usesPlus: () => readRemoteSettings(remoteDir).plus.use }).attach({ ipcMain, trust });
 
     app.on('will-quit', () => { devicePromise?.then(d => d.closeAll()).catch(() => {}); });
@@ -746,17 +743,15 @@ function createRemoteHosts(deps) {
     return agentBridge;
   }
 
-  async function retryHost(hostId) {
-    (await device()).retry(hostId);
-    await agentBridge?.refresh();
-  }
-
   return {
-    attach, attachWorker, device, listHosts, pushHosts, getPlusMeta, setPlusUse, ensureCloudHost, isCloudHost,
-    publicStatus, hasEmbeddedOwner, closeIfUnheld, connectedAt, retryHost, fail, localWindows,
+    pages, releasePages,
+    resume() {
+      for (const win of localWindows()) win.webContents.send('pleiad:host-connection-resume');
+    },
+    attach, attachWorker, device,
   };
 }
 
 module.exports = {
-  createRemoteHosts, HOST_ID, displayName, relayLabel, formatCode, publicStatus, hostRow, isLoopbackHost,
+  createRemoteHosts, partitionFor, HOST_ID, displayName, relayLabel, formatCode, publicStatus, hostRow,
 };

@@ -192,25 +192,25 @@ export function createConnectionController({
   }
 
   /** カードの［接続先］。開いていれば畳み、畳んでいればそのエージェントの一覧を開く */
-  function toggleAgentConn(b) {
+  function toggleAgentConn(b, focus = undefined) {
     const { claudeAccounts, agentAccounts, compatEndpoints } = readPanels();
-    if (openConnAgent === b.id) { closeAgentConns(); return; }
+    if (openConnAgent === b.id && !focus) { closeAgentConns(); return; }
     const st = state.auth.get(b.id) ?? {};
     const accounts = b.capabilities?.accounts && st.installed !== false;
     const endpoints = b.capabilities?.compatEndpoints && st.installed !== false;
     openConnAgent = b.id; connAddOpen = '';
     // 面の store が開くと設定の脇のメニューへフォーカスが移ることがある。［接続先］を押した人は、そこに残す
-    if (accounts) (b.capabilities.accounts === 'token' ? claudeAccounts.open() : agentAccounts.open(b.id));
+    if (accounts) (b.capabilities.accounts === 'token' ? claudeAccounts.open({ focus }) : agentAccounts.open(b.id, { focus }));
     if (endpoints) compatEndpoints.open(b.id);
     focusAfter(b.id, '.connect');
     renderAuth();
   }
 
   /** 設定のそのエージェントの一覧を（外から）開く。開いていなければ開いて返す */
-  function revealAgentConns(bid) {
+  function revealAgentConns(bid, focus = undefined) {
     const b = state.backends.find(agent => agent.id === bid);
     if (!b) return;
-    if (openConnAgent !== bid) toggleAgentConn(b);
+    if (openConnAgent !== bid || focus) toggleAgentConn(b, focus);
   }
 
   return {

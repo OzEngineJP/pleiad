@@ -1,6 +1,6 @@
 // 主の画面から、別ホストの会話のファイル・HTML・可視化をプレビューの窓で開くときの行き先（docs/specs/desktop.md）。
 // 行き先（origin・隔離のポート・partition）は、main が持つ接続の記録（主の画面が開いた口の DeviceProxy）だけから決める。
-// 画面が言うのは「どのホストの・どのページか」まで。リモートの窓を開いたことが無くても使える。
+// 画面が言うのは「どのホストの・どのページか」まで。
 const { originOf } = require('./window-trust.cjs');
 
 const HOST_ID = /^[a-z2-7]{26}$/;
@@ -12,10 +12,9 @@ const PROXY_COOKIE = 'pleiad_remote_token'; // core/remote/device-proxy.mjs の 
  * @param {(hostId: string) => string} o.partitionFor
  * @param {() => Promise<any>} o.device                    接続の記録（core/remote/device.mjs）
  * @param {(hostId: string) => boolean} o.opened           主の画面がそのホストへの口を開いているか
- * @param {(hostId: string) => { origin: string, contents: any } | null} [o.windowOf]  そのホストのリモートの窓
  * @param {(hostId: string) => void} [o.onStale]           行き先が替わった・使えなくなった（出ているタブを閉じる）
  */
-function createHostPages({ session, partitionFor, device, opened, windowOf = () => null, onStale = () => {} }) {
+function createHostPages({ session, partitionFor, device, opened, onStale = () => {} }) {
   const pages = new Map(); // hostId -> { origin, proxy }
 
   /** 今の行き先（用意していなければ null）。出ているタブのページの頼みの検査に使う */
@@ -26,19 +25,15 @@ function createHostPages({ session, partitionFor, device, opened, windowOf = () 
 
   /**
    * partition の権限。断るのが基本で、コピーのボタン（clipboard-sanitized-write）だけ、このホストの origin をメインフレームに読んだものに通す
-   * （プレビューの窓の view も、同じ partition・origin のホストの画面なので同じ扱い）。
-   * 通話のマイク（media で audio だけ。映像は断る）は、リモートの窓の本体にだけ通す（main.cjs と同じ）
    */
   function limitPermissions(ses, hostId) {
-    ses.setPermissionRequestHandler((contents, permission, callback, details) => {
-      let own = false, screen = false;
+    ses.setPermissionRequestHandler((_contents, permission, callback, details) => {
+      let own = false;
       try {
-        const from = details.isMainFrame ? originOf(details.requestingUrl) : null, win = windowOf(hostId);
-        own = Boolean(from) && (from === win?.origin || from === pages.get(hostId)?.origin);
-        screen = Boolean(win) && from === win.origin && contents === win.contents;
+        const from = details.isMainFrame ? originOf(details.requestingUrl) : null;
+        own = Boolean(from) && from === pages.get(hostId)?.origin;
       } catch {}
-      const audioOnly = permission === 'media' && Array.isArray(details?.mediaTypes) && details.mediaTypes.length > 0 && details.mediaTypes.every(type => type === 'audio');
-      callback((own && permission === 'clipboard-sanitized-write') || (screen && audioOnly));
+      callback(own && permission === 'clipboard-sanitized-write');
     });
   }
 
@@ -65,7 +60,7 @@ function createHostPages({ session, partitionFor, device, opened, windowOf = () 
   }
 
   return {
-    context, prepare, drop, limitPermissions,
+    context, prepare, drop,
     dropVia(via) { for (const [hostId, page] of [...pages]) if ((page.proxy.link?.via ?? 'own') === via) drop(hostId); },
   };
 }

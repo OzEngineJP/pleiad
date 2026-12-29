@@ -124,7 +124,7 @@ export async function setLanguage(lng) {
 }
 
 /**
- * Plus のブラウザー版・リモートの窓（デスクトップ・モバイル・PC の窓）かどうか。
+ * Plus のブラウザー版かどうか。
  * 別のホストにつなぐ画面は、ホストの言語が auto（未選択）なら見る側の言語のままにする
  */
 export function isRemoteLocaleClient(doc = globalThis.document, win = globalThis.window) {

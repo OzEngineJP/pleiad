@@ -205,7 +205,6 @@ const STORAGE_REPLACEMENTS = [
   ['ply-update-interrupts-dismissed', 'pleiad-update-interrupts-dismissed'],
   ['ply-version-reload', 'pleiad-version-reload'],
   ['ply-voice-debug', 'pleiad-voice-debug'],
-  ['--ply-remote=', '--pleiad-remote='],
   // 画面の CustomEvent（同じ版の中だけ）
   ['ply-context-usage', 'pleiad-context-usage'],
   ['ply-open-settings', 'pleiad-open-settings'],

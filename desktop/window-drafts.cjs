@@ -16,11 +16,11 @@ function exchange(origin, keys, saved) {
   return null;
 }
 
-function attachWindowDrafts({ app, session, WebContentsView, ipcMain, trust }, hosts, partitionFor, busy) {
+function attachWindowDrafts({ app, session, WebContentsView, ipcMain, trust }, hosts, partitionFor) {
   ipcMain.handle('pleiad:window-drafts', async (event, hostId, owner, saved) => {
     trust.check(event, ['local']);
     if (typeof hostId !== 'string' || !HOST_ID.test(hostId) || typeof owner !== 'string' || owner && !/^[a-f0-9]{64}$/.test(owner)) return null;
-    const available = () => !busy(hostId) && hosts.hasEmbeddedOwner(hostId);
+    const available = () => hosts.hasEmbeddedOwner(hostId);
     if (!available()) return null;
     let view;
     try {

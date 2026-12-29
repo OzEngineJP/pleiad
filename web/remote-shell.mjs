@@ -1,5 +1,4 @@
 // モバイル版の殻（mobile/android・mobile/ios の HostActivity が window.plyRemote を渡すとき）の補助と上端の帯。
-// U-5-1: デスクトップ側のサイドバーのリモート印（web/remote-badge.mjs）は撤去した。
 import { remoteBridge } from './shell-bridge.mjs';
 import { t } from './i18n.mjs';
 import { setShownOnChange } from './ui/shown-state.mjs';
@@ -15,7 +14,7 @@ export function remoteInfo(remote) {
   if (!remote || typeof remote !== 'object' || typeof remote.hostId !== 'string' || !remote.hostId) return null;
   const text = v => (typeof v === 'string' ? v : '');
   const hostName = text(remote.hostName);
-  return { hostId: remote.hostId, hostName, host: hostName || remote.hostId.slice(0, 8), relay: text(remote.relay), device: text(remote.device), platform: text(remote.platform), shell: text(remote.shell) || 'desktop' };
+  return { hostId: remote.hostId, hostName, host: hostName || remote.hostId.slice(0, 8), relay: text(remote.relay), device: text(remote.device), platform: text(remote.platform), shell: text(remote.shell) };
 }
 
 /** サイドバーや添付に出すホスト名。殻が名前を渡せなかった（空の）ときは、ホストが申告した名前へ退かす */
@@ -31,7 +30,7 @@ export function remoteHostDisplay(remote, fallback = '') {
 export const inMobileShell = (remote = remoteBridge(globalThis.window)) => remoteInfo(remote)?.shell === 'mobile';
 
 /**
- * この窓から通話の音声（/voice-ws）がホストへ届くか。デスクトップのリモートの窓（core/remote/device-proxy.mjs）とローカル・ブラウザーは通す。
+ * この窓から通話の音声（/voice-ws）がホストへ届くか。PC 版とブラウザー版は通す。
  * モバイルのアプリは、殻のプロキシ（DeviceProxy.kt・DeviceProxy.swift）が /voice-ws を通す版だけが plyRemote.voice を付ける。
  * 付けていない古いアプリは /voice-ws を 404 で断るので、マイクを求めずに「アプリを更新する」と知らせる（web/voice/index.mjs・設定 › 通話）
  */
@@ -43,7 +42,6 @@ export const SHELL_CALL_CAMERA = 2;
 /**
  * この窓でチャンネルの通話のカメラを使えるか。モバイルのアプリは、殻が WebView の映像の要求に応える版（plyRemote.call >= 2）だけ。
  * 古いアプリは映像の要求を断るので、カメラを求めずに声と見るだけにして、アプリの更新を知らせる（web/ui/call/controller.mjs）。
- * モバイル以外は今のまま（デスクトップのリモートの窓のカメラの扱いはここでは変えない）
  */
 export const shellAllowsCallCamera = (remote = remoteBridge(globalThis.window)) =>
   !inMobileShell(remote) || (Number.isInteger(remote.call) && remote.call >= SHELL_CALL_CAMERA);

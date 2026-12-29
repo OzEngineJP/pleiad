@@ -49,9 +49,8 @@ function attachCallWindows({ ipcMain, BrowserWindow, screen, session, trust, fil
   let display;
 
   ipcMain.handle('callWindow.open', (event, request) => {
-    const owner = trust.check(event, ['local', 'remote']);
+    const owner = trust.check(event, ['local']);
     const { hostId, callId, mode } = windows['callWindow.open'].parse(request);
-    if (owner.kind === 'remote' && owner.hostId !== hostId) throw new Error('Invalid host');
     const contents = event.sender;
     const prev = active.get(contents);
     if (prev?.ref.callId === callId && prev.hostId === hostId) {
@@ -136,7 +135,7 @@ function attachCallWindows({ ipcMain, BrowserWindow, screen, session, trust, fil
   });
 
   function route(event, ref, childSide) {
-    const entry = trust.find(event, childSide ? ['call'] : ['local', 'remote']);
+    const entry = trust.find(event, childSide ? ['call'] : ['local']);
     if (!entry) return;
     const state = childSide ? [...active.values()].find(s => s.child === entry.window) : active.get(event.sender);
     if (!state || state.ref.windowId !== ref?.windowId || state.ref.callId !== ref.callId) return;

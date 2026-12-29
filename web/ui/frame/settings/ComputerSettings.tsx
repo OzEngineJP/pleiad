@@ -1,3 +1,4 @@
+import { useHostView, usePermissionConfirmation } from '../SettingsHost';
 import { useId, useRef, useState, useSyncExternalStore } from 'react';
 import type { createDeviceSettings } from '../../data/device-settings.mjs';
 import { appLocation } from '../../../computer-settings.mjs';
@@ -38,6 +39,8 @@ function buildComputerAppRow(rawName: string, rawLocation: string) {
 }
 
 export function ComputerSettings({ source, t }: { source: ReturnType<typeof createDeviceSettings>['computer']; t: Translate }) {
+  const host = useHostView();
+  const { confirm, dialog } = usePermissionConfirmation();
   const shows = useShows();
   const { computer, capabilities } = useSyncExternalStore(source.subscribe, source.getSnapshot);
   const [error, setError] = useState('');
@@ -59,7 +62,7 @@ export function ComputerSettings({ source, t }: { source: ReturnType<typeof crea
   const saveAccess = (nextAccess: string) => {
     const flags = computerAccessFlags(nextAccess);
     if (!flags) return;
-    void save(value => ({ ...value, ...flags }));
+    confirm(access === 'off' || nextAccess === 'always', () => void save(value => ({ ...value, ...flags })));
   };
 
   const access = computerAccessOf(computer);
@@ -89,6 +92,7 @@ export function ComputerSettings({ source, t }: { source: ReturnType<typeof crea
   if (!shows('computerUse')) return null;
 
   return <>
+    {dialog}
     <SettingSection>
       <SettingRow item="computerUse" wide label={t('settings.computer.access')} help={t('settings.computer.accessHelp')}
         // 使えない PC では理由を、使えるときは確認なしで動くエージェントの注意を、名前の下に出す
@@ -109,10 +113,11 @@ export function ComputerSettings({ source, t }: { source: ReturnType<typeof crea
         {access === 'ask' && <div className="oa-sub">
           <div className="oa-subbar">
             <h4 className="oa-subhead" id={allowedTitle} data-setting-label={t('settings.computer.allowedTitle')}>{t('settings.computer.allowedTitle')}</h4>
-            <Button ref={addAppOpener} className="btn oa-add" onClick={() => setAddAppOpen(true)}>
+            {shows('computer.addApp') && <Button ref={addAppOpener} className="btn oa-add" onClick={() => setAddAppOpen(true)}>
               <Glyph markup={plusIcon} />{t('settings.operationAccess.addApp')}
-            </Button>
+            </Button>}
           </div>
+          {!shows('computer.addApp') && <p className="setting-note">{t('settingsHost.app', { name: host.name ?? '' })}</p>}
           {!computer.alwaysAllowed.length && <p className="oa-lead">{t('settings.computer.empty')}</p>}
           <div role="list" aria-labelledby={allowedTitle}>
             {computer.alwaysAllowed.map(row => {

@@ -1,5 +1,5 @@
 // AI のブラウザー（会話の Chrome）の映像を、プレビューの OS の窓のタブ（kind: 'chrome'）へ中継する。docs/specs/desktop.md
-// サーバーにつながっているのはタブを開いた画面（手元の主の画面か、つなぎ先の画面）だけ。窓のタブの頼み（映し始める・届いた印・入力・行き先・
+// サーバーにつながっているのは主の画面だけ。窓のタブの頼み（映し始める・届いた印・入力・行き先・
 // 引き継ぐ・AI に戻す）をその画面の操作に直し、届いた映像・状態を窓へ回す（その画面 → Electron main → 窓。desktop/preview-windows.cjs）。
 // main は、その画面が開いたタブとだけやり取りさせる（ほかの画面のタブには届かない）。
 // サーバーは 1 つの接続が同じ会話を見る口を 1 つだけ持つ（core/browser-screencast.mjs の hub）ので、窓へ移した会話は右パネルから外れる
@@ -14,7 +14,7 @@ const failure = error => ({ ok: false, error: String(error?.message ?? error ?? 
 
 /**
  * @param {object} o
- * @param {object} o.bridge  画面の preload の previewWindows（onChromeRequest・chromeSend・chromeDrop・chromeSync・chromeHeld。主の窓とつなぎ先の窓）
+ * @param {object} o.bridge  画面の preload の previewWindows（onChromeRequest・chromeSend・chromeDrop・chromeSync・chromeHeld）
  * @param {object} [o.operations]  映像の操作（startScreencast・acknowledgeScreencast・inputScreencast・navigate・pinWindow・takeOver・resume）
  * @param {(sessionId:string, current:boolean) => object} [o.createView]
  * @param {(sessionId: string, state: object | null, view?:object, current?:boolean) => { viewOnly: boolean, badge: object, url: string, title: string }} o.describe

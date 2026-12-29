@@ -166,7 +166,7 @@ export function browserCommandTarget(command, args, access = 'conversation', sco
     if (access !== 'remote') return args?.args?.sessionId ?? null;
   }
   if (WORKSPACE_COMMANDS.has(command)) return args?.sourceSessionId ?? args?.sessionId ?? null;
-  // watchSession の windows の枠（PC 版のプレビューの窓のタブの会話の一覧）は、つなぎ先の画面を開いた持ち主の端末から届く。
+  // watchSession の windows の枠（PC 版のプレビューの窓のタブの会話の一覧）は、接続中の端末から届く。
   // 範囲が remote の接続はホストの PC の画面と同じ判断を受けるので、命令そのものは対象を持たない（null）として通し、
   // 一覧の会話 1 つずつは受け側（core/server.mjs）が main の枠と同じ確かめに掛ける。会話の範囲に絞られた接続からは今までどおり断る
   if (command === 'watchSession' && args?.slot === 'windows') return access === 'remote' ? null : undefined;
@@ -193,7 +193,7 @@ export function browserHttpResource(pathname, access = 'conversation') {
       pathname === BUNDLE_PATH || /^\/bulk\/[a-f0-9]{32}$/.test(pathname)) return 'application';
   if (staticAssetPath(pathname)) return 'application';
   // The account's profile image (core/plus/avatar.mjs serveAvatar; the version `?v=` is in the query, not the path).
-  // The owner's remote window sees any face it already knows. A conversation window gets 'avatar': the host serves
+  // The owner's browser sees any face it already knows. A conversation window gets 'avatar': the host serves
   // only a uid on that workspace's organization roster (the same organization's people), never another org's face.
   if (avatarUid(pathname)) return access === 'remote' ? 'application' : 'avatar';
   if (access === 'remote') {

@@ -42,9 +42,10 @@ async function approved(actor, op, input, deps) {
 }
 
 /** The screen's POST /workspace-data/<operation> */
-async function httpCall(handle, operation, body) {
+async function httpCall(handle, operation, body, target) {
   const req = Readable.from([Buffer.from(JSON.stringify(body))]);
   req.method = 'POST';
+  req.url = '/workspace-data/' + operation + (target === undefined ? '' : '?personalPlace=' + encodeURIComponent(target));
   req.headers = { 'content-type': 'application/json' };
   let status;
   let text = '';
@@ -261,6 +262,25 @@ async function httpTests(t, pcDir) {
   t.ok('ページを置かないホストの place: pc は 404、知らない place は 400',
     (await call(plusOnlyHost, 'listPages', { place: 'pc' })).status === 404 &&
     (await call(both, 'listPages', { place: 'usb' })).status === 400);
+  // A queued write still names the store the editor opened, even if the PC has since switched accounts.
+  let current = 'plus:one';
+  const writes = [];
+  const pinned = makeWorkspaceDataHttp(pcDir, { authorize: () => true, backend, local: () => openWorkspaceStore(pcDir),
+    personalTarget: () => current,
+    personalPlusPages: async target => ({ run: async (_operation, input) => { writes.push([target, input.title]); return {}; } }),
+  });
+  const count = asked.length;
+  const write = target => call(pinned, 'createPage', { title: '保存先の確認' }, target);
+  t.ok('PC が開いている組織ではなく、指定した個人の Plus に書く',
+    (await write('plus:one')).status === 200 && writes[0]?.[0] === 'plus:one');
+  current = 'plus:two';
+  t.ok('同じ種類でも保存先が変わると以前の保存先への書き込みを断る',
+    (await write('plus:one')).status === 503 && (await write('')).status === 503);
+  current = 'pc';
+  t.ok('明記した宛先と保存先の種類が食い違うと、どちらにも書かない',
+    (await call(pinned, 'createPage', { place: 'plus', title: '保存先の確認' }, 'pc')).status === 503 &&
+    writes.length === 1 && asked.length === count && !titled(pcDir, '保存先の確認').length);
+
   const ownServer = makeWorkspaceDataHttp(pcDir, { authorize: () => true, backend, local: () => openWorkspaceStore(pcDir),
     ownPages: () => ({ run: async (operation, input) => ({ operation, input }) }) });
   const response = await call(ownServer, 'createPage', { place: 'server', title: 'サーバーだけ' });

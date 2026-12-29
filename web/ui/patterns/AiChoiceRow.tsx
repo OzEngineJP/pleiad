@@ -1,3 +1,4 @@
+import { useHostView } from '../frame/SettingsHost';
 import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { checkParts, keyName, statusParts } from '../../api-key-ui.mjs';
 import { t } from '../../i18n.mjs';
@@ -103,6 +104,7 @@ function RegisterForm({ label, storage, openKeys, onSubmit, onCancel }: {
  */
 export function AiChoiceRow({ item, label, help, what, to = 'OpenRouter', value, keys, plus, storage, deferred, none, whenUnusable,
   onChoose, onRegister, onLogin, openKeys, reset, locked, sub, buttonRef }: AiChoiceRowProps) {
+  const host = useHostView();
   const shows = useShows();
   const button = useRef<HTMLButtonElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
@@ -110,6 +112,8 @@ export function AiChoiceRow({ item, label, help, what, to = 'OpenRouter', value,
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
   if (!shows(item)) return null;
+  const login = plus && !plus.signedIn && plus.state !== 'maintenance';
+  const allowLogin = shows('ai.plusLogin');
 
   const showPlus = Boolean(plus && plusRowVisible(plus));
   const viaPlus = value === 'plus' && (!plus || showPlus);   // Plus そのものが無い・止めてあるときは、選んでいないのと同じ
@@ -139,7 +143,7 @@ export function AiChoiceRow({ item, label, help, what, to = 'OpenRouter', value,
       note: reason === 'loading' ? t('settings.plus.loading') : [selectable ? plus!.email : null, reason].filter(Boolean).join(' · ') || undefined,
       onClick: () => choose('plus'),
     });
-    if (!plus!.signedIn && plus!.state !== 'maintenance') items.push({ key: 'login', label: t('apiKeys.choice.signIn'), onClick: onLogin });
+    if (login && allowLogin) items.push({ key: 'login', label: t('apiKeys.choice.signIn'), onClick: onLogin });
   }
   if (deferred) items.push({ key: 'deferred', label: 'OpenRouter', radio: true, checked: unknownKey, disabled: true,
     note: deferred.inUse ? t('apiKeys.deferredInUse') : t('apiKeys.deferredShort') });
@@ -169,7 +173,7 @@ export function AiChoiceRow({ item, label, help, what, to = 'OpenRouter', value,
     strong = true;
     description = <><span role="alert">{[problem, whenUnusable].filter(Boolean).join(' · ')}</span>
       {plus?.signedIn && plus.profileUrl && <> · {link(t('settings.plus.manage'), () => openExternalLink(plus.profileUrl!))}</>}
-      {plus && !plus.signedIn && plus.state !== 'maintenance' && <> · {link(t('settings.plus.signIn'), onLogin)}</>}</>;
+      {login && allowLogin && <> · {link(t('settings.plus.signIn'), onLogin)}</>}</>;
   } else if (viaPlus) {
     description = t('apiKeys.choice.sentPlus', { what, to });
   } else if (unknownKey && deferred) {
@@ -199,6 +203,7 @@ export function AiChoiceRow({ item, label, help, what, to = 'OpenRouter', value,
         <span className="ak-seltxt">{current}</span><span className="ak-chev" aria-hidden="true" />
       </Button>
     </SettingRow>
+    {login && !allowLogin && <p className="setting-note">{t('settingsHost.login', { name: host.name })}</p>}
     {registering && keys && !deferred && <RegisterForm label={label} storage={storage} openKeys={openKeys} onCancel={closeForm}
       onSubmit={key => void run(async () => { if (await onRegister(key)) closeForm(); })} />}
     {menu && <Menu label={label} items={items} anchor={{ ...menu, alignRight: true }} opener={button.current} onClose={() => setMenu(null)} />}

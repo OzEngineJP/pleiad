@@ -8,7 +8,7 @@ import { settingsPages } from '../../web/frame-settings.mjs';
 import { settingsPageList } from '../../web/settings-pages.mjs';
 import { SettingsNavigation } from '../../web/ui/frame/SettingsNavigation';
 import { SettingRow } from '../../web/ui/patterns/SettingRow';
-import { useShows } from '../../web/ui/patterns/useShows';
+import { SelectedHostKind, useShows } from '../../web/ui/patterns/useShows';
 import { McpSettings } from '../../web/ui/frame/settings/plugins/McpSettings';
 import { NotificationSettings } from '../../web/ui/frame/settings/NotificationSettings';
 import type { PluginsSource } from '../../web/ui/frame/settings/plugins/shared';
@@ -130,4 +130,14 @@ test('通知の「スマホ」は、端末を足せない画面では端末が�
     expect(phones()).toBe(true);
     one.unmount();
   }
+});
+
+test.each(['pc', 'cloud'] as const)('別ホストの音声とペアリングは選択先の種類で判定する (%s)', host => {
+  setSettingContext(host === 'pc' ? { screen: 'browser', host: 'cloud' } : { screen: 'desktop', host: 'pc' });
+  function Rows() {
+    const show = useShows();
+    return <>{show('voice.localModels') && 'PC'}{show('voice.callSummary') && 'Cloud'}{show('notify.addPhone') && 'Pair'}</>;
+  }
+  const { container } = render(<SelectedHostKind.Provider value={host}><Rows /></SelectedHostKind.Provider>);
+  expect(container.textContent).toBe(host === 'pc' ? 'PC' : 'Cloud');
 });

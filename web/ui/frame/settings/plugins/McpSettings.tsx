@@ -1,3 +1,4 @@
+import { useHostView } from '../../SettingsHost';
 import { remoteBridge } from '../../../../shell-bridge.mjs';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { t, fmt } from '../../../../i18n.mjs';
@@ -39,7 +40,7 @@ type Loaded = { matrix: Matrix | null; registry: Registry | null; registryError:
 type Note = { text: string; url?: string };
 
 const pathKey = (p: string | null | undefined) => String(p ?? '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-const remoteWindow = () => Boolean(remoteBridge(globalThis.window));
+const mobileShell = () => Boolean(remoteBridge(globalThis.window));
 /** 直すまで使えないログインの状態。行の下の文を強く出す */
 const LOGIN_TROUBLE = ['signed-out', 'expired', 'locked', 'error'];
 /** 行に直接「ログイン」を出す状態（ほかの状態のログインは、開いた中にある） */
@@ -98,6 +99,7 @@ function OriginMarks({ row }: { row: Row }) {
 export function McpSettings({ source }: { source: PluginsSource }) {
   const { stopped } = useSettingChanges();
   // 「ブラウザでログイン」を出すか。出さない所では、登録済みの行は残してボタンを出さず、編集と追加はトークンから
+  const selected = useHostView();
   const browserLogin = useShows()('mcp.browserLogin');
   const place = usePluginPlace();
   useBrands(source);
@@ -182,10 +184,10 @@ export function McpSettings({ source }: { source: PluginsSource }) {
     const from = parentOf(row.key);
     await source.request('setContextSettings', { place: place.folder, cwd: place.folder, kind: 'mcp', revertRows: [row.key] });
     await reload();
-    return t('context.scope.reverted', { from: inheritedFrom(from) });
+    return t('context.scope.reverted', { from: inheritedFrom(from, place.hostName) });
   });
   const login = (name: string) => {
-    if (remoteWindow()) { note(name, { text: t('remote.loginOnHost') }); return Promise.resolve(false); }
+    if (mobileShell()) { note(name, { text: t('remote.loginOnHost') }); return Promise.resolve(false); }
     return status.run(async () => {
       const started = await source.request('mcpAuthStart', { name });
       note(name, { text: t('mcp.loginFlow.continue'), url: /^https?:\/\//i.test(started?.url ?? '') ? started.url : undefined });
@@ -252,7 +254,10 @@ export function McpSettings({ source }: { source: PluginsSource }) {
       else await reload();
       status.say(t('context.saved'));
       return null;
-    } catch (e) { return (e as Error).message; }
+    } catch (error) {
+      return value.token || value.clientSecret || value.headers.length || value.env.length || value.commandLine
+        ? t('stopped.rejected') : (error as Error).message;
+    }
   };
 
   const registered = new Map((registry?.servers ?? []).map(s => [s.name, s]));
@@ -286,7 +291,7 @@ export function McpSettings({ source }: { source: PluginsSource }) {
         const isOpen = opened.has(row.name);
         const authState = reg?.auth === 'oauth' ? reg.authStatus?.state ?? '' : '';
         // ログインが要る行は、開かなくてもここから始められる。フォルダーの範囲では、開いた中のボタンを使う
-        const loginHere = host && browserLogin && !remoteWindow() && LOGIN_NEEDED.includes(authState);
+        const loginHere = host && browserLogin && !mobileShell() && LOGIN_NEEDED.includes(authState);
         const line = [
           row.kind === 'plugin' ? t('mcp.matrix.pluginNote', { plugin: row.plugin }) : '',
           row.kind === 'connector' && row.needsAuth ? t('mcp.state.signedOut') : '',
@@ -340,7 +345,7 @@ export function McpSettings({ source }: { source: PluginsSource }) {
               {Boolean(reg.envKeys?.length) && <><span className="k">{t('mcp.fact.env')}</span><span className="v">{reg.envKeys!.map(k => `${k}=${MASK}`).join('  ')}</span></>}
               {reg.authStatus?.expiresAt ? <><span className="k">{t('mcp.fact.expires')}</span><span className="v">{fmt.dateTime(reg.authStatus.expiresAt)}</span></> : null}
             </div>
-            {browserLogin && reg.auth === 'oauth' && remoteWindow() && <p className="remote-login-note">{t('remote.loginOnHost')}</p>}
+            {browserLogin && reg.auth === 'oauth' && mobileShell() && <p className="remote-login-note">{t('remote.loginOnHost')}</p>}
             {renaming?.name === row.name && <div className="cx-inline">
               <Input value={renaming.to} aria-label={t('mcp.newName')} autoComplete="off" spellCheck={false} autoFocus
                 onChange={e => setRenaming({ name: row.name, to: e.target.value })}
@@ -351,7 +356,7 @@ export function McpSettings({ source }: { source: PluginsSource }) {
             <div className="acts">
               {host && <Button className="btn btn-quiet" onClick={() => edit(row.name)}>{t('mcp.edit')}</Button>}
               {host && <Button className="btn" onClick={() => setRenaming({ name: row.name, to: row.name })}>{t('mcp.rename')}</Button>}
-              {browserLogin && reg.auth === 'oauth' && !remoteWindow() && !loginHere && <Button className="btn" onClick={() => void login(row.name)}>
+              {browserLogin && reg.auth === 'oauth' && !mobileShell() && !loginHere && <Button className="btn" onClick={() => void login(row.name)}>
                 {reg.authStatus?.state === 'signed-in' ? t('mcp.loginAgain') : t('mcp.login')}</Button>}
               {browserLogin && reg.auth === 'oauth' && reg.authStatus?.state === 'signed-in' && <Button className="btn" onClick={() => void logout(row.name)}>{t('mcp.logout')}</Button>}
               <Button className="btn" onClick={() => void check(row.name)}>{t('mcp.check')}</Button>
@@ -376,7 +381,8 @@ export function McpSettings({ source }: { source: PluginsSource }) {
   const ownCount = agentRows.length + accounts.length;
   return <>
     <SettingSection title={t('settings.plugins.mcpTitle')} help={t('settings.plugins.help.mcp')}>
-      {host ? null : <p className="cx-sub">{t('settings.plugins.mcpPcWide')}</p>}
+      {!host && <p className="cx-sub">{selected.remote ? t('settingsHost.mcpEdit', { name: selected.name }) : t('settings.plugins.mcpPcWide')}</p>}
+      {host && selected.remote && !browserLogin && <p className="cx-sub">{t('settingsHost.mcpLogin', { name: selected.name })}</p>}
       <div className="cx-list" role="group" aria-label={t('settings.tab.mcp')}>
         {rows.map(renderRow)}
         {!rows.length && !draft && <p className="cx-empty">{t('settings.plugins.mcpEmpty')}</p>}

@@ -277,7 +277,7 @@ export function createWorkComposer(h) {
   });
 
   // クリップ: メインと同じ「この端末から / ホストから」のメニュー（web/attach-menu.mjs）。面は欄の中（ダイアログの中）に置く。
-  // フォルダーを送る入口（デスクトップ版のリモートの窓だけ）は、送り先がメインの会話なのでここでは出さない
+  // フォルダーを送る入口は、送り先がメインの会話なのでここでは出さない
   const attachMenu = setupAttachMenu({
     button: els.attach, id: 'wkAttachPop', anchor: els.cwdPop,
     sources: () => ({ folder: false }), upload: null,

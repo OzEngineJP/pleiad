@@ -104,7 +104,7 @@ function createLoginItem({ app, platform = process.platform, execPath = process.
 
 /**
  * サーバーからの { type:'login-item', id, action:'get'|'set', enabled } に答える（core/login-item.mjs が相手）。
- * pleiad_control の設定（launchAtLogin）と、リモートの窓からの変更が通る道。ローカルの窓は preload の IPC で同じ loginItem を呼ぶ
+ * pleiad_control の設定（launchAtLogin）の変更が通る道。ローカルの窓は preload の IPC で同じ loginItem を呼ぶ
  */
 function attachLoginItem(worker, { loginItem }) {
   worker.on('message', message => {

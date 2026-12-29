@@ -28,6 +28,7 @@ function createStore(initial) {
 
 /**
  * @typedef {{ request: ReturnType<typeof import('./transport.mjs').createTransport>['request'], open?: (page: string) => void,
+ *   selected?: boolean, onSelfRemoved?: () => void, revoked?: () => boolean,
  *   otherRows?: () => ReturnType<typeof import('./rows/other-rows.mjs').createOtherRows>,
  *   workspaceHosts?: ReturnType<typeof import('./plus-settings-contract.mjs').workspaceHostsLink> }} RemoteSettingsOptions
  */
@@ -35,6 +36,7 @@ function createStore(initial) {
 /** @param {RemoteSettingsOptions} options */
 export function createRemoteSettings(options) {
   const { request, open = () => {}, workspaceHosts } = options;
+  let selfDeviceId;
   const operations = createSettingsOperations(request);
   const store = createStore(() => ({
     /** 最後に届いた RemoteStatus / PlusStatus */
@@ -80,8 +82,9 @@ export function createRemoteSettings(options) {
     // 開いたときに account も読み直す（30 秒に 1 回まで。中継の 4401 account の止まりは、読めて plus なら解ける）
     const remoteAt = ++remoteVersion;
     const plusAt = ++plusVersion;
-    const [remoteResult, plusResult] = await Promise.allSettled([operations.remoteStatus(), operations.plusStatus(true)]);
+    const [remoteResult, plusResult] = await Promise.allSettled([operations.remoteStatus(), options.selected ? null : operations.plusStatus(true)]);
     if (disposed) return;
+    if (remoteResult.status === 'fulfilled' && remoteResult.value?.selfDeviceId) selfDeviceId = remoteResult.value.selfDeviceId;
     if (remoteAt === remoteVersion) {
       if (remoteResult.status === 'fulfilled') set({ status: remoteResult.value });
       else set({ message: remoteResult.reason.message });
@@ -209,7 +212,7 @@ export function createRemoteSettings(options) {
     workspaceHosts,
     /** 設定のページを開く（Pleiad Plus の設定など） */
     openPage: open,
-    /** ほかの PC へ（デスクトップの手元のアプリだけ。リモートの窓・モバイルの殻・ブラウザーには無い） */
+    /** ほかの PC へ（デスクトップの手元のアプリだけ。モバイルの殻・ブラウザーには無い） */
     hasOtherPcs: Boolean(hostsBridge),
     /** ほかの PC への一覧を、設定の本体の枠へ付ける。付けている間だけ 30 秒ごとに読み直す */
     attachOtherPcs(/** @type {HTMLElement} */ panel) {
@@ -281,7 +284,21 @@ export function createRemoteSettings(options) {
     },
     resumePlus() { return run(async () => takeStatus(await request('remotePlusRequestsResume'))); },
     loginPlus() { return request('plusLogin').catch(() => {}); },
-    revoke(id) { return run(async () => takeStatus(await operations.revokeDevice(id))); },
+    get selfDeviceId() { return selfDeviceId; },
+    revoke(id) {
+      const self = id === selfDeviceId;
+      return run(async () => {
+        let status;
+        try { status = await operations.revokeDevice(id); }
+        catch (error) {
+          // 自分を外すと返事より先に revoked が届き、要求中の通信も閉じる。
+          if (self && options.revoked?.()) return;
+          throw error;
+        }
+        if (self) options.onSelfRemoved?.();
+        takeStatus(status);
+      });
+    },
     hideRevoked(key) { return run(async () => takeStatus(await request('remoteRevokedHide', { key }))); },
     clearMessage() { set({ message: '' }); },
 

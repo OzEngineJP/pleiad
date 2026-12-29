@@ -56,9 +56,8 @@ if (typeof parent !== 'undefined' && parent !== window) {
   // このモジュールは動的に読まれるので、枠の load でホストが送った pleiad:env が届く前に読み込みが終わることがある。聞けるようになってからもう一度頼む
   parent.postMessage({ type:'pleiad:env-wanted' }, location.origin);
 }
-// プレビューの OS の窓の view（つなぎ先の画面から開いたタブ。desktop/preview-view-preload.cjs が印 pleiadPreviewView を出す）には親の枠が無く、pleiad:env が届かない。
-// view はタブを開いたつなぎ先の画面と同じ origin・partition で読むので、その画面の中継（web/panel-windows.mjs の createPreviewSessionRelay）を
-// pleiad.preview で聞き、窓の iframe と同じ決まり（web/preview-comment-scope.mjs）でコメントの道具を出す。コメント・書き込みは同じ BroadcastChannel でその画面へ届く
+// 別ホストのページを開いた view（desktop/preview-view-preload.cjs）には親の枠が無く、pleiad:env が届かない。
+// main がホストごとに中継する pleiad.preview を聞き、窓の iframe と同じ決まりでコメントの道具を出す。
 if (typeof parent !== 'undefined' && parent === window && /** @type {any} */ (globalThis).pleiadPreviewView === true && typeof BroadcastChannel === 'function') {
   const channel = new BroadcastChannel('pleiad.preview');
   channel.addEventListener('message', event => {

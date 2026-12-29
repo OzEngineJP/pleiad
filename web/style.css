@@ -1864,7 +1864,7 @@ button.prow:disabled:hover{background:transparent}
 .cmsg.hint .btn{color:var(--ink-blue);padding:1px 6px;font-size:inherit}
 /* 作業ディレクトリを保存している間のチップ（§4.6 の保存中は弱い字） */
 .chip.saving .v{color:var(--ink-weak)}
-/* ---- 手元のフォルダーを送る（web/folder-upload.mjs・web/attach-menu.mjs、docs/specs/remote-relay.md。リモートの窓の添付のボタンの面） ----
+/* ---- 手元のフォルダーを送る（web/folder-upload.mjs・web/attach-menu.mjs、docs/specs/remote-relay.md。別ホストの会話の添付のボタンの面） ----
    押すとまず「ファイルを添付… / フォルダーを送る…」（.caction の 2 行）。送る前は件数と大きさ・除外の札・送り先（combo）・
    「作業フォルダーにする」、既にあるフォルダーへはその場の確認、送っている間はバーと件数・大きさ。色は塗りのバーと「送る」だけ */
 .fu-pop:focus{outline:none}
@@ -2152,7 +2152,7 @@ main.dropping #log{background:var(--surface-1)}
 .work-head.subagent-missing-content{display:flex;align-items:center;gap:6px;margin:8px 0 8px 34px;letter-spacing:0}
 .work-head.subagent-missing-content::before{content:"";width:14px;height:14px;flex:none;background:currentColor;-webkit-mask:var(--missing-content-icon) center/contain no-repeat;mask:var(--missing-content-icon) center/contain no-repeat}
 .work-head.subagent-missing-content{--missing-content-icon:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'><path d='M12 4l9 16H3z'/><path d='M12 10v4'/><path d='M12 17h.01'/></svg>")}
-/* ホストの子の長い会話の「古い N 件は省いています」の 1 行（末尾だけ運ぶ）。入口は「ホストで開く」 */
+/* ホストの子の長い会話の「古い N 件は省いています」の 1 行（末尾だけ運ぶ）。子の会話への入口 */
 .work-head.omitted{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-left:14px}
 .work-head.omitted .btn{font-size:var(--fs-xs);padding:2px 8px;min-height:22px;color:var(--ink-blue)}
 /* 行の左端の状態の印（design-system §2.2）。弧（.run）と同じ 14px。終わった子は静止した線画 */

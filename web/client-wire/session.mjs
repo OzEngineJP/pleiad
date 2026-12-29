@@ -83,6 +83,7 @@ export function wireSession() {
 
   app.noAgent = null;
   app.agentAuthentication = createAgentAuthentication({
+    openNotificationTarget: app.desktopNotices ? app.openNotificationTarget : null,
     get conversationRows() { return app.conversationRows; },
     requestHost: (command, args) => app.requestHost(command, args),
     currentActivity: id => app.currentActivity(id),
@@ -160,6 +161,7 @@ export function wireSession() {
   // 入力欄の controls は作る時点で get() を呼ぶ（承認モードのチップの when）ので、それより前に作る
   app.usageSource = app.sessionStore.usage;
   app.hostAccounts = createHostAccounts({
+    openSettings: (...args) => app.settingsConnection.openSettings(...args),
     local: { ...app.connectionChoices, compatEndpoints: app.compatEndpoints, usageSource: app.usageSource, connections: app.sessionStore.connections },
     hostConnections: app.hostConnections, agents: () => app.hostAgents,
     onChange: () => { app.sessionStore.invalidateHeader(); app.syncTopbar?.().catch(() => {}); },
@@ -167,7 +169,7 @@ export function wireSession() {
   });
   ({ setupComposerUsage: app.setupComposerUsage, usageLogin: app.usageLogin } = createComposerUsage({
     $: app.$, source: app.usageSource, getBackends: () => app.state.backends, claudeAccounts: app.claudeAccounts, accountList: app.accountList,
-    openSettings: () => { void app.settingsConnection.openSettings('connections', ['usage']); },
+    openSettings: hostId => { void app.settingsConnection.openSettings('connections', ['usage'], { hostId }); },
   }));
   // i18n-dynamic: channels:side.botState.
   ({ controls: app.controls, slashSkills: app.slashSkills } = app.mainControls.mountControls());

@@ -110,6 +110,9 @@ export default async function (t) {
 
   // ---- HTTP
   {
+    t.ok('会話だけの接続は、ページと表の読み書きや変更の購読を断る',
+      ['getPage', 'editBlocks', 'updateRow', 'pageEvents', 'databaseEvents'].every(operation =>
+        browserHttpResource('/workspace-data/' + operation, 'conversation') === null));
     t.ok('会話だけの接続は、ファイルのプレビューとスクリーンショットを断る',
       browserHttpResource('/file-preview') === null && browserHttpResource('/computer-shot/' + 'a'.repeat(32) + '.jpg') === null);
     t.ok('リモートと同じ接続は、ファイルのプレビュー（会話を確かめる）とスクリーンショットを通す',
@@ -152,7 +155,7 @@ export default async function (t) {
     t.ok(role + ' の権限を受けた画面で会話専用の制限が一致する', runtime.conversationOnly === (role === 'member'));
   }
 
-  // ---- 画面: conversationOnly の 1 か所の判定（デスクトップ・リモート窓・ブラウザーの個人と組織）
+  // ---- 画面: conversationOnly の 1 か所の判定（デスクトップ・スマホのアプリ・ブラウザーの個人と組織）
   {
     const desktop = createClientRuntime({ isConnected: () => true });
     desktop.receiveClock({ now: Date.now() });

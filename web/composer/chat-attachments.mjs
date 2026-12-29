@@ -1,5 +1,5 @@
 import { remoteBridge } from '../shell-bridge.mjs';
-import { canSendFolders, createFolderUpload, entriesFromDirectory, summarize, askDroppedFolder } from '../folder-upload.mjs';
+import { createFolderUpload, entriesFromDirectory, summarize, askDroppedFolder } from '../folder-upload.mjs';
 import { t, lang as uiLang } from '../i18n.mjs';
 import { normalizeAttachmentPath } from '../timeline.mjs';
 import { setupAttachMenu } from '../attach-menu.mjs';
@@ -141,7 +141,7 @@ export function createChatAttachments(ports) {
       e.preventDefault();
       if (inChannels(e)) return;
       depth = 0; show(false);
-      // リモートの窓にフォルダーを落としたら、添付するか作業フォルダーとして送るかを聞く。
+      // 別ホストの会話にフォルダーを落としたら、添付するか作業フォルダーとして送るかを聞く。
       // webkitGetAsEntry はイベントの中でしか読めないので、先に取っておく
       if (folderTarget()) {
         const entries = [...e.dataTransfer.items].map((i) => (i.kind === "file" ? i.webkitGetAsEntry?.() : null)).filter(Boolean);
@@ -153,7 +153,7 @@ export function createChatAttachments(ports) {
     // 貼り付けで渡すファイル（スクショを撮ってそのまま貼る動線）は、部品が字の欄で受ける（chatAttach.bind）
   }
 
-  /** リモートの窓に落としたフォルダー（最初のフォルダーを送る。添付はフォルダーの中のファイルと、一緒に落としたファイル） */
+  /** 別ホストの会話に落としたフォルダー（最初のフォルダーを送る。添付はフォルダーの中のファイルと、一緒に落としたファイル） */
   async function dropFolder(entries) {
     const target = folderTarget();
     const dir = entries.find((x) => x.isDirectory);
@@ -186,7 +186,7 @@ export function createChatAttachments(ports) {
   // 手元の PC では直接選べる。会話だけのブラウザー接続にはホストのファイルを書かせない。
   function folderTarget() {
     const hostId = ports.mainHostId();
-    if (!hostId || (!canSendFolders() && (!isOtherHost(hostId) || remoteBridge(window)?.shell === 'mobile'))) return null;
+    if (!hostId || !isOtherHost(hostId) || remoteBridge(window)?.shell === 'mobile') return null;
     const connection = ports.hostConnections.hostConnection(hostId);
     if (connection.state !== 'ready' || (ports.plusHost && connection.ready?.browserAccess !== 'remote')) return null;
     const id = ports.current;

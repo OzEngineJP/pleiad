@@ -1,3 +1,4 @@
+import { usePermissionConfirmation } from '../SettingsHost';
 import { useEffect, useState } from 'react';
 import { SettingRow } from '../../patterns/SettingRow';
 import { useSettingChanges } from '../../patterns/SettingSave';
@@ -19,6 +20,7 @@ export interface ShellToolSource {
  * エージェントのシェルを切って Pleiad のシェルだけを使うかを、切れるエージェントごとに選ぶ
  */
 export function ShellToolSettings({ source, t }: { source: ShellToolSource; t: Translate }) {
+  const { confirm, dialog } = usePermissionConfirmation();
   const changes = useSettingChanges();
   const [stored, setStored] = useState<Choices>();
   const [revision, setRevision] = useState(0);
@@ -49,12 +51,13 @@ export function ShellToolSettings({ source, t }: { source: ShellToolSource; t: T
     }
   }
   return <SettingSection item="shellTool" title={t('settings.shell.title')} help={t('settings.shell.help')}>
+    {dialog}
     {agents.map(agent => {
       const own = stored?.[agent.id];
       const pleiadOnly = (own ?? agent.shellDefault ?? 'native') === 'ply';
       return <SettingRow item="shellTool" saveKey={'shellTool.' + agent.id} unlisted key={agent.id} label={agent.label}
         toggle={{ checked: pleiadOnly, name: t('settings.shell.plyOnly', { agent: agent.label }), disabled: !stored,
-          onChange: next => void choose(agent, next) }} />;
+          onChange: next => confirm(!next, () => void choose(agent, next)) }} />;
     })}
     {error && <p className="oa-error" role="status">{error}</p>}
   </SettingSection>;

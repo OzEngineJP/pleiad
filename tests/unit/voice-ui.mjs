@@ -579,7 +579,6 @@ export default async function (t) {
     for (const name of ['RECORD_AUDIO', 'CAMERA', 'MODIFY_AUDIO_SETTINGS']) {
       t.ok('Android の権限 ' + name, permissions.includes('android.permission.' + name));
     }
-    // Electron のリモートの窓は desktop-remote のセッションで照合する。
     const kt = read('mobile/android/app/src/main/kotlin/dev/pleiad/app/HostActivity.kt');
     // スマホのアプリには手元の画面が無いので、チャンネルの通話のカメラもリモートの画面で許す（画面共有は出ない）
     t.ok('Android（スマホのアプリ）: WebView の要求は、自分のプロキシの origin の音声・映像の入力（RESOURCE_AUDIO_CAPTURE・RESOURCE_VIDEO_CAPTURE）だけに応え、先に RECORD_AUDIO・CAMERA のうち無いものを尋ねる',

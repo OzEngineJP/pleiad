@@ -9,7 +9,7 @@ import { hostStatusText, keepsSourceSession } from './workspace-hosts.mjs';
 import { hostIdOf, isHostId, noHost } from './host-ref.mjs';
 import { destinationOf } from './host-destinations.mjs';
 
-function makeResponse(reply) {
+export function makeResponse(reply) {
   // 生の Response（デスクトップの端末内プロキシへの直接取得）はそのまま返す。stream を捨てて作り直さない
   if (typeof Response !== 'undefined' && reply instanceof Response) return reply;
   const headerMap = new Map();

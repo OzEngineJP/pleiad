@@ -1,4 +1,4 @@
-import { remoteBridge } from './shell-bridge.mjs';
+import { desktopBridge, remoteBridge } from './shell-bridge.mjs';
 import { isOtherHost, isOwnHost } from './host-ref.mjs';
 import { t } from './i18n.mjs';
 import { el } from './dom.mjs';
@@ -652,7 +652,8 @@ export function createHistoryApprovalCards({
 
   /** ホストの画面でしか答えられない承認の知らせ（答えるボタンは無い。「詳細を見る」は作業の窓のそのタスクの詳細を開く） */
   function hostOnlyCard(ev, into = null, { suppressDetails = false } = {}) {
-    return noticeCard(ev, into, historyBodies.hostApproval, { title: ev.title ?? "", host: ev.remote.hostName, desktop: !remoteBridge(window),
+    return noticeCard(ev, into, historyBodies.hostApproval, { title: ev.title ?? "", host: ev.remote.hostName,
+      client: remoteBridge(window) ? 'mobile' : desktopBridge(window) ? 'desktop' : 'browser',
       openDetail: suppressDetails ? undefined : () => openTask(ev.remote.taskId) });
   }
 

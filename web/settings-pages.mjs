@@ -3,13 +3,13 @@
    固定のページの表は web/frame-settings.mjs。Plus の設定の契約（web/plus-settings-contract.mjs）と、あとから登録された項目は、
    アカウントの契約はプロフィールの位置、ほかは表の後ろに足す。表示は shows() と visible・requiresPlus・tabVisible で決まる。 */
 import { settingsGroups } from './frame-settings.mjs';
-import { shows } from './setting-shows.mjs';
+import { settingContext, shows } from './setting-shows.mjs';
 import { SETTINGS_LAYOUT, currentSectionPath, plusEntryCategory } from './plus-settings-contract.mjs';
 
 /**
  * @typedef {import('./ui/frame/types').SettingsEntry} SettingsEntry
  * @typedef {import('./ui/frame/types').SettingsPage} SettingsPage
- * @typedef {{ settings: readonly SettingsEntry[], plus: import('./ui/frame/types').FrameState['plus'], t: (key: string) => string }} Source
+ * @typedef {{ hostId?: string, hosts?: import('./ui/frame/SettingsHost').SettingsHosts, settings: readonly SettingsEntry[], plus: import('./ui/frame/types').FrameState['plus'], t: (key: string) => string }} Source
  */
 
 /** Plus の設定の契約（ブラウザー版）が項目を返している */
@@ -88,7 +88,10 @@ export function settingsPageList(source, only) {
       if (id === 'profile') pushRegistered(true);
       if (only !== undefined && id !== only) continue;
       const entry = settings.find(item => item.id === id);
-      const tabs = tabRows.filter(([tab]) => shows(`page.${id}/${tab}`) && entry?.tabVisible?.(tab) !== false)
+      const { hosts, hostId } = source;
+      const selected = id === 'plugins' && hosts && hostId && hostId !== hosts.own() ? hosts.list().find(row => row.id === hostId) : undefined;
+      const at = selected ? { ...settingContext(), remote: true, host: selected.cloud ? 'cloud' : 'pc' } : undefined;
+      const tabs = tabRows.filter(([tab]) => shows(`page.${id}/${tab}`, at) && entry?.tabVisible?.(tab) !== false)
         .map(([tab, name]) => ({ id: tab, label: t(name) }));
       const label = entry?.label ?? t(key);
       pages.push({

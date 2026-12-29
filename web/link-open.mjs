@@ -4,7 +4,7 @@ import { linkOrigin } from './message-link.mjs';
 // Shared destination for external links from the app (conversation, work dialog, side panel documents) and preview frames.
 // They always go to the default browser: on the desktop host screen through the shell (ply:open-external, which also
 // takes http for localhost), elsewhere as a new tab. Pleiad's own pages open in the conversation's Chrome tab.
-/** デスクトップ版のホストの画面か（殻が既定のブラウザーへ渡す口を持つ）。リモートの窓は持たない */
+/** デスクトップ版のホストの画面か（殻が既定のブラウザーへ渡す口を持つ） */
 export const desktopHost = () => typeof window !== 'undefined' && typeof desktopBridge(window)?.openExternal === 'function' && !remoteBridge(window);
 
 /** 既定のブラウザーで開く。http/https だけ（ユーザー名・パスワード付きは断る） */
