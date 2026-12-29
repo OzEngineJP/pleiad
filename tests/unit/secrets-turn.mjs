@@ -65,7 +65,7 @@ export default async function (t) {
     load = () => previous;
     await reader.read(cwd);
     const incomplete = await reader.read(cwd, { cachedOnly: true });
-    t.ok('一部だけ読めた場合は伏せる対象から外さない', incomplete.failed && !Object.keys(incomplete.vars).length);
+    t.ok('一部だけ読めた場合は渡せた値だけを残す', !incomplete.failed && incomplete.vars.HERE === 'local' && !('ANYWHERE' in incomplete.vars));
     root = fail;
     load = (...args) => store.envFor(...args);
     const partial = await reader.read(cwd);
@@ -79,6 +79,8 @@ export default async function (t) {
     t.ok('絞り込みから外した値を渡さない', Boolean((await reader.read(cwd, { only })).failed));
     t.ok('別の場所の値を渡さない', Boolean((await reader.read(main)).failed));
     gen++;
+    const stale = await reader.read(cwd, { cachedOnly: true });
+    t.ok('設定の変更後は前の世代の値を残さない', stale.failed && !Object.keys(stale.vars).length);
     load = () => previous;
     await reader.read(cwd);
     load = () => ({ vars: { ANYWHERE: 'global' }, entries: [{ name: 'ANYWHERE' }], unreadable: ['HERE'], errored: ['HERE'] });
@@ -97,6 +99,8 @@ export default async function (t) {
     await register('ABSENT');
     saved.clear();
     const missing = await reader.read(cwd);
+    const present = await reader.read(cwd, { cachedOnly: true });
+    t.ok('この端末に値のない項目と渡せた値を区別する', !present.failed && present.vars.HERE === 'local' && !('ABSENT' in present.vars));
     const prompt = turnSecretsPrompt(missing, 'ja');
     t.ok('値がない項目は一覧で伝え、シェルで再試行を案内しない', prompt.instructions?.includes('ABSENT') &&
       !prompt.incomplete && !shellSecretsNotice(missing, 'ja'));

@@ -11,6 +11,7 @@ import { settings } from '../../core/ops/settings.mjs';
 import { isAutomatedOrigin } from '../../core/external-origin.mjs';
 import { passesFilters } from '../../core/session-search.mjs';
 import { taskRow } from '../../core/ops/delegation.mjs';
+import { skillList } from '../../core/context-scan.mjs';
 import { createSecretMasker } from '../../core/secret-mask.mjs';
 
 export const name = 'ops-sessions';
@@ -230,6 +231,24 @@ export default async function (t) {
     t.ok('シェルの出力上限も反映する', limited.truncated && limited.stdout === shownBody);
     const { diff } = await handle('git.diff', { path: 'example' });
     t.ok('差分の字数は伏せた後に数える', diff.patch === shownBody && !diff.truncated);
+    const part = value.slice(0, 12);
+    ctx.git.commit = ({ hash }) => ({ commit: { body: prefix + part, bodyTruncated: hash === 'long' } });
+    t.ok('コミット本文の上限と読み手の範囲', (await handle('git.commit', { hash: 'long' })).commit.body === shownBody
+      && (await handle('git.commit', { hash: 'short' })).commit.body === prefix + part);
+    const lead = 'w'.repeat(600 - part.length);
+    const side = { segments: [{ text: lead + part.slice(0, 5), common: true }, { text: part.slice(5) + '…', common: false }] };
+    ctx.context.findings = () => ({ duplicates: [{ sides: [side] }], missing: [] });
+    const findings = await handle('context.findings', { cwd: '.', backend: 'fake' });
+    t.ok('指示ファイルの引用の省略記号を保つ', findings.duplicates[0].sides[0].segments.map(s => s.text).join('') === lead + '***…'
+      && side.segments[1].text === part.slice(5) + '…');
+    ctx.context.skills = (_dir, _agent, options) => skillList({ entries: [
+      { kind: 'skill', status: 'candidate', name: 'example', content: 's'.repeat(105) + value },
+    ] }, options?.masker);
+    const skills = await handle('context.skills', { cwd: '.', backend: 'fake' });
+    t.ok('スキルの説明の字数は伏せた後に数える', skills.skills[0].description === 's'.repeat(105) + '***');
+    ctx.sessions = { get: () => ({ row: row('a'), history: [{ field: 'setting', to: { value: prefix + part + '…' } }] }) };
+    const changes = await handle('sessions.get', { sessionId: 'a' });
+    t.ok('設定の変更履歴の省略記号を保つ', changes.changes[0].to.value === shownBody + '…');
     const entry = (await handle('context.session')).report.entries[0];
     const skill = await handle('context.pleiadSkills');
     const file = (await handle('context.diff')).files[0];

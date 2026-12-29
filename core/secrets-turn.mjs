@@ -93,12 +93,12 @@ export function createSecretsReader({ secrets, generation, waitMs, log = () => {
     const gen = generation(), order = ++sequence;
     if (only) only = new Set(only);
     const key = JSON.stringify([cwd, only ? [...only].sort() : null]);
-    // 伏せ字の判定ではターン用の読みを開始・待機しない。渡した範囲を確定できなければ何も除外しない。
+    // 伏せ字の判定ではターン用の読みを開始・待機しない。読めなかった名前は vars に含まれない。
     const cached = current(key);
-    const complete = cached?.missed.size === 0;
-    if (cachedOnly) return complete && !cached.unreadable.length
+    if (cachedOnly) return cached
       ? { vars: cached.vars, failed: null }
       : { vars: {}, failed: 'SECRETS_UNAVAILABLE' };
+    const complete = cached?.missed.size === 0;
     let timer;
     const late = new Promise((resolve) => { timer = setTimeout(() => resolve({ error: coded('SECRETS_TIMEOUT') }), waitMs); });
     const within = (promise) => Promise.race([promise.then(value => ({ value }), error => ({ error })), late]);

@@ -10,6 +10,7 @@ import { isAutomatedOrigin } from '../external-origin.mjs';
 import { defineOp, OpError } from './registry.mjs';
 import { CHILD_HOSTS_MAX, normalizeChildHosts } from '../remote/agent-protocol.mjs';
 import { beforeCut } from '../../web/before-cut.mjs';
+import { maskExcerpt } from './host.mjs';
 import { slimRow } from '../session-list-delta.mjs';
 
 const D = (id, key) => `agent:ops.sessions.${id}.${key}`;
@@ -294,9 +295,14 @@ async function sessionFound(ctx, { sessionId: id, includeInternal }) {
   if (!found) throw missing(ctx, id);
   return found;
 }
-function getRow({ row, children, history }) {
+function getRow({ row, children, history }, ctx) {
+  // 設定の変更履歴には JSON の先頭と省略記号だけが保存されることがある。
+  const setting = item => typeof item?.value === 'string' && item.value.endsWith('…')
+    ? { ...item, value: maskExcerpt(ctx, item.value, true, '…') } : item;
+  const change = c => c.field === 'setting' && ctx?.secretMask
+    ? changeRow({ ...c, from: setting(c.from), to: setting(c.to) }) : changeRow(c);
   return { ...listRowOf(row), mode: row.mode ?? null, model: row.model || null, effort: row.effort || null, children,
-    changes: (history ?? []).slice(-GET_CHANGES).reverse().map(changeRow) };
+    changes: (history ?? []).slice(-GET_CHANGES).reverse().map(change) };
 }
 
 const listItem = z.object({ id: z.string(), title: z.string(), backend: z.string(), status: z.string().nullable(), cwd: z.string().nullable(),
@@ -344,7 +350,7 @@ export const sessionOps = [
     output: listItem.extend({ mode: z.string().nullable(), model: z.string().nullable(), effort: z.string().nullable(), children: z.array(z.string()),
       changes: z.array(z.object({ at: z.string(), by: z.string(), via: z.string().optional(), bySession: z.string().optional(), field: z.string(), from: z.unknown(), to: z.unknown(), reason: z.string().nullable() })) }),
     surfaces: { ui: true, mcp: 'direct', cli: { path: ['sessions', 'get'], positional: ['sessionId'] } },
-    handler: async (ctx, args) => getRow(await sessionFound(ctx, args)),
+    handler: async (ctx, args) => getRow(await sessionFound(ctx, args), ctx),
     // 画面（人）には、一覧の行と同じ全部の欄（次のターンの予約 nextSettings・自動選択 autoPick・接続先など）も添える。
     // ほかのホストの会話は手元の一覧に無いので、開いている会話の入力欄はこの 1 行だけをそのホストから読む
     uiHandler: async (ctx, args) => {

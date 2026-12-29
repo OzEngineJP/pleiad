@@ -9867,7 +9867,7 @@ const opsContext = {
   // 入力欄の「/」の候補。コンテキストの画面と同じ探索・名前×エージェントの表に従い、有効なスキルだけを返す
   // progress: 渡すと読めた分から知らせる（入力欄の「/」の progressive。skills-progressive.mjs）。progress({ read, total, list }) の list は、その時点の候補の並びを作る関数
   // signal: 止められる（progress と一緒に渡す。止まると SCAN_ABORTED で落ちる）
-  skills: async (cwd, backend = null, { progress = null, signal = null } = {}) => {
+  skills: async (cwd, backend = null, { progress = null, signal = null, masker } = {}) => {
     const target = cwd ?? process.cwd();
     const [effective, rawConfig, docAgents] = await Promise.all([
       contextSettings.get(target),
@@ -9878,14 +9878,14 @@ const opsContext = {
     const agent = backend && DOC_AGENT_IDS.includes(backend) ? backend : null;
     // 候補の並びは Skills だけを使うので、進みを知らせるときは Skills だけを探す
     const watch = (render) => (progress ? { progress: (p) => progress({ read: p.read, total: p.total, list: () => render(p) }), only: ['skill'], signal } : {});
-    if (!sourceState.touched && !agent) return skillList(await scanContext(effective, { ...SCAN_OPTIONS, ...watch((p) => skillList({ entries: p.entries })) }));
+    if (!sourceState.touched && !agent) return skillList(await scanContext(effective, { ...SCAN_OPTIONS, ...watch((p) => skillList({ entries: p.entries })) }), masker);
     const stopped = progress ? await hooksAgents.devinImportsStopped(effective.cwd) : null;
     const render = (entries, home, devinImportsStopped) => {
       const matrix = buildDocMatrix({ kind: 'skill', entries, legacyConfig: rawConfig, docAgentsConfig: docAgents, cwd: effective.cwd, home, devinImportsStopped });
       const chosen = matrix.rows
         .filter((row) => (agent ? Boolean(row.cells[agent]?.on) : row.anyOn))
         .map((row) => ({ ...row.chosen, status: 'candidate' }));
-      return skillList({ home, entries: chosen });
+      return skillList({ home, entries: chosen }, masker);
     };
     const [scan, devinImportsStopped] = await Promise.all([
       scanContext({ cwd: effective.cwd, plan: docScanPlan(effective.plan, 'skill') },

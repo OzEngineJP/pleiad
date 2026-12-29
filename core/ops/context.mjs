@@ -27,7 +27,8 @@ import { managedBackendIds } from '../backends/host-policy.mjs';
 import { mcpAgentsFromLegacy, toggleMcpAgent } from '../context-settings.mjs';
 import { buildMcpMatrix, mcpLegacyInfo, planMcpRowPress } from '../context-mcp-matrix.mjs';
 import { byAgent, cwdFor, maskTree, run, sessionFor } from './redact.mjs';
-import { clipText, pageOf, PAGE_MAX } from './host.mjs';
+import { MAX_QUOTE } from '../context-findings.mjs';
+import { clipText, maskExcerpt, pageOf, PAGE_MAX } from './host.mjs';
 import { MAX_BODY, MAX_DESCRIPTION } from '../pleiad-skills.mjs';
 
 const D = (id, key) => `agent:ops.context.${id}.${key}`;
@@ -71,6 +72,13 @@ function entryRow(ctx, e, chars) {
   const { text, truncated } = clipText(ctx, e.content, chars);
   return { ...e, content: text, ...(truncated ? { truncated: true } : {}) };
 }
+// 強調の境目をまたぐ値もあるので、引用ごとに判定する。伏せた引用だけ強調を外す。
+function maskedSide(ctx, side) {
+  const text = side.segments.map(s => s.text).join('');
+  const shown = maskExcerpt(ctx, text, text.length === MAX_QUOTE + 1 && text.endsWith('…'), '…');
+  return shown === text ? side : { ...side, segments: [{ text: shown, common: false }] };
+}
+
 /** 探索の結果（AI 向け）: entries を種類で絞って区切り、本文を切り、秘密を伏せる */
 function scanPage(ctx, report, { kind, limit: n, cursor: c, maxChars: chars = CONTEXT_CHARS_DEFAULT }) {
   if (!report || typeof report !== 'object') return report ?? null;
@@ -702,7 +710,7 @@ export const contextOps = [
     handler: (ctx, { cwd, backend, limit: n, cursor: c }) => run(ctx, async () => {
       const dir = await cwdFor(ctx, cwd);
       const agent = await backendFor(ctx, backend);
-      const page = pageOf(ctx, await exclusive(ctx, () => ctx.context.skills(dir, agent)), { limit: n, cursor: c });
+      const page = pageOf(ctx, await exclusive(ctx, () => ctx.context.skills(dir, agent, { masker: ctx.secretMask })), { limit: n, cursor: c });
       return maskTree({ total: page.total, skills: page.items, next: page.next });
     }),
   }),
@@ -740,7 +748,11 @@ export const contextOps = [
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['context', 'findings'] } },
     legacyCommand: 'contextFindings',
     uiHandler: (ctx, { sessionId, cwd, backend }) => ctx.context.findings(sessionId, cwd, backend),
-    handler: (ctx, { sessionId, cwd, backend }) => run(ctx, async () =>
-      maskTree(await ctx.context.findings(needSession(ctx, sessionId), await cwdFor(ctx, cwd), await backendFor(ctx, backend)))),
+    handler: (ctx, { sessionId, cwd, backend }) => run(ctx, async () => {
+      const got = await ctx.context.findings(needSession(ctx, sessionId), await cwdFor(ctx, cwd), await backendFor(ctx, backend));
+      if (!got || !ctx.secretMask) return maskTree(got);
+      const duplicates = got.duplicates.map(d => ({ ...d, sides: d.sides.map(side => maskedSide(ctx, side)) }));
+      return maskTree({ ...got, duplicates });
+    }),
   }),
 ];
