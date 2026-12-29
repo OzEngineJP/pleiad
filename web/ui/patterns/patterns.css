@@ -97,6 +97,11 @@
   padding-left: 20px;
 }
 
+.setting-row-actions .cx-sw[aria-checked=true] > .run {
+  left: auto;
+  right: 3px;
+}
+
 .setting-row-actions {
   flex: none;
   display: inline-flex;

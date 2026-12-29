@@ -7,6 +7,7 @@ import { Radio } from '../../components/Input';
 import { ConfirmDialog } from '../../patterns/ConfirmDialog';
 import { HelpTip } from '../../patterns/HelpTip';
 import { SettingResetButton, SettingRow } from '../../patterns/SettingRow';
+import { useSettingChanges } from '../../patterns/SettingSave';
 import { SettingSection } from '../../patterns/SettingSection';
 import { useShows } from '../../patterns/useShows';
 import { WarnMark } from '../../patterns/WarnMark';
@@ -83,6 +84,7 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
   const { request, subscribe, openEndpoints, openPage, recentFolders, chooseFolder } = options;
   const watch = options.storage ?? noStorage;
   const storage = useSyncExternalStore(watch.subscribe, watch.getSnapshot);
+  const { revision, stopped } = useSettingChanges();
   const [data, setData] = useState<Loaded | null>(null);
   const [loadError, setLoadError] = useState('');
   const [dialog, setDialog] = useState<Dialog | null>(null);
@@ -133,7 +135,7 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
       if (alive.current && (event?.type === 'apiKeysChanged' || event?.type === 'secretsChanged')) void load();
     });
     return () => { off(); };
-  }, [load, subscribe]);
+  }, [load, subscribe, revision]);
 
   const keyOf = (id: string) => data?.keys.find(key => key.id === id);
   const providerLabel = (provider?: string) => providerName(provider) || provider || t('apiKeys.unnamed');
@@ -194,7 +196,7 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
     const fresh = await load();
     const info = fresh?.keys.find(key => key.id === id);
     const name = info?.label || providerLabel(draft.provider);
-    close();
+    if (row || !stopped) close();
     if (row) {
       if (value) await runChecks(id, t('apiKeys.replace.done', { name }), fresh);
       else say(t('secrets.edit.saved', { name }));
@@ -223,12 +225,13 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
       await invoke('secrets.save', args);
       await load();
     }
-    close();
+    if (row || !stopped) close();
     say(row ? t('secrets.edit.saved', { name }) : t('secrets.add.done', { name }));
   }
 
   /** アカウントからこの PC へ移すときは、ほかの PC から消えることを確かめてから送り直す */
   async function submitItem(draft: Draft, row: Row | undefined) {
+    if (!row && stopped) close();
     try { await saveItem(draft, row); }
     catch (e) {
       if ((e as { code?: string })?.code === 'LEAVES_ACCOUNT' && row) { setDialog({ type: 'leave', row, draft }); return; }

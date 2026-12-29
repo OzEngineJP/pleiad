@@ -58,8 +58,8 @@ function mount() {
   const dataOf = (patch: Record<string, unknown>, candidates: unknown[]) => ({
     settings: structuredClone(settings), defaults, candidates, accounts: {}, endpoints: {}, conversationEfforts: {}, warnings: [], ...patch,
   });
-  const element = (data: ReturnType<typeof dataOf>) => <RoutingLevels
-    data={data} save={() => {}} showMenu={() => {}}
+  const element = (data: ReturnType<typeof dataOf>, asleep = false) => <RoutingLevels
+    data={data} asleep={asleep} stacked={asleep} save={() => {}} showMenu={() => {}}
     labelOf={id => ({ claude: 'Claude', codex: 'Codex' })[id] ?? id}
     modelName={(b, m) => catalogs[b]?.[m]?.label ?? m}
     modelsOf={async (b, account = '', options) => {
@@ -81,7 +81,7 @@ function mount() {
   const body = view.container;
   const api = {
     state, view,
-    show: (patch: Record<string, unknown>, candidates: unknown[]) => view.rerender(element(dataOf(patch, candidates))),
+    show: (patch: Record<string, unknown>, candidates: unknown[], asleep = false) => view.rerender(element(dataOf(patch, candidates), asleep)),
     rows: () => Array.from(body.querySelectorAll<HTMLElement>('.rt-cand-row')),
     usageOf: (row: Element) => row.querySelector('.rt-cand-usage') as HTMLElement,
     chipOf: (row: Element) => row.querySelector('.rt-picker-chip') as HTMLElement,
@@ -120,6 +120,14 @@ test('before usage is read, every saved candidate keeps its row with a skeleton 
   for (const word of waiting()) expect(text).not.toContain(word);
   // 読み上げの名前は残す（画面には文字を出さない）
   expect(h.rows()[0].querySelector('.rm-skel')!.getAttribute('aria-label')).toBe(tr('routing.settings.loading'));
+});
+
+test('while the host is stopped, unread candidates show their connection without a skeleton', () => {
+  const h = mount();
+  h.show({ usageRead: false }, [], true);
+  expect(h.rows()).toHaveLength(3);
+  expect(h.view.container.querySelector('.rm-skel')).toBeNull();
+  for (const row of h.rows()) expect(h.usageOf(row).textContent).not.toBe('');
 });
 
 test('with automatic selection off, rows are not skeletons even when usage is unread', () => {

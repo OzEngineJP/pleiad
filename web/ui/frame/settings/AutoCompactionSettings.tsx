@@ -2,6 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { createAutoCompactionSettings } from '../../data/auto-compaction-settings.mjs';
 import { AgentChip, AgentStrip } from '../../patterns/AgentStrip';
 import { SettingRow } from '../../patterns/SettingRow';
+import { useSettingChanges } from '../../patterns/SettingSave';
 import { SettingSection } from '../../patterns/SettingSection';
 import { useSettingScope } from '../settings-scope';
 import type { Translate } from '../types';
@@ -23,6 +24,7 @@ export function AutoCompactionSettings({ source, t }: {
   source: ReturnType<typeof createAutoCompactionSettings>;
   t: Translate;
 }) {
+  const changes = useSettingChanges();
   const scope = useSettingScope();
   const { prefs, backends } = useSyncExternalStore(source.subscribe, source.getSnapshot);
   const [read, setRead] = useState<Read>();
@@ -42,7 +44,7 @@ export function AutoCompactionSettings({ source, t }: {
       if (alive && result) setRebuild({ value: result.value === true, source: result.source });
     }, () => {});
     return () => { alive = false; };
-  }, [scope, revision, seen]);
+  }, [scope, revision, seen, changes.revision]);
 
   if (!scope) return null;
   const host = scope.scope === 'host';
@@ -50,6 +52,7 @@ export function AutoCompactionSettings({ source, t }: {
   async function run(change: () => Promise<unknown>) {
     setError('');
     try { await change(); setRevision(value => value + 1); } catch (failure) {
+      if ((failure as { settingFailed?: boolean }).settingFailed) return;
       setError(String((failure as Error)?.message ?? failure));
     }
   }
@@ -70,23 +73,23 @@ export function AutoCompactionSettings({ source, t }: {
   const managed = backends.filter(backend => !backend.capabilities?.compact);
   // i18n-dynamic: compaction.agentEnabled
   return <SettingSection item="compaction.auto" title={t('compaction.section')}>
-    <SettingRow item="compaction.auto" label={t('compaction.autoEnabled')} help={t('compaction.autoHelp')} locked={rebuilding}
+    <SettingRow item="compaction.auto" saveKey="compaction.auto.enabled" label={t('compaction.autoEnabled')} help={t('compaction.autoHelp')} locked={rebuilding}
       description={rebuilding ? t('compaction.whileRebuild') : undefined} reset={resetOf(['enabled'])}
       toggle={{ checked: enabledOf(value), name: t('compaction.autoEnabled'),
-        onChange: () => void run(() => scope.set('compaction.auto', { enabled: !enabledOf(value) })) }} />
-    {enabledOf(value) && !rebuilding && compacted.length > 0 && <SettingRow item="compaction.auto" sub wide label={t('compaction.agents')}
+        onChange: next => void run(() => scope.set('compaction.auto', { enabled: next })) }} />
+    {enabledOf(value) && !rebuilding && compacted.length > 0 && <SettingRow item="compaction.auto" saveKey={compacted.map(({ id }) => 'compaction.auto.' + id)} sub wide label={t('compaction.agents')}
       description={managed.length ? managed.map(backend => t('compaction.agentAutoManaged', { agent: backend.label })).join(' · ') : undefined}
       reset={resetOf(compacted.map(backend => backend.id))}>
       <AgentStrip label={t('compaction.agents')}>
         {compacted.map(({ id }) => <AgentChip key={id} agent={id} cell={{ on: enabledOf(value[id]) }} name={t('compaction.agents')} ariaLabelKey="compaction.agentEnabled"
-          onToggle={() => run(() => scope.set('compaction.auto', { [id]: { enabled: !enabledOf(value[id]) } }))} />)}
+          saveKey={'compaction.auto.' + id} onToggle={(next = !enabledOf(value[id])) => run(() => scope.set('compaction.auto', { [id]: { enabled: next } }))} />)}
       </AgentStrip>
     </SettingRow>}
     <SettingRow item="contextRebuild" label={t('contextRebuild.name')} help={t('contextRebuild.description')} locked={!host}
       description={host ? undefined : t('contextRebuild.hostOnly')}
       reset={host && rebuild?.source === 'host' ? { onReset: () => void run(() => scope.reset('contextRebuild')) } : undefined}
       toggle={{ checked: host ? rebuild?.value === true : prefs.contextRebuild === true, name: t('contextRebuild.name'),
-        onChange: () => void run(() => scope.set('contextRebuild', !(rebuild?.value === true))) }} />
+        onChange: next => void run(() => scope.set('contextRebuild', next)) }} />
     <p id="autoCompactionError" className="setting-error" role="status" aria-live="polite">
       {error && t('compaction.saveFailed', { error })}
     </p>

@@ -7,11 +7,14 @@ import { LockGlyph, usePendingToggle } from '../../../patterns/AgentStrip';
 import { SettingResetButton, type SettingReset } from '../../../patterns/SettingRow';
 import { Button } from '../../../components/Button';
 import { RunningMark } from '../../../components/RunningMark';
+import { SaveErrors, useSettingChanges } from '../../../patterns/SettingSave';
 import { TriSwitch } from './controls';
 import './plugins.css';
 
 /** プラグインの節が使う口。コマンドは今までの人の画面と同じもの（ゲートは変えない） */
 export interface PluginsSource {
+  /** タブごとの口。停止中のクラウドの変更の待ちを、タブごとに分けるのに使う */
+  requestFor?: (section: string) => PluginsSource['request'];
   request: (command: string, args?: Record<string, unknown>) => Promise<any>;
   subscribe?: (listener: (event: { type?: string; phase?: string; name?: string; message?: string }) => void) => () => void;
   openDelegation?: () => void;
@@ -113,13 +116,14 @@ export function useLoad<T>(source: PluginsSource, load: () => Promise<T>, deps: 
     }
     return queued.current;
   }, [start]);
+  const { revision } = useSettingChanges();
   const reload = useCallback(() => request(false), [request]);
   useEffect(() => {
     running.current = null; queued.current = null;
     if (!enabled) { ticket.current += 1; setData(null); setError(null); return undefined; }
     void reload();
     return () => { ticket.current += 1; running.current = null; queued.current = null; };
-  }, [enabled, reload, ...deps]);
+  }, [enabled, reload, revision, ...deps]);
   useEffect(() => source.subscribe?.(event => {
     if (!enabled) return;
     if (event?.type === 'settingsChanged' || event?.type === 'claudeAccountsChanged'
@@ -146,6 +150,7 @@ export function useStatus() {
       if (typeof text === 'string' && text) say(text); else clear();
       return true;
     } catch (e) {
+      if ((e as { settingFailed?: boolean }).settingFailed) return false;
       say(t('context.saveFailed', { error: (e as Error).message }), true);
       return false;
     }
@@ -166,12 +171,13 @@ export type SwitchState = 'true' | 'mixed' | 'false';
 export type SwitchNext = 'off' | 'restore' | 'on';
 
 /** 行の全体のスイッチ。一部だけオンなら横棒、押しても残る鍵つきのオンがあれば小さな鍵 */
-export function WholeSwitch({ state, next, name, fixed, fixedReason, disabledReason, onToggle }: {
-  state: SwitchState; next: SwitchNext; name: string; fixed?: boolean; fixedReason?: string | null;
+export function WholeSwitch({ saveKey, state, next, name, fixed, fixedReason, disabledReason, onToggle }: {
+  /** 停止中のクラウドで保存を待つ変更の名前（SettingRow の saveKey と同じ） */
+  saveKey?: string; state: SwitchState; next: SwitchNext; name: string; fixed?: boolean; fixedReason?: string | null;
   disabledReason?: string | null; onToggle: () => void | Promise<unknown>;
 }) {
   useEffect(() => { if (disabledReason || fixedReason) ensureLockTips(); }, [disabledReason, fixedReason]);
-  const { pending, click } = usePendingToggle<SwitchState>(onToggle, next === 'off' ? 'false' : 'true');
+  const { pending, click } = usePendingToggle<SwitchState>(onToggle, next === 'off' ? 'false' : 'true', saveKey);
   const shown = pending ? pending.value : state;
   const stateText = t(`context.rowSwitch.state.${state}`);
   if (disabledReason) {
@@ -208,13 +214,15 @@ export function RowGlyph({ name }: { name: keyof typeof GLYPH }) {
  * プラグインの一覧の 1 行。名前（押すと中身が開く）と印、名前の下の 1 行、その右に操作・スイッチ・使うエージェントのアイコン（children）。
  * 名前の下の行や空いた所を押しても開く。開く中身が無い行（onToggle なし）は、名前だけを出す
  */
-export function PluginRow({ name, open, onToggle, off, icon, marks, sub, strong, className, children, ...data }: {
+export function PluginRow({ name, open, onToggle, off, icon, marks, sub, strong, saveKey, className, children, ...data }: {
   name: string; open?: boolean; onToggle?: () => void; off?: boolean; icon?: ReactNode;
   /** 名前のすぐ右に置く札・出どころのロゴ・「変更」と ↺ */
   marks?: ReactNode;
   sub?: ReactNode;
   /** 名前の下の 1 行を強い字で出す（ログインが必要など、直すことがあるとき） */
   strong?: boolean;
+  /** 停止中のクラウドで保存できなかった変更（行のスイッチとアイコン）を、名前の下に出すための名前 */
+  saveKey?: string;
   className?: string;
   children?: ReactNode;
   'data-id'?: string; 'data-key'?: string; 'data-source'?: string; 'data-acct'?: string;
@@ -233,6 +241,7 @@ export function PluginRow({ name, open, onToggle, off, icon, marks, sub, strong,
           {marks}
         </span>
         {sub && <span className={strong ? 'p cx-strong' : 'p'}>{sub}</span>}
+        <SaveErrors saveKey={saveKey} />
       </span>
     </span>
     {children}

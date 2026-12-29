@@ -85,7 +85,8 @@
   color: var(--ink-strong);
 }
 
-.settings-lane .setting-section .cx-row.opens .p {
+.settings-lane .setting-section .cx-row.opens .p,
+.settings-lane .setting-section .cx-row.opens .cx-open .setting-row-desc {
   padding-left: 12px;
 }
 

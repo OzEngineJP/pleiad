@@ -9,7 +9,7 @@ const D = (id, key) => `agent:ops.notify.${id}.${key}`;
 export const notifyOps = [
   // 通知の状態。画面（設定 › 通知）にはスマホの一覧ごと返し、AI・CLI には端末を数だけで返す（一覧は human-only の「リモートのペアリング」）
   defineOp({
-    whenStopped: 'background',
+    whenStopped: 'read',
     id: 'notify.status',
     summary: 'agent:ops.notify.status.summary',
     risk: 'read',

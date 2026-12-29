@@ -14,7 +14,6 @@ import os from 'node:os';
 import readline from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { dataDirFromEnv } from '../paths.cjs';
-import { createStoppedReader } from './reader.mjs';
 
 export function parseCliArgs(argv = process.argv.slice(2), env = process.env) {
   let dataDir = env.STOPPED_READ_DATA_DIR || dataDirFromEnv(env);
@@ -49,6 +48,8 @@ function writeLine(stream, payload) {
 
 export async function runCli({ argv = process.argv.slice(2), env = process.env, input = process.stdin, output = process.stdout } = {}) {
   const options = parseCliArgs(argv, env);
+  // 読み手は、起きているクラウドのホストの方針（PLEIAD_KIND）が決まった後に読み込む
+  const { createStoppedReader } = await import('./reader.mjs');
   const reader = createStoppedReader(options);
   const onSignal = () => {
     reader.close().finally(() => process.exit(0));
@@ -85,6 +86,10 @@ export async function runCli({ argv = process.argv.slice(2), env = process.env, 
 
 const invokedDirectly = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (invokedDirectly) {
+  // 止まっているのはクラウドのホストだけ。設定の読み出しが起きている時と同じ場所と方針になるように、
+  // ホストの種類と HOME（起きている時のサーバーの HOME はデータ置き場）をそろえる
+  process.env.PLEIAD_KIND = 'cloud';
+  try { process.env.HOME = process.env.USERPROFILE = parseCliArgs().dataDir; } catch { /* 引数の誤りは runCli が知らせる */ }
   runCli().catch((err) => {
     console.error(`stopped-read: ${String(err?.message ?? err)}`);
     process.exit(1);

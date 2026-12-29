@@ -3,6 +3,8 @@ import { ScopeHeaderBar, type ScopeFolderItem, type SettingScope } from '../patt
 
 /** 範囲つきの設定の読み書きの口（#336 の settings.get・settings.set・settings.reset）と、フォルダーの候補 */
 export interface SettingsScopeSource {
+  /** クラウドが止まっている間も読み書きする口（ブラウザー版のクラウドだけ）。invoke の代わりに、節ごとの口へ通す */
+  stopped?: ReturnType<typeof import('../data/stopped-settings.mjs').createStoppedSettings> | null;
   invoke: (op: string, args?: Record<string, unknown>) => Promise<any>;
   /** 設定が変わった出来事（prefs・settingsChanged）で、フォルダーの一覧の「変更 n 件」を読み直す */
   subscribe?: (listener: (event: { type?: string }) => void) => () => void;
@@ -27,9 +29,12 @@ export interface SettingScopeValue {
   reset: (key: string, options?: WriteOptions) => Promise<any>;
   /** 範囲を切り替える（継いだ行の「アカウントで編集」） */
   choose?: (scope: SettingScope) => void;
+  /** 同じ範囲で、読み書きを指した節（SettingSaves の id）の口へ通すもの */
+  forSection?: (section: string) => SettingScopeValue;
 }
 
-const ScopeContext = createContext<SettingScopeValue | null>(null);
+/** 本文の中で、口をひとまとまり（SettingSaves）ごとに替えるときだけ直に使う。読むのは useSettingScope */
+export const ScopeContext = createContext<SettingScopeValue | null>(null);
 
 /** 見出しの右で選んだ範囲の値を、ページの本文が読み書きする口。範囲を持たないページでは null */
 export const useSettingScope = () => useContext(ScopeContext);
@@ -105,15 +110,20 @@ export function ScopedSection({ scopes, source, folders, choice, onChoose, head 
   const folder = scope === 'folder' ? (folders.folders.find(item => item.id === chosen.folderId) ?? folders.folders[0])?.path : undefined;
   const value = useMemo<SettingScopeValue>(() => {
     const where = scope === 'folder' ? { scope, folder } : { scope };
-    const invoke = (op: string, args: Record<string, unknown>) =>
-      source ? source.invoke(op, { ...args, ...where }) : Promise.reject(new Error('settings scope is not available'));
-    return {
-      scope, folder, scopes: group.split(',') as SettingScope[],
-      get: key => invoke('settings.get', { key }),
-      set: (key, next, options = {}) => invoke('settings.set', { key, value: next, ...options }),
-      reset: (key, options = {}) => invoke('settings.reset', { key, ...options }),
-      choose: next => latest.current({ scope: next }),
+    const inSection = (section: string): SettingScopeValue => {
+      const request = source?.stopped?.forSection(section);
+      const invoke = (op: string, args: Record<string, unknown>) =>
+        request ? request('invoke', { op, args: { ...args, ...where } })
+          : source ? source.invoke(op, { ...args, ...where }) : Promise.reject(new Error('settings scope is not available'));
+      return {
+        scope, folder, scopes: group.split(',') as SettingScope[], forSection: inSection,
+        get: key => invoke('settings.get', { key }),
+        set: (key, next, options = {}) => invoke('settings.set', { key, value: next, ...options }),
+        reset: (key, options = {}) => invoke('settings.reset', { key, ...options }),
+        choose: next => latest.current({ scope: next }),
+      };
     };
+    return inSection('');
   }, [scope, folder, source, group]);
   const addFolder = (path: string) => { folders.add(path); choose({ folderId: path }); };
   const bar = <ScopeHeaderBar className="settings-scope-bar" scopes={scopes} scope={scope} onScopeChange={next => choose({ scope: next })}

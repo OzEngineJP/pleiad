@@ -7,6 +7,7 @@ import { Button } from '../../../components/Button';
 import { RunningMark } from '../../../components/RunningMark';
 import { ConfirmDialog } from '../../../patterns/ConfirmDialog';
 import { scopedReset } from '../../../patterns/SettingRow';
+import { useSettingChanges } from '../../../patterns/SettingSave';
 import { SettingSection } from '../../../patterns/SettingSection';
 import { Input, Textarea } from '../../../components/Input';
 import { ChoiceButton } from './controls';
@@ -35,6 +36,7 @@ type Draft = { id: string | null; name: string; body: string; target: Target; ag
 // i18n-dynamic: context.ply.target.
 // i18n-dynamic: context.ply.targetOpt.
 export function InstructionsSettings({ source }: { source: PluginsSource }) {
+  const { stopped } = useSettingChanges();
   const place = usePluginPlace();
   useBrands(source);
   const status = useStatus();
@@ -154,7 +156,7 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
         const index = movable.findIndex(i => i.id === item.id);
         const reset = rowReset(item);
         return <div key={item.id} className={`cx-item${arrived === item.id ? ' sk-arrive' : ''}`}>
-          <PluginRow className="ag" data-id={item.id} name={item.name} off={off} open={open} onToggle={() => toggleOpen(item.id)} sub={sub}
+          <PluginRow className="ag" data-id={item.id} saveKey={item.id} name={item.name} off={off} open={open} onToggle={() => toggleOpen(item.id)} sub={sub}
             marks={<>
               {item.layer?.account && !accountView && <span className="cbadge">{t('pattern.scope.account')}</span>}
               {reset && <ChangedMark reset={reset} />}
@@ -168,7 +170,7 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
             </span>}
             <WholeSwitch state={on ? 'true' : 'false'} next={on ? 'off' : 'on'}
               name={item.name} disabledReason={readOnly ? t('settings.plugins.pcWide') : null}
-              onToggle={() => change({ action: 'toggle', id: item.id, on: !on })} />
+              saveKey={item.id} onToggle={() => change({ action: 'toggle', id: item.id, on: !on })} />
             <AgentStrip name={item.name} split={on && data.agents.some(a => !item.agents.includes(a.id))}>
               {data.agents.map(a => {
                 if (!on) return <AgentChip key={a.id} agent={a.id} cell={null} name={item.name} />;
@@ -176,7 +178,7 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
                 if (readOnly) return <AgentChip key={a.id} agent={a.id} name={item.name}
                   cell={{ locked: true, on: has, reason: 'readOnly', tip: t('settings.plugins.pcWide') }} />;
                 return <AgentChip key={a.id} agent={a.id} name={item.name} cell={{ on: has }}
-                  onToggle={() => change({ action: 'toggleAgent', id: item.id, agent: a.id, on: !has })} />;
+                  saveKey={`${item.id}/${a.id}`} onToggle={() => change({ action: 'toggleAgent', id: item.id, agent: a.id, on: !has })} />;
               })}
             </AgentStrip>
           </PluginRow>
@@ -217,8 +219,9 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
       {!readOnly && !draft?.id && (draft
         ? <InstructionForm draft={draft} state={data} heading={heading} onChange={setDraft}
           onSave={async value => {
+            if (stopped) setDraft(null);
             const ok = await change({ action: 'save', ...value });
-            if (ok) setDraft(null);
+            if (ok && !stopped) setDraft(null);
             return ok;
           }} />
         : <AddButton label={t('context.ply.add')}

@@ -4,6 +4,7 @@ import { Button } from '../components/Button';
 import { Switch } from '../components/Switch';
 import { HelpTip } from './HelpTip';
 import { formatJaSpacing } from './jaSpacing';
+import { SaveErrors, SaveResult, useSettingChanges } from './SettingSave';
 import { useShows } from './useShows';
 import './patterns.css';
 
@@ -22,7 +23,7 @@ export type SettingReset = {
 
 export type SettingToggle = {
   checked: boolean;
-  onChange: () => void;
+  onChange: (next: boolean) => void;
   disabled?: boolean;
   /** スイッチの読み上げ名。省略時は label（文字列のとき）を使う。 */
   name?: string;
@@ -38,6 +39,9 @@ export type SettingFold = {
 export type SettingRowProps = {
   /** 設定の画面の行が指す設定のキーか項目の名前（web/setting-shows.mjs）。出ない画面・ホストでは行を描かない */
   item?: string;
+  /** 停止中のクラウドで、保存を待つ変更・保存の失敗をこの行に出すための名前（web/ui/data/stopped-settings.mjs の row）。省くと item。
+   *  行の中のアイコンが 1 つずつ保存する行は、アイコンの名前を並べる（待ちはアイコンが出すので、行には失敗だけを出す） */
+  saveKey?: string | readonly string[];
   label: ReactNode;
   /** 名前の右の「？」に入れる説明（2 文まで）。label が文字列でないときは helpName も渡す */
   help?: string;
@@ -125,6 +129,7 @@ export function FoldMark() {
 
 export function SettingRow({
   item,
+  saveKey = item,
   label,
   help,
   helpName,
@@ -146,6 +151,9 @@ export function SettingRow({
   const actionsRef = useRef<HTMLDivElement>(null);
   const shows = useShows();
   const text = typeof label === 'string' ? label : undefined;
+  const job = useSettingChanges().jobs.find(change => saveKey && !change.separate && change.row === saveKey);
+  const pending = job && !job.error;
+  const checked = typeof job?.value === 'boolean' ? job.value : Boolean(toggle?.checked);
   const switchDisabled = Boolean(toggle?.disabled || locked);
   const clickable = Boolean(toggle || pressable || fold);
 
@@ -178,14 +186,17 @@ export function SettingRow({
         </Button> : name}
         {help && <HelpTip name={text ?? helpName ?? ''} text={help} />}
       </div>
+      <SaveErrors saveKey={saveKey} />
       {description && <small className={strong ? 'setting-row-desc setting-row-strong' : 'setting-row-desc'}>{description}</small>}
     </div>
     <div ref={actionsRef} className="setting-row-actions">
       {reset && <SettingResetButton reset={reset} />}
       {status}
+      {pending && !toggle && <SaveResult job={job} />}
       {toggle ? (
         <Switch ref={switchRef} aria-label={toggle.name ?? text}
-          checked={toggle.checked} disabled={switchDisabled} onClick={toggle.onChange} />
+          checked={checked} disabled={switchDisabled} onClick={() => toggle.onChange(!checked)}
+          data-pending={pending || undefined} aria-busy={pending || undefined}>{pending && <SaveResult job={job} />}</Switch>
       ) : children}
     </div>
   </div>;

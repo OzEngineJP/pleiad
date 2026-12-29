@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '../../components/Button';
 import { Glyph } from '../../components/Glyph';
 import type { UsageConnectionData, UsageWindow } from '../../components/UsageConnection';
+import { useSettingChanges } from '../../patterns/SettingSave';
 import { SettingSection } from '../../patterns/SettingSection';
 import { WarnMark } from '../../patterns/WarnMark';
 import { fmt } from '../../../i18n.mjs';
@@ -29,10 +30,12 @@ const periods = ['fiveHour', 'sevenDay'] as const;
 type PeriodId = typeof periods[number];
 type Period = { turns: number } & Record<typeof metrics[number], { value: number | null; measured: number }>;
 type Local = { error?: string; since?: string; fiveHour: Period; sevenDay: Period };
-type Usage = { label: string; quota: Quota; held?: Held[]; local: Local };
+type Usage = { lastReadAt?: number; label: string; quota: Quota; held?: Held[]; local: Local };
 
 export type UsageSettingsOptions = {
   source: Source;
+  /** 停止中のクラウドが、最後に読んだ使用量（起こさずに読む） */
+  savedUsage?: (backend: string) => Promise<Usage>;
   backends: readonly Backend[];
   endpoints: (backend: string) => Promise<Endpoint[]>;
   onUsageLogin?: (account: string) => void;
@@ -114,7 +117,7 @@ function QuotaRows({ quota, request, retry, usageLogin, accountLogin, t }: RowPr
 
 /** 接続先 1 つ分の節。見出しは、エージェントと、接続先の名前・プラン */
 function UsageSection({ backend, loaded, note, checkedAt, children, t }: {
-  backend: Backend; loaded: boolean; note?: (string | false | null | undefined)[]; checkedAt?: string; children: ReactNode; t: Translate;
+  backend: Backend; loaded: boolean; note?: (string | false | null | undefined)[]; checkedAt?: string | number; children: ReactNode; t: Translate;
 }) {
   const text = note?.filter(Boolean).join(' · ');
   return <section className="usage-section" data-backend={backend.id} data-loaded={loaded ? '1' : ''}>
@@ -126,12 +129,13 @@ function UsageSection({ backend, loaded, note, checkedAt, children, t }: {
 }
 
 /** エージェント 1 つ分。アカウント・接続先・互換の接続先を、全部最初から並べる */
-function AgentUsage({ backend, result, endpoints, model, request, retry, usageLogin, accountLogin, t }: RowProps & {
-  backend: Backend; result: Usage | null; endpoints: Endpoint[]; model: string;
+function AgentUsage({ backend, result, endpoints, model, request, stopped, retry, usageLogin, accountLogin, t }: RowProps & {
+  backend: Backend; result: Usage | null; endpoints: Endpoint[]; model: string; stopped: boolean;
   usageLogin?: UsageSettingsOptions['onUsageLogin']; accountLogin?: (account: string | null) => void;
 }) {
   if (!result) return <UsageSection backend={backend} loaded={false} t={t}>
-    {request.failed ? <Say strong action={<Button className="btn btn-quiet" onClick={retry}>{t('usage.connection.retry')}</Button>}>{t('usage.failed')}</Say>
+    {stopped ? <Say action={<Button className="btn btn-quiet" onClick={retry}>{t('stopped.fetch')}</Button>}>{t('stopped.background')}</Say>
+      : request.failed ? <Say strong action={<Button className="btn btn-quiet" onClick={retry}>{t('usage.connection.retry')}</Button>}>{t('usage.failed')}</Say>
       : <Say>{t('usage.loading')}</Say>}
   </UsageSection>;
   const { quota } = result;
@@ -147,7 +151,7 @@ function AgentUsage({ backend, result, endpoints, model, request, retry, usageLo
       {index === lines.length - 1 && own.some(s => s.until && !heldGuess(s)) && <small>{t('usage.held.note')}</small>}</Say>);
   };
   const provider = model.includes('/') ? model.split('/')[0] : '';
-  const checked = (row: Quota) => row.checkedAt ?? quota.checkedAt;
+  const checked = (row: Quota) => row.checkedAt ?? quota.checkedAt ?? result.lastReadAt;
   return <>
     {rows.flatMap((row, i) => {
       const name = several && (row.accountId ? row.label : t('conn.cliLogin'));
@@ -186,7 +190,7 @@ const amount = (key: typeof metrics[number], value: number) => key !== 'costUsd'
 const exact = (key: typeof metrics[number], value: number) => key === 'costUsd' ? `$${value.toFixed(4)}` : fmt.number(value);
 
 /** Pleiad での使用実績。エージェントを行にした 1 つの表で、期間を切り替える */
-function LocalUsage({ rows, t }: { rows: { backend: Backend; local?: Local; failed: boolean }[]; t: Translate }) {
+function LocalUsage({ rows, stopped, t }: { rows: { backend: Backend; local?: Local; failed: boolean }[]; stopped: boolean; t: Translate }) {
   const [period, setPeriod] = useState<PeriodId>('sevenDay');
   // 7 日の間に一度も使っていないエージェントは出さない（5 時間へ切り替えても行は動かない）
   const shown = rows.filter(({ local }) => !local || local.error || local.sevenDay.turns > 0);
@@ -208,14 +212,15 @@ function LocalUsage({ rows, t }: { rows: { backend: Backend; local?: Local; fail
               t('usage.local.measured', { count: total.turns, measured: metric.measured })].filter(Boolean).join(' · ')}>
               {none ? '—' : metric.value == null ? t('usage.unknown') : amount(key, metric.value)}
               {metric.measured > 0 && metric.measured < total.turns && <span>{t('usage.local.partial')}</span>}</td>;
-          }) : <td colSpan={3}>{local?.error ?? (failed ? t('usage.refreshFailed') : t('usage.loading'))}</td>}</tr>;
+          }) : <td colSpan={3}>{local?.error ?? (stopped ? t('stopped.background') : failed ? t('usage.refreshFailed') : t('usage.loading'))}</td>}</tr>;
       })}</tbody>
     </table>
   </SettingSection>;
 }
 
 /** 設定 › 接続先 › 使用量。接続先ごとの使用枠と、Pleiad での使用実績 */
-export function UsageSettings({ source, backends, endpoints, onUsageLogin, onAccountLogin, current, t }: UsageSettingsOptions & { t: Translate }) {
+export function UsageSettings({ source, savedUsage, backends, endpoints, onUsageLogin, onAccountLogin, current, t }: UsageSettingsOptions & { t: Translate }) {
+  const { stopped, refresh: wake } = useSettingChanges();
   const [results, setResults] = useState<Record<string, Usage>>({});
   const [endpointRows, setEndpoints] = useState<Record<string, Endpoint[]>>({});
   const [, update] = useState(0);
@@ -223,6 +228,14 @@ export function UsageSettings({ source, backends, endpoints, onUsageLogin, onAcc
   const refresh = useRef<(force?: boolean) => Promise<void>>(async () => {});
   useEffect(() => {
     let active = true;
+    if (stopped) {
+      for (const { id } of backends) {
+        void savedUsage?.(id).then((result: Usage | null) => {
+          if (active && result) setResults(old => ({ ...old, [id]: result }));
+        }).catch(() => {});
+      }
+      return () => { active = false; };
+    }
     let reading = false;
     const endpointRequests = new Map<string, number>();
     const loadEndpoints = async (id: string) => {
@@ -260,26 +273,28 @@ export function UsageSettings({ source, backends, endpoints, onUsageLogin, onAcc
       stopResults();
       stopState();
     };
-  }, [source, backends, endpoints]);
-  const force = (backend: string) => source.load(backend, { force: true }).catch(() => {});
+  }, [source, savedUsage, backends, endpoints, stopped]);
+  // 止まっている間の取り直しは、起こしてから読む（起きた後の読み直しは、上の effect がする）
+  const fetchSaved = () => void wake?.().catch(() => {});
+  const force = (backend: string) => stopped ? fetchSaved() : source.load(backend, { force: true }).catch(() => {});
   const agents = backends.map(backend => {
     const result: Usage | null = results[backend.id] ?? source.get(backend.id);
     return { backend: { id: backend.id, label: result?.label ?? backend.label }, result, request: source.state(backend.id) };
   });
-  const fetched = agents.map(({ result }) => new Date(result?.quota.checkedAt ?? NaN).getTime()).filter(Number.isFinite);
+  const fetched = agents.map(({ result }) => new Date(result?.quota.checkedAt ?? result?.lastReadAt ?? NaN).getTime()).filter(Number.isFinite);
   return <>
     <SettingsPageActions><div className="usage-refresh">
       {fetched.length > 0 && <small>{t('settings.usage.fetched', { when: heldTime(Math.max(...fetched)) })}</small>}
       <Button className="btn btn-icon" id="refreshUsage" disabled={refreshing} title={t('settings.usage.refresh')} aria-label={t('settings.usage.refresh')}
-        onClick={() => void refresh.current(true)}><Glyph markup={REFRESH} /></Button>
+        onClick={stopped ? fetchSaved : () => void refresh.current(true)}><Glyph markup={REFRESH} /></Button>
     </div></SettingsPageActions>
     <div id="usageCards" aria-live="polite">
-      {!agents.length && <Say>{t('usage.waiting')}</Say>}
-      {agents.map(({ backend, result, request }) => <AgentUsage key={backend.id} {...{ backend, result, request, t }}
+      {!agents.length && !stopped && <Say>{t('usage.waiting')}</Say>}
+      {agents.map(({ backend, result, request }) => <AgentUsage key={backend.id} {...{ backend, result, request, stopped, t }}
         endpoints={endpointRows[backend.id] ?? []} model={current?.backend === backend.id ? current.model ?? '' : ''}
         retry={() => void force(backend.id)} usageLogin={onUsageLogin}
         accountLogin={onAccountLogin && (account => onAccountLogin(backend.id, account))} />)}
     </div>
-    {agents.length > 0 && <LocalUsage rows={agents.map(({ backend, result, request }) => ({ backend, local: result?.local, failed: request.failed }))} t={t} />}
+    {agents.length > 0 && <LocalUsage rows={agents.map(({ backend, result, request }) => ({ backend, local: result?.local, failed: request.failed }))} stopped={stopped} t={t} />}
   </>;
 }

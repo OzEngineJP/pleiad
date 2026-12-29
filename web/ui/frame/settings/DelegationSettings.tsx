@@ -12,6 +12,7 @@ import { Input, Textarea } from '../../components/Input';
 import { DelayedWait } from '../../components/DelayedWait';
 import { AiChoiceRow } from '../../patterns/AiChoiceRow';
 import { SettingRow, scopedReset } from '../../patterns/SettingRow';
+import { useSettingChanges } from '../../patterns/SettingSave';
 import { SettingSection } from '../../patterns/SettingSection';
 import type { createDelegationPageOperations } from '../../data/delegation-page-settings.mjs';
 import type { Translate } from '../types';
@@ -94,6 +95,7 @@ function RoutingLevels({ source, data, root, save, refresh, modelsRevision, leve
   levelReset: LevelOptions['levelReset'];
 }) {
   const [status, setStatus] = useState('');
+  const { stopped } = useSettingChanges();
   return <>
     <SharedRoutingLevels
       data={data}
@@ -118,6 +120,7 @@ function RoutingLevels({ source, data, root, save, refresh, modelsRevision, leve
       contextKind="delegation"
       levelReset={levelReset}
       stacked
+      asleep={stopped}
     />
     <div className="visually-hidden" role="status" aria-atomic="true">{status}</div>
   </>;
@@ -264,6 +267,7 @@ export function DelegationSettings({ source, t, tab, openTab }: {
   source: DelegationSettingsSource; t: Translate; tab?: string; openTab?: (tab: string) => void;
 }) {
   const { operations } = source;
+  const changes = useSettingChanges();
   const settingScope = useSettingScope();
   // フォルダーを 1 つも選んでいないとき（フォルダーの行が 1 つも無い）は読まない（読むと「フォルダーが要る」で本文が消える）
   const folderMissing = settingScope?.scope === 'folder' && !settingScope.folder;
@@ -300,6 +304,7 @@ export function DelegationSettings({ source, t, tab, openTab }: {
     }
   }, [editor, operations, readNames, t]);
   const saveFailed = useCallback((cause: unknown) => {
+    if ((cause as { settingFailed?: boolean }).settingFailed) return;
     setError(t('routing.settings.saveFailed', { error: String((cause as Error)?.message ?? cause) }));
   }, [t]);
   const save = useCallback((patch: Patch) => {
@@ -312,7 +317,7 @@ export function DelegationSettings({ source, t, tab, openTab }: {
     const unsubscribe = operations.subscribe((change?: string) => void refresh(change === 'usage' || change === 'endpoints'));
     void refresh(false, true);
     return () => { readKeysVersion.current++; unsubscribe(); };
-  }, [operations, refresh, folderMissing]);
+  }, [operations, refresh, folderMissing, changes.revision]);
 
   // 使用量の取り直しは時間がかかるので、候補が届いたらモデルの名前を先に読み始める
   const names = namesOf(data?.candidates);
@@ -397,8 +402,8 @@ export function DelegationSettings({ source, t, tab, openTab }: {
   if (folderMissing) return <div ref={root}><p className="rm-state" role="status">{t('routing.settings.folderPick')}</p></div>;
   return <div ref={root} className="rt-page" aria-busy={!settings && !error}>
     <SettingsPageLead>
-      <SettingRow item="delegationRouting" label={t('routing.settings.enable')} help={t('routing.settings.enableHelp')} reset={enableReset}
-        toggle={settings ? { checked: settings.enabled, onChange: () => save({ enabled: !settings.enabled }), name: t('routing.settings.enable') } : undefined}
+      <SettingRow item="delegationRouting" saveKey="delegationRouting.enabled" label={t('routing.settings.enable')} help={t('routing.settings.enableHelp')} reset={enableReset}
+        toggle={settings ? { checked: settings.enabled, onChange: next => save({ enabled: next }), name: t('routing.settings.enable') } : undefined}
         status={!settings && !error ? <DelayedWait as="span" label={t('routing.settings.loading')}><span className="rm-skel" /></DelayedWait> : undefined} />
       {error && <p className="rm-state rm-strong" role="status">{error}{!settings && <> <Button className="btn btn-quiet rt-load-retry"
         onClick={() => void refresh()}>{t('routing.settings.retry')}</Button></>}</p>}
@@ -412,12 +417,12 @@ export function DelegationSettings({ source, t, tab, openTab }: {
     {settings && <>
       {show('candidates') && <div className="rt-candidates" ref={candidatesArea} tabIndex={-1} data-setting-label={t('routing.settings.levelsTitle')}>
         <div className="rt-usage-at">{usageUnread
-          ? <DelayedWait as="span" label={t('routing.settings.loading')}><span className="rm-skel" /></DelayedWait>
+          ? changes.stopped ? <span>{t('stopped.background')}</span> : <DelayedWait as="span" label={t('routing.settings.loading')}><span className="rm-skel" /></DelayedWait>
           : checkedAt ? <span>{t('routing.settings.usageAt', { time: fmt.time(checkedAt, { hour: 'numeric', minute: '2-digit' }) })}</span> : null}
           <Button className="btn rt-refresh" aria-label={t('routing.settings.refresh')} aria-busy={refreshing || undefined}
             disabled={refreshing || !settings.enabled} onClick={async () => {
               setRefreshing(true);
-              try { await refresh(false, true); } finally { setRefreshing(false); }
+              try { await changes.refresh?.(); await refresh(false, true); } catch { /* 起こせなかった理由は、行の「もう一度」と一緒に出ている */ } finally { setRefreshing(false); }
             }}>{refreshing ? <Spin /> : t('routing.settings.refresh')}</Button>
         </div>
         <RoutingLevels source={source} data={data} root={root} save={save} refresh={readUsage} modelsRevision={modelsRevision} levelReset={levelReset} />

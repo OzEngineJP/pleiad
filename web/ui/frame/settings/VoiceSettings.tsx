@@ -7,6 +7,7 @@ import { Button } from '../../components/Button';
 import { DelayedWait } from '../../components/DelayedWait';
 import { DatabaseSelect as Select } from '../../components/WorkspaceDatabaseControls';
 import { SettingRow } from '../../patterns/SettingRow';
+import { useSettingChanges } from '../../patterns/SettingSave';
 import { useShows } from '../../patterns/useShows';
 import type { Translate } from '../types';
 import { CallAiSettings, useDeviceSettingsPage } from './OpenRouterSettings';
@@ -16,6 +17,7 @@ type Defaults = ReturnType<typeof normalizeVoiceSettings>;
 type Settings = { [Key in keyof Defaults]: Defaults[Key] extends string ? string : Defaults[Key] extends boolean ? boolean : number };
 type VoicePatch = { [Key in keyof Settings]?: Settings[Key] | null };
 export function VoiceSettings({ source, t, focusReply }: { focusReply?: boolean; source: ReturnType<typeof createDeviceSettings>['voice']; t: Translate }) {
+  const changes = useSettingChanges();
   const shows = useShows();
   const localModels = shows('voice.localModels');
   const callSummary = shows('voice.callSummary');
@@ -54,7 +56,10 @@ export function VoiceSettings({ source, t, focusReply }: { focusReply?: boolean;
   // 読めるまでは待ちの動きだけ出す（空のページにしない）
   if (value === undefined) return <>{appUpdate}{waiting}</>;
   const status = value.status;
-  const settings: Settings | undefined = status?.settings;
+  const settings: Settings | undefined = status?.settings && { ...status.settings };
+  for (const job of changes.jobs) {
+    if (settings && job.row?.startsWith('voice.') && !job.error) Object.assign(settings, { [job.row.slice('voice.'.length)]: job.value });
+  }
   const selected = settings?.ttsModel === LOCAL_QWEN;
   const useQwen = selected && tts?.supported;
   // クラウドのホストの通話は Qwen3-TTS で読む。候補は Qwen の話者で、値は PC の声と別の欄（cloudVoice）
@@ -85,6 +90,10 @@ export function VoiceSettings({ source, t, focusReply }: { focusReply?: boolean;
     try { await refresh(); } finally { setRetrying(false); }
   }
   async function save(patch: VoicePatch) {
+    if (changes.stopped || changes.jobs.length) {
+      await source.save(patch).then(() => refresh(), () => {});
+      return;
+    }
     if (busy.current) return;
     busy.current = true;
     try { await source.save(patch); setMessage({ text: t('voice.settings.saved'), failed: false }); }
@@ -104,7 +113,7 @@ export function VoiceSettings({ source, t, focusReply }: { focusReply?: boolean;
         }}>{t('apiKeys.call.choose')}</Button>
       </p>}
       <SettingSection item="voice" className="vc-models" title={t('voice.settings.modelSection')}>
-        <SettingRow item="voice" wide label={t('voice.settings.models.language')}>
+        <SettingRow item="voice" saveKey="voice.language" wide label={t('voice.settings.models.language')}>
           <Select aria-label={t('voice.settings.models.language')} value={settings.language === 'ja' || settings.language === 'en' ? settings.language : 'auto'}
             onChange={event => void save({ language: event.currentTarget.value })}>
             <option value="auto">{t('voice.settings.models.auto')}</option>
@@ -112,7 +121,7 @@ export function VoiceSettings({ source, t, focusReply }: { focusReply?: boolean;
             <option value="en">{t('voice.settings.models.en')}</option>
           </Select>
         </SettingRow>
-        {(stt?.supported || sttSelected) && <SettingRow item="voice.localModels" wide label={t('voice.settings.models.sttEngine')} help={t('voice.settings.models.sttHelp')}
+        {(stt?.supported || sttSelected) && <SettingRow item="voice.localModels" saveKey="voice.sttModel" wide label={t('voice.settings.models.sttEngine')} help={t('voice.settings.models.sttHelp')}
           strong={!!sttFailed} description={sttFailed
             ? <span role="alert">{sttReason} {t('voice.settings.models.sttFallback')}</span>
             : sttSelected && stt?.preparing && <span role="status">
@@ -128,13 +137,13 @@ export function VoiceSettings({ source, t, focusReply }: { focusReply?: boolean;
             <option value={LOCAL_STT_2B}>{high(stt?.downloadBytes)}</option>
           </Select>
         </SettingRow>}
-        <SettingRow item="voice" wide label={t('voice.settings.models.voice')}>
+        <SettingRow item="voice" saveKey={'voice.' + voiceKey} wide label={t('voice.settings.models.voice')}>
           <Select aria-label={t('voice.settings.models.voice')} value={settings[voiceKey]}
             onChange={event => void save({ [voiceKey]: event.currentTarget.value })}>
             {(cloud || useQwen ? QWEN_VOICES : TTS_VOICES).map(voice => <option key={voice} value={voice}>{voice}</option>)}
           </Select>
         </SettingRow>
-        {(tts?.supported || selected) && <SettingRow item="voice.localModels" wide label={t('voice.settings.models.engine')} help={t('voice.settings.models.ttsHelp')}
+        {(tts?.supported || selected) && <SettingRow item="voice.localModels" saveKey="voice.ttsModel" wide label={t('voice.settings.models.engine')} help={t('voice.settings.models.ttsHelp')}
           strong={!!failed} description={failed
             ? <span role="alert">{reason} {tts.reason !== 'fallback' && t('voice.settings.models.fallback')}</span>
             : !selected && tts?.supported && tts.fallbackBytes > 0
@@ -168,15 +177,15 @@ export function VoiceSettings({ source, t, focusReply }: { focusReply?: boolean;
           style={focusReply || replyFocused ? { outline: 'var(--ring-width) solid var(--line-focus)', outlineOffset: 'var(--ring-inset)', borderRadius: 'var(--r-m)' } : undefined}>
           <CallAiSettings source={source.keys} keys={keys} refresh={keyPage.refresh} t={t} />
         </div>}
-        {keys && <SettingRow item="voice" label={t('voice.settings.polishDictation')} help={t('voice.settings.polishHelp')}
+        {keys && <SettingRow item="voice" saveKey="voice.polishDictation" label={t('voice.settings.polishDictation')} help={t('voice.settings.polishHelp')}
           description={selectedKey ? t(plus ? 'apiKeys.choice.sentPlus' : 'apiKeys.choice.sent', {
             what: t('voice.settings.polishDictationHint'), to: 'OpenRouter',
           }) : t('voice.settings.polishDictationNoKey')}
           toggle={{ checked: !!selectedKey && settings.polishDictation !== false, disabled: !selectedKey,
-            onChange: () => void save({ polishDictation: settings.polishDictation === false }) }} />}
-        <SettingRow item="voice" label={callSummary ? t('voice.settings.callSummary') : t('voice.settings.callPages')}
+            onChange: next => void save({ polishDictation: next }) }} />}
+        <SettingRow item="voice" saveKey="voice.callPages" label={callSummary ? t('voice.settings.callSummary') : t('voice.settings.callPages')}
           help={callSummary ? t('voice.settings.callSummaryHint') : t('voice.settings.callPagesHint')}
-          toggle={{ checked: settings.callPages !== false, onChange: () => void save({ callPages: settings.callPages === false }) }} />
+          toggle={{ checked: settings.callPages !== false, onChange: next => void save({ callPages: next }) }} />
       </SettingSection>
     </>}
     {settings ? <p className={message.failed ? 'setting-error' : 'setting-note vc-saved'} role="status">{message.text}</p>
