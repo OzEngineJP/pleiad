@@ -215,8 +215,8 @@ export const EXTERNAL_PAGE = 20;
 export const LIST_WINDOW = 30;
 
 // 脇の一覧とチャンネル設定の「最近」で同じ先頭ページを読む。
-export function sessionPageSize() {
-  return Math.max(1, Math.ceil((document.getElementById('groups')?.clientHeight || innerHeight * 0.75) / 54) + 2);
+export function sessionPageSize($) {
+  return Math.max(1, Math.ceil(($('groups')?.clientHeight || innerHeight * 0.75) / 54) + 2);
 }
 
 /**
@@ -436,7 +436,9 @@ export function mountSessionSidebar(ports) {
     shown: async () => (await requestHost('invoke', { op: 'settings.get', args: { key: 'rowsNoticeShown' }, hostId: ownHostIdOrNull() })).value,
   });
   const syncStores = () => { void otherRows.sync(); void screenItems()?.sync(); void carryNotice(); };
-  const channelActions = createChannelActions(requestHost, { pageSize: sessionPageSize });
+  const channelActions = createChannelActions(requestHost, {
+    pageSize: ports.listWindow?.pageSize,
+  });
   const overlays = createClientOverlays({ closeSidebarPops: () => side.closePops() });
 
   /** 会話の一覧が画面に出ているか（設定を開いていない・狭い画面は引き出しが開いている・広い画面は脇を閉じていない） */
