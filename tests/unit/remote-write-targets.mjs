@@ -358,9 +358,9 @@ export default async function (t) {
 
       t.ok('P2: ほかの PC の会話では、面の上に「PC-B の会話です」と案内を出す',
         nodes(remoteOn.body).some(n => has(n, 'scx-remote')) && remoteOn.body.textContent.includes('PC-B の会話です'), remoteOn.body.textContent.slice(0, 200));
-      const go = nodes(remoteOn.body).find(n => n.tagName === 'BUTTON' &&String(n.textContent).includes('設定 › リモートで PC-B を開く'));
+      const go = nodes(remoteOn.body).find(n => n.tagName === 'BUTTON' &&String(n.textContent).includes('設定 › リモート接続で PC-B を開く'));
       go?.onclick?.();
-      t.ok('P2: 案内のボタンは 設定 › リモート（その PC の「開く」）を開く', Boolean(go) && remoteOn.remoteOpened === 1, remoteOn.remoteOpened);
+      t.ok('P2: 案内のボタンは 設定 › リモート接続（その PC の「開く」）を開く', Boolean(go) && remoteOn.remoteOpened === 1, remoteOn.remoteOpened);
 
       const remoteChoice = remoteOn.skillChoice();
       await remoteChoice?.options.find(o => !o.selected)?.select();
@@ -371,8 +371,8 @@ export default async function (t) {
         Boolean(remoteHooks) && !remoteHooks.add && remoteHooks.followingGroups.flatMap(g => g.rows).every(r => !r.edit), JSON.stringify(remoteHooks?.add));
       t.ok('P2: ほかの PC の会話では、MCP のログイン（手元の mcpAuthStart）を出さない', !remoteOn.mcpRow().action, JSON.stringify(remoteOn.mcpRow()));
       remoteOn.placeView.openSettings(remoteOn.placeView.cwd);
-      t.ok('S1: 「この場所の設定を開く」は、向こうのフォルダーで手元の設定の窓を開かず、設定 › リモートへ案内する',
-        remoteOn.opened.length === 0 && remoteOn.remoteOpened === 2, JSON.stringify(remoteOn.opened));
+      t.ok('S1: 「この場所の設定を開く」は、向こうのフォルダーで手元の設定の窓を開かず、設定 › リモート接続へ案内する',
+        remoteOn.opened.length === 0 && remoteOn.remoteOpened === 2, JSON.stringify({ opened: remoteOn.opened, remoteOpened: remoteOn.remoteOpened }));
 
       // 手元の会話は今までどおり
       t.ok('P2: 手元の会話では案内を出さない', !nodes(localOn.body).some(n => has(n, 'scx-remote')));
