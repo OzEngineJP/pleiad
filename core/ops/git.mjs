@@ -5,7 +5,7 @@
 import { z } from 'zod';
 import { agentT } from '../i18n.mjs';
 import { defineOp, OpError } from './registry.mjs';
-import { clip, decodeCursor, encodeCursor, pageOf, PAGE_MAX } from './host.mjs';
+import { clipText, decodeCursor, encodeCursor, pageOf, PAGE_MAX } from './host.mjs';
 import { maskTree, run } from './redact.mjs';
 
 const D = (id, key) => `agent:ops.git.${id}.${key}`;
@@ -96,8 +96,8 @@ export const gitOps = [
       if (!args.path) throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: 'path: required' }));
       const got = (await ctx.git.diff({ ...args, ...where(ctx, args) }))?.diff;
       if (!got) return { diff: null };
-      const patch = patchText(got.hunks);
-      return maskTree({ diff: { range: got.range, path: got.path, binary: got.binary === true, patch: clip(patch, maxChars), truncated: got.truncated === true || patch.length > maxChars } });
+      const patch = clipText(ctx, patchText(got.hunks), maxChars);
+      return maskTree({ diff: { range: got.range, path: got.path, binary: got.binary === true, patch: patch.text, truncated: got.truncated === true || patch.truncated } });
     }),
   }),
   defineOp({

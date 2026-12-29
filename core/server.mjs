@@ -4077,12 +4077,12 @@ async function readTurnSecrets(turn) {
   if (!turn.secretsEnabled) return { vars: {}, unreadable: [], transient: [], failed: null };
   return readScopedSecrets(turn.info.sessionId, turn.info.cwd, false);
 }
-async function readScopedSecrets(sessionId, cwd, withLogins) {
+async function readScopedSecrets(sessionId, cwd, withLogins, { cachedOnly = false } = {}) {
   try {
     const gen = secretsGen;
     const only = await sharedSecretsOnly(sessionId);
     if (secretsGen !== gen) throw new Error('SECRETS_CHANGED');
-    return await secretsReader.read(cwd, { only, withLogins });
+    return await secretsReader.read(cwd, { only, withLogins, cachedOnly });
   } catch {
     console.error('  secrets: NOT_PASSED SECRETS_READ_FAILED');
     return { vars: {}, unreadable: [], transient: [], failed: 'SECRETS_READ_FAILED' };
@@ -10531,7 +10531,7 @@ async function secretMaskForActor(actor) {
     const canReceive = turn ? turn.secretsEnabled : row?.backend && getBackend(row.backend)?.capabilities?.secrets;
     const cwd = turn ? turn.info.cwd : row?.cwd;
     if (cwd && canReceive) {
-      const read = await readScopedSecrets(actor.sessionId, cwd, false);
+      const read = await readScopedSecrets(actor.sessionId, cwd, false, { cachedOnly: true });
       if (!read.failed) {
         const passed = new Set(Object.values(read.vars ?? {}).filter((value) => typeof value === 'string'));
         hide = all.filter((value) => !passed.has(value));

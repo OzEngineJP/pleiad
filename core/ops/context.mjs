@@ -27,7 +27,7 @@ import { managedBackendIds } from '../backends/host-policy.mjs';
 import { mcpAgentsFromLegacy, toggleMcpAgent } from '../context-settings.mjs';
 import { buildMcpMatrix, mcpLegacyInfo, planMcpRowPress } from '../context-mcp-matrix.mjs';
 import { byAgent, cwdFor, maskTree, run, sessionFor } from './redact.mjs';
-import { clip, pageOf, PAGE_MAX } from './host.mjs';
+import { clipText, pageOf, PAGE_MAX } from './host.mjs';
 import { MAX_BODY, MAX_DESCRIPTION } from '../pleiad-skills.mjs';
 
 const D = (id, key) => `agent:ops.context.${id}.${key}`;
@@ -65,10 +65,11 @@ const pickSkill = (v) => ({ layer: v.source ?? v.layer, description: v.descripti
  * 探索の行 1 つ（AI 向け）: 本文（content）は切り、切ったら truncated。外部 MCP の行の本文は設定ファイルの生の中身で、
  * 複数行に分かれた引数の秘密（"--token",\n "値"）を形で伏せきれないので返さない（コマンド・引数・env・URL は行の欄で伏せて返る）
  */
-function entryRow(e, chars) {
+function entryRow(ctx, e, chars) {
   if (!e || typeof e !== 'object' || typeof e.content !== 'string') return e;
   if (e.kind === 'mcp') { const { content: _c, ...rest } = e; return rest; }
-  return { ...e, content: clip(e.content, chars), ...(e.content.length > chars ? { truncated: true } : {}) };
+  const { text, truncated } = clipText(ctx, e.content, chars);
+  return { ...e, content: text, ...(truncated ? { truncated: true } : {}) };
 }
 /** 探索の結果（AI 向け）: entries を種類で絞って区切り、本文を切り、秘密を伏せる */
 function scanPage(ctx, report, { kind, limit: n, cursor: c, maxChars: chars = CONTEXT_CHARS_DEFAULT }) {
@@ -77,7 +78,7 @@ function scanPage(ctx, report, { kind, limit: n, cursor: c, maxChars: chars = CO
   const page = pageOf(ctx, all, { limit: n, cursor: c });
   // configs は外部 MCP の設定ファイルそのもの（生の本文）。場所と大きさだけ返す
   const configs = Array.isArray(report.configs) ? report.configs.map(({ content: _c, ...rest }) => rest) : report.configs;
-  return maskTree({ ...report, ...(configs !== undefined ? { configs } : {}), entries: page.items.map((e) => entryRow(e, chars)), total: page.total, next: page.next });
+  return maskTree({ ...report, ...(configs !== undefined ? { configs } : {}), entries: page.items.map((e) => entryRow(ctx, e, chars)), total: page.total, next: page.next });
 }
 /** 探索は 1 つずつ（ほかが探していれば SCAN_BUSY）。錠が無ければ（単体の検査）そのまま */
 const exclusive = (ctx, fn) => (ctx.scanLock ? ctx.scanLock.run(fn) : fn());
@@ -357,7 +358,7 @@ export const contextOps = [
       const page = pageOf(ctx, got.rows ?? [], { limit: n, cursor: c });
       return maskTree({
         ...got,
-        rows: page.items.map((r) => entryRow(r, chars)),
+        rows: page.items.map((r) => entryRow(ctx, r, chars)),
         total: page.total,
         next: page.next,
       });
@@ -531,7 +532,11 @@ export const contextOps = [
     handler: (ctx, { name, maxChars: chars = CONTEXT_CHARS_MAX }) => run(ctx, async () => {
       const out = await ctx.context.pleiadSkills({ name });
       if (!byAgent(ctx)) return out;
-      const row = (s) => (typeof s?.body === 'string' ? { ...s, body: clip(s.body, chars), ...(s.body.length > chars ? { truncated: true } : {}) } : s);
+      const row = (s) => {
+        if (typeof s?.body !== 'string') return s;
+        const { text, truncated } = clipText(ctx, s.body, chars);
+        return { ...s, body: text, ...(truncated ? { truncated: true } : {}) };
+      };
       return maskTree(Array.isArray(out?.skills) ? { ...out, skills: out.skills.map(row) } : row(out));
     }),
   }),
@@ -652,10 +657,12 @@ export const contextOps = [
     uiHandler: (ctx, { sessionId }) => ctx.context.diff(sessionId),
     handler: (ctx, { sessionId, limit: n, cursor: c, maxChars: chars = CONTEXT_CHARS_DEFAULT }) => run(ctx, async () => {
       const page = pageOf(ctx, (await ctx.context.diff(needSession(ctx, sessionId)))?.files ?? [], { limit: n, cursor: c });
-      const cut = (text) => (typeof text === 'string' ? clip(text, chars) : text);
-      const long = (text) => typeof text === 'string' && text.length > chars;
-      return maskTree({ total: page.total, next: page.next,
-        files: page.items.map((f) => ({ ...f, before: cut(f.before), after: cut(f.after), ...(long(f.before) || long(f.after) ? { truncated: true } : {}) })) });
+      const cut = (text) => typeof text === 'string' ? clipText(ctx, text, chars) : { text };
+      const files = page.items.map((f) => {
+        const before = cut(f.before), after = cut(f.after);
+        return { ...f, before: before.text, after: after.text, ...(before.truncated || after.truncated ? { truncated: true } : {}) };
+      });
+      return maskTree({ total: page.total, next: page.next, files });
     }),
   }),
   defineOp({

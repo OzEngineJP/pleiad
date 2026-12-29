@@ -204,6 +204,27 @@ export function stableStringify(value) {
 /** 承認の受領証。承認した変更（操作・引数・承認時の前の値）の印。書く直前に今の値で作り直して合わなければ、別の変更として聞き直す */
 export const receiptOf = (opId, args, before) => crypto.createHash('sha256').update(stableStringify([opId, args, before ?? null])).digest('hex').slice(0, 32);
 
+// 通常の呼び出しと、承認後に別途走る処理の両方で、切る前と失敗の返りに同じ一覧を使う。
+async function withMaskedErrors(ctx, fn) {
+  if (ctx.principal.by !== 'agent' || !ctx.secretMaskForActor) return fn();
+  const mask = await ctx.secretMaskForActor(ctx.principal);
+  if (!mask) return fn();
+  ctx.secretMask = mask;
+  try {
+    const reply = await fn();
+    return reply.ok ? reply : mask.deep(reply);
+  } catch (err) {
+    // HTTP や委譲の口が例外の文を返す。元の例外を変更せず、型・コード・発生場所を保つ。
+    if (!err || typeof err !== 'object') throw mask.json(err);
+    const message = mask.json(String(err.message ?? err));
+    if (message === err.message) throw err;
+    const props = Object.getOwnPropertyDescriptors(err);
+    props.message = { value: message, writable: true, configurable: true };
+    if (typeof err.stack === 'string') props.stack = { value: mask.json(err.stack), writable: true, configurable: true };
+    throw Object.create(Object.getPrototypeOf(err), props);
+  }
+}
+
 // 許可のあとに値が変わって聞き直す上限（これを超えて変わり続けたら STALE）
 const RECEIPT_RETRIES = 2;
 
@@ -230,10 +251,10 @@ async function approval(ctx, op, args, failure, run) {
     }
     const receipt = receiptOf(op.id, args, change.before);
     let id = requestId;
-    const proceed = async () => {
+    const proceed = () => withMaskedErrors(ctx, async () => {
       if (receiptOf(op.id, args, (await describe()).before) === receipt) return run();
       return attempt < RECEIPT_RETRIES ? ask(attempt + 1, id) : failure('STALE', { id: op.id }, { decision: 'ask' });
-    };
+    });
     const answer = await ctx.approve({ op: op.id, change: { ...change, op: op.id, ...(op.approvalWords ? { words: op.approvalWords } : {}) }, receipt, reason, actor: ctx.actor, ...(requestId ? { requestId } : {}), proceed });
     if (!answer?.pending) return failure(answer?.code ?? 'DENIED', { id: op.id }, { decision: 'ask' });
     id = answer.requestId;
@@ -308,14 +329,17 @@ export function createRegistry({ ops = [], settings = [] } = {}) {
    *         承認待ち { ok: true, pending: true, result: { status: 'pending', code: 'PENDING_APPROVAL', requestId, message }, decision: 'ask' }
    */
   async function invoke(principal, id, args, deps = {}) {
-    try {
-      return principal.by === 'agent' && principal.sessionId && deps.withSessionWrite
-        ? await deps.withSessionWrite(principal.sessionId, () => invokeUnchecked(principal, id, args, deps))
-        : await invokeUnchecked(principal, id, args, deps);
-    } catch (err) {
-      if (err instanceof OpError) return { ok: false, code: err.code, error: err.message };
-      throw err;
-    }
+    const ctx = { ...deps, principal };
+    return withMaskedErrors(ctx, async () => {
+      try {
+        const call = () => invokeUnchecked(principal, id, args, ctx);
+        return principal.by === 'agent' && principal.sessionId && deps.withSessionWrite
+          ? await deps.withSessionWrite(principal.sessionId, call) : await call();
+      } catch (err) {
+        if (err instanceof OpError) return { ok: false, code: err.code, error: err.message };
+        throw err;
+      }
+    });
   }
   async function invokeUnchecked(principal, id, args, deps = {}) {
     const locale = deps.locale;
@@ -365,8 +389,6 @@ export function createRegistry({ ops = [], settings = [] } = {}) {
       if (risk !== 'read') await deps.audit?.({ op: op.id, risk, reason: verdict.reason, actor, sessionScope: op.scope });
       try {
         // 画面（人）には、画面が読む全量の形を返せる（uiHandler）。AI・CLI は handler の、件数と字数に上限のある形
-        // AI と外部モデルには、切る処理と返り口で同じ一覧を使う。画面は送信時に伏せる。
-        if (principal.by === 'agent') ctx.secretMask = await deps.secretMaskForActor?.(actor);
         const handle = () => op.uiHandler && principal.by === 'human' ? op.uiHandler(ctx, parsed.data) : op.handler(ctx, parsed.data);
         const result = principal.by === 'agent' && sessionId && deps.withSessionWrite
           ? await deps.withSessionWrite(sessionId, handle) : await handle();

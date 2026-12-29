@@ -192,6 +192,52 @@ export default async function (t) {
   const readAsAgent = (id, args) => registry.invoke(agent('me'), id, args, workDeps).then(r => r.result);
   const fresh = createRegistry({ ops: [defineOp({ ...readOp, id: 'example.read', summary: 'agent:ops.example.read.summary',
     handler: () => ({ nested: [heading] }) })] });
+  {
+    const failing = error => fresh.invoke(agent('me'), 'example.read', { sessionId: 'a' },
+      { ...workDeps, narrow: () => { throw error; } });
+    const expected = new OpError('INVALID', value);
+    const broken = createRegistry({ ops: [defineOp({ ...readOp, handler: () => { throw expected; } })] });
+    const reject = p => broken.invoke(p, 'sessions.read', { sessionId: 'a' }, workDeps);
+    t.ok('操作の失敗にも読み手の伏せ字を適用する', (await reject(agent('me'))).error === '***' && (await reject(human)).error === value);
+    t.ok('操作の範囲を決めるときの文も伏せる', (await failing(expected)).error === '***');
+    const risky = createRegistry({ ops: [defineOp({ ...readOp, riskOf: () => { throw expected; }, confirm: () => '' })] });
+    const risk = await risky.invoke(agent('me'), 'sessions.read', { sessionId: 'a' }, workDeps);
+    t.ok('危険度の判定にも同じ伏せ字を適用する', risk.error === '***');
+    const unexpected = Object.assign(new TypeError(value), { code: 'TEST' });
+    const crash = createRegistry({ ops: [defineOp({ ...readOp, handler: () => { throw unexpected; } })] });
+    const caught = await crash.invoke(agent('me'), 'sessions.read', { sessionId: 'a' }, workDeps).catch(e => e);
+    t.ok('例外の型と発生場所を保つ', caught instanceof TypeError && caught.code === 'TEST' && caught.message === '***'
+      && caught.stack.includes('ops-sessions.mjs') && unexpected.message === value);
+
+    const prefix = 'x'.repeat(85), suffix = 'z'.repeat(7985);
+    const body = prefix + value, shownBody = prefix + '***';
+    const ctx = { principal: agent('me'), actor: agent('me'), secretMask: mask,
+      git: { diff: () => ({ diff: { hunks: [{ header: body }] } }) },
+      context: { session: () => ({ report: { entries: [{ content: body }] } }), pleiadSkills: () => ({ body }),
+        diff: () => ({ files: [{ before: body, after: body + prefix }] }) },
+      agents: { list: () => [{ description: prefix + body }], modes: () => ({ modes: { a: { note: prefix + body } } }) },
+    };
+    const handle = (id, args = {}) => registry.get(id).handler(ctx, { maxChars: 100, ...args });
+    const shell = output => registry.get('shell.run').handler(
+      { ...ctx, shell: { run: () => ({ runId: 'r' }), wait: () => output } }, { command: 'test' });
+    const invalid = await registry.getSetting('effort').normalize(ctx, 'q'.repeat(25) + value).catch(e => e);
+    t.ok('設定の入力を説明する文も伏せる', invalid instanceof OpError && invalid.message.includes('***'));
+    const streams = await shell({ stdout: value + suffix, stderr: 'passed-example' + value + suffix });
+    t.ok('シェルの出力は伏せた後の末尾を返す', streams.stdout === '***' + suffix && streams.stderr === ('passed-example***' + suffix).slice(-8000) && streams.truncated);
+    const small = await shell({ stdout: value + suffix, stderr: 'passed-example' });
+    t.ok('シェルの字数は読み手に見える文で数える', !small.truncated && small.stderr === 'passed-example');
+    const limited = await shell({ stdout: prefix + value.slice(0, 12), truncated: true });
+    t.ok('シェルの出力上限も反映する', limited.truncated && limited.stdout === shownBody);
+    const { diff } = await handle('git.diff', { path: 'example' });
+    t.ok('差分の字数は伏せた後に数える', diff.patch === shownBody && !diff.truncated);
+    const entry = (await handle('context.session')).report.entries[0];
+    const skill = await handle('context.pleiadSkills');
+    const file = (await handle('context.diff')).files[0];
+    t.ok('文脈の本文とスキルの字数', entry.content === shownBody && !entry.truncated && skill.body === shownBody && !skill.truncated);
+    t.ok('文脈の変更前と変更後の字数', file.before === shownBody && file.after === (shownBody + prefix).slice(0, 100) && file.truncated);
+    t.ok('エージェントの説明と選択肢の注記', (await handle('agents.list')).agents[0].description === prefix + shownBody
+      && (await handle('agents.modes')).modes[0].note === prefix + shownBody);
+  }
   const sample = p => fresh.invoke(p, 'example.read', { sessionId: 'a' }, workDeps);
   t.ok('新しい読み取りにも共通の伏せ字を適用し、画面は送信時に任せる',
     (await sample(agent('me'))).result.nested[0].title === '***' && (await sample(human)).result.nested[0].title === value);

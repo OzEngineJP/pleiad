@@ -13,6 +13,17 @@ export default async function (t) {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'secrets-turn-'));
   const cwd = path.join(dataDir, 'work'), main = path.join(dataDir, 'main');
   const stalled = () => new Promise(() => {});
+  {
+    let attempts = 0;
+    const blocked = createSecretsReader({ generation: () => 0, waitMs: 50, secrets: {
+      envFor: () => { attempts++; return stalled(); },
+    } });
+    await blocked.read(cwd);
+    for (const call of [1, 2]) {
+      const read = await Promise.race([blocked.read(cwd, { cachedOnly: true }), new Promise(resolve => setImmediate(resolve))]);
+      t.ok('伏せ字用の読みは再試行を待たない ' + call, read?.failed && !Object.keys(read.vars).length && attempts === 1);
+    }
+  }
   const fail = () => { throw new Error('private-detail'); };
   let root = fail, gen = 0;
   const reasons = [];
@@ -53,6 +64,8 @@ export default async function (t) {
     previous.unreadable = previous.errored = ['ANYWHERE'];
     load = () => previous;
     await reader.read(cwd);
+    const incomplete = await reader.read(cwd, { cachedOnly: true });
+    t.ok('一部だけ読めた場合は伏せる対象から外さない', incomplete.failed && !Object.keys(incomplete.vars).length);
     root = fail;
     load = (...args) => store.envFor(...args);
     const partial = await reader.read(cwd);
