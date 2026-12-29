@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { ScopedSection } from '../../web/ui/frame/settings-scope';
 import { SecretsSettings, type SecretsSettingsOptions } from '../../web/ui/frame/settings/SecretsSettings';
+import { CHOOSE } from '../../web/ui/frame/settings/SecretsDialogs';
 import { MASK, arrangeRows, type Row } from '../../web/ui/frame/settings/secrets-view';
 
 vi.mock('../../web/i18n.mjs', async importOriginal => ({ ...(await importOriginal<object>()), t: (key: string) => key }));
@@ -461,6 +462,116 @@ test('the delivery of an existing login can be changed and removed', async () =>
   save();
   await waitFor(() => expect(sentSaves(calls)).toHaveLength(2));
   expect(sentSaves(calls)[1].args).toEqual({ id: 'h-login', env: null });
+});
+
+test('choosing a folder with an empty path cannot be added until a path is entered', async () => {
+  const { request, calls } = host();
+  mount(request);
+  await ready();
+  fireEvent.click(screen.getByRole('button', { name: 'secrets.add.title' }));
+  type('secrets.fields.envName', 'FAKE_CHOSEN');
+  type('secrets.fields.value', FAKE_VALUE);
+  const place = () => within(dialog()).getByLabelText(SCOPE) as HTMLSelectElement;
+  const submit = () => within(dialog()).getByRole('button', { name: 'secrets.add.submit' }) as HTMLButtonElement;
+  fireEvent.change(place(), { target: { value: CHOOSE } });
+  expect(place().value).toBe(CHOOSE);
+  expect((within(dialog()).getByLabelText('secrets.scope.pathAria') as HTMLInputElement).value).toBe('');
+  expect(submit().disabled).toBe(true);
+  fireEvent.click(submit());
+  expect(sentSaves(calls)).toEqual([]);
+  type('secrets.scope.pathAria', 'D:\\fake');
+  expect(submit().disabled).toBe(false);
+  fireEvent.click(submit());
+  await waitFor(() => expect(sentSaves(calls)).toHaveLength(1));
+  expect(sentSaves(calls)[0].args).toMatchObject({ env: { name: 'FAKE_CHOSEN', scope: { folders: ['D:\\fake'] } } });
+});
+
+test('clearing the typed path keeps the chosen folder empty and cannot be saved until all folders is chosen', async () => {
+  const { request, calls } = host();
+  mount(request);
+  await ready();
+  edit('LOCAL_TOKEN');
+  const place = () => within(dialog()).getByLabelText(SCOPE) as HTMLSelectElement;
+  const saveButton = () => within(dialog()).getByRole('button', { name: 'secrets.edit.save' }) as HTMLButtonElement;
+  fireEvent.change(place(), { target: { value: CHOOSE } });
+  expect(place().value).toBe(CHOOSE);
+  expect(saveButton().disabled).toBe(true);
+  type('secrets.scope.pathAria', 'D:\\fake');
+  expect(saveButton().disabled).toBe(false);
+  type('secrets.scope.pathAria', '');
+  expect(place().value).toBe(CHOOSE);
+  expect(saveButton().disabled).toBe(true);
+  expect(sentSaves(calls)).toEqual([]);
+  fireEvent.change(place(), { target: { value: 'all' } });
+  expect(place().value).toBe('all');
+  expect(saveButton().disabled).toBe(false);
+  save();
+  await waitFor(() => expect(sentSaves(calls)).toHaveLength(1));
+  expect(sentSaves(calls)[0].args).toMatchObject({ env: { name: 'LOCAL_TOKEN', scope: 'all' } });
+});
+
+test('the import dialog cannot import while a chosen folder has an empty path', async () => {
+  const { request, calls } = host(call => (call.op === 'secrets.import' ? { created: ['x'], updated: [], skipped: [] } : {}));
+  mount(request);
+  await ready();
+  fireEvent.click(screen.getByRole('button', { name: 'secrets.import.open' }));
+  fireEvent.change(within(dialog()).getByLabelText('secrets.import.text'), { target: { value: `FAKE_SEVEN=${FAKE_VALUE}` } });
+  const place = () => within(dialog()).getByLabelText(SCOPE) as HTMLSelectElement;
+  const submit = () => within(dialog()).getByRole('button', { name: 'secrets.import.submit:1' }) as HTMLButtonElement;
+  fireEvent.change(place(), { target: { value: CHOOSE } });
+  expect(place().value).toBe(CHOOSE);
+  expect(submit().disabled).toBe(true);
+  type('secrets.scope.pathAria', 'D:\\fake');
+  expect(submit().disabled).toBe(false);
+  type('secrets.scope.pathAria', '');
+  expect(place().value).toBe(CHOOSE);
+  expect(submit().disabled).toBe(true);
+  expect(calls.find(call => call.op === 'secrets.import')).toBeUndefined();
+  fireEvent.change(place(), { target: { value: 'all' } });
+  expect(submit().disabled).toBe(false);
+  fireEvent.click(submit());
+  await waitFor(() => expect(calls.find(call => call.op === 'secrets.import')).toBeDefined());
+  expect(calls.find(call => call.op === 'secrets.import')!.args).toMatchObject({ scope: 'all' });
+});
+
+test('typing a folder path with spaces keeps the spaces in the field and in the saved scope', async () => {
+  const { request, calls } = host();
+  mount(request);
+  await ready();
+  fireEvent.click(screen.getByRole('button', { name: 'secrets.add.title' }));
+  type('secrets.fields.envName', 'FAKE_SPACED');
+  type('secrets.fields.value', FAKE_VALUE);
+  const place = () => within(dialog()).getByLabelText(SCOPE) as HTMLSelectElement;
+  const pathField = () => within(dialog()).getByLabelText('secrets.scope.pathAria') as HTMLInputElement;
+  fireEvent.change(place(), { target: { value: CHOOSE } });
+  const typed = 'C:/My Folder';
+  for (const char of typed) fireEvent.change(pathField(), { target: { value: pathField().value + char } });
+  expect(pathField().value).toBe(typed);
+  expect(place().value).toBe(typed);
+  fireEvent.click(within(dialog()).getByRole('button', { name: 'secrets.add.submit' }));
+  await waitFor(() => expect(sentSaves(calls)).toHaveLength(1));
+  expect(sentSaves(calls)[0].args).toMatchObject({ env: { name: 'FAKE_SPACED', scope: { folders: ['C:/My Folder'] } } });
+});
+
+test('choosing the folder option again after another choice starts with an empty field', async () => {
+  const { request } = host();
+  mount(request);
+  await ready();
+  edit('LOCAL_TOKEN');
+  const place = () => within(dialog()).getByLabelText(SCOPE) as HTMLSelectElement;
+  const pathField = () => within(dialog()).getByLabelText('secrets.scope.pathAria') as HTMLInputElement;
+  fireEvent.change(place(), { target: { value: CHOOSE } });
+  fireEvent.change(pathField(), { target: { value: 'D:\\fake' } });
+  expect(pathField().value).toBe('D:\\fake');
+  fireEvent.change(place(), { target: { value: 'all' } });
+  expect(within(dialog()).queryByLabelText('secrets.scope.pathAria')).toBeNull();
+  fireEvent.change(place(), { target: { value: CHOOSE } });
+  expect(pathField().value).toBe('');
+  fireEvent.change(pathField(), { target: { value: 'D:\\fake\\another' } });
+  fireEvent.change(place(), { target: { value: 'D:\\' } });
+  expect(within(dialog()).queryByLabelText('secrets.scope.pathAria')).toBeNull();
+  fireEvent.change(place(), { target: { value: CHOOSE } });
+  expect(pathField().value).toBe('');
 });
 
 test('a list reload while the dialog is open does not bring back old values for fields that were not changed', async () => {
