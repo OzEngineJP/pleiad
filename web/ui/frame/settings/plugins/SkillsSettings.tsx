@@ -3,6 +3,7 @@ import { t } from '../../../../i18n.mjs';
 import { Button } from '../../../components/Button';
 import { Input, Textarea } from '../../../components/Input';
 import { scopedReset } from '../../../patterns/SettingRow';
+import { useSettingChanges } from '../../../patterns/SettingSave';
 import { SettingSection } from '../../../patterns/SettingSection';
 import { DocList } from './DocList';
 import {
@@ -45,6 +46,7 @@ function PleiadSkills({ source, place, run }: {
   source: PluginsSource; place: ReturnType<typeof usePluginPlace>;
   run: (action: () => Promise<string | void>) => Promise<boolean>;
 }) {
+  const { stopped } = useSettingChanges();
   const layer: Layer = place.scope === 'account' ? 'account' : 'host';
   const enabled = !place.noFolder && !place.isFolder;
   const [opened, setOpened] = useState<Set<string>>(new Set());
@@ -119,13 +121,15 @@ function PleiadSkills({ source, place, run }: {
     if (!description) return t('settings.plugins.skillForm.descriptionRequired');
     if (!body) return t('settings.plugins.skillForm.bodyRequired');
     try {
+      const queued = stopped && !value.existing;
+      if (queued) setDraft(null);
       await invoke(source, 'context.savePleiadSkill', {
         name, description, body,
         scope: value.existing ?? layer,
         // 新規のときだけ入にする。編集では on を送らず、今の入り切りを保つ
         ...(value.existing ? {} : { on: true }),
       });
-      setDraft(null);
+      if (!queued) setDraft(null);
       await reload();
       return null;
     } catch (e) { return (e as Error).message; }
@@ -154,13 +158,13 @@ function PleiadSkills({ source, place, run }: {
         ].filter(Boolean).join(' · ');
         const reset = shadowed ? undefined : rowReset(skill);
         return <div key={skill.name}>
-          <PluginRow data-key={skill.name} name={skill.name} off={!on} open={open} onToggle={() => toggleOpen(skill.name)} sub={sub}
+          <PluginRow data-key={skill.name} saveKey={skill.name} name={skill.name} off={!on} open={open} onToggle={() => toggleOpen(skill.name)} sub={sub}
             marks={<>
               {skill.source === 'account' && layer !== 'account' && <span className="cbadge">{layerName('account')}</span>}
               {reset && <ChangedMark reset={reset} />}
             </>}>
             {shadowed ? <span className="cx-sw0" aria-hidden="true" />
-              : <WholeSwitch state={on ? 'true' : 'false'} next={on ? 'off' : 'on'} name={skill.name} onToggle={() => toggle(skill)} />}
+              : <WholeSwitch state={on ? 'true' : 'false'} next={on ? 'off' : 'on'} name={skill.name} saveKey={skill.name} onToggle={() => toggle(skill)} />}
           </PluginRow>
           {open && <div className="cx-peek">
             <div className="fm facts">

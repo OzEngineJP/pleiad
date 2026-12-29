@@ -184,13 +184,13 @@ export function DocList({ source, kind, place, empty, run, onGrid }: {
       const tokens = kind === 'instruction' && Number.isFinite(row.tokens)
         ? <span className="cx-tok" title={t('settings.plugins.tokens', { n: fmt.number(row.tokens) })}>{fmt.number(row.tokens)}</span> : null;
       return <div key={row.key}>
-        <PluginRow className="ag" data-key={row.key} name={row.name} off={!on} open={open} onToggle={() => toggleOpen(row.key)}
+        <PluginRow className="ag" data-key={row.key} saveKey={row.key} name={row.name} off={!on} open={open} onToggle={() => toggleOpen(row.key)}
           marks={row.changedHere && <ChangedMark reset={rowReset(row)} />} sub={sub}>
           {tokens}
           <WholeSwitch state={state} next={next} name={row.name} fixed={Boolean(row.rowFixed) && !row.rowChangeableOn}
             fixedReason={joinLockReasons(lockedReasons)}
             disabledReason={row.rowLocked ? (joinLockReasons(lockedReasons) ?? t('context.lockReason.own', { agent: '' })) : null}
-            onToggle={() => toggleRow(row)} />
+            saveKey={row.key} onToggle={() => toggleRow(row)} />
           <AgentStrip name={row.name}>
             {data.agents.map(a => {
               const cell = row.cells[a];
@@ -198,7 +198,7 @@ export function DocList({ source, kind, place, empty, run, onGrid }: {
               if (cell.locked) return <AgentChip key={a} agent={a} name={row.name}
                 cell={{ locked: true, on: Boolean(cell.on), tip: cell.tip, reason: cell.reason, mode: cell.mode }} />;
               if (!on && !cell.on) return <AgentChip key={a} agent={a} cell={null} name={row.name} />;
-              return <AgentChip key={a} agent={a} name={row.name} cell={{ on: Boolean(cell.on) }} onToggle={() => toggleCell(row, a)} />;
+              return <AgentChip key={a} agent={a} name={row.name} cell={{ on: Boolean(cell.on) }} saveKey={`${row.key}/${a}`} onToggle={() => toggleCell(row, a)} />;
             })}
           </AgentStrip>
         </PluginRow>

@@ -35,7 +35,7 @@ export function narrowApiKeyList(list, only) {
 export const apiKeyOps = [
   // 設定 › API キーの画面と、AI が「どのキーがあり、どこで使っているか」を見るための読み取り
   defineOp({
-    whenStopped: 'unavailable',
+    whenStopped: 'read',
     id: 'apiKeys.list',
     summary: 'agent:ops.apiKeys.list.summary',
     risk: 'read',

@@ -46,7 +46,7 @@ export const remoteOps = [
     handler: (ctx, patch) => run(ctx, async () => remoteShown(ctx, await ctx.remote.setResident(patch))),
   }),
   defineOp({
-    whenStopped: 'unavailable',
+    whenStopped: 'read',
     id: 'endpoints.list', summary: 'agent:ops.endpoints.list.summary', risk: 'read',
     input: z.object({ agent: z.string().max(40).optional().describe('agent:ops.endpoints.list.agent') }),
     output: z.object({ endpoints: z.array(loose), defaults: loose }).passthrough(),

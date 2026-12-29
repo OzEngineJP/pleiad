@@ -285,6 +285,14 @@ export default function (t) {
         'react/forbid-elements': file.startsWith('web/ui/components/') ? 'off' : ['error', { forbid: controls }],
         'no-restricted-imports': ['error', { patterns: [{ regex: transport.source }] }],
         'screen/boundary': 'error',
+        // 設定の保存は停止中でも待ち行列を通るよう、ホストへ直接送らない。
+        'no-restricted-syntax': file.startsWith('web/ui/frame/settings/') ? ['error',
+          ...['CallExpression[callee.name="requestHost"]', 'CallExpression[callee.property.name="requestHost"]',
+            'CallExpression[callee.object.name="transport"][callee.property.name="request"]',
+            'CallExpression[callee.property.name="hostConnection"]'].map(selector => ({
+            selector, message: '設定の読み書きは settingsConnection.requestFor で画面に渡してください',
+          })),
+        ] : 'off',
       },
     };
     for (const problem of linter.verify(read(file), config, { filename: file })) {

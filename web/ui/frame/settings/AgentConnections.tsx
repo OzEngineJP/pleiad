@@ -5,6 +5,7 @@ import { Glyph } from '../../components/Glyph';
 import { Shown } from '../../components/Shown';
 import { AuthLinkContents } from '../../components/AuthLinkContents';
 import { RunningMark } from '../../components/RunningMark';
+import { useSettingChanges } from '../../patterns/SettingSave';
 import { WarnMark } from '../../patterns/WarnMark';
 import type { Translate } from '../types';
 import { settleFocus } from '../../data/agent-connection-island.mjs';
@@ -144,6 +145,8 @@ function AgentCard({ b, st, near, accounts, endpoints, hasConns, source, toUpdat
   const sdk = sdkKey(st);
   const exe = useCliExecutable(b.capabilities?.cliSelection ? source.cliSelection?.(b.id) : undefined, b, toUpdate, t);
   const nearHere = near?.id === b.id ? near.step : null;
+  // クラウドが止まっている間は確かめ直せない。最後に確かめた日時を添え、一度も確かめていないものだけ［取り直す］で起こして読む
+  const { stopped, refresh } = useSettingChanges();
 
   // 接続先の一覧を持つ行は、接続先の数か、直しが要る数を出す。登録したアカウントが使えるだけで CLI のログインが無い行も、数で見せる
   const counted = hasConns && (['ok', 'nologin', 'expired'].includes(body)
@@ -158,7 +161,7 @@ function AgentCard({ b, st, near, accounts, endpoints, hasConns, source, toUpdat
   const status = exe.status;
   const missing = status?.missingSelected === true;
   const unreadable = !missing && status?.unreadableSelected === true;
-  const line: Line = counts && !onlyLogin ? (counts.fix ? { text: t('conn.needFix', { n: counts.fix }), strong: true } : { text: t('conn.count', { n: counts.n }) })
+  const line: Line = stopped && (st.checkFailed || st.error || body === 'unconfirmed') ? { text: t('stopped.background') } : counts && !onlyLogin ? (counts.fix ? { text: t('conn.needFix', { n: counts.fix }), strong: true } : { text: t('conn.count', { n: counts.n }) })
     : bodyLine(body, remote, t);
   const version = exe.shown?.version || st.cliVersion || '';
   const account = !hasConns && st.loggedIn && st.account;
@@ -174,6 +177,7 @@ function AgentCard({ b, st, near, accounts, endpoints, hasConns, source, toUpdat
     status?.switching ? <span key="news" role="status"><RunningMark />{exe.tr('switchingAria')}</span>
       : exe.updating ? <span key="news" role="status"><RunningMark />{exe.tr('updating')}</span>
       : exe.newer && <span key="news" data-part="newer">{exe.tr('newer', { version: exe.newer })}</span>,
+    stopped && st.lastReadAt && <span key="read">{t('stopped.lastRead', { time: new Date(st.lastReadAt).toLocaleString() })}</span>,
     exe.runningVersion !== null && <span key="differs">{exe.tr('runningDiff', { version: exe.runningVersion })}</span>,
   ].filter(Boolean);
   const strong = line.strong || unreadable || missing;
@@ -183,8 +187,10 @@ function AgentCard({ b, st, near, accounts, endpoints, hasConns, source, toUpdat
   const url = st.pending && pending?.url || '';
   const loginPage = isLoginUrl(url);
   const action = bodyAction(agent, body, { primary: nearHere === 'body' || body === 'expired', remote, on: kit.on });
-  const main = action && (action.act !== 'login' || loginHere) ? action : null;
-  const canCheck = st.supported && !st.pending && !remote && st.installed !== false;
+  const failed = !st.pending && state.authNote.get(b.id);
+  const unread = stopped && !st.lastReadAt && Boolean(failed || st.error || st.checkFailed || st.unconfirmed || !state.auth.has(b.id));
+  const main = action && (action.act !== 'login' || loginHere) && !(unread && action.act === 'check') ? action : null;
+  const canCheck = !unread && st.supported && !st.pending && !remote && st.installed !== false;
   const signOut = !hasConns && st.supported && st.loggedIn && !st.pending && !remote;
   const buttons = [
     loginPage && <a key="open" className="btn btn-primary" data-act="open-login" href={url} target="_blank" rel="noreferrer">{t('settings.agents.openLoginPage')}</a>,
@@ -195,6 +201,7 @@ function AgentCard({ b, st, near, accounts, endpoints, hasConns, source, toUpdat
       }}>{main.act === 'reopen' ? main.aria : main.label}</Button>,
     !remote && body === 'waiting-install' && <Button key="check" className="btn btn-quiet" data-act="check" onClick={() => source.checkAuthNow(b)}>{t('settings.agents.checkStatus')}</Button>,
     exe.canUpdate && <Button key="update" ref={exe.updateButton} className="btn btn-quiet" data-act="update" onClick={() => void exe.cli?.update()}>{exe.tr('update')}</Button>,
+    unread && <Button key="fetch" className="btn" onClick={() => void refresh?.().catch(() => {})}>{t('stopped.fetch')}</Button>,
     signOut && <Button key="logout" className="btn" data-act="login" onClick={() => conn.askLogout(b)}>{t('settings.agents.signOut')}</Button>,
   ].filter(Boolean);
 
@@ -203,7 +210,6 @@ function AgentCard({ b, st, near, accounts, endpoints, hasConns, source, toUpdat
   const open = canOpen && conn.openAgent === b.id;
   const toggleName = hasConns ? t('conn.toggle', { agent: b.label }) : t('cliSelection.aria', { agent: b.label });
 
-  const failed = !st.pending && state.authNote.get(b.id);
   // 接続先の一覧を持たないエージェントのログアウトの失敗は、押したこの行に出す（一覧を持つものは CLI のログインの行が出す）
   const outFailed = !hasConns && state.logoutNote.get(b.id);
   const install = !remote && body === 'waiting-install' && agent.installCommand;
@@ -218,7 +224,7 @@ function AgentCard({ b, st, near, accounts, endpoints, hasConns, source, toUpdat
     exeError && !errorInside && <p key="error" className="auth-note" role="alert">{exeError}</p>,
     exe.updateFailed && <p key="failed" className="auth-note" role="alert">{exe.tr(exe.update?.state === 'denied' ? 'updateDenied' : 'updateFailed')}</p>,
     exe.update?.command && <CommandLine key="command" command={exe.update.command} t={t} />,
-    failed && <p key="auth" className="auth-note">{failed}</p>,
+    !stopped && failed && <p key="auth" className="auth-note">{failed}</p>,
     outFailed && <p key="logout" className="auth-note" role="alert">{outFailed}</p>,
     url && <div key="links" className="auth-links"><AuthLinkContents value={url} className="btn" copyOnly={loginPage} /></div>,
     pending && <LoginBox key="box" backend={b} pending={pending} submitCode={source.submitCode} t={t} />,
@@ -267,6 +273,7 @@ function statusText(st: Auth, t: Translate) {
 export function AgentConnections({ source, agent, toUpdate = false, live, t }: {
   source: AgentConnectionsSource; agent?: string; toUpdate?: boolean; live: (text: string) => void; t: Translate;
 }) {
+  const { stopped } = useSettingChanges();
   const sec = useRef<HTMLDivElement>(null);
   const keep = useRef<{ sel: string; agent: string } | null>(null);
   const spoken = useRef(new Map<string, string>());
@@ -304,11 +311,11 @@ export function AgentConnections({ source, agent, toUpdate = false, live, t }: {
     // 状態が変わったカードだけ読み上げる（初めて描くときは読まない）
     for (const c of cards) {
       const failed = !c.st.pending && state.authNote.get(c.b.id);
-      const said = [statusText(c.st, t), failed].filter(Boolean).join(' ');
+      const said = stopped ? t('stopped.background') : [statusText(c.st, t), failed].filter(Boolean).join(' ');
       if (spoken.current.has(c.b.id) && spoken.current.get(c.b.id) !== said) live(`${c.b.label}: ${said}`);
       spoken.current.set(c.b.id, said);
     }
-  }, [version, source, t]);
+  }, [version, source, t, stopped]);
 
   // 外から開く（入力欄の「接続先を管理…」など）。最初に描いた後に、そのエージェントの一覧を開く（版の更新へ来たときは行へ寄せるだけ）
   useLayoutEffect(() => {

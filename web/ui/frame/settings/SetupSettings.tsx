@@ -29,6 +29,7 @@ export function SetupSettings({ options, agent, toUpdate, t }: { options: SetupS
     try {
       await options.recheck();
     } catch (cause) {
+      if ((cause as { settingFailed?: boolean }).settingFailed) return;
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       checking.current = false;

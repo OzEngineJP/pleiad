@@ -5,6 +5,7 @@ import { t } from '../../i18n.mjs';
 import { ensureLockTips, lockAriaLabel, lockReasonText } from '../../lock-tip.mjs';
 import { Button } from '../components/Button';
 import { RunningMark } from '../components/RunningMark';
+import { useSettingChanges } from './SettingSave';
 
 // エージェントをアイコンで選ぶ並び（プラグインの一覧・自動の圧縮・シェルの行）。見た目は web/context.css の .cx-ags / .cx-ag
 
@@ -29,9 +30,12 @@ export function LockGlyph({ tip, pass }: { tip?: string | null; pass?: boolean }
  * アイコン）はすべてここを通る。待っている間は押した側がすぐ切り替わった見た目（optimistic）で回る印を出し、
  * 押せない。onToggle が返す Promise が終われば、本当の値（読み直した結果）に戻る。失敗しても、
  * 値は変わらないので元の位置に戻る（失敗の知らせは呼び出し側の useStatus().run が出す）。
- * onToggle が Promise を返さないときは待ちを出さない
+ * onToggle が Promise を返さないときは待ちを出さない。
+ * クラウドが止まっている間の変更（saveKey の名前で待つもの）は、画面を離れて戻っても待ちのまま出し、待っている間も押して選び直せる
+ * （onToggle に選び直した値を渡す）。保存に失敗していたら、押すと送り直す（理由は行が出す）
  */
-export function usePendingToggle<S>(onToggle: (() => unknown) | undefined, flipped: S) {
+export function usePendingToggle<S>(onToggle: ((next?: boolean) => unknown) | undefined, flipped: S, saveKey?: string): { pending: { value: S } | null; click: () => void } {
+  const job = useSettingChanges().jobs.find(item => saveKey && item.row === saveKey);
   const [pending, setPending] = useState<{ value: S } | null>(null);
   const busy = useRef(false);
   const alive = useRef(true);
@@ -45,6 +49,11 @@ export function usePendingToggle<S>(onToggle: (() => unknown) | undefined, flipp
     const done = () => { busy.current = false; if (alive.current) setPending(null); };
     (result as Promise<unknown>).then(done, done);
   }, [onToggle, flipped]);
+  if (job?.error) return { pending: null, click: job.retry };
+  if (job && typeof job.value === 'boolean') {
+    const { value } = job;
+    return { pending: { value: (typeof flipped === 'string' ? String(value) : value) as S }, click: job.toggle ?? (() => void onToggle?.(!value)) };
+  }
   return { pending, click };
 }
 
@@ -59,12 +68,15 @@ export interface ChipCell {
 }
 
 /** エージェントごとのアイコン（押すとそのエージェントで使う・使わない）。cell が null なら空き */
-export function AgentChip({ agent, cell, name, ariaLabelKey = 'context.matrix.agentAria', onToggle, mixed }: {
-  agent: string; cell: ChipCell | null; name: string; ariaLabelKey?: string; onToggle?: () => void | Promise<unknown>; mixed?: boolean;
+export function AgentChip({ agent, cell, name, ariaLabelKey = 'context.matrix.agentAria', saveKey, onToggle, mixed }: {
+  agent: string; cell: ChipCell | null; name: string; ariaLabelKey?: string;
+  /** 停止中のクラウドで保存を待つ変更の名前（SettingRow の saveKey と同じ） */
+  saveKey?: string;
+  onToggle?: (next?: boolean) => void | Promise<unknown>; mixed?: boolean;
 }) {
   const label = agentName(agent);
   useEffect(() => { if (cell?.locked) ensureLockTips(); }, [cell?.locked]);
-  const { pending, click } = usePendingToggle<boolean>(onToggle, !cell?.on);
+  const { pending, click } = usePendingToggle<boolean>(onToggle, !cell?.on, saveKey);
   if (!cell) return <span className="cx-ag none" aria-hidden="true" />;
   const base = t(ariaLabelKey, { agent: label, name });
   if (cell.locked) {

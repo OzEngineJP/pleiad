@@ -279,12 +279,12 @@ export function HooksSettings({ source }: { source: PluginsSource }) {
       if (v.state === 'na' || v.state === 'hide' || !v.cell) return <AgentChip key={a} agent={a} cell={null} name={name} />;
       const locked = v.state === 'lockon' || v.state === 'lockoff';
       return <AgentChip key={a} agent={a} name={name} ariaLabelKey="hooks.matrix.runAria" cell={v.cell}
-        onToggle={locked ? undefined : () => toggleCell(row, a)} />;
+        saveKey={`${row.key}/${a}`} onToggle={locked ? undefined : () => toggleCell(row, a)} />;
     });
     // クラウドの列は Pleiad Agent だけ。ほかのエージェントにだけ入っている行は、スイッチはオンでもマスはオフになる
     const split = Boolean(row.on) && grid.agents.some(a => row.cells[a] && row.cells[a].mode !== 'none' && row.cells[a].state !== 'on');
     return <div key={row.key}>
-      <PluginRow className="ag" data-key={row.key} name={name} off={!row.on} open={open} onToggle={() => toggleOpen(row.key)}
+      <PluginRow className="ag" data-key={row.key} saveKey={row.key} name={name} off={!row.on} open={open} onToggle={() => toggleOpen(row.key)}
         sub={[rowSub(row), inherited ? inheritedFrom(row.from) : null].filter(Boolean).join(' · ')}
         marks={<>
           {own && row.agent && <span className="cx-src" role="img" aria-label={agentName(row.agent)} title={agentName(row.agent)}>
@@ -302,7 +302,7 @@ export function HooksSettings({ source }: { source: PluginsSource }) {
           fixed={Boolean(row.rowFixed) && !row.rowChangeableOn} fixedReason={lockedReasons(row)}
           disabledReason={row.switchable ? null
             : (hookTip(row.switchLock ?? {}) ?? t('context.lockReason.own', { agent: agentName(row.switchLock?.agent ?? row.agent ?? '') }))}
-          onToggle={() => toggleRow(row)} />
+          saveKey={row.key} onToggle={() => toggleRow(row)} />
         <AgentStrip name={name} split={split} solo={row.group === 'admin' || Object.values(row.cells).filter(c => c.mode !== 'none').length === 1}>{strip}</AgentStrip>
       </PluginRow>
       {ask?.key === row.key && askBox(find(row.key) ?? row, ask)}

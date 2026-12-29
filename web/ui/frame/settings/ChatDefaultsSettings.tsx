@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import type { MenuItem } from '../../components/Menu';
 import { SelectMenu } from '../../patterns/SelectMenu';
+import { Button } from '../../components/Button';
 import { SettingRow } from '../../patterns/SettingRow';
+import { useSettingChanges } from '../../patterns/SettingSave';
 import { SettingSection } from '../../patterns/SettingSection';
 import { useSettingScope } from '../settings-scope';
 import type { Translate } from '../types';
@@ -41,15 +43,24 @@ const text = (value: unknown) => typeof value === 'string' ? value : '';
  */
 export function ChatDefaultsSettings({ source, t }: { source: ChatDefaultsSource; t: Translate }) {
   const scope = useSettingScope();
-  const [rows, setRows] = useState<Partial<Record<Key, Read>>>({});
-  const [vocab, setVocab] = useState<Vocab>({});
+  const [saved, setRows] = useState<Partial<Record<Key, Read>>>({});
+  const changes = useSettingChanges();
+  const [vocab, setVocab] = useState<Vocab | null>(null);
   const [efforts, setEfforts] = useState<Record<string, { label?: string }>>({});
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState('');
   const folderMissing = scope?.scope === 'folder' && !scope.folder;
   const agents = source.agents();
+  // 停止中のクラウドで保存を待つ変更は、保存した後の値で見せる。エージェントごとの値は、選んでいるエージェントの分だけ
+  const waiting = changes.jobs.filter(job => !job.error && job.row);
   // 未設定のとき、新しい会話は有効なエージェントの先頭で始まる。その先頭を、今効いている値として見せる
-  const agentId = text(rows.backend?.value) || agents[0]?.id || '';
+  const agentId = text(waiting.find(job => job.row === 'backend')?.value ?? saved.backend?.value) || agents[0]?.id || '';
+  const rows = { ...saved };
+  for (const job of waiting) {
+    if (scope && scope.scope !== 'workspace' && job.value !== undefined && (!job.backend || job.backend === agentId)) {
+      rows[job.row as Key] = { value: job.value, source: scope.scope };
+    }
+  }
   const modelId = text(rows.model?.value);
 
   useEffect(() => source.subscribe?.(event => {
@@ -65,7 +76,7 @@ export function ChatDefaultsSettings({ source, t }: { source: ChatDefaultsSource
       if (alive) setRows(Object.fromEntries(list.filter(([, read]) => read)));
     });
     return () => { alive = false; };
-  }, [scope, folderMissing, revision]);
+  }, [scope, folderMissing, revision, changes.revision]);
 
   useEffect(() => {
     if (!agentId) { setVocab({}); return; }
@@ -74,14 +85,14 @@ export function ChatDefaultsSettings({ source, t }: { source: ChatDefaultsSource
     // 接続先の候補は source が持つ。読めたら描き直して、名前を出す
     source.connections.load(agentId).then(() => { if (alive) setRevision(value => value + 1); }, () => {});
     return () => { alive = false; };
-  }, [source, agentId]);
+  }, [source, agentId, changes.revision]);
 
   useEffect(() => {
     if (!agentId) { setEfforts({}); return; }
     let alive = true;
     source.loadEfforts({ backend: agentId, model: modelId }).then(next => { if (alive) setEfforts(next ?? {}); }, () => { if (alive) setEfforts({}); });
     return () => { alive = false; };
-  }, [source, agentId, modelId]);
+  }, [source, agentId, modelId, changes.revision]);
 
   if (!scope) return null;
   if (folderMissing) return <p className="mp-note">{t('settings.chatDefaults.pickFolder')}</p>;
@@ -95,6 +106,7 @@ export function ChatDefaultsSettings({ source, t }: { source: ChatDefaultsSource
   async function run(change: () => Promise<unknown>) {
     setError('');
     try { await change(); setRevision(value => value + 1); } catch (failure) {
+      if ((failure as { settingFailed?: boolean }).settingFailed) return;
       setError(String((failure as Error)?.message ?? failure));
     }
   }
@@ -105,13 +117,19 @@ export function ChatDefaultsSettings({ source, t }: { source: ChatDefaultsSource
   const pick = (id: string, current: string, label: string, onClick: () => void, note?: string): MenuItem =>
     ({ key: id, label, radio: true, checked: id === current, note, onClick });
   const effortIds = Object.keys(efforts);
+  // 止まっているクラウドで選択肢を読めていない行は、押せないようにして理由を書く。取り直すのは見出しの右の 1 つ
+  const noVocab = changes.stopped && vocab !== null && !Object.keys(vocab.models ?? {}).length, noEfforts = changes.read?.item === 'effort';
+  const why = (unread: boolean) => unread ? { description: t('stopped.unavailable') } : {};
+  const fetching = changes.jobs.some(job => job.refresh && !job.error);
   const effort = text(rows.effort?.value), mode = text(rows.mode?.value);
 
   // 互換の接続先は、この PC の既定にだけなる。ほかの範囲では選べないが、先に使われることは書いておく
   const account = text(rows.account?.value);
   const connections = agentId ? source.connections.choices(agentId, account) : [];
   const fallback = agentId ? source.connections.defaultOf(agentId) : null;
-  const endpoint = fallback?.kind === 'endpoint' ? connections.find(row => row.kind === 'endpoint' && row.id === fallback.id) : undefined;
+  const choosing = host ? waiting.find(job => job.row === 'account' && job.backend === agentId) : undefined;
+  const endpointId = choosing ? choosing.endpoint : fallback?.kind === 'endpoint' ? fallback.id : undefined;
+  const endpoint = endpointId ? connections.find(row => row.kind === 'endpoint' && row.id === endpointId) : undefined;
   const connection = (host && endpoint) || connections.find(row => row.kind !== 'endpoint' && row.id === account) || connections[0];
   const chooseConnection = (row: typeof connections[number]) => void (host
     ? run(() => source.connections.setDefault(agentId, row.kind === 'endpoint' ? { id: row.id } : { account: row.id }))
@@ -123,7 +141,8 @@ export function ChatDefaultsSettings({ source, t }: { source: ChatDefaultsSource
     }), targetScope,
   } : resetOf('account', agentId);
 
-  return <SettingSection title={t('settings.chatDefaults.title')}>
+  return <SettingSection title={t('settings.chatDefaults.title')}
+    actions={(noVocab || noEfforts) && !fetching && <Button className="btn" onClick={() => void changes.refresh?.().catch(() => {})}>{t('stopped.fetch')}</Button>}>
     <SettingRow item="backend" label={t('settings.chatDefaults.agent')} wide reset={resetOf('backend')}>
       <SelectMenu label={t('settings.chatDefaults.agent')} value={agents.find(agent => agent.id === agentId)?.label ?? agentId}
         items={() => agents.map(agent => pick(agent.id, agentId, agent.label, () => void write('backend', agent.id)))} />
@@ -138,19 +157,19 @@ export function ChatDefaultsSettings({ source, t }: { source: ChatDefaultsSource
         { key: 'manage', label: t('composer.endpoint.manage'), onClick: () => source.openConns(agentId) },
       ]} />
     </SettingRow>
-    <SettingRow item="model" label={t('settings.chatDefaults.model')} wide reset={resetOf('model', agentId)}>
-      <SelectMenu label={t('settings.chatDefaults.model')} value={itemLabel(vocab.models, modelId)}
-        items={() => Object.entries(vocab.models ?? {}).map(([id, item]) =>
-          pick(id, modelId, itemLabel(vocab.models, id), () => void write('model', id, agentId), id === '' ? item.resolvesTo : undefined))} />
+    <SettingRow item="model" label={t('settings.chatDefaults.model')} wide reset={resetOf('model', agentId)} {...why(noVocab)}>
+      <SelectMenu label={t('settings.chatDefaults.model')} value={itemLabel(vocab?.models, modelId)} disabled={noVocab}
+        items={() => Object.entries(vocab?.models ?? {}).map(([id, item]) =>
+          pick(id, modelId, itemLabel(vocab?.models, id), () => void write('model', id, agentId), id === '' ? item.resolvesTo : undefined))} />
     </SettingRow>
-    {effortIds.length > 1 && <SettingRow item="effort" label={t('settings.chatDefaults.effort')} wide reset={resetOf('effort', agentId)}>
-      <SelectMenu label={t('settings.chatDefaults.effort')} value={itemLabel(efforts, effort)}
+    {(effortIds.length > 1 || noEfforts) && <SettingRow item="effort" label={t('settings.chatDefaults.effort')} wide reset={resetOf('effort', agentId)} {...why(noEfforts)}>
+      <SelectMenu label={t('settings.chatDefaults.effort')} value={itemLabel(efforts, effort)} disabled={noEfforts}
         items={() => effortIds.map(id => pick(id, effort, itemLabel(efforts, id), () => void write('effort', id, agentId)))} />
     </SettingRow>}
-    <SettingRow item="mode" label={t('settings.chatDefaults.mode')} wide reset={resetOf('mode', agentId)}>
-      <SelectMenu label={t('settings.chatDefaults.mode')} value={itemLabel(vocab.modes, mode)}
-        items={() => Object.entries(vocab.modes ?? {}).map(([id, item]) =>
-          pick(id, mode, itemLabel(vocab.modes, id), () => void write('mode', id, agentId), item.note))} />
+    <SettingRow item="mode" label={t('settings.chatDefaults.mode')} wide reset={resetOf('mode', agentId)} {...why(noVocab)}>
+      <SelectMenu label={t('settings.chatDefaults.mode')} value={itemLabel(vocab?.modes, mode)} disabled={noVocab}
+        items={() => Object.entries(vocab?.modes ?? {}).map(([id, item]) =>
+          pick(id, mode, itemLabel(vocab?.modes, id), () => void write('mode', id, agentId), item.note))} />
     </SettingRow>
     {/* 失敗の理由。読み上げのために、空の間も置いておく */}
     <p className="setting-error" role="status" aria-live="polite">{error ? t('settings.chatDefaults.saveFailed', { error }) : ''}</p>
