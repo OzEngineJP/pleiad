@@ -28,7 +28,7 @@ import { commentsGet, commentsRemoveSent, commentsSnapshot, commentsWatch } from
 import { inkClearSent, inkEntries, inkMetaSnapshot, inkSnapshot, type InkMetaSnapshot, type InkSnapshot } from './preview/ink';
 import { requestShot, type ShotAsk } from './preview/shot';
 import { mountWaitsBar } from './composer/WaitsBar';
-import { createChannelPosts as mountPosts } from './channels/ChannelPosts';
+import { createChannelPosts as mountPosts, LoadError } from './channels/ChannelPosts';
 import { mountSendingRow } from './channels/SendingRow';
 import { contentsHost, plainHost, createComposerNotices as mountComposerNotices, createThreadComposer as mountThreadComposer } from './channels/ChannelComposer';
 import { getSelfPerson, personSrc, PersonFaceView, subscribeSelfPerson, type PersonFaceProps } from './parts/PersonFace';
@@ -257,6 +257,12 @@ export { createOpenWaits } from './data/open-waits.mjs';
 export { createConversationSupportOperations } from './data/conversation-support.mjs';
 
 export type MountRoot = typeof createRoot;
+export function loadErrorRow(props: Parameters<typeof LoadError>[0]) {
+  const host = contentsHost();
+  flushSync(() => createRoot(host).render(<LoadError {...props} />));
+  return host;
+}
+
 export const createChannelPosts = mountPosts.bind(null, createRoot);
 export const showSendingRow = mountSendingRow.bind(null, createRoot);
 export const createComposerNotices = mountComposerNotices.bind(null, createRoot);

@@ -10,7 +10,7 @@
 import { notify } from '../file-actions.mjs';
 import { HOST_READY, hostAccessLost } from '../host-connection.mjs';
 import { replyIcon, gearIcon, trashIcon } from '../icons.mjs';
-import { personFace } from '../generated/react.mjs';
+import { personFace, loadErrorRow } from '../generated/react.mjs';
 import { el, icon } from '../dom.mjs';
 import { sideAddRow, sideDisclosure } from '../side.mjs';
 import { t } from '../i18n.mjs';
@@ -54,7 +54,7 @@ function sideButton(cls, { title = '', iconPath = '', onClick } = {}) {
  * @param {object} host  web/channels/index.mjs の host
  * @param {() => { tab: string, setDot(name: string, kind: string|null): void }} getTabs  脇のタブ（部品を並べた後に作られるので関数で受ける）
  */
-export function createSidebar(host, getTabs) {
+export function createSidebar(host, getTabs, renderError = loadErrorRow) {
   const panel = document.getElementById('channelsSide');
   if (!panel) return {};
   const side = host.side;
@@ -640,15 +640,12 @@ export function createSidebar(host, getTabs) {
     });
     if (!nodes.length) {
       if (stores.some(store => store.failed) && !sources.length) {
-        const empty = el('div', 'empty cs-empty cs-rt-error');
-        const retry = el('button', 'btn cs-rt-retry', t('channels:feed.retry'));
-        retry.type = 'button';
-        retry.addEventListener('click', (e) => {
-          e.stopPropagation();
-          for (const store of stores) if (store.failed) void store.refresh();
-        });
-        empty.append(el('span', 'cs-rt-error-text', t('ui:settings.plus.loadFailed')), retry);
-        nodes.push(empty);
+        nodes.push(renderError({
+          className: 'empty cs-empty',
+          message: t('ui:settings.plus.loadFailed'),
+          retryLabel: t('channels:feed.retry'),
+          retry: () => { for (const store of stores) if (store.failed) void store.refresh(); },
+        }));
       } else {
         nodes.push(el('div', 'empty cs-empty', sources.length ? t('channels:side.routinesEmpty') : t('channels:side.loading')));
       }

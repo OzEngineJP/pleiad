@@ -3,7 +3,7 @@
 import { el, svgEl } from '../dom.mjs';
 import { t, fmt } from '../i18n.mjs';
 import { getRoutineStore, normalizeRoutineHost, routineHostUnavailable } from './routine-store.mjs';
-import { foldRow } from '../generated/react.mjs';
+import { foldRow, loadErrorRow } from '../generated/react.mjs';
 import { dayKind, triggerText, lastFailed, sortForSide } from './routine-model.mjs';
 import { isOwnHost } from '../host-ref.mjs';
 
@@ -132,10 +132,7 @@ export function botBlock(host) {
       return row;
     });
     if (store?.failed) {
-      const retry = el('button', 'btn', t('channels:feed.retry'));
-      retry.type = 'button';
-      retry.onclick = () => store.refresh();
-      rows.push(retry);
+      rows.push(loadErrorRow({ className: '', retryLabel: t('channels:feed.retry'), retry: () => store.refresh() }));
     }
     list.replaceChildren(...rows);
     add.disabled = Boolean(reason);

@@ -519,7 +519,11 @@ export default async function (t) {
       localHost: () => ({ id: OWN, name: 'この PC' }),
       hostStateOf: () => 'ready',
     };
-    const chSide = createChannelsSidebar(sidebarHost, () => ({ tab: 'channels', setDot() {} }));
+    let errorRow;
+    const chSide = createChannelsSidebar(sidebarHost, () => ({ tab: 'channels', setDot() {} }), props => {
+      errorRow = props;
+      return new N('div');
+    });
     await new Promise((r) => setTimeout(r, 20));
     const rtAddBtn = find(secRt, (n) => n.classList.contains('cs-add'));
 
@@ -564,12 +568,12 @@ export default async function (t) {
     copy = null;
     await routineStore.invalidate({ reset: true });
     const empty = () => find(secRt, n => n.textContent === translate('channels:side.routinesEmpty'));
-    const retry = find(secRt, n => n.textContent === translate('channels:feed.retry'));
-    t.ok('写しも読めないときは失敗と再試行だけを出す', retry && !empty()
-      && Boolean(find(secRt, n => n.textContent === translate('ui:settings.plus.loadFailed'))));
+    const failure = errorRow;
+    t.ok('写しも読めないときは失敗と再試行だけを出す', !empty()
+      && failure?.retryLabel === translate('channels:feed.retry') && failure.message === translate('ui:settings.plus.loadFailed'));
     copy = [];
-    retry?.dispatchEvent({ type: 'click', stopPropagation() {} });
-    t.ok('再試行の応答を待つ間は失敗表示を保つ', !empty() && Boolean(find(secRt, n => n === retry)));
+    failure?.retry();
+    t.ok('再試行の応答を待つ間は失敗表示を保つ', !empty() && errorRow === failure && routineStore.failed);
     await routineStore.waitForCurrentList();
     t.ok('本当に 0 件なら空の表示を出す', Boolean(empty()) && !routineStore.failed);
     sidebarHost.invokeBase = original;
