@@ -9,6 +9,8 @@ import { normalizeVoiceSettings } from '../../core/voice/settings.mjs';
 import { draftPlace, feedDraftKey, threadDraftKey } from '../../web/channels/ch-attach-model.mjs';
 import { changedSpans, trackSpan } from '../../web/voice/dictation-diff.mjs';
 import { toneFrame } from '../lib/fake-openrouter.mjs';
+import { createSecretMasker } from '../../core/secret-mask.mjs';
+import { setBeforeCut } from '../../web/before-cut.mjs';
 
 export const name = 'voice-dictation';
 export const title = '音声入力の文字を整える: 先回りの使い回し・2 秒の打ち切り・失敗は元の文字・打って止めた・設定オフ・キー無し・古い画面・文脈の境界・ログに本文を残さない';
@@ -386,6 +388,58 @@ async function context(t) {
   t.ok('長さの上限: 新しい方から残す', long.messages.reduce((n, m) => n + m.text.length, 0) <= MAX_DICTATION_CONTEXT && long.messages.length === 4 && long.messages.at(-1).text.length === 1000);
 }
 
+async function contextMasking(t) {
+  const TOKEN = 'MaskMeNowXabcdefgh';
+  const HEAD = TOKEN.slice(0, 8);
+  const FRAGMENT = TOKEN.slice(-8);
+  const masker = createSecretMasker();
+  masker.set([TOKEN]);
+  setBeforeCut((text) => masker.json(text));
+  const data = {
+    channel: '開発', threadTitle: '題', post: '投稿', memory: [], sessionTitle: '調査', message: '質問',
+  };
+  const read = async (op) => {
+    if (op === 'channels.get') return { id: 'c1', name: data.channel, cwd: '/w/alpha' };
+    if (op === 'bots.list') return { bots: [{ id: 'b1', name: 'ハル' }] };
+    if (op === 'channels.read') return {
+      threads: [{ title: data.threadTitle }],
+      posts: [{ id: 'root', threadId: null, text: data.post, author: { kind: 'human' } }],
+    };
+    if (op === 'sessions.get') return { title: data.sessionTitle, cwd: '/x/delta' };
+    if (op === 'sessions.read') return { messages: [{ role: 'user', text: data.message }] };
+    if (op === 'memory.list') return data.memory;
+    throw new Error('not readable');
+  };
+  const sent = async (place) => polishMessages('話した言葉', await readDictationContext(place, { read, mentions: ['b1'] }))[1].content;
+  try {
+    const threadPlace = { channelId: 'c1', threadId: 'root' };
+    data.post = 'xxxxx' + TOKEN + 'x'.repeat(992);
+    const cutPost = await sent(threadPlace);
+    t.ok('音声入力に添える投稿は切る前に秘密の値を伏せる', !cutPost.includes(FRAGMENT) && cutPost.includes('***'), cutPost.slice(-160));
+
+    data.post = '投稿';
+    data.memory = [{ text: `語は ${TOKEN} です`, tier: 'standard', sources: [] }];
+    const memory = await sent(threadPlace);
+    t.ok('音声入力に添える記憶は語に分ける前に秘密の値を伏せる', !memory.includes(HEAD), memory);
+
+    data.memory = [];
+    data.channel = `開発 ${TOKEN}`;
+    data.threadTitle = `題 ${TOKEN}`;
+    data.sessionTitle = `調査 ${TOKEN}`;
+    const titled = await sent(threadPlace) + polishMessages('話した言葉', await readDictationContext({ sessionId: 's1' }, { read }))[1].content;
+    t.ok('音声入力に添える題とチャンネル名の秘密の値を伏せる', !titled.includes(HEAD) && titled.includes('***'));
+
+    data.channel = '開発';
+    data.threadTitle = '題';
+    data.sessionTitle = '調査';
+    data.message = 'xxxxx' + TOKEN + 'x'.repeat(992);
+    const cutMessage = polishMessages('話した言葉', await readDictationContext({ sessionId: 's1' }, { read }))[1].content;
+    t.ok('音声入力に添える発言は切る前に秘密の値を伏せる', !cutMessage.includes(FRAGMENT) && cutMessage.includes('***'), cutMessage.slice(-160));
+  } finally {
+    setBeforeCut(null);
+  }
+}
+
 const row = (text, more = {}) => ({ text, tier: 'standard', sources: [], ...more });
 const MEMORY = {
   b1: [row('Coolify で配る'), row('OtherPlaceTool', { tier: 'workspace', workspace: '/somewhere/else' }), row('ArchivedTool', { tier: 'archive' }),
@@ -437,5 +491,6 @@ export default async function (t) {
   await session(t);
   await live(t);
   await context(t);
+  await contextMasking(t);
   spans(t);
 }

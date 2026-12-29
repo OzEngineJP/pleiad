@@ -17,6 +17,8 @@ import { createCallFakes, fixtures } from '../lib/call-contract.mjs';
 import { fakeClock } from '../lib/fake-clock.mjs';
 import { DAILY_LIMIT_MINUTES, LOCAL_QWEN } from '../../core/voice/settings.mjs';
 import { fakeCallRoute, toneFrame } from '../lib/fake-openrouter.mjs';
+import { createSecretMasker } from '../../core/secret-mask.mjs';
+import { setBeforeCut } from '../../web/before-cut.mjs';
 
 export const name = 'call-voice';
 export const title = '通話の書き起こし、bot の呼びかけと読み上げ、利用上限を確かめる';
@@ -69,6 +71,96 @@ function fakeWs() {
   /** 1 つの発話（声 8 枚 → 無音 16 枚）。余裕を持って確定させる */
   ws.speak = () => { ws.frames(false, 3); ws.frames(true, 8); ws.frames(false, 16); };
   return ws;
+}
+
+async function testSecretContext(t) {
+  const POST_TOKEN = 'MaskPostXabcdefgh';
+  const MEMORY_TOKEN = 'MaskMemoryXabcd';
+  const REPLY_TOKEN = 'MaskReplyXabcdefgh';
+  const POST_HEAD = POST_TOKEN.slice(0, 8);
+  const MEMORY_HEAD = MEMORY_TOKEN.slice(0, 8);
+  const REPLY_HEAD = REPLY_TOKEN.slice(0, 8);
+  const masker = createSecretMasker();
+  masker.set([POST_TOKEN, MEMORY_TOKEN, REPLY_TOKEN]);
+  setBeforeCut((text) => masker.json(text));
+  try {
+    const prompts = [];
+    const route = fakeCallRoute(async (prompt) => {
+      prompts.push(prompt);
+      if (prompt.startsWith('Extract recent')) return 'context';
+      if (prompt.startsWith('Summarize')) return 'summary';
+      return '[[task: job]]';
+    });
+    const room = { kind: 'channel', channelId: 'channel-1' };
+    const ref = { version: 6, channelId: room.channelId, room, callId: 'call-1' };
+    const actor = { authenticated: true, owner: true, uid: null, workspaceId: null, connId: 'a' };
+    const rooms = {
+      voiceSeat: async () => ({ startedAt: 1000, valid: () => true }),
+      publishBots() {},
+      threadAccess: () => null,
+      onlyPerson: () => true,
+    };
+    const transcript = { task() {}, botPartial() {}, botFinal: () => true };
+    const voice = {
+      botReady: () => true,
+      botReason: async () => null,
+      prepareBot: async () => {},
+      async speakBot({ text, stream, played = () => {}, onStopped = () => {}, started = () => {} }) {
+        started();
+        if (stream) for await (const part of stream) played(part);
+        else if (text) played(text);
+        onStopped();
+      },
+      endBots() {},
+    };
+    const host = { botEnablement: { allowed: async () => true }, internalCall() {} };
+    const postText = 'p'.repeat(30) + MEMORY_TOKEN + ' tail\n' + 'p'.repeat(939) + POST_TOKEN + ' tail';
+    const channels = {
+      get: async () => ({ id: room.channelId, kind: 'channel', members: ['owl'] }),
+      lastBot: async () => null,
+      read: async () => ({ posts: [{ id: 'p1', text: postText, author: { kind: 'human' } }] }),
+      post: async (args) => {
+        const posted = { id: 'post-1', channelId: args.channelId, threadId: args.threadId ?? null, clientId: args.clientId };
+        host.callTaskQueued(posted, 'owl', 'item-1');
+        return posted;
+      },
+    };
+    const memory = {
+      list: async () => [{ text: 'memory', tier: 'always', sources: [{ kind: 'post', channelId: room.channelId, postId: 'p1', quote: MEMORY_TOKEN }] }],
+    };
+    const bot = { id: 'owl', name: 'Owl', backend: 'fake' };
+    const turns = createCallBots({
+      rooms, transcript, voice, host, channels, memory,
+      replyRoute: () => route,
+      bots: { list: async () => [bot] },
+      t: (key) => key,
+      now: () => 2000,
+      log() {},
+    });
+    await turns.start(actor, ref);
+    await turns.run('call.bot.add', actor, { ...ref, botId: 'owl', requestId: 'add-1' });
+    const contextReady = await waitFor(() => prompts.some((prompt) => prompt.startsWith('Extract recent')), 2000);
+    const contextPrompt = prompts.find((prompt) => prompt.startsWith('Extract recent'));
+    t.ok('通話に入る準備で投稿と記憶の引用を送る', contextReady);
+    t.ok('通話に入る準備の文脈は切る前に秘密の値を伏せる',
+      Boolean(contextPrompt) && !contextPrompt.includes(POST_HEAD) && !contextPrompt.includes(MEMORY_HEAD) && contextPrompt.includes('***'),
+      String(contextPrompt?.length));
+
+    await turns.onHumanFinal({
+      callId: ref.callId,
+      row: { id: 'h1', rev: 1, at: 1001, phase: 'final', text: 'Owl?',
+        speaker: { kind: 'person', id: 'owner', name: 'A', avatarVersion: null } },
+    });
+    host.callTaskState(['item-1'], 'done', 'r'.repeat(5990) + REPLY_TOKEN + ' tail');
+    const summaryReady = await waitFor(() => prompts.some((prompt) => prompt.startsWith('Summarize')), 2000);
+    const summaryPrompt = prompts.find((prompt) => prompt.startsWith('Summarize'));
+    t.ok('終わった依頼の返事を要約へ送る', summaryReady);
+    t.ok('返事の要約は切る前に秘密の値を伏せる',
+      Boolean(summaryPrompt) && !summaryPrompt.includes(REPLY_HEAD) && summaryPrompt.includes('***'), String(summaryPrompt?.length));
+    turns.end(ref.callId);
+  } finally {
+    setBeforeCut(null);
+  }
 }
 
 async function testTranscript(t) {
@@ -1004,5 +1096,6 @@ export default async function (t) {
   }
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'call-voice-'));
   try { await testCallBots(t, dir); } finally { await fs.rm(dir, { recursive: true, force: true }); }
+  await testSecretContext(t);
   await testTranscript(t);
 }
