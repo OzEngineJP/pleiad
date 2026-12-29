@@ -488,13 +488,14 @@ export function createConnectionChoices(dependencies) {
     if ($('onboardingDialog').open) $('onboardingDialog').close();
     dependencies.onboarding.open('connections/agents');
   };
-  const claudeAccounts = createClaudeAccountsStore({ cmd: requestHost, requests: sessionStore.connections.claude, openSettings,
+  // loginHost: 画面の PC と別のホストの口で開くとき（web/ui/data/settings-connections.mjs）
+  const claudeAccounts = createClaudeAccountsStore({ ...dependencies.loginHost, cmd: requestHost, requests: sessionStore.connections.claude, openSettings,
     onChange: () => { forgetVocab(claudeAccounts.agent); agentConnections.invalidate(); renderAuth(); },
     isDefault: (id) => connIsDefault(claudeAccounts.agent, 'account', id),
     makeDefault: (id) => setConnDefault(claudeAccounts.agent, { account: id }),
     onAddEnd: () => agentConnections.addEnding() });
   // Claude 以外のエージェントのアカウントの設定（web/ui/data/connections/agent-accounts-store.mjs）
-  const agentAccounts = createAgentAccountsStore({ cmd: requestHost, labelOf, requests: sessionStore.connections.accounts, openSettings,
+  const agentAccounts = createAgentAccountsStore({ ...dependencies.loginHost, cmd: requestHost, labelOf, requests: sessionStore.connections.accounts, openSettings,
     onChange: backend => { forgetVocab(backend); agentConnections.invalidate(); renderAuth(); },
     isDefault: (bid, id) => connIsDefault(bid, 'account', id),
     makeDefault: (bid, id) => setConnDefault(bid, { account: id }) });
