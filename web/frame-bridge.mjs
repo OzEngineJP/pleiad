@@ -491,7 +491,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
 
   const frameApi = {
     dispose() { unsubscribe(); unmount(); },
-    settingsChanged, noteNative, noteHostChannel, listOpen, navigate,
+    settingsChanged, noteNative, listOpen, navigate,
     canGoBack: () => navHistory.canBack(), goBack,
     canGoForward: () => navHistory.canForward(), goForward,
     async openPlusBrowserSettings(section, kind, tenantId, tab) {
