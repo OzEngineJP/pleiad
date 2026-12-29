@@ -33,8 +33,11 @@ concurrency:
   group: test-${{ github.event_name }}-${{ (inputs.source_sha && github.run_id) || github.event.schedule || ((github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/integ/') || startsWith(github.ref, 'refs/heads/release/')))) && github.ref) || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/integ/') || startsWith(github.ref, 'refs/heads/release/'))) }}
 
-# 手動実行・新規ブランチ・タグでは直前の版と比べる。
 env:
+  # コードの取得はふつう 30 秒以内。まれに通信が止まったまま job の制限時間を使い切るので、60 秒ほとんど進まなければ切り、actions/checkout に取り直させる
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '60'
+  # 手動実行・新規ブランチ・タグでは直前の版と比べる。
   # PR はマージ結果の第 1 親と比べる。イベントの base.sha は取り込み先が進む前の値を指すことがある。
   PLEIAD_TEST_UI_LINT_BASE: ${{ github.event.merge_group.base_sha || (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || 'HEAD^1' }}
 
