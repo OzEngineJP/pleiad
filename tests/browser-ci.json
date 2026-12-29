@@ -60,6 +60,7 @@
   "delegation-plus.mjs": 6,
   "drawer-stays-open.mjs": 9,
   "drawer-swipe.mjs": 40,
+  "external-html.mjs": 3,
   "file-menu.mjs": 15,
   "first-location.mjs": 5,
   "git-panel-load.cjs": {"seconds": 91, "seed": "tests/browser/git-panel-load-seed.mjs"},
