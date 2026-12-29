@@ -483,6 +483,7 @@ select.hk-input{border:0;border-radius:var(--r-m);font:inherit;font-size:var(--f
 .cx-ags{flex:none;display:grid;grid-template-columns:repeat(6,28px);gap:4px}
 /* 押せるマスが無い行（.empty）も同じ幅にして、行のスイッチの列をそろえる（style.css の汎用の .empty の余白を打ち消す） */
 .cx-ags.empty{padding:0}
+.cx-ags.one{grid-template-columns:28px}
 .cx-ag{position:relative;display:grid;place-items:center;width:28px;height:28px;padding:0;border-radius:var(--r-s);background:transparent;cursor:pointer;
   transition:background-color var(--dur-fast) var(--ease-out)}
 .cx-ag .mk{display:block;width:16px;height:16px;fill:currentColor;color:var(--ink)}
@@ -544,6 +545,7 @@ select.hk-input{border:0;border-radius:var(--r-m);font:inherit;font-size:var(--f
   .cx-row.ag{flex-wrap:wrap}
   .cx-ags{flex:1 0 100%;justify-content:end;grid-template-columns:repeat(6,40px)}
   .cx-ags:is(.empty,.solo){display:none}
+  .cx-ags.one{grid-template-columns:40px}
   .cx-ag{width:40px;height:40px}
   .cx-ag .mk{width:20px;height:20px}
   .cx-ag .lk{right:0;bottom:0}

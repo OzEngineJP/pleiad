@@ -14,14 +14,20 @@ import { contextFindings } from './context-findings.mjs';
 import { readUnprotected } from './protected-path.mjs';
 import { t } from './i18n.mjs';
 import { AGENTS, agentOf } from './backends/agents.mjs';
+import { managedBackendIds } from './backends/host-policy.mjs';
 
 const MAX_TEXT = 256 * 1024;
 const NAME = /^[a-zA-Z0-9_.-]{1,128}$/;
 /** エージェント任せのとき、そのエージェントが読む指示の探す形式（core/context-scan.mjs の sources） */
 // エージェントが自分で読む読み込み元（エージェントの記述の contextSources）
 const nativeSources = (agent) => agentOf(agent)?.contextSources ?? null;
-/** エージェントの設定に MCP を登録できるエージェントと、その読み込み元（common は MCP を持たない） */
-const mcpAgents = () => Object.entries(AGENTS).map(([id, a]) => [id, (a.contextSources ?? []).filter((s) => s !== 'common')]).filter(([, s]) => s.length);
+/**
+ * エージェントの設定に MCP を登録できるエージェントと、その読み込み元（common は MCP を持たない）。
+ * クラウドのホストで選べるエージェント（Pleiad Agent）は自分では MCP の設定を読まないので、読み込み元なしで足す
+ * （一覧の列と、登録の追加で書くエージェントに入る。core/ops/context.mjs）
+ */
+const mcpAgents = () => [...Object.entries(AGENTS).map(([id, a]) => [id, (a.contextSources ?? []).filter((s) => s !== 'common')]).filter(([, s]) => s.length),
+  ...(managedBackendIds ?? []).map((id) => [id, []])];
 
 /**
  * エージェント任せの指示の探索の正本。そのエージェントが読む規則（エージェントの記述の contextSources）で探し、
