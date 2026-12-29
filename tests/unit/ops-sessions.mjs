@@ -4,7 +4,7 @@
 //   - sessions.setTitle / setStatus: AI は sessionId を省けば自分の会話・人間は省けない・見つからない会話
 //   - settings.*: human-only は agent に出ない・値の既定・危険度の riskOf（広げる向きだけ guarded）
 //   - delegation.*: 本文を載せない一覧・offset で読む結果
-import { registry } from '../../core/ops/index.mjs';
+import { registry, createRegistry, defineOp } from '../../core/ops/index.mjs';
 import { OpError } from '../../core/ops/registry.mjs';
 import { MESSAGE_BODY_MAX, LIST_DEFAULT, LIST_MAX, READ_CHARS_DEFAULT, READ_CHARS_MAX, READ_SIDE_MAX, READ_TOTAL_MAX, decodeCursor, listRowOf, pageSessions, readWindow } from '../../core/ops/sessions.mjs';
 import { settings } from '../../core/ops/settings.mjs';
@@ -98,11 +98,11 @@ export default async function (t) {
   const aggregateMasker = createSecretMasker();
   aggregateMasker.set([aggregateSecret]);
   const aggregateMessages = [
-    ...Array.from({ length: 4 }, (_, i) => ({ uuid: `a${i}`, role: 'assistant', text: 'x'.repeat(8000), at: null })),
-    { uuid: 'a4', role: 'assistant', text: 'x'.repeat(7990) + aggregateSecret + ' tail', at: null },
+    ...Array.from({ length: 5 }, (_, i) => ({ uuid: `a${i}`, role: 'assistant', text: 'q'.repeat(7000), at: null })),
+    { uuid: 'a5', role: 'assistant', text: 'q'.repeat(4990) + aggregateSecret + ' tail more', at: null },
   ];
-  const aggregateCut = JSON.stringify(readWindow(aggregateMessages, { messageId: 'a4', before: 4, after: 0, maxChars: 8000, masker: aggregateMasker }));
-  t.ok('合計の上限で切る前にも伏せ、値の前半・後半を残さない', aggregateCut.includes('***') && !aggregateCut.includes(aggregateSecret.slice(0, 8)) && !aggregateCut.includes(aggregateSecret.slice(-8)), aggregateCut.slice(-200));
+  const aggregateCut = JSON.stringify(readWindow(aggregateMessages, { messageId: 'a5', before: 5, after: 0, maxChars: 8000, masker: aggregateMasker }));
+  t.ok('合計の上限で切る前にも伏せ、値の前半・後半を残さない', aggregateCut.includes('*** tail m') && !aggregateCut.includes(aggregateSecret.slice(0, 8)) && !aggregateCut.includes(aggregateSecret.slice(-8)), aggregateCut.slice(-200));
 
   // ---- invoke: 偽の依存（会話の本体はサーバーが渡す）
   const human = { by: 'human', via: 'ui', local: true };
@@ -169,6 +169,55 @@ export default async function (t) {
   const ro = await registry.invoke(agent('me'), 'sessions.setTitle', { title: 'x' }, { ...deps, modeOf: async () => ({ scope: 'readonly', autonomy: 'ask' }) });
   t.ok('読み取り専用の会話の AI は題を変えられない（READ_ONLY_MODE）。読むのは通る', ro.code === 'READ_ONLY_MODE'
     && (await registry.invoke(agent('me'), 'sessions.list', {}, { ...deps, modeOf: async () => ({ scope: 'readonly', autonomy: 'ask' }) })).ok);
+
+  // ---- 共通の返り口と、会話の文を切る操作
+  const value = 'fabricated-value-for-reading-tests';
+  const mask = createSecretMasker();
+  mask.set([value]);
+  const heading = { title: value };
+  const front = 'm'.repeat(80) + value + ' end';
+  const workDeps = { ...deps, secretMaskForActor: async () => mask,
+    sessions: { ...sessionsDep, list: async () => [row('a', heading)], get: async () => ({ row: row('a', heading) }),
+      read: async () => [{ role: 'assistant', text: front }] },
+    sessionWork: {
+      background: async () => ({ task: { output: 'start' + value + 'o'.repeat(80), command: 'x'.repeat(101) } }),
+      backgroundTasks: async () => [{ ...heading, command: value }],
+      subagents: async () => [{ agentId: 'sub', description: value }],
+      readSubagent: async () => ({ agentId: 'sub', sessionId: 'a', prompt: front, messages: [{ role: 'assistant', text: front }] }),
+    },
+    channels: { get: async () => heading, threadIndex: async () => ({ threads: [heading] }), read: async () => ({ posts: [{ text: value }] }) },
+    delegation: { get: () => ({ taskId: 't', result: value }), instructions: () => ({ taskId: 't', instructions: [{ text: 'i'.repeat(990) + value }] }) },
+    conversations: { outbox: async () => [{ args: { text: 'p'.repeat(480) + value } }, { args: { prompt: 'p'.repeat(499) + value } }] },
+  };
+  const readAsAgent = (id, args) => registry.invoke(agent('me'), id, args, workDeps).then(r => r.result);
+  const fresh = createRegistry({ ops: [defineOp({ ...readOp, id: 'example.read', summary: 'agent:ops.example.read.summary',
+    handler: () => ({ nested: [heading] }) })] });
+  const sample = p => fresh.invoke(p, 'example.read', { sessionId: 'a' }, workDeps);
+  t.ok('新しい読み取りにも共通の伏せ字を適用し、画面は送信時に任せる',
+    (await sample(agent('me'))).result.nested[0].title === '***' && (await sample(human)).result.nested[0].title === value);
+  for (const [id, args] of [
+    ['sessions.list', {}], ['sessions.get', { sessionId: 'a' }], ['sessions.subagents', { sessionId: 'a' }],
+    ['channels.get', { channelId: 'c' }], ['channels.threads', {}], ['delegation.status', { taskId: 't' }],
+  ]) {
+    const shown = JSON.stringify(await readAsAgent(id, args));
+    t.ok(id + ' に共通の伏せ字を適用する', shown?.includes('***') && !shown.includes(value), shown);
+  }
+  const backgroundList = await readAsAgent('sessions.background', { sessionId: 'a' });
+  t.ok('裏の作業一覧の題とコマンド', backgroundList.tasks[0].title === '***' && backgroundList.tasks[0].command === '***');
+  const bg = await readAsAgent('sessions.background', { sessionId: 'a', taskId: 'b1', maxChars: 100 });
+  t.ok('裏の作業の出力は伏せた後の末尾を返す', bg.task.output === 'start***' + 'o'.repeat(80) && bg.task.command.length === 100 && bg.task.truncated);
+  const sub = await readAsAgent('sessions.readSubagent', { sessionId: 'a', agentId: 'sub', maxChars: 100 });
+  const expected = 'm'.repeat(80) + '*** end';
+  t.ok('子の依頼と発言は伏せた後の字数で返す', sub.prompt === expected && sub.messages[0].text === expected && !sub.messages[0].truncated);
+  const pending = await readAsAgent('sessions.listMessages', { sessionId: 'a' });
+  t.ok('送信待ちの本文は伏せた後の字数で返す', pending.messages[0].text === 'p'.repeat(480) + '***' && !pending.messages[0].truncated
+    && pending.messages[1].text === 'p'.repeat(499) + '*' && pending.messages[1].truncated);
+  const instructions = await readAsAgent('delegation.instructions', { taskId: 't' });
+  t.ok('委譲の指示は伏せた後の字数で返す', instructions.instructions[0].text === 'i'.repeat(990) + '***' && !instructions.instructions[0].truncated);
+  const voice = (id, args) => registry.invoke(human, id, args, { ...workDeps, secretMask: mask }).then(r => r.result);
+  t.ok('音声入力の会話と投稿は読み取り時に伏せる',
+    (await voice('sessions.read', { sessionId: 'a', maxChars: 100 })).messages[0].text === expected
+    && (await voice('channels.read', { channelId: 'c' })).posts[0].text === '***');
 
   // ---- 設定
   const prefs = { chromeIdleCloseMinutes: 37, memoryLearnAt: '03:30', agentSitePermissions: [{ origin: 'https://a.example', mode: 'always', token: 'SECRET-X' }], mode: 'bypass' };

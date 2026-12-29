@@ -38,6 +38,13 @@ export function pageOf(ctx, items, { limit = PAGE_DEFAULT, cursor } = {}) {
 /** 長い文字列を切る（AI が 1 回で読む量を抑える。切ったら truncated で知らせる側が使う） */
 export const clip = (text, max) => { const s = String(text ?? ''); return s.length > max ? s.slice(0, max) : s; };
 
+/** AI への返りで、切る前にその読み手用の伏せ字を掛ける。字数・truncated・続きの位置は伏せた後の本文で数える */
+export function clipText(ctx, value, max) {
+  const raw = String(value ?? '');
+  const text = ctx.secretMask ? ctx.secretMask.json(raw) : raw;
+  return { text: clip(text, max), truncated: text.length > max };
+}
+
 /** 承認モード・アカウント・接続先など、人だけが決める項目を AI・CLI が渡したら断る（権限を広げる向きなので、画面での操作へ誘導する） */
 export function humanOnlyFields(ctx, args, fields) {
   if (ctx.principal.by === 'human') return;

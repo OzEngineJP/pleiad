@@ -365,10 +365,13 @@ export function createRegistry({ ops = [], settings = [] } = {}) {
       if (risk !== 'read') await deps.audit?.({ op: op.id, risk, reason: verdict.reason, actor, sessionScope: op.scope });
       try {
         // 画面（人）には、画面が読む全量の形を返せる（uiHandler）。AI・CLI は handler の、件数と字数に上限のある形
+        // AI と外部モデルには、切る処理と返り口で同じ一覧を使う。画面は送信時に伏せる。
+        if (principal.by === 'agent') ctx.secretMask = await deps.secretMaskForActor?.(actor);
         const handle = () => op.uiHandler && principal.by === 'human' ? op.uiHandler(ctx, parsed.data) : op.handler(ctx, parsed.data);
         const result = principal.by === 'agent' && sessionId && deps.withSessionWrite
           ? await deps.withSessionWrite(sessionId, handle) : await handle();
-        return { ok: true, result: op.humanSecretOutput && principal.by === 'human' && principal.via === 'ui' ? result : maskOutput(result ?? null), decision: verdict.decision };
+        const shown = ctx.secretMask ? ctx.secretMask.deep(result) : result;
+        return { ok: true, result: op.humanSecretOutput && principal.by === 'human' && principal.via === 'ui' ? result : maskOutput(shown ?? null), decision: verdict.decision };
       } catch (err) {
         if (err instanceof OpError) return { ok: false, code: err.code, error: err.message, decision: verdict.decision };
         throw err;

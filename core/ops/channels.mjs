@@ -354,9 +354,7 @@ export const channelOps = [
       const where = await homeArgs(ctx, args);
       // 一時チャットにまだ投稿が無い（実体を作っていない）: 空の流れ
       if (!where) return { posts: [], threads: [], summaries: {}, nextBefore: null };
-      const masker = await ctx.secretMaskForActor?.(ctx.actor);
-      const result = await run(ctx, () => ctx.channels.read({ ...where, uid: viewerUid(ctx) }));
-      return masker ? masker.deep(result) : result;
+      return run(ctx, () => ctx.channels.read({ ...where, uid: viewerUid(ctx) }));
     },
   }),
   defineOp({
@@ -615,11 +613,7 @@ export const channelOps = [
     }),
     output: z.object({ hits: z.array(z.unknown()) }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['channels', 'search'], positional: ['query'] } },
-    handler: async (ctx, args) => {
-      const masker = await ctx.secretMaskForActor?.(ctx.actor);
-      const result = await run(ctx, () => ctx.channels.search(args, { visible: channelFilter(ctx), masker }));
-      return masker ? masker.deep(result) : result;
-    },
+    handler: (ctx, args) => run(ctx, () => ctx.channels.search(args, { visible: channelFilter(ctx), masker: ctx.secretMask })),
   }),
 
   defineOp({

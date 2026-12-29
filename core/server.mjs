@@ -4889,7 +4889,7 @@ function dictationPolish({ scope, local = false, screen = null }) {
     const read = (workspaceId) => async (opId, input) => {
       if (input.sessionId && !await readable(input.sessionId)) throw new Error('not readable');
       const result = await opsRegistry.invoke({ by: 'human', via: 'ui', local }, opId, input,
-        opsDeps(currentLocale(), { workspaceId, nonOwner: isNonOwnerScope(scope), actor: actorOf(scope), browserUid: scope?.uid }));
+        { ...opsDeps(currentLocale(), { workspaceId, nonOwner: isNonOwnerScope(scope), actor: actorOf(scope), browserUid: scope?.uid }), secretMask: secretMasker });
       if (!result.ok) throw new Error(result.code ?? 'failed');
       return result.result;
     };
@@ -6833,8 +6833,8 @@ function makeEmit(turn) {
         && (turn.backend.subagentTools ?? []).includes(event.name)) {
       // 依頼文の全体とモデルも覚える。依頼文は会話を読む画面の最初の発言に、モデルは記録にモデルが無い子の一覧の表示に使う
       turn.taskHints.set(event.id, {
-        label: String(event.input?.description ?? event.input?.prompt ?? "").slice(0, 120),
-        prompt: typeof event.input?.prompt === "string" ? event.input.prompt.slice(0, 20_000) : null,
+        label: beforeCut(String(event.input?.description ?? event.input?.prompt ?? "")).slice(0, 120),
+        prompt: typeof event.input?.prompt === "string" ? (event.input.prompt.length > 20_000 ? beforeCut(event.input.prompt).slice(0, 20_000) : event.input.prompt) : null,
         model: typeof event.input?.model === "string" && event.input.model ? event.input.model : null,
       });
     }
@@ -7572,7 +7572,7 @@ const opsApp = {
   searchSessions: (input, options) => searchSessionsIn(input, undefined, options),
   // 一時チャットの流れ（sessions.roots）: bot の会話・委譲の子・未送信を除いた会話を新しい順に。頭は検索の写しから（会話の本文を読み直さない）
   // workspaceId（2 つ目）は opsAppIn が渡す（そのワークスペースの会話だけ）
-  sessionRoots: async ({ before, limit = ROOTS_DEFAULT } = {}, workspaceId = undefined) => {
+  sessionRoots: async ({ before, limit = ROOTS_DEFAULT } = {}, masker = secretMasker, workspaceId = undefined) => {
     const rows = (await sessionList({ limit: 500, track: false, workspaceId })).filter((r) => !r.bot && !r.delegation && !r.unsent && Number.isFinite(r.lastModified))
       .filter((r) => !before || r.lastModified < before).sort((a, b) => b.lastModified - a.lastModified);
     const page = rows.slice(0, Math.min(limit, ROOTS_MAX));
@@ -7580,7 +7580,7 @@ const opsApp = {
       roots: await Promise.all(page.map(async (r) => {
         const o = await sessionSearch.outline(r.id);
         return { sessionId: r.id, title: r.title && r.title !== '(no title)' ? r.title : '', lastModified: r.lastModified, createdAt: r.createdAt ?? null,
-          first: o?.first ? { uuid: o.first.uuid, at: o.first.at ?? null, text: beforeCut(o.first.text).slice(0, ROOT_TEXT_MAX) } : null, count: o?.count ?? null };
+          first: o?.first ? { uuid: o.first.uuid, at: o.first.at ?? null, text: masker.json(o.first.text).slice(0, ROOT_TEXT_MAX) } : null, count: o?.count ?? null };
       })),
       nextBefore: rows.length > page.length ? page.at(-1).lastModified : null,
     };
@@ -7624,7 +7624,7 @@ const opsApp = {
 const opsAppIn = (workspaceId) => workspaceId === undefined ? opsApp : {
   ...opsApp,
   searchSessions: (input, options) => searchSessionsIn(input, workspaceId, options),
-  sessionRoots: (input) => opsApp.sessionRoots(input, workspaceId),
+  sessionRoots: (input, masker) => opsApp.sessionRoots(input, masker, workspaceId),
   sentMessages: (input) => opsApp.sentMessages(input, workspaceId),
   running: (input) => opsApp.running(input, workspaceId),
 };
@@ -8255,7 +8255,7 @@ async function suggestWritableTitleOf(args) {
   const gist = messages
     .filter((m) => m.text)
     .slice(0, 6)
-    .map((m) => m.role === "user" ? agentT(lng, 'title.request', { text: textForTitleModel(m.text).slice(0, 600) }) : agentT(lng, 'title.response', { text: m.text.slice(0, 600) }))
+    .map((m) => m.role === "user" ? agentT(lng, 'title.request', { text: textForTitleModel(beforeCut(m.text)).slice(0, 600) }) : agentT(lng, 'title.response', { text: beforeCut(m.text).slice(0, 600) }))
     .join(NL + NL);
   if (!gist) throw new Error(t('title.noContent'));
 
@@ -8288,7 +8288,7 @@ async function suggestWritableTitleOf(args) {
   }
 
   // JSON なら title を、文なら前置き・見出し・注釈の行を外した題の行を選ぶ（前後の鉤括弧・クオートも落とす。core/title-pick.mjs）
-  title = parseTitleReply(title);
+  title = parseTitleReply(beforeCut(title));
   if (!title) throw new Error(t('title.empty'));
   return { title };
 }
@@ -10206,12 +10206,12 @@ const opsSessionWork = {
       ...(await subagentStateOf(backend, sessionId, id)) })));
     return { total: ids.length, children };
   },
-  subagents: async (sessionId) => {
+  subagents: async (sessionId, masker) => {
     const backend = await resolveBackendForSession(sessionId);
     if (!backend?.listSubagents) return [];
     const ids = await backend.listSubagents(sessionId).catch(() => []);
     return Promise.all(ids.map(async (id) => ({ agentId: id, origin: backend.getSubagentOrigin ? await backend.getSubagentOrigin(sessionId, id).catch(() => null) : null,
-      description: await subagentHeading(backend, sessionId, id),
+      description: await subagentHeading(backend, sessionId, id, masker),
       ...(await subagentStateOf(backend, sessionId, id)) })));
   },
 };
@@ -10230,11 +10230,11 @@ async function recordedSubagentCall(sessionId, toolId) {
   return null;
 }
 /** サブエージェントの見出し: 最初の発言の最初の行（120 字まで。読めなければ null） */
-async function subagentHeading(backend, sessionId, id) {
+async function subagentHeading(backend, sessionId, id, masker = secretMasker) {
   if (typeof backend.getSubagentMessages !== 'function') return null;
   const msgs = await backend.getSubagentMessages(sessionId, id, { limit: 5 }).catch(() => []);
   const said = msgs.map((m) => m.text).find(Boolean);
-  return said ? String(said).split(/\r?\n/).find(Boolean)?.slice(0, 120) ?? null : null;
+  return said ? masker.json(String(said)).split(/\r?\n/).find(Boolean)?.slice(0, 120) ?? null : null;
 }
 /** サブエージェントの状態（取れないエージェントは null） */
 async function subagentStateOf(backend, sessionId, id) {
@@ -10520,20 +10520,25 @@ function opsDelegation() {
  * 値そのものは返さず、作った masker の中にだけ持つ。
  */
 async function secretMaskForActor(actor) {
-  const masker = createSecretMasker();
-  let all = secretMasker.values;
-  try { all = await secrets.maskValues(); } catch { /* 読めなければ送る口の今の一覧（無ければ空ではなく全部に倒せない） */ }
+  let all;
+  try { all = await secrets.maskValues(); }
+  catch { return secretMasker; } // 台帳を読めないときは、送信に使う直近の一覧を全件伏せる
   let hide = all;
   if (actor?.by === 'agent' && actor.sessionId) {
     const row = await store.get(actor.sessionId).catch(() => null);
-    if (row?.cwd) {
-      const read = await readScopedSecrets(actor.sessionId, row.cwd, false);
+    // 秘密情報を受け取れるエージェントの会話だけ、渡している値を残す。それ以外（受け取れない・場所や値を決められない）は全部伏せる
+    const turn = runtime.turns.get(actor.sessionId);
+    const canReceive = turn ? turn.secretsEnabled : row?.backend && getBackend(row.backend)?.capabilities?.secrets;
+    const cwd = turn ? turn.info.cwd : row?.cwd;
+    if (cwd && canReceive) {
+      const read = await readScopedSecrets(actor.sessionId, cwd, false);
       if (!read.failed) {
         const passed = new Set(Object.values(read.vars ?? {}).filter((value) => typeof value === 'string'));
         hide = all.filter((value) => !passed.has(value));
       }
     }
   }
+  const masker = createSecretMasker();
   masker.set(hide);
   return masker;
 }

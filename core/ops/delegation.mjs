@@ -3,7 +3,7 @@
 import { z } from 'zod';
 import { agentT } from '../i18n.mjs';
 import { defineOp, OpError } from './registry.mjs';
-import { clip, fromHost, humanOnlyFields, pageOf, PAGE_MAX } from './host.mjs';
+import { clipText, fromHost, humanOnlyFields, pageOf, PAGE_MAX } from './host.mjs';
 import { instructionView } from '../../web/task-instructions.mjs';
 import { plusIdentityShown } from './plus.mjs';
 import { GROUPS, joinRecords, summarizeRecords } from '../delegation-stats.mjs';
@@ -286,7 +286,7 @@ export const delegationOps = [
       if (!r) throw new OpError('TASK_NOT_FOUND', agentT(ctx.locale, 'ops.errors.TASK_NOT_FOUND', { id: taskId }));
       const { total, items, next } = pageOf(ctx, [...r.instructions].reverse(), page);
       return { taskId: r.taskId, revision: r.revision, total, next,
-        instructions: items.map((x) => ({ id: String(x.id), at: x.at ?? null, state: String(x.state ?? ''), text: clip(x.text, INSTRUCTION_CHARS), truncated: String(x.text ?? '').length > INSTRUCTION_CHARS })) };
+        instructions: items.map((x) => ({ id: String(x.id), at: x.at ?? null, state: String(x.state ?? ''), ...clipText(ctx, x.text, INSTRUCTION_CHARS) })) };
     },
     uiHandler: (ctx, { taskId }) => {
       const r = ctx.delegation.instructions(taskId);

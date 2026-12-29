@@ -9,6 +9,7 @@ import { isInternalConversationMeta } from '../channels/types.mjs';
 import { isAutomatedOrigin } from '../external-origin.mjs';
 import { defineOp, OpError } from './registry.mjs';
 import { CHILD_HOSTS_MAX, normalizeChildHosts } from '../remote/agent-protocol.mjs';
+import { beforeCut } from '../../web/before-cut.mjs';
 import { slimRow } from '../session-list-delta.mjs';
 
 const D = (id, key) => `agent:ops.sessions.${id}.${key}`;
@@ -149,7 +150,7 @@ export function readWindow(messages, { messageId, before = READ_SIDE_DEFAULT, af
     if (budget <= 0) { stoppedAt = i; break; }
     const m = list[i];
     // 返す本文は、1 件の字数と合計の字数で切る前に伏せる（値の途中で切れた前半・後半を残さない）
-    const full = masker ? masker.json(String(m.text ?? '')) : String(m.text ?? '');
+    const full = masker ? masker.json(String(m.text ?? '')) : beforeCut(String(m.text ?? ''));
     const text = full.slice(0, Math.min(maxChars, budget));
     budget -= text.length;
     const tools = Array.isArray(m.toolCalls) ? m.toolCalls.map((c) => c?.name).filter(Boolean) : [];
@@ -231,9 +232,7 @@ const searchOps = [
     // サーバーが ctx.app.searchSessions（core/session-search.mjs の search）を渡す。壊れた入力（語が多すぎる・cursor）は INVALID にする
     handler: async (ctx, args) => {
       try {
-        const masker = await ctx.secretMaskForActor?.(ctx.actor);
-        const result = await ctx.app.searchSessions(args, { maskValues: masker?.values });
-        return masker ? masker.deep(result) : result;
+        return await ctx.app.searchSessions(args, { maskValues: ctx.secretMask?.values });
       } catch (e) {
         if (e instanceof TypeError || e instanceof RangeError) throw new OpError('INVALID', e.message);
         throw e;
@@ -269,7 +268,7 @@ const searchOps = [
     output: z.object({ roots: z.array(z.object({ sessionId: z.string(), title: z.string(), lastModified: z.number(), createdAt: z.union([z.string(), z.number()]).nullable(),
       first: z.object({ uuid: z.string(), at: z.string().nullable(), text: z.string() }).nullable(), count: z.number().int().nullable() })), nextBefore: z.number().nullable() }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['sessions', 'roots'] } },
-    handler: (ctx, args) => ctx.app.sessionRoots(args),
+    handler: (ctx, args) => ctx.app.sessionRoots(args, ctx.secretMask),
   }),
 ];
 
@@ -376,8 +375,7 @@ export const sessionOps = [
       const messages = await ctx.sessions.read(id, { includeInternal: Boolean(includeInternal) });
       if (messages === null) throw missing(ctx, id);
       try {
-        const masker = await ctx.secretMaskForActor?.(ctx.actor);
-        return { sessionId: id, ...readWindow(messages, { ...window, masker }) };
+        return { sessionId: id, ...readWindow(messages, { ...window, masker: ctx.secretMask }) };
       } catch (e) { if (e instanceof OpError && e.code === 'MESSAGE_NOT_FOUND') throw new OpError('MESSAGE_NOT_FOUND', agentT(ctx.locale, 'ops.errors.MESSAGE_NOT_FOUND', { id: window.messageId })); throw e; }
     },
   }),

@@ -19,6 +19,7 @@ import { createDevinMapper, MAX_DEVIN_TOOL_CHARS } from '../../core/backends/dev
 import { createSecretMasker } from '../../core/secret-mask.mjs';
 import { setBeforeCut } from '../../web/before-cut.mjs';
 import { firstLineExcerpt, replyExcerpt } from '../../web/channels/reply-excerpt.mjs';
+import { threadTitle, THREAD_TITLE_MAX } from '../../core/channels/threads.mjs';
 import { promptTitle } from '../../core/prompt-title.mjs';
 import { taskTitle } from '../../core/task-title.mjs';
 import { toolInputText } from '../../core/session-search.mjs';
@@ -61,6 +62,7 @@ function directCuts(t) {
     const excerpts = masker.json(JSON.stringify([replyExcerpt(post), firstLineExcerpt(post)]));
     t.ok('引用と通知の書き出しの切れ目に値の前半が無い', excerpts.includes('***') && !excerpts.includes(HEAD), excerpts);
     for (const [label, cut] of [
+      ['添付だけのスレッドの題', threadTitle('', { attachments: [{ name: straddle(THREAD_TITLE_MAX) }] })],
       ['会話の題', promptTitle(straddle(80, 't'))],
       ['任せた作業の題', taskTitle(null, straddle(40, 'k'))],
       ['検索の写しに持つツールの入力', toolInputText([{ input: { command: straddle(400, 'i') } }])],
@@ -140,6 +142,9 @@ export default async function (t) {
     const op = async (name, args = {}) => (await fetch(`http://127.0.0.1:${server.port}/api/ops/${name}`, {
       method: 'POST', headers: { authorization: `Bearer ${controlInfo.token}`, 'content-type': 'application/json' }, body: JSON.stringify(args),
     })).json();
+    const agentRoots = await until(() => op('sessions.roots'), v => v.result?.roots?.some(r => r.sessionId === readHolder && r.first));
+    const rootText = agentRoots.result.roots.find(r => r.sessionId === readHolder)?.first?.text ?? '';
+    t.ok('会話の書き出しにも読み手の範囲を適用する', rootText.includes(PASS_TOKEN) && rootText.includes('***') && !rootText.includes(PRIVATE_HEAD));
     const agentRead = await op('sessions.read', { sessionId: readHolder, before: 4, after: 4, maxChars: 1000 });
     const agentReadText = JSON.stringify(agentRead.result);
     t.ok('AI の読み取りは、その会話に渡している秘密を残し、渡していない秘密を伏せる',

@@ -8,7 +8,7 @@ import { agentT, t } from '../i18n.mjs';
 import { familyOf } from '../lineage.mjs';
 import { autonomyRank, modePosition, scopeRank } from '../modes.mjs';
 import { defineOp, OpError } from './registry.mjs';
-import { FAILED, fromHost, humanOnlyFields, pageOf, clip, PAGE_MAX } from './host.mjs';
+import { FAILED, fromHost, humanOnlyFields, pageOf, clip, clipText, PAGE_MAX } from './host.mjs';
 import { changeRow, listRowOf } from './sessions.mjs';
 
 const D = (id, key) => `agent:ops.sessions.${id}.${key}`;
@@ -131,9 +131,8 @@ const needSession = (id) => { if (!id) throw new OpError(FAILED, t('session.requ
 const missing = (ctx, id) => new OpError('SESSION_NOT_FOUND', agentT(ctx.locale, 'ops.errors.SESSION_NOT_FOUND', { id }));
 const mustExist = async (ctx, id) => { if (!(await ctx.sessions.get(id))) throw missing(ctx, id); };
 
-const outboxRow = (m) => {
-  const text = String(m?.args?.prompt ?? m?.args?.text ?? '');
-  return { id: String(m?.id ?? ''), status: String(m?.status ?? ''), at: m?.at ?? null, text: clip(text, OUTBOX_CHARS), truncated: text.length > OUTBOX_CHARS,
+const outboxRow = (ctx, m) => {
+  return { id: String(m?.id ?? ''), status: String(m?.status ?? ''), at: m?.at ?? null, ...clipText(ctx, m?.args?.prompt ?? m?.args?.text, OUTBOX_CHARS),
     attachments: Array.isArray(m?.args?.attached) ? m.args.attached.length : 0, error: m?.error ?? null, waiting: m?.waiting?.reason ?? null };
 };
 
@@ -416,7 +415,7 @@ export const conversationOps = [
       const id = targetOf(ctx, given);
       await mustExist(ctx, id);
       const { total, items, next } = pageOf(ctx, await ctx.conversations.outbox(id), page);
-      return { total, messages: items.map(outboxRow), next };
+      return { total, messages: items.map((m) => outboxRow(ctx, m)), next };
     },
     uiHandler: (ctx, { sessionId: id }) => ctx.conversations.outbox(id),
   }),
