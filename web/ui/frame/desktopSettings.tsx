@@ -86,8 +86,8 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
     return () => <>
       {device && saves('appearance', <AppearanceSettings source={device.appearance} t={t} />)}
       {input && saves('input', <InputSettings source={input} t={t} />)}
-      {device ? <GeneralSettings source={device.general} t={t}>{memory && <MemorySettings source={memory} t={t} />}</GeneralSettings>
-        : memory && <MemorySettings source={memory} t={t} />}
+      {saves('general', device ? <GeneralSettings source={device.general} t={t}>{memory && <MemorySettings source={memory} t={t} />}</GeneralSettings>
+        : memory && <MemorySettings source={memory} t={t} />)}
     </>;
   });
   if (notifications) page('notify', async () => {

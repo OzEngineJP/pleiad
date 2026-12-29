@@ -253,12 +253,19 @@ export function createClientSettings(dependencies) {
       transport: { request: requestHost, subscribe: transport.subscribe }, accounts: sessionStore.connections, navigate: frame.navigate,
     });
     settingsTransport = { request: settingsConnection.requestFor('voice'), subscribe: transport.subscribe };
+    // bot の電源も、止まっているクラウドでは保存値を読み、ほかの行と同じ待ちで保存する
+    const { stopped } = settingsConnection;
+    const power = (op, args) => settingsConnection.requestFor('general')('invoke', { op, args: { key: 'botEnabled', ...args } }).then(result => result.value);
+    const botPower = stopped && botEnablement ? {
+      read: () => stopped.getSnapshot().stopped ? power('settings.get') : botEnablement.read(),
+      write: value => power('settings.set', { value }),
+    } : botEnablement;
     deviceSettings = createDeviceSettings({
       transport: settingsTransport, connection: settingsConnection,
       initialLocale: state.locale, initialTheme: savedTheme(), initialPrefs: state.prefs, applyTheme,
       loginItem: !remoteBridge(window) ? desktopBridge(window)?.loginItem : undefined,
       platform: desktopBridge(window)?.platform,
-      botEnablement,
+      botEnablement: botPower,
     });
     autoCompactionSettings = createAutoCompactionSettings(settingsTransport, { prefs: state.prefs, backends: state.backends });
     memorySettings = { power: deviceSettings.general };

@@ -162,5 +162,24 @@ test('settings on a stopped personal cloud', { timeout: 150_000 }, async t => {
   assert.equal((await instruction()).on, true);
   await row.locator('[data-agent="pleiad-agent"][aria-pressed=false]:not([aria-busy=true])').waitFor();
   assert.equal(wakes.length, 6);
+
+  // bot の電源も、止まっている間に保存値が出て、失敗の理由と「もう一度」を行に出す。
+  const botOn = async () => (await cloud.client.cmd('invoke', { op: 'settings.get', args: { key: 'botEnabled' } })).value;
+  await cloud.client.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
+  await start();
+  await go('general');
+  const bot = section('general').getByRole('switch', { name: 'bot を使う' });
+  await until(async () => await bot.isEnabled() && await bot.getAttribute('aria-checked') === 'true', 'saved bot power on a stopped cloud');
+  await bot.click();
+  assert.equal(await bot.getAttribute('aria-busy'), 'true');
+  assert.equal(await bot.getAttribute('aria-checked'), 'false');
+  await wake(6, false);
+  await again('general').waitFor();
+  assert.equal(await section('general').locator('[role=alert]').count(), 1);
+  assert.equal(await bot.getAttribute('aria-checked'), 'true');
+  await again('general').click();
+  await wake(7, true);
+  await until(async () => await botOn() === false, 'saved bot power');
+  await until(async () => await bot.getAttribute('aria-busy') !== 'true' && await bot.getAttribute('aria-checked') === 'false', 'bot power shown after the wake');
   assert.deepEqual(errors, []);
 });

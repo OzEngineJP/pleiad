@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { createDeviceSettings } from '../../data/device-settings.mjs';
 import { SettingRow } from '../../patterns/SettingRow';
+import { useSettingChanges } from '../../patterns/SettingSave';
 import type { Translate } from '../types';
 
 export interface MemorySettingsSource {
@@ -12,21 +13,22 @@ export interface MemorySettingsSource {
 export function MemorySettings({ source, t }: { source: MemorySettingsSource; t: Translate }) {
   const { power } = source;
   const { botEnabled } = useSyncExternalStore(power.subscribe, power.getSnapshot);
+  const { stopped, revision } = useSettingChanges();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => { void power.refreshBot(); }, [power]);
+  useEffect(() => { void power.refreshBot(); }, [power, stopped, revision]);
 
   async function change(enabled: boolean) {
     setBusy(true);
     setError('');
     try { await power.setBot(enabled); }
-    catch (e) { setError(String((e as Error).message)); }
+    catch (e) { if (!(e as { settingFailed?: boolean }).settingFailed) setError(String((e as Error).message)); }
     finally { setBusy(false); }
   }
 
   return <>
     <SettingRow item="botEnabled" label={t('settings.memory.botEnabled')}
-      toggle={{ checked: botEnabled === true, disabled: busy || typeof botEnabled !== 'boolean', onChange: () => void change(botEnabled !== true) }} />
+      toggle={{ checked: botEnabled === true, disabled: busy || typeof botEnabled !== 'boolean', onChange: next => void change(next) }} />
     {error && <p className="setting-error" role="alert">{error}</p>}
   </>;
 }
