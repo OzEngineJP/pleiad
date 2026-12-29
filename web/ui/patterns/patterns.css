@@ -77,6 +77,20 @@
   pointer-events: none;
 }
 
+/* 面の無いボタンが行・節の見出しの最後に来たら、内側の余白のぶん外へ出し、字・絵の右端をスイッチや選択欄とそろえる。
+   画面ごとの CSS が自分の余白に合わせて上書きできるよう、強さは .btn と同じにする */
+:where(.setting-row-actions) > .btn:where(:last-child:not(.btn-quiet, .btn-primary, .btn-icon)) {
+  margin-right: -12px;
+}
+
+:where(.setting-section-actions) > .btn:where(:last-child:not(.btn-quiet, .btn-primary, .btn-icon)) {
+  margin-right: -10px;
+}
+
+:where(.setting-row-actions, .setting-section-actions) > .btn-icon:where(:last-child:not(.btn-quiet, .btn-primary)) {
+  margin-right: -7px;
+}
+
 .setting-row-reset.btn-icon {
   width: 28px;
   height: 28px;
@@ -219,14 +233,10 @@
   margin-left: auto;
 }
 
-/* 見出しの右端の字のボタンは見出しと同じ小ささにし、字の右端を行の右端に揃える */
-.setting-section-actions > .btn:not(.btn-icon) {
+.setting-section-actions > .btn:where(:not(.btn-icon)) {
+  min-height: 30px;
   padding: 3px 10px;
   font-size: var(--fs-s);
-}
-
-.setting-section-actions > .btn:not(.btn-icon):last-child {
-  margin-right: -10px;
 }
 
 /* 節の中の一行の補足（行の無いときの文・出典など） */
@@ -250,7 +260,7 @@
     font-size: var(--fs-meta);
   }
 
-  .setting-section-actions > .btn:not(.btn-icon) {
+  .setting-section-actions > .btn:where(:not(.btn-icon)) {
     min-height: 40px;
   }
 }
