@@ -19,7 +19,13 @@ export default async function (t) {
   const hold = { write: null };
   const efforts = { efforts: {}, ready: () => true, fresh: () => true, adopt: async () => true };
   const controls = createWorkControls({
-    row: (id) => rows.get(id), item: (id) => (id === 'c3' ? { worktree: { origin: '/repo', branch: 'ply/x', path: '/repo.wt/x' } } : null), pending: () => null,
+    row: (id) => rows.get(id),
+    item: (id) => ({
+      c2: { backend: 'codex', mode: 'yolo' },
+      c3: { worktree: { origin: '/repo', branch: 'ply/x', path: '/repo.wt/x' } },
+      c4: { backend: 'codex' },
+    })[id] ?? null,
+    pending: () => null,
     backends: () => [{ id: 'claude' }, { id: 'codex' }], labelOf: (id) => id,
     vocab: (backend, account) => ({ models: { '': {}, opus: {} }, modes: { default: {}, plan: {} }, tag: `${backend}/${account}` }),
     loadVocab: async (...a) => { vocabAsked.push(a); },
@@ -46,6 +52,13 @@ export default async function (t) {
   t.ok('互換の接続先を選んでいる間、語彙はアカウントなしで引く', controls.get('c1').models && vocabAsked.length === 0);
 
   const cx = controls.get('c2');
+  t.ok('承認モードはタスクより会話の行を優先する', cx.mode === 'default');
+  rows.delete('c2');
+  const task = controls.get('c2');
+  t.ok('会話の行がない子はタスクの承認モードを表示する', task.mode === 'yolo' && !task.modesPending);
+  t.ok('表示用の承認モードを送信の設定に加えない', !controls.selection('c2').mode);
+  const unknown = controls.get('c4');
+  t.ok('どちらにも承認モードがない子は候補の先頭を選ばず不明とする', unknown.mode === '' && unknown.modesPending);
   t.ok('対応していないエージェントの子にはアカウント・接続先の節を出さない', cx.accounts === null && cx.endpoint === null);
 
   // 委譲で worktree を割り当てられた子: 作業場所は元の場所 ⑂ worktree の読み取りだけ
