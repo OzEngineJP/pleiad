@@ -349,6 +349,15 @@ export default async function (t) {
   assert.equal(pagedAt('?tenant=tenant-org'), 'plus-workspace/billing/usage');
   assert.equal(at('/settings/billing', '?tenant=tenant-org&tab=pay').id, 'plus-organization-billing');
   t.ok('/settings/billing の tab=pay は支払いのタブを開き、知らない tab は使用量を開く', true);
+  const organizationAt = (search, item = paged) => startupSettingsEntry([item], { pathname: '/settings/organization', search }, tenants)?.id;
+  assert.equal(organizationAt('?tenant=tenant-org&tab=members'), 'plus-workspace/members');
+  assert.equal(organizationAt('?tenant=tenant-org&tab=policy'), 'plus-workspace/overview');
+  assert.equal(organizationAt('?tenant=tenant-org'), 'plus-workspace/overview');
+  assert.equal(organizationAt('?tenant=tenant-org&tab=hosts', { id: 'plus-workspace', sections: [{ id: 'overview' }, { id: 'hosts' }] }), 'plus-workspace/hosts');
+  assert.equal(at('/settings/organization', '?tenant=tenant-org&tab=members').id, 'plus-organization');
+  assert.equal(plusSectionEntryId([paged], 'organization', 'organization', 'members'), 'plus-workspace/members');
+  assert.equal(plusSectionEntryId([paged], 'billing', 'organization', 'members'), 'plus-workspace/billing/usage');
+  t.ok('/settings/organization の tab はその節を開き、無い・開けない節は先頭を開く', true);
 
   // group: 'plus' の振り分け: 新しいバンドルは category、古いバンドルは ID からアカウント／ワークスペースへ振り分ける
   assert.equal(plusEntryCategory({ id: 'plus-account', group: 'plus', category: 'account' }), 'account');

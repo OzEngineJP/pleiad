@@ -453,9 +453,15 @@ test('the browser fallback splits account and workspace, keeping usage and stora
   await open('#workspacePanel', /settings\.plus\.organizationBilling/);
   expect(plusSections).toHaveBeenLastCalledWith('billing', 'organization', 'ws-o');
   await open('#workspacePanel', /^app\.frame\.organization/);
-  expect(plusSections).toHaveBeenLastCalledWith('organization', 'organization', 'ws-o');
+  expect(plusSections).toHaveBeenLastCalledWith('organization', 'organization', 'ws-o', undefined);
+  // 各グループの「Pleiad Plus で管理」は、組織の設定のその節を名指しで開く（管理は、監査ログとシングルサインオンがある共有ポリシーの節）
+  for (const [group, tab] of [['Members', 'members'], ['Hosts', 'hosts'], ['Policy', 'policy'], ['Admin', 'policy']]) {
+    plusSections.mockClear();
+    await open('#plusWorkspace' + group, 'settings.workspace.openInPlus');
+    expect(plusSections.mock.calls).toEqual([['organization', 'organization', 'ws-o', tab]]);
+  }
 
-  // 個人のワークスペース: メンバー・管理を隠し、使用量とストレージは残る
+  // 個人のワークスペース: メンバー・共有ポリシー・管理（組織の設定へ移る行だけのもの）を隠し、使用量とストレージは残る
   update({
     route: { area: 'settings', path: ['workspace'] },
     plus: { ...signedIn, settings: { organizationName: '', personalBilling: true, organizationBilling: false, storageEnabled: true } },
@@ -465,7 +471,7 @@ test('the browser fallback splits account and workspace, keeping usage and stora
   // 個人のワークスペースでは、まとまりの見出しは「個人」
   expect(workspaceHeading()).toBe('settings.remote.workspaces.personal');
   expect([...wsPage.querySelectorAll<HTMLElement>('[data-workspace-group]')].map(el => el.dataset.workspaceGroup))
-    .toEqual(['overview', 'hosts', 'policy', 'usage', 'storage']);
+    .toEqual(['overview', 'hosts', 'usage', 'storage']);
   expect(wsPage.querySelector('#plusWorkspaceMembers')).toBeNull();
   expect(wsPage.querySelector('#plusWorkspaceAdmin')).toBeNull();
   await open('#workspacePanel', 'app.frame.consumption');

@@ -329,6 +329,34 @@ export default async function (t) {
   t.ok('別の人の契約では再開しない', !await browser.refreshPersonalAccess() && original.account.personalAccess.mode === 'read_only');
   reply = () => json(200, { ...account, personalAccess: null });
   t.ok('契約の再開は開き直さず接続にも反映する', await browser.refreshPersonalAccess() && !original.account.personalAccess);
+  // ワークスペースの名前を変えた・組織をつくったあと: 一覧だけを新しくし、今のワークスペースは同じ物のまま。失敗・別の人・今のものが無い答えでは変えない
+  const listed = make();
+  const named = (name, ...more) => [{ id: tenant, kind: 'organization', role: 'owner', name }, ...more];
+  const before = { ...loaded.account, uid: 'one', displayName: '前の名前', tenants: [{ ...named('前の組織')[0], deleteAt: '2027-01-01' }] };
+  reply = () => json(200, before);
+  const remembered = await listed.loadSession({ quiet: true });
+  const current = remembered.tenant;
+  for (const [label, refusal] of [
+    ['別の人', json(200, { ...before, uid: 'two', tenants: named('別の人の組織') })],
+    ['今のワークスペースが無い', json(200, { ...before, tenants: [{ id: workspace, name: '別' }] })],
+    ['契約の違う Plus', json(200, { ...before, appApi: { browser: 2 }, tenants: named('違う契約') })],
+  ]) {
+    reply = () => refusal;
+    assert.equal(await listed.refreshTenants(), false, label);
+  }
+  reply = () => json(503, {});
+  await assert.rejects(listed.refreshTenants());
+  reply = () => json(401, {});
+  await assert.rejects(listed.refreshTenants());
+  assert.equal(reloads, 1);
+  assert.deepEqual(remembered.account.tenants, before.tenants);
+  reply = () => json(200, { ...before, displayName: '別の窓の名前', tenants: named('新しい組織', { id: workspace, name: 'つくった組織' }) });
+  assert.equal(await listed.refreshTenants(), true);
+  assert.equal(remembered.tenant, current);
+  assert.equal(remembered.account.tenants[0], current);
+  assert.deepEqual([current.name, current.deleteAt, remembered.account.displayName], ['新しい組織', undefined, '前の名前']);
+  assert.deepEqual(remembered.account.tenants.map(item => item.name), ['新しい組織', 'つくった組織']);
+  t.ok('ワークスペースの一覧だけを取り直す。失敗・401・別の人の答えでは今の一覧のままで、読み直さない', true);
   const sessionInit = sent.filter(request => request.path === '/session').at(-1).init;
   assert.equal('X-Pleiad-Personal-Access' in (sessionInit.headers ?? {}), false);
   t.ok('失敗にサーバーの理由（reason）を載せ、起動の契約（manifest・account・tenant）は変えず、/session に互換の印を付けない', true);
