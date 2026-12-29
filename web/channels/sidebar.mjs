@@ -484,8 +484,13 @@ export function createSidebar(host, getTabs) {
   });
 
   // ---------------------------------------------------------------- 描画
-  const live = () => ({ sessions: host.state?.sessions ?? [], runningIds: host.state?.runningIds ?? new Set(),
-    waitingIds: host.state?.waitingIds ?? new Set(), homeChannels: new Set(S.channels.filter(c => c.home && isOwnRow(c)).map(c => c.id)) });
+  function live(b) {
+    const at = rowAt(b);
+    const activity = isOwnRow(b) ? host.state : host.activityForHost?.(at);
+    const sessions = isOwnRow(b) ? host.state?.sessions : host.otherRows?.()?.botSessions?.(at);
+    return { sessions, runningIds: activity?.runningIds, waitingIds: activity?.waitingIds,
+      homeChannels: new Set(S.channels.filter(c => c.home && onHost(c, at)).map(c => c.id)) };
+  }
 
   function paint() {
     paintCreate();
@@ -518,8 +523,7 @@ export function createSidebar(host, getTabs) {
       lookupChannel: lookup, cachedChannel: cached,
       attention: [...answersByHost.values()].filter(a => a.attention).map(a => ({ ...a.attention, hostId: a.hostId })),
       channels: S.channels, bots: S.bots, hosts: S.hosts, unreached: S.unreached,
-      // ほかのホストの bot は、この PC の会話（state.sessions）と照らさない（同じ id が別の会話に当たらないように）
-      stateOf: (b) => botState(b, isOwnRow(b) ? live() : {}), botMenu, selected: selectedRow(S.view, S.bots),
+      stateOf: (b) => botState(b, live(b)), botMenu, selected: selectedRow(S.view, S.bots),
     });
   }
 
@@ -527,12 +531,12 @@ export function createSidebar(host, getTabs) {
   const viewAt = (b, detail) => ({ ...detail, ...(rowHost(b) ? { hostId: rowHost(b) } : {}) });
 
   function botMenu(b, x, y, opener, options) {
-    const remote = rowHost(b);
+    const connected = !S.unreached.some(u => u.hostId === rowAt(b)) && !host.blockedHost?.(rowAt(b));
     (host.showSidebarMenu ?? host.showMenu)?.(x, y, [
       ...(b.dmChannelId ? [{ label: t('channels:side.openDm'), icon: replyIcon, onClick: () => navigate(viewAt(b, { kind: 'channel', id: b.dmChannelId })) }] : []),
-      // 「bot の設定」は bot のページを開く（DM にはメモ・通知の設定が無い）。削除はそのホストの部品が開く。いまは今のホストの分だけ（ほかのホストの bot は開くだけ）
+      // 「bot の設定」は bot のページを開く（DM にはメモ・通知の設定が無い）。削除は行と同じホストで開く。
       ...(!b.dmOnly ? [{ label: t('channels:side.openBot'), icon: gearIcon, onClick: () => navigate(viewAt(b, { kind: 'bot', id: b.id })) }] : []),
-      ...(!b.dmOnly && !remote && !b.plain ? [{ sep: true }, { label: t('channels:botDelete.menu'), icon: trashIcon, danger: true, onClick: () => host.deleteBot(b, opener) }] : []),
+      ...(!b.dmOnly && connected && !b.plain && !b.readOnly ? [{ sep: true }, { label: t('channels:botDelete.menu'), icon: trashIcon, danger: true, onClick: () => host.deleteBot(b, opener) }] : []),
     ], b.name, options);
   }
 
@@ -777,13 +781,12 @@ export function createSidebar(host, getTabs) {
   function paintDots() {
     const tabs = getTabs?.();
     if (!tabs) return;
-    const now = live();
     // レールの点は、絞り込んで見えているホストの分だけ数える（U-4-3）
     const pass = (row) => side?.placePass?.(row) ?? true;
     const chats = side?.attention?.() ?? {};
     const dots = tabDots({
       channels: [...S.channels.filter(pass), ...[...answersByHost.values()].filter(a => a.attention && pass(a)).map(a => a.attention)],
-      botStates: S.bots.filter(pass).map((b) => botState(b, isOwnRow(b) ? now : {})),
+      botStates: S.bots.filter(pass).map((b) => botState(b, live(b))),
       chats, channelThreadsUnread: chats.channelThreadsUnread,
     });
     tabs.setDot('chats', dots.chats);

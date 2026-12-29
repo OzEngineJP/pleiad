@@ -29,7 +29,7 @@ function shelf(rows, online = {}) {
       if (it.gate) await it.gate;
       if (it.fail) throw Object.assign(new Error(it.fail), { code: it.fail });
       const at = cursor ? it.rows.findIndex(r => r.id === cursor[2]) + 1 : 0, page = it.rows.slice(at, at + limit), last = page.at(-1);
-      return { epoch: it.epoch ?? 'e', seq: it.seq, rows: page, hosts: it.hosts(), next: at + limit < it.rows.length ? [last.activityAt, last.hostId, last.id] : null, olderThan: null };
+      return { epoch: it.epoch ?? 'e', seq: it.seq, rows: page, hosts: it.hosts(), next: at + limit < it.rows.length ? [last.activityAt, last.hostId, last.id] : null, olderThan: it.olderThan ?? null };
     },
     async changes({ since }) {
       if (it.fail) throw Object.assign(new Error(it.fail), { code: it.fail });
@@ -81,6 +81,18 @@ const sorted = titles => titles.split(',').sort().join();
 
 export default async function (t) {
   setOwnHostSource(() => OWN);
+  {
+    const store = shelf([row(A, 'new')]);
+    store.olderThan = 50;
+    const links = { [A]: link([row(A, 'new'), row(A, 'old', { activityAt: 30 })]), [B]: link([], { state: 'cloud-stopped' }) };
+    const side = openSide({ stores: [['server:s', store]], links });
+    await side.other.sync();
+    await tick();
+    t.ok('保存先の上限で外れた行は末尾で読む', side.other.hasOlder?.() && side.titles() === 'new');
+    await side.other.more?.();
+    t.ok('つながったホストの古い行を重複なく補い、停止中のクラウドには聞かない', side.titles() === 'new,old' && !links[B].calls.length);
+    side.other.dispose();
+  }
   {
     // 止まっている間に開いた口は、ホストが戻っても自分ではつなぎ直さない。保存先がオンラインと言った時に張り直す
     const store = shelf([row(A, '別1')], { [A]: false });
