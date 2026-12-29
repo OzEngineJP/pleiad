@@ -72,7 +72,7 @@ const ports = {
   /** @type {(workspaceId: string | null) => Promise<{ place: 'pc' | 'server' | 'plus', elsewhere: boolean }>} この画面がリンクのページを読む先（web/ui/workspace-pages/page-location.ts） */
   pageTarget: async (workspaceId) => ({ place: workspaceId ? 'plus' : 'pc', elsewhere: false }),
   /** @type {null | ((pageId: string, blockId: string | null) => void)} アプリの中でページを開く */ openPage: null,
-  /** @type {null | ((ref: object, value: object, from: Element|null) => void)} 会話のホストから読んだページを表示する */ previewPage: null,
+  /** @type {null | ((ref: object, value: object|undefined, from: Element|null, full: Promise<object>) => void)} 会話のホストから読んだページを表示する */ previewPage: null,
   /** @type {() => Promise<boolean>} 画面のワークスペースを個人に切り替える。個人のページを開ける所になれば true */ enterPersonal: async () => true,
   /** @type {null | ((route: { area: string, path: string[] }) => void)} アプリの中で今の Pleiad の場所を開く（ページ・発言以外のリンク） */
   openRoute: null,
@@ -194,12 +194,7 @@ function openPageRef(ref, from) {
   // 保存先が「この PC」なら同じ id でも別の文書になる。会話の権限で読み直し、編集画面には渡さない。
   if (ref.via) {
     if (!ref.via.sessionId || !ports.previewPage) return false;
-    void readPageRef(ref, true).then(value => {
-      const current = ports.viewHost();
-      if (current.hostId !== ref.via.hostId || current.sessionId !== ref.via.sessionId) return;
-      if (value.state === 'ok' && value.kind !== 'database') ports.previewPage?.(ref, value, from);
-      else announce(t(value.state === 'gone' ? 'chat.refs.pageNotFound' : 'chat.refs.pageNoAccess'));
-    });
+    ports.previewPage(ref, cachedMessageRef(ref), from, readPageRef(ref, true));
     return true;
   }
   if (!ports.openPage) return false;
@@ -708,7 +703,7 @@ async function readPageRef(ref, full = false) {
     };
   } catch (error) {
     const code = errorCode(error);
-    if (ref.loose && (PAGE_GONE.has(code) || PAGE_DENY.has(code))) return { state: 'ext', page: true, host: ref.host };
+    if (!full && ref.loose && (PAGE_GONE.has(code) || PAGE_DENY.has(code))) return { state: 'ext', page: true, host: ref.host };
     if (PAGE_DENY.has(code)) return { state: 'deny', page: true };
     if (PAGE_GONE.has(code)) return { state: 'gone', page: true };
     // 通信の失敗・この画面では読めない場所（NOT_HERE）: カードを出さない（覚えずに、次に描くときに引き直す）

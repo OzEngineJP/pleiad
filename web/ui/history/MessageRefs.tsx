@@ -587,19 +587,32 @@ function unmountFrom(host: HTMLElement) {
   });
 }
 
+function PagePreview({ target, initial, full, from, close }: {
+  target: Ref; initial?: RefValue; full: Promise<RefValue>; from: Element | null; close: () => void;
+}) {
+  const { value, failed } = useResolved<RefValue>(() => ({ promise: full }));
+  const page = value ?? (initial?.state === 'ok' ? initial : undefined);
+  const title = page?.name ?? initial?.name ?? t('workspacePages.actions.untitled');
+  const error = failed || page?.state === 'none' ? t('app.noReply')
+    : page?.kind === 'database' ? t('chat.refs.pageNoAccess')
+    : page && page.state !== 'ok' ? statusOf(page).text : null;
+  return <Dialog className="present-preview-dialog" label={title} onClose={close}
+    opener={from instanceof HTMLElement ? from : undefined}>
+    <div className="present-preview-head">
+      <span className="present-preview-icon"><Glyph markup={pageGlyph(page?.kind)} /></span>
+      <span className="present-preview-title"><b>{title}</b><span>{page?.place ?? initial?.place}</span></span>
+      <DialogClose onClose={close} />
+    </div>
+    <div className="present-preview-body">
+      {error ? <p role="alert">{error}</p> : page ? <PageBody value={page} target={target} /> : <PageLoadingCard target={target} />}
+    </div>
+  </Dialog>;
+}
+
 export function registerMessageRefs(makeRoot: MountRoot) {
-  configureMessageRefs({ previewPage(target: Ref, value: RefValue, from: Element | null) {
+  configureMessageRefs({ previewPage(target: Ref, initial: RefValue | undefined, from: Element | null, full: Promise<RefValue>) {
     const root = makeRoot(document.createDocumentFragment());
-    const close = () => root.unmount();
-    root.render(<Dialog className="present-preview-dialog" label={value.name ?? ''} onClose={close}
-      opener={from instanceof HTMLElement ? from : undefined}>
-      <div className="present-preview-head">
-        <span className="present-preview-icon"><Glyph markup={pageGlyph(value.kind)} /></span>
-        <span className="present-preview-title"><b>{value.name}</b><span>{value.place}</span></span>
-        <DialogClose onClose={close} />
-      </div>
-      <div className="present-preview-body"><PageBody value={value} target={target} /></div>
-    </Dialog>);
+    root.render(<PagePreview target={target} initial={initial} from={from} full={full} close={() => root.unmount()} />);
   } });
   if (!globalThis.customElements) return;
   if (!customElements.get('msg-ref-name')) {
