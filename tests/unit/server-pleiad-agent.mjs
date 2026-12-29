@@ -564,11 +564,22 @@ process.exit(spawnSync(${JSON.stringify(hostShell().file)}, process.argv.slice(2
     t.ok('クラウドのフックの統合先は Pleiad Agent だけ', hooks.agents.join() === 'pleiad-agent');
     const hook = hooks.rows.find(row => row.name === 'Rewrite fixture read');
     if (!hook) throw new Error('Configured hook is missing from the matrix');
-    await client.cmd('setHookAgent', { cwd, key: hook.key, agent: 'pleiad-agent', on: true, revision: hooks.revision });
+    t.ok('設定で登録したフックは、一覧のスイッチを押さなくてもオン', hook.cells['pleiad-agent'].state === 'on', JSON.stringify(hook.cells));
     const readWithHook = await client.runTurn({ sessionId: workspaceSession, prompt: '[fixture:read]' });
     t.ok('設定で登録したフックが一度だけ実行され、変更後のパスを読む',
       readWithHook.outcome === 'ok' && await fs.readFile(path.join(cwd, 'hook-fired.txt'), 'utf8').catch(() => '') === 'ran\n' &&
       fixture.model.calls.at(-1).messages.some(m => m.role === 'tool' && m.content.includes('read from host hook')));
+
+    await client.cmd('savePlyMcp', { name: 'registered', mode: 'add', value: { transport: 'stdio',
+      command: path.join(ROOT, 'tests', 'lib', 'stateful-mcp.mjs'), args: [] } });
+    await client.runTurn({ sessionId: workspaceSession, prompt: 'connect registered MCP' });
+    const registered = (await client.cmd('sessionContext', { sessionId: workspaceSession }))?.report?.entries
+      ?.find(entry => entry.name === 'registered' && entry.status === 'connected');
+    const registeredTool = registered && 'mcp__pleiad_context__m_' + hash([registered.id, 'count']).slice(0, 24);
+    t.ok('設定で追加した外部 MCP は、追加の後の会話の道具になる',
+      Boolean(registered) && fixture.model.calls.at(-1).tools.some(tool => tool.function.name === registeredTool),
+      JSON.stringify(registered ?? null));
+    await client.cmd('deletePlyMcp', { name: 'registered' });
 
     await fs.mkdir(path.join(cwd, '.git'), { recursive: true });
     await fs.writeFile(path.join(cwd, '.mcp.json'), JSON.stringify({ mcpServers: { counter: {

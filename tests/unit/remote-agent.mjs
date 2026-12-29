@@ -290,26 +290,6 @@ export default async function (t) {
     t.ok('旧ホストの形では queued の指示は受付時刻の位置に挿入される', mergedOldQ.some(m => m.role === 'instruction'));
   }
 
-  // ---- 口だけの部品（サーバーなし）: 頻度の上限
-  {
-    const sent = [];
-    let stream;
-    const mk = () => {
-      const handlers = {};
-      stream = { kind: 'ws', destroyed: false, localDone: false, on: (n, f) => { handlers[n] = f; }, accept: () => Promise.resolve(), send: m => { sent.push(JSON.parse(m)); return Promise.resolve(); }, close: () => Promise.resolve(), reset() {}, handlers };
-      return stream;
-    };
-    const port = createAgentPort({ allowed: () => true, hostName: () => 'h', invoke: async () => ({ ok: 1 }), now: () => 1_000 });
-    port.attach(mk(), { id: 'dX', name: 'x', platform: 'desktop' });
-    await sleep(10);
-    for (let i = 0; i < AGENT_LIMITS.perMinute + 3; i++) {
-      stream.handlers.message(Buffer.from(JSON.stringify({ t: 'req', id: `a${i}`, op: 'send', args: { taskId: 'x', message: 'y' }, requester: requesterOf() })), true, () => {});
-    }
-    await sleep(50);
-    const limited = sent.filter(m => m.t === 'res' && m.code === 'RATE_LIMITED').length;
-    t.ok(`頻度の上限: delegate・send は 1 分に ${AGENT_LIMITS.perMinute} 件まで（超えた分は RATE_LIMITED）`, limited === 3 && sent.filter(m => m.t === 'res' && m.ok).length === AGENT_LIMITS.perMinute, `${limited}`);
-  }
-
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-remote-agent-')));
   const dataDir = path.join(scratch, 'data');
   const relay = createRelay({ enrollSecret: SECRET, trustProxy: false, logger: () => {} });
@@ -391,7 +371,7 @@ export default async function (t) {
     t.ok('list はその依頼元の会話のタスクだけを返す', list1.ok && list1.result.tasks.length === 1 && list1.result.tasks[0].taskId === taskId);
     // ---- 子にも許可のホスト（依頼元の会話の一覧）: 受けるホストの hostId が一覧に無ければ受けない・一覧の無い依頼は制限なし
     t.ok('一覧の無い依頼（古い端末）の便りは childHosts が null（一覧の制限なし）', done1.task.childHosts === null);
-    // 同時数・頻度の上限の確かめに影響しないよう、別の端末の口で確かめる
+    // 別の端末の口で確かめる
     const lapCh = await pair('laptop-ch', 'desktop');
     const aCh = await agent(lapCh);
     const ownHostId = lapCh.creds.hostId;
@@ -553,19 +533,16 @@ export default async function (t) {
     const op = await a0.call('shell', { command: 'x' });
     t.ok('委譲の 6 つ以外の操作（invoke の汎用の道）は BAD_REQUEST', op.ok === false && op.code === 'BAD_REQUEST');
 
-    // ---- 上限: 動いているタスクは 8 件まで
-    // 前の段のタスク（引き上げの確定で作った子・孫を任せた子の木）が動いている間は、その分も枠を使う。遅い環境で残っていると、8 件の途中で上限に当たったり、over が通ったりするので、0 になるのを待ってから始める
+    // 前の段の作業が終わってから、端末ごとの合計を確かめる
     await within((async () => { for (;;) { if ((await cmd('remoteStatus')).devices.find(d => d.id === laptop.id).agent.active === 0) return; await sleep(50); } })(), 30_000, '前の段のタスクが終わる');
     const slowIds = [];
-    for (let i = 0; i < AGENT_LIMITS.active; i++) {
+    for (let i = 0; i < 10; i++) {
       const r = await a0.call('delegate', { kind: 'mechanical', backend: 'fake', task: 'slow' }, requesterOf('conv-S'));
       if (r.ok && r.result.task) slowIds.push(r.result.task.taskId);
     }
-    t.ok(`動いているタスクは ${AGENT_LIMITS.active} 件まで（その分は通る）`, slowIds.length === AGENT_LIMITS.active, String(slowIds.length));
+    t.ok('9 件目も 10 件目も委譲できる', slowIds.length === 10, String(slowIds.length));
     const stats = (await cmd('remoteStatus')).devices.find(d => d.id === laptop.id).agent;
     t.ok('端末の行に任された作業の数が出る', stats.active >= slowIds.length, JSON.stringify(stats));
-    const over = await a0.call('delegate', { kind: 'mechanical', backend: 'fake', task: 'slow' }, requesterOf('conv-S'));
-    t.ok('上限を超えると TOO_MANY_TASKS', over.ok === false && over.code === 'TOO_MANY_TASKS', JSON.stringify(over));
     for (const taskId of slowIds) await a0.call('cancel', { taskId }, requesterOf('conv-S'));
     await within((async () => { for (;;) { const rows = await hostRows(); if (rows.filter(r => r.parentSessionId?.startsWith(`remote:${laptop.id}:`)).every(r => !['queued', 'running', 'cancelling'].includes(r.status))) return; await sleep(100); } })(), 20_000, 'すべて止める');
     t.ok('全件の取り消し後は動いている作業がない', (await cmd('remoteStatus')).devices.find(d => d.id === laptop.id).agent.active === 0);
@@ -575,19 +552,19 @@ export default async function (t) {
     const cx = await a0.call('cancel', { taskId: cancelId }, requesterOf('conv-C'));
     t.ok('cancel でホストのタスクが止まり、状態が便りで届く', cx.ok && Boolean(await a0.next(e => e.t === 'task' && e.task.taskId === cancelId && e.task.status === 'cancelled', 15_000, '取り消しの便り')));
 
-    // ---- 承認の中継と人の答え（別の端末 desk2 で。laptop は頻度の上限に近い）
+    // ---- 承認の中継と人の答え（別の端末で）
     const desk2 = await pair('desk2', 'desktop');
     const ax = await agent(desk2);
     const otherView = await ax.view(taskId);
     t.ok('別の端末が任せた子（laptop のタスク）は、許可のある端末でも読めない（NOT_FOUND）', otherView.ok === false && otherView.code === 'NOT_FOUND', JSON.stringify(otherView));
     const otherGrand = await ax.view(grand.taskId);
     t.ok('別の端末が任せた子の孫も読めない', otherGrand.ok === false && otherGrand.code === 'NOT_FOUND');
-    // ---- 端末の AI から任された鎖に、深さの上限・host の禁止は無い（2026-10-09 に外した。手元の委譲と同じ。laptop は頻度の上限に近いので desk2 で）
+    // ---- ホスト内の深さと、別のホストの指定を確かめる
     let deepTask = 'echo:DEEP';
     for (let i = 0; i < 5; i++) deepTask = 'ply:' + JSON.stringify({ name: 'pleiad_delegate', arguments: { kind: 'mechanical', backend: 'fake', title: '深い孫', task: deepTask } });
     const deepRoot = await ax.call('delegate', { kind: 'mechanical', backend: 'fake', task: deepTask, title: '深い根' }, requesterOf('conv-D'));
     const deepRows = await within((async () => { for (;;) { const rows = (await hostRows()).filter(r => r.title === '深い根' || r.title === '深い孫'); if (rows.length === 6 && rows.every(r => r.status === 'completed')) return rows; await sleep(150); } })(), 30_000, '深い鎖の完了');
-    t.ok('端末の AI から任された鎖は、4 階層を超えて 6 階層まで委譲できる（深さの上限が無い）', deepRoot.ok && Math.max(...deepRows.map(r => r.depth)) === 6 && deepRows.some(r => r.result === 'DEEP'), JSON.stringify(deepRows.map(r => [r.title, r.depth, r.status, String(r.result).slice(0, 60)])));
+    t.ok('端末から任された子を深さ 1 として 6 階層まで委譲できる', deepRoot.ok && deepRows.find(r => r.title === '深い根')?.depth === 1 && Math.max(...deepRows.map(r => r.depth)) === 6 && deepRows.some(r => r.result === 'DEEP'), JSON.stringify(deepRows.map(r => [r.title, r.depth, r.status])));
     const hostTask = 'ply:' + JSON.stringify({ name: 'pleiad_delegate', arguments: { kind: 'mechanical', backend: 'fake', title: '先のホスト', task: 'echo:X', host: 'otherhostzzzzzzzzzzjpwmnbn' } });
     const hostRoot = await ax.call('delegate', { kind: 'mechanical', backend: 'fake', task: hostTask, title: 'host 指定の根' }, requesterOf('conv-H'));
     const hostRow = await within((async () => { for (;;) { const r = (await hostRows()).find(x => x.title === 'host 指定の根'); if (r && r.status === 'completed') return r; await sleep(150); } })(), 20_000, 'host 指定の根の完了');

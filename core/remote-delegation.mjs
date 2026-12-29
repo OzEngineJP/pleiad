@@ -639,6 +639,11 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
   const wrapped = (e, host, lng) => {
     if (e?.code === 'OFFLINE') return new DelegationError(agentT(lng, 'delegation.remote.hostOffline', { host: host.name }), 'HOST_OFFLINE');
     if (e?.code === 'NOT_ALLOWED') return new DelegationError(agentT(lng, 'delegation.remote.hostNotAllowed', { host: host.name }), 'HOST_NOT_ALLOWED');
+    if (e?.code === 'TOO_MANY_TASKS') {
+      // 古いホストも上限の数はこの英文で返す。端末の設定値ではなくホストの値を伝える。
+      const max = /^at most (\d+) tasks at a time$/.exec(e.message)?.[1];
+      if (max) return new DelegationError(agentT(lng, 'delegation.remote.tasksLimit', { host: host.name, max }), e.code);
+    }
     return e;
   };
 
