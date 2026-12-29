@@ -108,10 +108,35 @@ export default async function (t) {
     const valueKey = `item:${secret.id}`;
     await broken('台帳が壊れている', 'secrets.json', () => '{broken');
     await broken('値の置き場が壊れている', 'secret-values.json', () => '{broken');
-    await broken('台帳の項目の値が無い', 'secret-values.json', edit(data => { delete data.entries[valueKey]; }));
+    await broken('値の形が違う', 'secret-values.json', edit(data => { data.entries[valueKey] = { enc: 'plain', data: '{"value":1}' }; }));
     await broken('値がこの起動では復号できない', 'secret-values.json', edit(data => { data.entries[valueKey] = { enc: 'safeStorage', data: 'x' }; }));
     await broken('API キーの台帳が壊れている', 'api-keys.json', () => '{broken');
-    await broken('API キーの値が無い', 'api-key-secrets.json', edit(data => { data.entries = {}; }));
+    await broken('API キーの値の置き場が壊れている', 'api-key-secrets.json', () => '{broken');
+
+    // 値が保存されていない項目は、起きている時と同じく飛ばす（伏せる値が無い）。件数だけを標準エラーに残す
+    async function missing(label, file, change, expected) {
+      const target = path.join(dataDir, file);
+      const original = await fs.readFile(target, 'utf8');
+      await fs.writeFile(target, change(original));
+      const logged = [], consoleError = console.error;
+      console.error = (...args) => logged.push(args.join(' '));
+      let results;
+      try { results = [await chat(), await reader.handle({ ...who, kind: 'lists' }), await reader.handle({ ...who, command: 'listSessions' })]; }
+      finally { console.error = consoleError; }
+      await fs.writeFile(target, original);
+      const [read, list, listedRows] = results;
+      t.ok(`${label}が 1 つあっても、一覧と会話が読め、ほかの値は伏せる`,
+        read.state === 'ready' && read.messages?.[0]?.text === expected
+        && list.state === 'ready' && list.sessions?.length === 1 && listedRows.result?.sessions.length === 1,
+        JSON.stringify(results).slice(0, 500));
+      t.ok(`${label}は、名前も id も出さずに件数だけ残す`,
+        logged.length === results.length && logged.every(line => line === 'stopped-read: skipped 1 secret item(s) with no stored value'),
+        logged.join(' | '));
+    }
+    await missing('値の無い項目', 'secret-values.json', edit(data => { delete data.entries[valueKey]; }),
+      `secret=${SECRET} password=*** key=*** mode=${VARIABLE}`);
+    await missing('値の無い API キー', 'api-key-secrets.json', edit(data => { data.entries = {}; }),
+      `secret=*** password=*** key=${API_KEY} mode=${VARIABLE}`);
     t.ok('直せば、また伏せて返す', (await chat()).messages?.[0]?.text === first?.text);
   } finally {
     await reader?.close();

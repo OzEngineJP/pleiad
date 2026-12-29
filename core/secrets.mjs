@@ -839,7 +839,8 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
 
     /**
      * 画面・リモートへ出す前に伏せる値（秘密の値・パスワード・API キー。8 文字以上。両方の層）。変数は伏せない。
-     * strict は、読めない値・壊れた台帳を飛ばさずに例外にする（一覧が欠けたまま出さない所。止まっているクラウドの読み取り）
+     * strict は、読めない値・壊れた台帳を飛ばさずに例外にする（一覧が欠けたまま出さない所。止まっているクラウドの読み取り）。
+     * 値が保存されていない項目は strict でも飛ばす（伏せる値が無い）。飛ばした件数だけを log に残す
      */
     async maskValues({ strict = false } = {}) {
       await ensure();
@@ -847,9 +848,12 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
       if (maskCache && !strict) return maskCache;
       const skip = error => { if (strict) throw error; return null; };
       const out = new Set();
+      let missing = 0;
       const add = v => {
-        if (strict && typeof v !== 'string') throw new SecretsError('VALUE_UNREADABLE');
-        if (typeof v === 'string' && v.length >= 8) out.add(v);
+        // null は値が置かれていない（起きている時と同じく飛ばす）。文字列でない値は壊れているとみなす
+        if (strict && v == null) missing++;
+        else if (strict && typeof v !== 'string') throw new SecretsError('VALUE_UNREADABLE');
+        else if (typeof v === 'string' && v.length >= 8) out.add(v);
       };
       for (const layer of LAYERS) {
         for (const item of L[layer].state.items) {
@@ -859,6 +863,7 @@ export function createSecrets({ dataDir, values, apiKeys = () => null, repoRoot 
       }
       const list = await keys()?.list?.().catch(skip);
       for (const k of list?.keys ?? []) add(await keys()?.keyValue?.(k.id).catch(skip));
+      if (missing) log('secrets.values_missing', { count: missing });
       maskCache = [...out].sort((a, b) => b.length - a.length);
       return maskCache;
     },
