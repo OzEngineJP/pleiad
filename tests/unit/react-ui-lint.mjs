@@ -8,6 +8,9 @@ import ts from 'typescript';
 import parser from '@typescript-eslint/parser';
 import { webUiFindings } from '../lib/react-ui-inventory.mjs';
 import { ITEM_SHOWS, showsRule } from '../../web/setting-shows.mjs';
+import { checkNames, generateSettingsIndex, readSettingsIndex, unreachedFields } from '../../scripts/generate-settings-index.mjs';
+import { settingsPages } from '../../web/frame-settings.mjs';
+import { SEARCH_WORDS } from '../../web/settings-search.mjs';
 
 export const name = 'react-ui-lint';
 export const title = 'React の部品は共通部品と画面のデータ層を使う';
@@ -141,6 +144,23 @@ function checkSettingDetector(t) {
     ['正しい書き方は通る', () => found(`const a = <SettingRow item={x ? 'voice' : 'account'} label="x" />;`).length === 0],
   ];
   for (const [label, run] of cases) t.ok(label, run());
+}
+
+/**
+ * 設定の検索が探す欄の一覧（scripts/generate-settings-index.mjs が画面のソースから作る）。見つけ方の試験は settings-index。
+ *   - 置いてある一覧が、今の画面から作ったものと同じ
+ *   - 行と節の名前が t('鍵') で読め、どれかのページからたどれる（データで決まる名前には unlisted を付ける）
+ *   - 一覧の名前と、言い換えの表（SEARCH_WORDS）の両側が、辞書とページの表にある
+ */
+function settingsIndex(files) {
+  const known = new Set(files);
+  const index = readSettingsIndex({ read: file => known.has(file) ? read(file) : null });
+  const screens = files.filter(file => file.endsWith('.tsx') && SCREEN_DIRS.some(dir => file.startsWith(dir)));
+  const names = checkNames({ fields: index.fields, words: SEARCH_WORDS, dictionary: JSON.parse(read('web/locales/ja/ui.json')), pages: settingsPages });
+  const problems = [...index.problems, ...unreachedFields(index, screens), ...names.map(problem => ({ ...problem, file: 'web/settings-search.mjs', line: 0 }))]
+    .map(p => `${p.file}:${p.line} [${p.rule}] ${p.message}`);
+  try { generateSettingsIndex({ check: true, index }); } catch (error) { problems.push(error.message); }
+  return { problems, fields: index.fields.length };
 }
 
 function inventory(files, read) {
@@ -284,6 +304,9 @@ export default function (t) {
   t.ok('設定の行と shows() が表示条件のある名前を指す', !after.settingProblems.length,
     after.settingProblems.map(p => `${p.file}:${p.line} [${p.rule}] ${p.message}`).join('\n'));
   t.ok('表示条件を定義した項目は画面で使われている', !after.unused.length, after.unused.join(', '));
+  const searched = settingsIndex(files);
+  t.ok('設定の検索の一覧は画面のソースと同じで、どの欄もページと辞書にある', !searched.problems.length, searched.problems.join('\n'));
+  t.ok('設定の検索の一覧は空でない', searched.fields > 0);
   const current = { webCounts: after.webCounts, reasons: before.reasons };
   const stale = staleReasons(current);
   t.ok('理由は今も検出される操作だけを指す', stale.length === 0, stale.join('\n'));
