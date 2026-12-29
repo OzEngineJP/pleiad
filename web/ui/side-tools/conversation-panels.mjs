@@ -87,12 +87,14 @@ export function createConversationPanels(dependencies) {
     },
     contextOptions: {
       mountChanges: mountContextChanges, mountAmount: mountContextAmount, mountPlace: mountContextPlace, mountInstructions: mountContextInstructions,
-      session: () => state.sessions.find(s => s.id === state.current) ?? null,
+      // ほかのホストの会話の行は手元の一覧に無い。入力欄がそのホストから読んだ行を使う（担当のエージェントが分からないと、指示と Hooks を聞けない）
+      session: () => state.sessions.find(s => s.id === state.current) ?? dependencies.remoteSession?.(state.current) ?? null,
       info: () => state.contextInfoId === state.current ? state.contextInfo : null,
       refreshInfo: force => refreshContextInfo({ force }), openSettings: openContextPage, labelOf,
       isRunning: () => Boolean(state.current && dependencies.isRunningHere()),
       askReview: draftReview, openAccount: options => claudeAccounts.open(options),
       remoteHost: remoteContextHost, openRemote: openRemoteSettings,
+      host: () => hostOrOwnOrNull(dependencies.currentHostId?.()),
     },
     previewConfirmation: { getPrefs: () => state.prefs, openSettings: () => dependencies.settingsConnection.openPreviewSettings() },
     browserOptions: {

@@ -692,6 +692,8 @@ export function createWorkspacePlace({
     },
     /** 今のメインのホスト名（案内の文に使う） */
     get mainHostName() { return nameOf(mainId()); },
+    /** そのホストの名前。一覧に無ければ空（ID は画面に出さない） */
+    hostName: (hostId) => hosts().find((host) => host.id === hostId)?.name ?? '',
     get childHostIds() {
       const sid = syncSession();
       if (!sid) return readDraftChildren();

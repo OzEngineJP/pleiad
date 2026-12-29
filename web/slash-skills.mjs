@@ -80,11 +80,12 @@ const rowKey = (s) => (s.command ? "c:" : "s:") + s.name;
  * @param {HTMLElement} o.input 入力欄（textarea と同じ窓口を持つ編集欄。value・selectionStart / End・setRangeText）
  * @param {HTMLElement} o.list 候補の ul（.clist）
  * @param {HTMLElement} [o.hint] 引数の書き方を出す場所
- * @param {(cwd:string, backend?:string, options?:{current:() => boolean}) => Promise<Array<object>>|AsyncIterable<{from:number, skills:object[], read:number, total:number, done:boolean}>} o.load
+ * @param {(cwd:string, backend?:string, options?:{current:() => boolean, hostId?:string}) => Promise<Array<object>>|AsyncIterable<{from:number, skills:object[], read:number, total:number, done:boolean}>} o.load
  *   候補を取りに行く（cwd は今の作業ディレクトリ、backend は対象エージェント）。配列を返す（全部が一度に届く）か、
  *   読めた分から順に返すイテレーター（options.current は、この読み込みがまだ要るか。替わった・閉じたら false で、続きを呼ばないために使う。from が 0 なら持っている分を捨てて置き換える。そうでなければ from 件目からの続き。read / total は棒の割合）
  * @param {() => string} [o.cwd] 今の作業ディレクトリ
  * @param {() => string} [o.backend] 対象エージェント（省略時はエージェントを絞らない）
+ * @param {() => string | null | undefined} [o.host] 候補を引くホスト。覚えの鍵に入り、load の options.hostId で渡る（渡さない欄は、ホストを分けない）
  * @param {() => number} [o.now] 取得した時刻の測り方（テストのためだけに差し替えられる）
  * @param {string} [o.idPrefix] 候補の行の id の頭（入力欄ごとに違える）
  * @param {boolean} [o.compact] 先頭に会話を圧縮する /compact の行を足すか（会話を持つ入力欄だけ。既定は足す）
@@ -93,7 +94,7 @@ const rowKey = (s) => (s.command ? "c:" : "s:") + s.name;
  * @param {{showAfter?:number, fade?:number, barHold?:number, okHold?:number}} [o.timing] 待ちの印を出すまで・薄れる時間・棒と ✓ を残す時間（ms。テストのためだけに差し替えられる）
  * @param {{setTimeout:(fn:() => void, ms:number) => unknown, clearTimeout:(h:unknown) => void}} [o.clock] 待ち（印・間引き・閉じる遅れ）の時計（テストのためだけに、手で進める時計へ差し替えられる。既定は setTimeout）
  */
-export function setupSlashSkills({ input, list, hint, load, cwd = () => "", backend = () => "", canCompact = () => true, compactNote = () => "", now = () => Date.now(), off = () => false, idPrefix = "slash-option", compact = true, headLabel = () => null, badge = () => null, timing = {}, clock = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h) } }) {
+export function setupSlashSkills({ input, list, hint, load, cwd = () => "", backend = () => "", host = () => "", canCompact = () => true, compactNote = () => "", now = () => Date.now(), off = () => false, idPrefix = "slash-option", compact = true, headLabel = () => null, badge = () => null, timing = {}, clock = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h) } }) {
   // 同じ作業ディレクトリ・エージェントなら使い回す。ただし古くなったら取り直す（編集中に足したスキルを拾う）
   const FRESH_MS = 60_000;
   // 待ちの印は 150ms 経ってから出す（それまでに揃えば一度も出さない）。揃ったら、語は --dur で薄れ、棒は満ちてから、✓ は少し見せてから薄れる。
@@ -140,7 +141,9 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", back
   };
   const cwdVal = () => String(cwd() ?? "").trim();
   const backendVal = () => String(backend() ?? "").trim();
-  const cacheKey = () => { const c = cwdVal(), b = backendVal(); return b ? `${c}\0${b}` : c; };
+  const hostVal = () => String(host() ?? "");
+  // 同じフォルダーでも、ホストが違えば別の候補（前のホストの覚えを使わない）
+  const cacheKey = () => { const c = cwdVal(), b = backendVal(), h = hostVal(), key = b ? `${c}\0${b}` : c; return h ? `${h}\0${key}` : key; };
   const loading = () => Boolean(run && !run.done);
 
   // 候補は入力欄のすぐ上（.cbox）に浮かせる。上に残っている高さまでにして、画面の外へ出さない
@@ -458,7 +461,8 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", back
       repaint();
     }, T.showAfter);
     // current: 画面が別の場所・閉じるに替わったら、受け取る側が探索の続きを呼ばないようにする（要らない探索を始めさせない）
-    const opt = { current: () => run === r };
+    const h = hostVal();
+    const opt = { current: () => run === r, ...(h ? { hostId: h } : {}) };
     consume(r, (async () => (b ? load(c, b, opt) : load(c, undefined, opt)))());
   }
 

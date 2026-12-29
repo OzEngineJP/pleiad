@@ -661,6 +661,7 @@ export function createMainControls(ports) {
     const slashSkills = ports.chatComposer.useSlash({
       cwd: () => ports.cwd.trim() || (ports.current && composerHost() ? "" : ports.draft.cwd || ""),
       backend: () => selectedBackend() || "",
+      host: () => place.mainHostId,
       canCompact: () => ports.canCompactHere(),
       compactNote: () => t('compaction.agentManaged', { agent: ports.labelOf(selectedBackend()) }),
       load: ports.conversationRequests.slashSkills,
@@ -672,6 +673,7 @@ export function createMainControls(ports) {
   return {
     chooseModel, retryWithModel, pendingChoice, composerSelection, selectedBackend, vocabCwd, adoptEfforts, syncTopbar, mountControls,
     mainHostId: () => place.mainHostId,
+    hostNameOf: (hostId) => place.hostName(hostId),
     // 直接の接続先の一覧は running で届き、それだけでは入力欄を描き直さない。「手元 1 台だけか」の判定が変わったときだけ描き直す
     hostsChanged: () => { if (place.singleLocal() !== paintedSingleLocal) controls?.paint(); },
     placeHold,

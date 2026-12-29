@@ -1,4 +1,3 @@
-import { remoteBridge } from '../shell-bridge.mjs';
 import { createEffortsView } from '../composer-vocab.mjs';
 import { createWorkControls } from './work-controls.mjs';
 import { t, lang as uiLang } from '../i18n.mjs';
@@ -6,7 +5,6 @@ import { createWorkComposer } from './work-composer.mjs';
 import { notify } from '../file-actions.mjs';
 import { attachmentLine } from '../timeline.mjs';
 import { randomId } from '../dom.mjs';
-import { remoteHostDisplay } from '../remote-shell.mjs';
 
 export function createChildComposer(ports) {
   // 子の会話のモーダルの入力欄。メインと同じ部品を #workBody の外に置き、送る先は「いま詳細に出している子」。
@@ -79,7 +77,8 @@ export function createChildComposer(ports) {
     environment: () => ports.channelActions.scheduleEnvironment(ports.runtime.hostTimeZone),
     cwdOf: (id) => workControls.selection(id).cwd || '',
     backendOf: (id) => workControls.selection(id).backend || '',
-    hostName: () => remoteHostDisplay(remoteBridge(window), ports.runtime.hostCaps?.hostName),
+    hostOf: (id) => ports.sessionHost(id),
+    hostName: (hostId) => ports.hostNameOf?.(hostId),
     compactNote: (id) => t('compaction.agentManaged', { agent: ports.labelOf(workControls.selection(id).backend) }),
     onStop: (item) => ports.stopFromDialog(item),
     onStripLevel: () => ports.syncWorkContext(),

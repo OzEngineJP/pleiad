@@ -1,4 +1,5 @@
 import { createAuxSlot, beginAux, settleAux, clearAux, auxState, auxData } from './composer-aux.mjs';
+import { hostIdOf } from './host-ref.mjs';
 import { t } from './i18n.mjs';
 import { busyPlan, shortPath } from './worktree-ui.mjs';
 
@@ -17,18 +18,21 @@ export function createRepositoryStatus({ sessionStore, selection, embedded: embe
   let gitSessionId = null;
 
   async function refreshGit({ force = false } = {}) {
-    const { sessionId, cwd, session } = selection();
+    const { sessionId, cwd, session, hostId } = selection();
     if (embeddedNow() || !cwd) return;
     const reserved = Boolean(session?.cwd && cwd !== session.cwd);
-    const key = JSON.stringify([sessionId, cwd, reserved]);
+    // 会話の id で聞けない照会（新しいチャット・移動の予約先）は、書いている会話のホストへ聞く。分からなければ手元へ聞かずに失敗にする
+    const addressed = reserved || !sessionId ? hostId ?? null : null;
+    const key = JSON.stringify([sessionId, cwd, reserved, addressed]);
     if (!force && gitKey === key) return;
     const previousScope = git.scope;
     const switched = Boolean(gitSessionId && sessionId && gitSessionId !== sessionId);
-    const ticket = beginAux(git, { scope: cwd });
+    const ticket = beginAux(git, { scope: addressed ? JSON.stringify([addressed, cwd]) : cwd });
     if (previousScope !== git.scope || switched) gitChanged({ reset: true });
     gitKey = key;
     gitSessionId = sessionId;
-    const result = await sessionStore.gitStatus(reserved || !sessionId ? { cwd } : { sessionId }, { cwd, fresh: force })
+    const ask = async () => sessionStore.gitStatus(reserved || !sessionId ? { cwd, hostId: hostIdOf(addressed, 'gitStatus') } : { sessionId }, { cwd, fresh: force });
+    const result = await ask()
       .then(response => ({ ok: true, data: response?.git ?? null }), () => ({ ok: false }));
     const current = selection();
     if (sessionId !== current.sessionId || cwd !== current.cwd || !settleAux(git, ticket, result)) return;
@@ -37,16 +41,18 @@ export function createRepositoryStatus({ sessionStore, selection, embedded: embe
   }
 
   async function refreshWorktree() {
-    const { sessionId, cwd, backend, mode } = selection();
+    const { sessionId, cwd, backend, mode, hostId } = selection();
     const owner = sessionId ?? '';
     if (!cwd || embeddedNow()) {
       clearAux(worktree, owner);
       worktreeChanged();
       return;
     }
-    const ticket = beginAux(worktree, { scope: JSON.stringify([cwd, backend, mode]), owner });
+    const addressed = sessionId ? null : hostId ?? null;
+    const ticket = beginAux(worktree, { scope: JSON.stringify(addressed ? [addressed, cwd, backend, mode] : [cwd, backend, mode]), owner });
     worktreeChanged();
-    const result = await sessionStore.worktree({ ...(sessionId ? { sessionId } : {}), cwd, backend, mode })
+    const ask = async () => sessionStore.worktree({ ...(sessionId ? { sessionId } : { hostId: hostIdOf(addressed, 'worktreeCheck') }), cwd, backend, mode });
+    const result = await ask()
       .then(response => response === undefined ? null : { ok: true, data: response?.git ? response : null }, () => ({ ok: false }));
     if (result && selection().sessionId === sessionId && settleAux(worktree, ticket, result)) worktreeChanged();
   }
@@ -102,7 +108,7 @@ export function createRepositoryStatus({ sessionStore, selection, embedded: embe
 export function createConversationRepository(dependencies) {
   const {
     sessionStore, state, paintMoreEntry, paintSettingsNotice,
-    paintWorktreeLines, plusBrowser, browserAccess = () => null,
+    paintWorktreeLines, plusBrowser, browserAccess = () => null, composerHost = () => null,
     conversationOnly = () => browserAccess() === 'conversation' || (Boolean(plusBrowser) && browserAccess() !== 'remote'),
   } = dependencies;
 
@@ -115,7 +121,7 @@ export function createConversationRepository(dependencies) {
       const sessionId = state.current;
       const session = state.sessions.find(row => row.id === sessionId);
       return {
-        sessionId, session, cwd: state.cwd, mode: state.mode,
+        sessionId, session, cwd: state.cwd, mode: state.mode, hostId: composerHost() || null,
         backend: state.shownBackend ?? session?.backend ?? state.backendId ?? null,
         running: Boolean(sessionId && (dependencies.currentActivity?.() ?? state).runningIds.has(sessionId)),
       };

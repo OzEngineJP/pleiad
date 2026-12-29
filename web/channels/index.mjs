@@ -52,6 +52,7 @@ import { createChannelCall } from '../call/index.mjs';
 import { createCallPagesSync } from '../call/pages.mjs';
 import { createSidebar } from './sidebar.mjs';
 import { createThread } from './thread.mjs';
+import { hostAt } from './host-at.mjs';
 import { remoteHostDisplay, remoteInfo } from '../remote-shell.mjs';
 import { createBotPage as defaultCreateBotPage, createDeleteConfirmation as defaultCreateDeleteConfirmation, openChannelSettings as defaultOpenChannelSettings, createHostMemoryPageOperations, createMemoryPageOperations, createScreenItems, storedPlaces } from '../generated/react.mjs';
 
@@ -136,11 +137,22 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   parts.push((host.createDeleteConfirmation ?? defaultCreateDeleteConfirmation)(host));
   // 止まったクラウドのチャンネルの設定は、押したのが人の操作なので起こしてよい（送信・作成と同じ settleForSend）。
   // ダイアログはすぐ開き、起きて最新のチャンネルと bot を読み終えるまで骨組み（pending）。起きなければ「ホストが使えない」を出す
+  // 設定の画面の読み書き（作業フォルダーの一覧・確かめ・「最近」・bot の動く場所）は、見ている面ではなく設定する行のホストで行う
+  const openSettingsDialog = (at, request) => {
+    const scoped = hostAt(host, () => at);
+    if (scoped.listDirs) scoped.listFolders = scoped.listDirs;
+    // 画面が持つ会話の行は自分のホストの分だけ。ほかのホストの「最近」は、そのホストの会話の行を面を開くときに読む（手元の一覧で代わりをしない）
+    if (at && !isOwnHost(at)) {
+      scoped.recentCwds = () => [];
+      if (scoped.listSessions) scoped.loadRecentCwds = async () => host.recentCwds(await scoped.listSessions());
+    }
+    return defaultOpenChannelSettings({ ...request, host: scoped });
+  };
   host.openChannelSettings = async (channel, returnTo) => {
     if (channel?.kind === 'dm') return;   // DM には設定（メモ・通知）が無い。サーバーも DM のメモ・通知は使わない（core/channels/types.mjs の channelMemoOf・channelMuted）
     const at = channel?.hostId ?? ownHostIdOrNull();
     const held = host.items?.list('channel')?.find(c => c.id === channel.id && unreachable(hostRows, at));
-    if (held) return defaultOpenChannelSettings({ host, channel: { ...held, hostId: at }, bots: host.items.list('bot'), returnTo });
+    if (held) return openSettingsDialog(at, { channel: { ...held, hostId: at }, bots: host.items.list('bot'), returnTo });
     const connection = at ? host.hostConnections?.hostConnection(at) : null;
     const waking = connection ? settleForSend(connection, { cause: 'channel-settings' }) : null;
     const botsOf = () => host.invokeOn(at, 'bots.list', {});
@@ -150,10 +162,10 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
         const [fresh, got] = await Promise.all([host.invokeOn(at, 'channels.get', { channelId: channel.id }), botsOf()]);
         return { channel: { ...fresh, hostId: at }, bots: got?.bots ?? [] };
       });
-      return defaultOpenChannelSettings({ host, channel, bots: [], returnTo, pending });
+      return openSettingsDialog(at, { channel, bots: [], returnTo, pending });
     }
     const got = await botsOf();
-    return defaultOpenChannelSettings({ host, channel, bots: got?.bots ?? [], returnTo });
+    return openSettingsDialog(at, { channel, bots: got?.bots ?? [], returnTo });
   };
   // 会話を開く口。ほかのホストの面（bot のページの記憶など）から開くときは、そのホストを添える（添えないと手元の同じ id の会話を開く）
   const openSessionBase = host.openSession;
@@ -763,7 +775,7 @@ export function mountClientChannels(ports) {
     },
     usageOf: (backend) => usageSource.get(backend),
     agentView: (id) => { const b = state.backends.find((x) => x.id === id); return b ? agentRows.condensed(rowAgent(b)) : null; },
-    recentCwds: () => cwdOptions(),   // チャンネルの設定の作業フォルダーの「最近」（入力欄の作業フォルダーと同じ一覧）
+    recentCwds: (rows) => cwdOptions(rows),   // チャンネルの設定の作業フォルダーの「最近」（入力欄の作業フォルダーと同じ一覧。rows はほかのホストの会話の行）
     onUsage: (fn) => usageSource.onResult(fn),
     openSharing: ports.plusBrowser || remoteBridge(globalThis) ? undefined : () => ports.settingsConnection.openSettings('sharing'),
     openReplySettings: () => ports.settingsConnection.openSettings('voice', ['reply']),

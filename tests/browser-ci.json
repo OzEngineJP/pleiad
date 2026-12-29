@@ -67,6 +67,7 @@
   "git-panel.cjs": {"seconds": 49, "seed": "tests/lib/git-panel-seed.mjs"},
   "history-heights.cjs": {"seconds": 9, "seed": "tests/browser/history-heights-seed.mjs"},
   "history-window.cjs": {"seconds": 48, "seed": "tests/browser/history-window-seed.mjs"},
+  "host-parity-target.mjs": 40,
   "host-task-offline.mjs": 14,
   "html-paper.mjs": 13,
   "interrupt-line.mjs": {"seconds": 3, "agentBrowser": true},

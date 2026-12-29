@@ -28,6 +28,8 @@ export function createChannelActions(request, { hostId } = {}) {
     loadSkills: (cwd, backend) => request('slashSkills', withHost({ cwd: cwd || undefined, ...(backend ? { backend } : {}) })),
     runShell: args => request('runShell', withHost(args)),
     listDirs: path => request('listDirs', withHost({ path })),
+    // チャンネルの設定の「最近」（ほかのホストの分。自分のホストの会話は画面が持っている）
+    listSessions: () => request('listSessions', withHost({}), { bulk: true }),
     suggestTitle: sessionId => request('suggestTitle', withHost({ sessionId })),
     watchSession: args => request('watchSession', withHost({ slot: 'thread', ...args })),
     // スレッドの作業ログ（web/channels/thread-tools.mjs）。2 回目からは続き・末尾の窓だけを頼む（args）。提示の本文は使わないので印だけ（lazy）。

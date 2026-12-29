@@ -124,7 +124,7 @@ export function wireConversation() {
     currentActivity: id => app.currentActivity(id),
     sessionStore: app.sessionStore, state: app.state, get panels() { return app.panels; }, paintMoreEntry: app.paintMoreEntry,
     get controls() { return app.controls; }, paintSettingsNotice: app.paintSettingsNotice, paintWorktreeLines: app.paintWorktreeLines,
-    conversationOnly: () => app.runtime.conversationOnly,
+    conversationOnly: () => app.runtime.conversationOnly, composerHost: () => app.mainHostId?.(),
   });
   ({ repository: app.repository, refreshGit: app.refreshGit, refreshWorktree: app.refreshWorktree, worktreeTurnsChanged: app.worktreeTurnsChanged, worktreeLineMode: app.worktreeLineMode,
     worktreeBusyPlan: app.worktreeBusyPlan, worktreeCheckState: app.worktreeCheckState,
