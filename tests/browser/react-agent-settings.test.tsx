@@ -221,8 +221,8 @@ const backends = [
   { id: 'claude', label: 'Claude Code', idleCompaction: 'claude', capabilities: { compact: true } },
   { id: 'codex', label: 'Codex', idleCompaction: 'codex', capabilities: { compact: true } },
 ];
-const compactionSource = (contextRebuild = false) => createAutoCompactionSettings(
-  { request: vi.fn(async () => ({})), subscribe: () => () => {} } as any, { prefs: { contextRebuild } as any, backends: backends as any });
+const compactionSource = (contextRebuild = false, list = backends) => createAutoCompactionSettings(
+  { request: vi.fn(async () => ({})), subscribe: () => () => {} } as any, { prefs: { contextRebuild } as any, backends: list as any });
 
 /** 「圧縮するエージェント」のアイコン */
 const chip = (agent: string) => within(screen.getByRole('group', { name: 'compaction.agents' })).getAllByRole('button').find(button => button.dataset.agent === agent)!;
@@ -272,6 +272,16 @@ test('auto compaction: the account band writes the account layer, and rebuilding
   fireEvent.click(bandButtons()[1]);
   await waitFor(() => expect(resetOf(rowOf(screen.getByRole('switch', { name: 'compaction.autoEnabled' })))).toBeNull());
   expect(screen.getByRole('switch', { name: 'compaction.autoEnabled' }).getAttribute('aria-checked')).toBe('false');
+});
+
+test('auto compaction: a single agent keeps its icon on a narrow screen (the row has no switch of its own)', async () => {
+  const fake = fakeSettings();
+  render(<Page scopes={['account', 'host']} source={{ invoke: fake.invoke }}>
+    <AutoCompactionSettings source={compactionSource(false, backends.slice(0, 1))} t={t} />
+  </Page>);
+  const strip = await screen.findByRole('group', { name: 'compaction.agents' });
+  expect(within(strip).getAllByRole('button')).toHaveLength(1);
+  expect(strip.classList.contains('solo')).toBe(false);
 });
 
 test('auto compaction: rebuilding from records (this PC) holds the switch still and says why while it is on', async () => {

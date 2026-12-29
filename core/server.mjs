@@ -9616,7 +9616,7 @@ const opsContext = {
       kind, cwd: scan.cwd, home: scan.home, root: scan.root,
       touched: matrix.touched, agentsPlace: matrix.agentsPlace, legacyPlace: matrix.legacyPlace,
       legacyOwner: matrix.legacyOwner, prefer: matrix.legacyRule?.prefer ?? {},
-      agents: matrix.agents, summaryRow: { ...matrix.summaryRow, ...markOf(WORKSPACE_SUMMARY_KEY) },
+      agents: matrix.agents, labels: matrix.labels, summaryRow: { ...matrix.summaryRow, ...markOf(WORKSPACE_SUMMARY_KEY) },
       changes: marks.changes,
       rows: matrix.rows.map((r) => ({ ...serializeDocRow(r), inheritedOn: inherited?.has(r.key) ? inherited.get(r.key) : r.rowSwitchOn, ...markOf(r.key) })),
       searched: scan.searched, skipped: scan.skipped, diagnostics: scan.diagnostics, limited: scan.limited,
