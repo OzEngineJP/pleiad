@@ -1,22 +1,26 @@
 // 設定の項目の出し分け。設定の行は欄（画面・ホスト）のある設定か項目を指し、欄の写しは定義と同じで、判定は shows() の 1 つ。
-// 検査の本体は tests/lint-setting-shows.mjs（node tests/lint-setting-shows.mjs でも回せる）。自己診断も一緒に回す。
 import { z } from 'zod';
-import { lintRepo, selftest } from '../lint-setting-shows.mjs';
+import { generateSettingShows } from '../../scripts/generate-setting-shows.mjs';
+import { SETTING_SHOWS } from '../../web/setting-shows.generated.mjs';
+import { validShows } from '../../web/shows-rule.mjs';
+import { settingsPages } from '../../web/frame-settings.mjs';
 import { defineSetting } from '../../core/ops/registry.mjs';
 import { registry } from '../../core/ops/index.mjs';
-import { hostKindOf, shows } from '../../web/setting-shows.mjs';
+import { hostKindOf, ITEM_SHOWS, shows } from '../../web/setting-shows.mjs';
 
 export const name = 'setting-shows';
-// web/setting-shows.generated.mjs（写し）と比べる。本文に写しの名前が出ないので、名乗る（tests/lib/runner-plan.mjs の TRAITS）
 export const traits = ['snapshot'];
 export const title = '設定の項目の出し分け: 行は欄のある設定・項目を指し、画面とホストの種類で shows() が決める';
 
 export default async function (t) {
-  const lines = [];
-  t.ok('lint の自己診断が通る（欄を指さない行・欄の無い名前を見つける）', selftest((l) => lines.push(l)) === 0, lines.filter((l) => l.startsWith('FAIL')).join(' / '));
-  const { problems } = await lintRepo();
-  for (const p of problems.slice(0, 30)) t.note(`${p.file}${p.line ? ':' + p.line : ''}  [${p.rule}]  ${p.message}`);
-  t.ok('設定の行は欄を指し、写しは定義と同じ', problems.length === 0, problems.length ? `${problems.length} 件（node tests/lint-setting-shows.mjs で全部）` : '');
+  for (const [name, rule] of Object.entries(ITEM_SHOWS)) {
+    t.ok(`${name}: 設定のキーやページの名前と重ならない`, !Object.hasOwn(SETTING_SHOWS, name) && !name.startsWith('page.'));
+    t.ok(`${name}: 項目の表示条件が正しい`, validShows(rule));
+  }
+  for (const [id, , , , rule] of settingsPages) {
+    t.ok(`${id}: ページの表示条件が正しい`, validShows(rule));
+  }
+  await generateSettingShows({ check: true });
 
   const def = (extra) => ({ key: 'planted', summary: 'agent:settings.planted', risk: 'read', schema: z.string(), default: '', read: () => '', sync: false, ...extra });
   const rejects = (shape) => { try { defineSetting(def(shape)); return false; } catch (error) { return /shows/.test(error.message); } };

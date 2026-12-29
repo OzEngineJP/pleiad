@@ -7,6 +7,7 @@ import react from 'eslint-plugin-react';
 import ts from 'typescript';
 import parser from '@typescript-eslint/parser';
 import { webUiFindings } from '../lib/react-ui-inventory.mjs';
+import { ITEM_SHOWS, showsRule } from '../../web/setting-shows.mjs';
 
 export const name = 'react-ui-lint';
 export const title = 'React の部品は共通部品と画面のデータ層を使う';
@@ -81,12 +82,69 @@ function webSources(directory) {
     .filter(authored).sort();
 }
 
+const SCREEN_DIRS = ['web/ui/frame/settings/', 'web/ui/data-location/'];
+
+/** 式が取りうる文字列（三項の両側も）。読めない式は null */
+function literals(node) {
+  if (!node) return null;
+  if (ts.isStringLiteralLike(node)) return [node.text];
+  if (ts.isJsxExpression(node) || ts.isParenthesizedExpression(node)) return literals(node.expression);
+  if (ts.isConditionalExpression(node)) {
+    const both = [literals(node.whenTrue), literals(node.whenFalse)];
+    return both.every(Boolean) ? both.flat() : null;
+  }
+  return null;
+}
+
+// 画面の走査で既に作った構文木を使う。設定画面の行には item が必須。
+function settingVisitor(file, tree, used, problems) {
+  const screen = SCREEN_DIRS.some(dir => file.startsWith(dir));
+  const at = node => tree.getLineAndCharacterOfPosition(node.getStart()).line + 1;
+  const names = (node, values) => {
+    for (const name of values) {
+      used.add(name);
+      if (!showsRule(name)) problems.push({ rule: 'setting-shows-name', file, line: at(node), message: `${name}: 欄が無い（web/setting-shows.mjs の ITEM_SHOWS か、設定の defineSetting の shows）` });
+    }
+  };
+  return node => {
+    if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.tagName.getText() === 'SettingRow') {
+      const item = node.attributes.properties.find(property => ts.isJsxAttribute(property) && property.name.getText() === 'item');
+      const values = item ? literals(item.initializer) : null;
+      if (values) names(node, values);
+      else if (screen) problems.push({ rule: 'setting-shows-row', file, line: at(node), message: '設定の行が欄を指していない。item="設定のキーか項目の名前" を文字列で書く' });
+    }
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'shows') {
+      const values = literals(node.arguments[0]);
+      if (values) names(node, values);
+    }
+  };
+}
+
+function checkSettingDetector(t) {
+  const found = source => {
+    const file = 'web/ui/frame/settings/Planted.tsx';
+    return inventory([file], () => source).settingProblems.map(problem => problem.rule);
+  };
+  const cases = [
+    ['item の無い行は落ちる', () => found('const a = <SettingRow label="x" />;').includes('setting-shows-row')],
+    ['読めない式の item は落ちる', () => found('const a = <SettingRow item={name} label="x" />;').includes('setting-shows-row')],
+    ['欄の無い名前は落ちる', () => found('const a = <SettingRow item="planted.name" label="x" />;').includes('setting-shows-name')],
+    ['欄の無い shows() は落ちる', () => found("const a = shows('planted.name');").includes('setting-shows-name')],
+    ['正しい書き方は通る', () => found(`const a = <SettingRow item={x ? 'voice' : 'account'} label="x" />;`).length === 0],
+  ];
+  for (const [label, run] of cases) t.ok(label, run());
+}
+
 function inventory(files, read) {
+  const used = new Set(), settingProblems = [];
   let callSites = 0, callFiles = 0;
   for (const file of files) {
     const source = ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true);
+    const check = file.startsWith('web/ui/') && file.endsWith('.tsx')
+      ? settingVisitor(file, source, used, settingProblems) : null;
     let count = 0;
     function walk(node) {
+      check?.(node);
       if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'cmd') {
         count++;
       }
@@ -96,7 +154,8 @@ function inventory(files, read) {
     callSites += count;
     if (count) callFiles++;
   }
-  return { callSites, callFiles };
+  const unused = Object.keys(ITEM_SHOWS).filter(name => !used.has(name));
+  return { callSites, callFiles, settingProblems, unused };
 }
 
 function metric(files, read, retained) {
@@ -184,6 +243,7 @@ function checkDetector(t) {
 
 export default function (t) {
   checkDetector(t);
+  checkSettingDetector(t);
   const files = webSources(root);
   const linter = new Linter({ cwd: root });
   const problems = [];
@@ -221,6 +281,9 @@ export default function (t) {
   const before = JSON.parse(read(baselinePath));
   const retained = retainedPaths(read(inventoryPath));
   const after = metric(files, read, retained);
+  t.ok('設定の行と shows() が表示条件のある名前を指す', !after.settingProblems.length,
+    after.settingProblems.map(p => `${p.file}:${p.line} [${p.rule}] ${p.message}`).join('\n'));
+  t.ok('表示条件を定義した項目は画面で使われている', !after.unused.length, after.unused.join(', '));
   const current = { webCounts: after.webCounts, reasons: before.reasons };
   const stale = staleReasons(current);
   t.ok('理由は今も検出される操作だけを指す', stale.length === 0, stale.join('\n'));
