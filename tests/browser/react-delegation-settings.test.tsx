@@ -607,6 +607,28 @@ test('picking another judge model shows it at once, sends null for the default, 
   await waitFor(() => expect(judgeButton().textContent).toBe('routing.settings.judgeNone'));
 });
 
+test('the judge model hides only the provider prefix, while saving the original identifier', async () => {
+  const server = createServer({ settings: { judge: 'perplexity/pplx-decider-v1.2' } });
+  const { showMenu } = await mount(server);
+  expect(judgeButton().textContent).toBe('pplx-decider-v1.2');
+  fireEvent.click(judgeButton());
+  const items = menuItems(showMenu);
+  expect(items.map(item => item.label)).toEqual(['judge-a', 'pplx-decider-v1.2', undefined, 'routing.settings.judgeNone']);
+  expect(items[2]).toMatchObject({ sep: true });
+  expect(server.stored.judge).toBe('perplexity/pplx-decider-v1.2');
+  act(() => items.find(item => item.label === 'judge-a')!.onClick());
+  await waitFor(() => expect(server.sent.at(-1)).toEqual({ judge: null }));
+});
+
+test('the judge model keeps provider prefixes when stripping them would duplicate a choice', async () => {
+  const server = createServer({ settings: { judge: 'other/foo' } });
+  server.defaults.judge = 'perplexity/foo';
+  const { showMenu } = await mount(server);
+  expect(judgeButton().textContent).toBe('other/foo');
+  fireEvent.click(judgeButton());
+  expect(menuItems(showMenu).map(item => item.label)).toEqual(['perplexity/foo', 'other/foo', undefined, 'routing.settings.judgeNone']);
+});
+
 test('a failed judge change goes back to the previous model and shows the failure', async () => {
   const server = createServer({ settings: { judge: 'judge-b' } });
   server.failSave = true;

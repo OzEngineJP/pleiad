@@ -385,7 +385,13 @@ export function DelegationSettings({ source, t, tab, openTab }: {
   };
   const judgeOptions = settings ? [...new Set<string>([data.defaults.judge, settings.judge])]
     .filter(judge => judge && judge !== 'none') : [];
-  const judgeName = (judge: string) => judge === 'none' ? t('routing.settings.judgeNone') : judge;
+  // 表示だけ提供元（perplexity/ など）を省く。省くと選択肢で同じ名前になるときは省かない。保存・送信は元の識別子のまま
+  const judgeBase = (judge: string) => judge.includes('/') ? judge.slice(judge.indexOf('/') + 1) : judge;
+  const judgeDisplay = (judge: string) => {
+    const base = judgeBase(judge);
+    return judgeOptions.some(other => other !== judge && judgeBase(other) === base) ? judge : base;
+  };
+  const judgeName = (judge: string) => judge === 'none' ? t('routing.settings.judgeNone') : judgeDisplay(judge);
   const candidates = data?.candidates ?? [];
   // 判定に使うキーは、使う PC ごとの割り当て（この PC の範囲だけで選ぶ）。フォルダーの範囲では選ばせず、警告も出さない
   const lacksKey = hostScope && settings?.judge !== 'none' && !data?.key?.hasKey;

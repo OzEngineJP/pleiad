@@ -57,7 +57,7 @@ function renderContract(openSettings?: PlusSettingsHandlers['openSettings']) {
 test('each section is one row and one page: the body gets only the open section and tab, and is remade when either changes', async () => {
   const { props, contract, contexts, disposed, body, menu, go } = renderContract();
   const rows = (group: string) => [...menu.querySelectorAll(`[data-settings-group="${group}"] .settings-link`)].filter(row => !(row as HTMLElement).hidden).map(row => row.textContent);
-  expect(rows('account')).toEqual(['settings.nav.remote', 'settings.nav.data', 'Profile', 'Connections']);
+  expect(rows('account')).toEqual(['Profile', 'Connections', 'settings.nav.remote', 'settings.nav.data']);
   expect(rows('workspace')).toEqual(['General', 'Members', 'Usage and payment']);
   await waitFor(() => expect(contexts).toHaveLength(1));
   // 見出しは節の名前。1 種類だけの節にタブの列は出ない
