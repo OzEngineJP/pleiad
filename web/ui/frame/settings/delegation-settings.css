@@ -9,7 +9,7 @@
 
 /* ---- 候補 ---- */
 .rt-candidates:focus{outline:none}
-.rt-candidates:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset);border-radius:var(--r-s)}
+.rt-candidates:focus-visible{border-radius:var(--r-s)}
 .rt-usage-at{display:flex;align-items:center;justify-content:flex-end;gap:4px;min-height:30px;margin:-8px 0 -16px;font-size:var(--fs-s);color:var(--ink-weak)}
 .rt-usage-at .btn{margin-right:-8px;padding:3px 10px;font-size:var(--fs-s)}
 .rt-usage-at .rm-skel{width:min(12em,50%)}
