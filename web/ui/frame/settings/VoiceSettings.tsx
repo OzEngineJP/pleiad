@@ -9,7 +9,7 @@ import { DatabaseSelect as Select } from '../../components/WorkspaceDatabaseCont
 import { SettingRow } from '../../patterns/SettingRow';
 import { useShows } from '../../patterns/useShows';
 import type { Translate } from '../types';
-import { OpenRouterSettings, useDeviceSettingsPage } from './OpenRouterSettings';
+import { CallAiSettings, useDeviceSettingsPage } from './OpenRouterSettings';
 
 const PROGRESS_MS = 1000;
 type Defaults = ReturnType<typeof normalizeVoiceSettings>;
@@ -165,7 +165,7 @@ export function VoiceSettings({ source, t, focusReply }: { focusReply?: boolean;
           onFocus={() => setReplyFocused(true)} onBlur={() => setReplyFocused(false)}
           style={focusReply || replyFocused ? { outline: 'var(--ring-width) solid var(--line-focus)', outlineOffset: 'var(--ring-inset)', borderRadius: 'var(--r-m)' } : undefined}>
           <section className="nf-section"><div className="nf-card">
-            <OpenRouterSettings call source={source.keys} keys={keys} refresh={keyPage.refresh} t={t} />
+            <CallAiSettings source={source.keys} keys={keys} refresh={keyPage.refresh} t={t} />
           </div></section>
         </div>
       </>}

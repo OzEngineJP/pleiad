@@ -9,7 +9,7 @@ import { ConfirmDialog } from '../../patterns/ConfirmDialog';
 import { SettingRow } from '../../patterns/SettingRow';
 import { useShows } from '../../patterns/useShows';
 import type { Translate } from '../types';
-import { OpenRouterSettings, useDeviceSettingsPage } from './OpenRouterSettings';
+import { ScreenAiSettings, useDeviceSettingsPage } from './OpenRouterSettings';
 import './operation-access.css';
 
 const forbidden = ['terminal', 'password', 'security', 'system', 'agent'];
@@ -136,7 +136,7 @@ export function ComputerSettings({ source, t }: { source: ReturnType<typeof crea
             </div>)}
           </div>
         </details>
-        <OpenRouterSettings source={source} t={t} keys={keys ?? null} refresh={refresh} />
+        <ScreenAiSettings source={source} t={t} keys={keys ?? null} refresh={refresh} />
       </>}
     </div>
     {addAppOpen && <ConfirmDialog

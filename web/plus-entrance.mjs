@@ -61,8 +61,13 @@ export function createPlusEntrance({ plusBrowser, location, history, fetch: send
   }
 
   /** POST /session/login。Plus が返したログインの URL（アカウント側）へ移る。passive で 204（ログアウトの印がある）なら false */
-  async function login(tenantId, { passive = false, returnTo, switchAccount } = {}) {
-    const response = await post('/session/login', { passive, ...(tenantId && { tenantId }), returnTo, switchAccount });
+  async function login(tenantId, { passive = false, switchAccount } = {}) {
+    const ask = returnTo => post('/session/login', { passive, ...(tenantId && { tenantId }), returnTo, switchAccount });
+    const response = await ask(context.returnTo).catch(error => {
+      // tab を知らない Plus は断る（400）ので、外して頼み直す
+      if (error.status === 400 && context.plainReturnTo !== context.returnTo) return ask(context.plainReturnTo);
+      throw error;
+    });
     if (response.status === 204) return false;
     const url = new URL((await response.json()).redirect, location.href);
     if (!/^https?:$/.test(url.protocol)) throw new Error('Invalid login redirect');
@@ -72,7 +77,7 @@ export function createPlusEntrance({ plusBrowser, location, history, fetch: send
 
   function screen(kind, { tenantId, switchAccount, back = false } = {}) {
     present({ kind, back, ...(kind !== 'inviteOnly' && { login: async () => {
-      if (!await login(tenantId, { returnTo: context.returnTo, switchAccount })) throw new Error('Login did not start');
+      if (!await login(tenantId, { switchAccount })) throw new Error('Login did not start');
     } }) });
     return wait();
   }
@@ -102,7 +107,7 @@ export function createPlusEntrance({ plusBrowser, location, history, fetch: send
     if (!startHash && !context.joinTenant && mayTryPassive()) {
       present({ kind: 'loading' });
       try {
-        if (await login(null, { passive: true, returnTo: context.returnTo })) return wait();
+        if (await login(null, { passive: true })) return wait();
       } catch {
         // 黙ってのログインを始められなくても、手動のログインを残す
       }
@@ -130,8 +135,11 @@ export function createPlusEntrance({ plusBrowser, location, history, fetch: send
 
   /** 設定のリンクを開く権限（アカウント・組織の認証・ワークスペースの役割）。通れば何もしない */
   async function checkSetting() {
-    const response = await send('/session/navigation?' + new URLSearchParams({ path: context.entryPath }),
+    const ask = path => send('/session/navigation?' + new URLSearchParams({ path }),
       { credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
+    let response = await ask(context.entryPath);
+    // tab を知らない Plus は断る（400）ので、外して聞き直す
+    if (response.status === 400 && context.plainPath !== context.entryPath) response = await ask(context.plainPath);
     if (!response.ok) throw await failureOf(response);
   }
 

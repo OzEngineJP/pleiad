@@ -207,7 +207,7 @@ export function mountClientSidebarDrawer(ports) {
 
   const sidebarDrawer = createSidebarDrawer({
     side, frame, t, getPlusStatus: () => ports.plusSettings.status,
-    openPlusSettings: () => ports.settingsConnection.openSettings('plus'),
+    openPlusSettings: () => ports.settingsConnection.openSettings('profile'),
     openRoutines: () => ports.channelsUi.openRoutines?.(),
     toggleWorkList: () => workSide.set(!workSide.folded()),
     syncStripVisible, paintMoreEntry: ports.paintMoreEntry,

@@ -14,6 +14,7 @@ import { useShows } from '../../patterns/useShows';
 import type { createDelegationPageOperations } from '../../data/delegation-page-settings.mjs';
 import type { Translate } from '../types';
 import { useSettingScope } from '../settings-scope';
+import { SettingsPageLead } from '../settings-page-slots';
 
 type LevelOptions = RoutingLevelsProps;
 type Operations = ReturnType<typeof createDelegationPageOperations>;
@@ -78,7 +79,7 @@ function KeyChoices({ data, keyList, source, changed, failed, selectControl, t }
     deferred={deferred ? { inUse: info.via === 'key' && Boolean(info.hasKey) } : null}
     none={{ note: t('routing.settings.effective.noAi') }}
     onChoose={id => change(() => operations.chooseKey(id))} onRegister={key => change(() => operations.registerKey(key))}
-    onLogin={() => void operations.login().catch(() => {})} openKeys={() => source.openPage('apiKeys')} buttonRef={selectControl} />;
+    onLogin={() => void operations.login().catch(() => {})} openKeys={() => source.openPage('secrets')} buttonRef={selectControl} />;
 }
 
 function RoutingLevels({ source, data, root, save, refresh, modelsRevision, levelReset }: {
@@ -230,8 +231,12 @@ function KindTable({ data, source, save, t }: {
 
 // i18n-dynamic: routing.settings.avoidValue
 // i18n-dynamic: routing.settings.paceValue
-export function DelegationSettings({ source, t }: { source: DelegationSettingsSource; t: Translate }) {
+/** tab: 候補・作業の種類・詳細のどれか（省くと全部を並べる）。「自動で選ぶ」・失敗・警告は、どのタブでも見出しの下に出す */
+export function DelegationSettings({ source, tab, openTab, t }: {
+  source: DelegationSettingsSource; tab?: string; openTab?: (tab: string) => void; t: Translate;
+}) {
   const shows = useShows();
+  const on = (name: 'candidates' | 'kinds' | 'detail') => !tab || tab === name;
   const { operations } = source;
   const settingScope = useSettingScope();
   // フォルダーを 1 つも選んでいないとき（フォルダーの行が 1 つも無い）は読まない（読むと「フォルダーが要る」で本文が消える）
@@ -247,6 +252,22 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
   const keyCard = useRef<HTMLElement>(null);
   const keySelectControl = useRef<HTMLButtonElement>(null);
   const levelsHeading = useRef<HTMLHeadingElement>(null);
+  // 警告の「キーを選ぶ」「候補を見る」: そのタブを開いてから、直す場所へ焦点を移す
+  const [seeking, setSeeking] = useState<'key' | 'levels'>();
+  function seek(where: 'key' | 'levels') {
+    const place = where === 'key' ? 'detail' : 'candidates';
+    if (tab && tab !== place) openTab?.(place);
+    setSeeking(where);
+  }
+  useEffect(() => {
+    if (!seeking) return;
+    const target = seeking === 'key' ? keySelectControl.current : levelsHeading.current;
+    if (!target) return;
+    setSeeking(undefined);
+    (seeking === 'key' ? keyCard.current : target)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    target.focus({ preventScroll: true });
+    if (seeking === 'key') target.click();
+  });
   const judgeLabel = useId();
   const readKeysVersion = useRef(0);
   const refresh = useCallback(async (usageOnly = false, force = false) => {
@@ -339,28 +360,21 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
   const timeStyle = { hour: '2-digit', minute: '2-digit', second: '2-digit' };
   if (folderMissing) return <div ref={root}><p className="rm-state" role="status">{t('routing.settings.folderPick')}</p></div>;
   return <div ref={root} aria-busy={!settings && !error}>
+    <SettingsPageLead>
     <SettingRow item="delegationRouting" className="nf-row" label={t('routing.settings.enable')} reset={enableReset}
       toggle={settings ? { checked: settings.enabled, onChange: () => save({ enabled: !settings.enabled }), name: t('routing.settings.enable') } : undefined}
       status={!settings && !error ? <DelayedWait as="span" label={t('routing.settings.loading')}><span className="rm-skel" /></DelayedWait> : undefined} />
     {error && <p className="rm-state rm-strong" role="status">{error}{!settings && <> <Button className="btn btn-quiet rt-load-retry"
       onClick={() => void refresh()}>{t('routing.settings.retry')}</Button></>}</p>}
-    {settings && <>
-      {settings.enabled && (lacksKey || lacksCandidates) && <div className="rt-eff" role="status">
+      {settings?.enabled && (lacksKey || lacksCandidates) && <div className="rt-eff" role="status">
         {lacksKey && <p>⚠ {t('routing.settings.effective.noKey')}
-          <Button className="btn link" onClick={() => {
-            keyCard.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-            const select = keySelectControl.current;
-            select?.focus({ preventScroll: true }); select?.click();
-          }}>{t('apiKeys.delegation.selectKey')}</Button></p>}
+          <Button className="btn link" onClick={() => seek('key')}>{t('apiKeys.delegation.selectKey')}</Button></p>}
         {lacksCandidates && <p>⚠ {t('routing.settings.effective.noCandidates')}
-          <Button className="btn link" onClick={() => {
-            const heading = levelsHeading.current;
-            if (!heading) return;
-            heading.scrollIntoView({ block: 'start', behavior: 'smooth' });
-            heading.focus({ preventScroll: true });
-          }}>{t('routing.settings.effective.viewCandidates')}</Button></p>}
+          <Button className="btn link" onClick={() => seek('levels')}>{t('routing.settings.effective.viewCandidates')}</Button></p>}
       </div>}
-      {!folderScope && <section className="mp-panel rt-judges">
+    </SettingsPageLead>
+    {settings && <>
+      {on('detail') && !folderScope && <section className="mp-panel rt-judges">
         <h3>{t('routing.settings.judgeTitle')}</h3>
         <div className="rt-judge-row"><span id={judgeLabel}>{t('routing.settings.judgeModel')}</span>
           <Button className="ef-btn" aria-haspopup="menu" aria-expanded={false} aria-describedby={judgeLabel}
@@ -373,11 +387,12 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
             }], t('routing.settings.judgeModel'))}>{judgeName(settings.judge)}</Button>
         </div>
       </section>}
-      {hostScope && <section className="mp-panel rt-keys" ref={keyCard}>
+      {on('detail') && hostScope && <section className="mp-panel rt-keys" ref={keyCard}>
         <KeyChoices data={data} keyList={keys} source={source} changed={refresh} failed={saveFailed} selectControl={keySelectControl} t={t} />
       </section>}
       <div className="rt-advanced">
         <div>
+          {on('candidates') && <>
           <div className="rt-sub-head"><h3 ref={levelsHeading} tabIndex={-1}>{t('routing.settings.levelsTitle')}</h3></div>
           <div className="rt-usage-at">{usageUnread
             ? <DelayedWait as="span" label={t('routing.settings.loading')}><span className="rm-skel" /></DelayedWait>
@@ -391,9 +406,12 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
               }}>{refreshing ? <Spin /> : t('routing.settings.refresh')}</Button>
           </div>
           <RoutingLevels source={source} data={data} root={root} save={save} refresh={readUsage} modelsRevision={modelsRevision} levelReset={levelReset} />
+          </>}
+          {on('kinds') && <>
           <h3 className="rt-sub-title">{t('routing.settings.tableTitle')}</h3>
           <KindTable data={data} source={source} save={save} t={t} />
-          {shows('delegation.usagePolicy') && <>
+          </>}
+          {on('detail') && shows('delegation.usagePolicy') && <>
           <h3 className="rt-sub-title">{t('routing.settings.policyTitle')}</h3>
           <div className="rt-policy">
             {([

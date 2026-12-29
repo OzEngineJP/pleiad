@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { setOwnHostSource } from '../../web/host-ref.mjs';
-import { frameHash,nativeViewForRoute, readFrameRoute, routeForNativeView } from '../../web/frame-routes.mjs';
+import { currentSettingsPath, frameHash, nativeViewForRoute, readFrameRoute, routeForNativeView } from '../../web/frame-routes.mjs';
+import { settingsGroups } from '../../web/frame-settings.mjs';
 
 export const name = 'frame-routes';
 export const title = '共通画面枠で URL と既存の行き先を復元する';
@@ -26,26 +27,36 @@ export default function (t) {
   }
   t.ok('追加された画面の URL は既存の選択へ渡さない', nativeViewForRoute(route) === null);
   for (const [old, current] of [
-    ['#pleiad/account', ['settings', 'plus']],
-    ['#pleiad/account/local-account', ['settings', 'plus']],
-    ['#pleiad/account/profile', ['settings', 'plus']],
-    ['#pleiad/account/billing', ['settings', 'plus']],
-    ['#pleiad/account/organization-billing', ['settings', 'plus']],
-    ['#pleiad/account/operator', ['settings', 'plus']],
-    ['#pleiad/account/plus/inbox', ['settings', 'plus', 'inbox']],
-    ['#pleiad/account/integrations', ['settings', 'integrations']],
-    ['#pleiad/settings/profile', ['settings', 'plus']],
-    ['#pleiad/settings/billing', ['settings', 'plus']],
-    ['#pleiad/settings/plus', ['settings', 'plus']],
+    ['#pleiad/account', ['profile']],
+    ['#pleiad/account/local-account', ['profile']],
+    ['#pleiad/account/profile', ['profile']],
+    ['#pleiad/account/billing', ['profile']],
+    ['#pleiad/account/organization-billing', ['profile']],
+    ['#pleiad/account/operator', ['profile']],
+    ['#pleiad/account/plus/inbox', ['profile', 'inbox']],
+    ['#pleiad/account/integrations', ['integrations']],
+    ['#pleiad/settings/profile', ['profile']],
+    ['#pleiad/settings/billing', ['profile']],
+    ['#pleiad/settings/plus', ['profile']],
   ]) {
-    t.ok(`なくなったアカウントの入口の住所は Pleiad Plus のページへ読み替える: ${old}`,
-      isDeepStrictEqual(readFrameRoute(old), { area: current[0], path: current.slice(1) }));
+    t.ok(`なくなったアカウントの入口の住所はプロフィールへ読み替える: ${old}`,
+      isDeepStrictEqual(readFrameRoute(old), { area: 'settings', path: current }));
   }
-  t.ok('設定 › この PC の古い住所は、ホストと端末の「この PC への接続」へ読み替える',
-    isDeepStrictEqual(readFrameRoute('#pleiad/settings/general'), { area: 'settings', path: ['remote'] }));
-  t.ok('設定の左の「使用量」の古い住所は、設定 › エージェントの使用量へ読み替える',
-    isDeepStrictEqual(readFrameRoute('#pleiad/settings/usage'), { area: 'settings', path: ['setup', 'usage'] }));
-  t.ok('読み替えた先の住所はそのまま読める', isDeepStrictEqual(readFrameRoute('#pleiad/settings/setup/usage'), { area: 'settings', path: ['setup', 'usage'] }));
+  // 設定の前の項目の住所（履歴・ブックマーク・通知の行き先）は、同じ中身のページ・タブを開く
+  for (const [old, current] of [
+    ['appearance', 'general'], ['input', 'general'], ['memory', 'general'], ['updates', 'about'],
+    ['chatDefaults', 'chat'], ['autoCompaction', 'chat'],
+    ['setup', 'connections/agents'], ['setup/claude', 'connections/agents/claude'], ['setup/usage', 'connections/usage'], ['usage', 'connections/usage'],
+    ['browser', 'access/browser'], ['computer', 'access/computer'],
+    ['instructions', 'plugins/instructions'], ['skills', 'plugins/skills'], ['mcp', 'plugins/mcp'], ['hooks', 'plugins/hooks'], ['services', 'plugins/outside'],
+    ['mcp/folder/work', 'plugins/mcp/folder/work'],
+    ['apiKeys', 'secrets'], ['sync', 'data'], ['sharing', 'remote/share'], ['remote/workspaces', 'remote/share/workspaces'],
+  ]) {
+    t.ok(`設定の前の住所は、今のページ・タブへ読み替える: ${old}`,
+      isDeepStrictEqual(readFrameRoute('#pleiad/settings/' + old), { area: 'settings', path: current.split('/') }));
+  }
+  const now = settingsGroups.flatMap(([, , rows]) => rows).flatMap(([id, , , , , tabs = []]) => [[id], ...tabs.map(([tab]) => [id, tab, 'folder', 'work'])]);
+  t.ok('今のページ・タブの住所は、どれも読み替えない', now.every(path => isDeepStrictEqual(currentSettingsPath(path), path)));
   // 組織のリンクは持ち主のホストを住所に持つ（会話もチャンネルも同じ形）
   for (const [address, tab, hash] of [
     [{ hostId: CLOUD, sessionId: 's-1' }, 'chats', `#pleiad/chats/${CLOUD}/s-1`],

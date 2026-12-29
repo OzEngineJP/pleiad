@@ -10,8 +10,8 @@ const COPIED_MS = 1800;
 type CliSetup = { json?: string; claude?: string };
 type CopyAction = 'json' | 'claudeCommand';
 
-/** 外の AI から Pleiad を使うときの設定のコピー */
-function ExternalCli({ source }: { source: PluginsSource }) {
+/** 外の AI から使う: 外の AI から Pleiad を使うときの設定のコピー */
+export function ExternalCli({ source }: { source: PluginsSource }) {
   const [setup, setSetup] = useState<CliSetup | null>(null);
   const [result, setResult] = useState<{ action: CopyAction; ok: boolean } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -48,8 +48,8 @@ function ExternalCli({ source }: { source: PluginsSource }) {
   </section>;
 }
 
-/** 外部サービスにログインするときの共通の設定（クライアント ID メタデータの URL） */
-function LoginSetting({ source }: { source: PluginsSource }) {
+/** 外部 MCP の下に置く、ログインするときの共通の設定（クライアント ID メタデータの URL） */
+export function LoginSetting({ source }: { source: PluginsSource }) {
   const status = useStatus();
   const { data, error } = useLoad<{ settings?: { clientMetadataUrl?: string | null } }>(source, () => source.request('listPlyMcp', {}), []);
   const [value, setValue] = useState<string | null>(null);
@@ -72,12 +72,4 @@ function LoginSetting({ source }: { source: PluginsSource }) {
     </form>
     {status.node}
   </section>;
-}
-
-/** 外部サービス。ログインの共通の設定と、外の AI から Pleiad を使うときの設定 */
-export function ServicesSettings({ source }: { source: PluginsSource }) {
-  return <div className="cx-block">
-    <LoginSetting source={source} />
-    <ExternalCli source={source} />
-  </div>;
 }

@@ -373,10 +373,10 @@ export function createMainControls(ports) {
   /** 送ろうとして止めた会話（その会話にいる間は、前の会話の案内を出し続ける） */
   let attemptedFor = null;
 
-  /** 「この PC をつなぐ」: 設定のこの PC のワークスペースの一覧を開き、その組織のチェックに焦点を当てる */
+  /** 「この PC をつなぐ」: 設定 › リモート接続 › 組織と共有のワークスペースの一覧を開き、その組織のチェックに焦点を当てる */
   function connectThisPc() {
     const id = gate.value?.id;
-    void ports.settingsConnection.openSettings('remote', id ? ['workspaces', id] : []);
+    void ports.settingsConnection.openSettings('remote', id ? ['share', 'workspaces', id] : ['share']);
   }
 
   /** 入力欄の上の案内（.conn-note）。新しい会話で使えるホストが無い・前の会話の PC がつないでいない（送ろうとしたとき） */
@@ -560,7 +560,7 @@ export function createMainControls(ports) {
             // ほかのホストにしか無いエージェントは、手元の名前の一覧に無い（そのホストの一覧の名前を使う）
             sent: true, backendLabel: host ? (id) => backends.find((b) => b.id === id)?.label ?? ports.labelOf(id) : ports.labelOf,
             // エージェントの一覧の下の「使用量」（使用量の画面を開く）
-            openUsage: () => { void ports.settingsConnection.openSettings('setup', ['usage']); },
+            openUsage: () => { void ports.settingsConnection.openSettings('connections', ['usage']); },
           },
           git: waitingForFolder ? null : ports.repository.git,
           worktree: waitingForFolder ? null : ports.repository.worktree,

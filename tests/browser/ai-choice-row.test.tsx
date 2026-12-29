@@ -48,6 +48,19 @@ test('what is sent and where stays on screen for each choice', () => {
   expect(line().classList.contains('setting-row-strong')).toBe(false);
 });
 
+test('a chosen Plus that this Pleiad does not offer counts as nothing chosen, and never says it is sent', () => {
+  const { rerender } = mount({ plus: { ...PLUS, state: 'off' }, value: 'plus' });
+  expect(button().textContent).toBe('apiKeys.choice.unset');
+  expect(line().textContent).toBe('apiKeys.choice.sentAfter(依頼文,OpenRouter)');
+  expect(names()).toEqual(['仕事用', 'apiKeys.choice.register']);
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  rerender({ plus: { available: false }, value: 'plus', keys: null });
+  expect(button().textContent).toBe('apiKeys.choice.unset');
+  // まだ状態が届いていない間は、選んだものの名前のまま
+  rerender({ plus: null, value: 'plus' });
+  expect(button().textContent).toBe('Pleiad Plus');
+});
+
 test('choosing a key saves it once and keeps focus on the button', async () => {
   const { onChoose } = mount({ plus: PLUS, value: 'plus' });
   open();

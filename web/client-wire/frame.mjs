@@ -262,7 +262,7 @@ async function wirePlusSettingsContract(session) {
     const unregister = registerPlusSettingsContract(contract, {
       session: session.account, tenantId: session.tenant?.id,
       theme: () => pageRoot().dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
-      close: frame.close, openExternal: frame.openExternal, signOut: frame.signOut,
+      close: frame.close, openExternal: frame.openExternal, signOut: frame.signOut, openSettings: frame.openSettingsPath,
       // ワークスペースの名前やホスト一覧・削除予定が変わった通知。左の列・設定の見出し・ホスト一覧を読み直す
       changed: () => { refreshWorkspaces(); void app.plusHost?.refreshHosts?.(); },
       // 表示名を保存できた通知（検査済みの値）。枠の表示を GET /session の読み直しなしで変える。session.account は loadSession() の

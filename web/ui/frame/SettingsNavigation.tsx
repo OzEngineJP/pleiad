@@ -1,150 +1,109 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Button } from '../components/Button';
-import { ShownButton } from '../components/Shown';
 import { Input } from '../components/Input';
-import { ChevronIcon, SearchIcon, SettingsCategoryIcon } from './icons';
+import { ShownButton } from '../components/Shown';
 import { useShows } from '../patterns/useShows';
 import { settingsGroups } from '../../frame-settings.mjs';
-import { categoryOf, entryHidden, isRegistered, registeredCategory, rowHidden, settingsNavId, settingsNavPath } from './settings-categories';
-import type { AppRoute, FrameState, SettingsCategory, Translate } from './types';
+import { settingsHits } from '../../settings-search.mjs';
+import { CloseIcon, SearchIcon, SettingsIcon } from './icons';
+import type { SettingsCategory, SettingsPage, Translate } from './types';
 
-interface Props extends Pick<FrameState, 'route' | 'settings' | 'plus'> {
-  translate: Translate;
-  onNavigate: (route: AppRoute) => void;
-  /** 本文で今読んでいる項目（下へ送ると変わる）。2 段目の行に印を付ける。無ければ開いている項目 */
+interface Props {
+  pages: readonly SettingsPage[];
+  /** 開いているページの ID（設定を開いていなければ無い） */
   current?: string;
-  /** 2 段目の行を押したとき（本文の中のその項目へ移る）。無ければ onNavigate でその項目を開く */
-  onJump?: (id: string) => void;
-  /** 幅が狭い（左の列が引き出し）。分類を押しても引き出しを閉じず、項目を選ばせる */
+  translate: Translate;
+  /** 行・検索の結果を押したとき。field は、開いた後に示す欄の名前 */
+  onOpen: (path: readonly string[], field?: string) => void;
+  /** 幅が狭い（左の列が引き出し） */
   narrow?: boolean;
-  onListChange?: (open: boolean) => void;
-  /** 今開いているワークスペースの名前（下の段の見出し。個人は「個人」） */
+  /** 今開いているワークスペースの名前（まとまりの見出し。個人は「個人」） */
   workspaceName?: string;
 }
 
-interface Link {
-  id: string; entryId: string; sectionId?: string; button: string; panel: string;
-  label: string; keywords: string[]; hidden: boolean; warning?: string; sub?: string;
+/** 検索に当たった字だけを強める */
+function Marked({ text, term }: { text: string; term: string }) {
+  const at = text.toLocaleLowerCase().indexOf(term);
+  if (at < 0) return text;
+  return <>{text.slice(0, at)}<mark>{text.slice(at, at + term.length)}</mark>{text.slice(at + term.length)}</>;
 }
 
-const entryFirstSection = (settings: readonly { id: string; sections?: ReadonlyArray<{ id: string }> }[], id?: string) =>
-  id ? settings.find(entry => entry.id === id)?.sections?.[0]?.id : undefined;
-
 /**
- * 設定の左の列。1 段目は分類、2 段目はその分類の項目。開いている分類だけ 2 段目を広げる（開いている分類を押すとたたむ）。
- * 検索すると、名前が合う項目のある分類をすべて広げ、合わない項目と分類を隠す。
+ * 設定の左の列。見出しで区切った 1 段の一覧で、1 行が 1 ページ。
+ * 検索すると、ページ・タブ・欄の名前（前の名前でも）を探し、当たったものを場所と一緒に並べる
  */
-export function SettingsNavigation({ route, settings, plus, translate: t, onNavigate, current, onJump, narrow, onListChange, workspaceName }: Props) {
-  // ホストの種類が分かった・変わったときに左の列を描き直す（出さないページは rowHidden が決める）
-  useShows();
+export function SettingsNavigation({ pages, current, translate: t, onOpen, narrow, workspaceName }: Props) {
+  // ホストの種類が分かった・変わったときに描き直す（出さないページは pages の hidden、出さない欄は settingsHits が決める）
+  const shows = useShows();
   const [query, setQuery] = useState('');
-  const [collapsedFor, setCollapsedFor] = useState<SettingsCategory>();
   const nav = useRef<HTMLElement>(null);
-  const buttons = useRef(new Map<string, HTMLButtonElement>());
+  const input = useRef<HTMLInputElement>(null);
+  const rows = useRef(new Map<string, HTMLButtonElement>());
   const term = query.trim().toLocaleLowerCase();
-  const matches = (labels: readonly string[]) => labels.some(label => label.toLocaleLowerCase().includes(term));
-  const open = route.area === 'settings' ? (route.path[0] === 'computer' ? 'browser' : route.path[0]) : undefined;
-  const openSection = route.area === 'settings' ? route.path[1] : undefined;
-  const active = categoryOf(open, settings);
-  const openFirstSection = entryFirstSection(settings, open);
-  const openLinkId = open ? settingsNavId(open, openSection ?? openFirstSection) : undefined;
-  // 設定を開いたとき、焦点は開いた項目の行へ（開く前はその行がたたまれていて、web/onboarding.mjs の open が焦点を置けない）
+  const groupLabel = (group: SettingsCategory) =>
+    group === 'workspace' ? workspaceName ?? '' : t(settingsGroups.find(([id]) => id === group)![1]);
+  const hits = term ? settingsHits({ term, pages, t, shows, groupLabel }) : [];
+  const order = term ? hits.map(hit => hit.id) : pages.filter(page => !page.hidden).map(page => page.id);
+
+  // 設定を開いたとき、焦点は開いたページの行へ。引き出し（狭い画面）は閉じているので、本文の見出しが受け取る
   const opened = useRef(false);
   useLayoutEffect(() => {
     const was = opened.current;
-    opened.current = Boolean(open);
-    if (!openLinkId || was || narrow || nav.current?.contains(document.activeElement)) return;
-    buttons.current.get(openLinkId)?.focus();
-  }, [open, openLinkId, narrow]);
-  const jump = (id: string) => onJump ? onJump(id) : onNavigate({ area: 'settings', path: settingsNavPath(id) });
-  const categories = settingsGroups.map(([category, heading, rows]) => {
-    const links: Link[] = rows.map(([id, button, panel, key]) => {
-      const extension = settings.find(entry => entry.id === id);
-      const label = extension?.label ?? t(key);
-      // 契約が無いときは、アカウントはアカウント、ワークスペースは請求・ストレージ・組織・各節の名前でも見つかるようにする
-      // （契約があるときは、固定の行ごと隠れ、Plus が返した項目・節が自分の名前で並ぶ）
-      // 「使用量」はエージェントのページの中にあるので、その名前でも見つかるようにする
-      const keywords = id === 'plus'
-        ? [label, t('settings.plus.account')]
-        : id === 'workspace'
-          ? [label, t('app.frame.consumption'), t('app.frame.storage'), t('app.frame.organization'),
-            t('settings.workspace.overview'), t('settings.workspace.members'), t('settings.workspace.hosts'),
-            t('settings.workspace.policy'), t('settings.workspace.usage'), t('settings.workspace.storage'), t('settings.workspace.admin')]
-          : id === 'setup' ? [label, t('settings.nav.usage')] : [label];
-      return { id, entryId: id, button, panel, label, keywords, hidden: rowHidden(id, settings, plus),
-        warning: extension?.warning === true ? extension.warningLabel ?? label : undefined };
-    });
-    for (const entry of settings) if (isRegistered(entry) && registeredCategory(entry) === category) {
-      const hidden = entryHidden(entry, plus);
-      if (!entry.sections?.length) {
-        links.push({ id: entry.id, entryId: entry.id, button: `frame-setting-${entry.id}`, panel: 'frameSettingBody',
-          label: entry.label, sub: entry.sub, keywords: [entry.label, ...(entry.sub ? [entry.sub] : [])], hidden });
-        continue;
-      }
-      // 分類で並べる Plus の項目は、項目自身でなく節を 2 段目に並べる。開くと同じ本文のその節へ移る
-      for (const section of entry.sections) {
-        const id = settingsNavId(entry.id, section.id);
-        links.push({ id, entryId: entry.id, sectionId: section.id, button: `frame-setting-${entry.id}-${section.id}`,
-          panel: 'frameSettingBody', label: section.label,
-          keywords: [entry.label, section.label, ...(entry.sub ? [entry.sub] : [])], hidden });
-      }
-    }
-    const shown = links.filter(link => !link.hidden);
-    const found = shown.filter(link => matches(link.keywords));
-    return { category, label: t(heading), links, first: shown[0]?.id, empty: !shown.length, found: found.length > 0 };
-  });
-  // 左の列は 2 段。上の段はアカウントとこの PC に保存する分類（運営者も上に入る）、下の段は今のワークスペースの分類だけ。
-  // 段の見出しは今の見出しの部品（.settings-workspace-name）で、区切りは間だけ（線・地の色は使わない）
-  const upper = categories.filter(entry => entry.category !== 'workspace');
-  const lower = categories.filter(entry => entry.category === 'workspace');
-  const showing = (entry: typeof categories[number]) => !entry.empty && (!term || entry.found);
-  const renderCategory = ({ category, label, links, first, empty, found }: typeof categories[number]) => {
-    const expanded = term ? found : category === active && collapsedFor !== category;
-    const linksId = `settings-category-${category}-links`;
-    return <div className="settings-category" key={category} hidden={empty || (Boolean(term) && !found)}>
-      {/* 開いている分類の印は aria-current。aria-pressed にすると、設定を開いたときの焦点（web/onboarding.mjs）が分類へ行く */}
-      <Button id={`settings-category-${category}`} className="settings-category-button"
-        aria-current={category === active ? 'true' : undefined} aria-expanded={expanded} aria-controls={linksId}
-        onClick={() => {
-          if (category === active) { setCollapsedFor(collapsedFor === category ? undefined : category); return; }
-          if (!first) return;
-          setCollapsedFor(undefined);
-          onNavigate({ area: 'settings', path: settingsNavPath(first) });
-          // 引き出しでは、分類を選んだら閉じずに中の項目を選ばせる
-          if (narrow) onListChange?.(true);
-        }}>
-        <SettingsCategoryIcon name={category} /><span className="settings-category-name">{label}</span>
-        <ChevronIcon className="settings-category-arrow" />
-      </Button>
-      <div className={expanded ? 'settings-links' : 'settings-links shut'} id={linksId} inert={!expanded}>
-        <div>
-          {links.map(link => {
-            const pressed = open === link.entryId && (!link.sectionId || (openSection ?? openFirstSection) === link.sectionId);
-            const isCurrent = current ? current === link.id : pressed;
-            return <ShownButton key={link.id} id={link.button} aria-controls={link.panel} className={matches(link.keywords)
-              ? 'settings-link' : 'settings-link setting-mismatch'}
-              aria-pressed={pressed} aria-current={isCurrent ? 'location' : undefined}
-              aria-label={link.warning} shown={!link.hidden} kind="fast"
-              ref={node => { if (node) buttons.current.set(link.id, node); else buttons.current.delete(link.id); }}
-              onClick={() => jump(link.id)}>
-              {link.sub ? <span className="settings-entry-text">{link.label}<small>{link.sub}</small></span> : link.label}
-              {link.warning && <span className="settings-warn" aria-hidden="true">⚠</span>}
-            </ShownButton>;
-          })}
-        </div>
-      </div>
-    </div>;
-  };
-  return <nav className="settings-menu" id="settingsNav" ref={nav} aria-label={t('app.settings')}>
-    <label className="settings-search"><SearchIcon />
-      <Input type="search" id="settingsSearch" value={query} onChange={event => setQuery(event.target.value)}
-        aria-label={t('app.frame.searchSettings')} placeholder={t('app.frame.searchSettings')} />
-    </label>
-    {upper.some(showing) && <div className="settings-workspace-name" data-settings-group="account">{t('app.frame.settingsAccountGroup')}</div>}
-    {upper.map(renderCategory)}
-    {/* 名前がまだ読めないときは、空の見出しで間（列の gap 2 つぶん = 24px）だけを残す（中身が空なので読み上げにも出ない） */}
-    {lower.some(showing) && <div className={workspaceName ? 'settings-workspace-name settings-group-gap' : 'settings-workspace-name'}
-      data-settings-group="workspace">{workspaceName}</div>}
-    {lower.map(renderCategory)}
+    opened.current = Boolean(current);
+    if (current && !was && !narrow && !nav.current?.contains(document.activeElement)) rows.current.get(current)?.focus();
+  }, [current, narrow]);
+
+  /** 上下の矢印で、検索の欄と行の間を移る */
+  function move(event: KeyboardEvent<HTMLElement>) {
+    if (event.nativeEvent.isComposing) return;
+    const at = order.findIndex(id => rows.current.get(id) === event.target);
+    const searching = event.target === input.current;
+    if (at < 0 && !searching) return;
+    const next = event.key === 'ArrowDown' ? at + 1 : event.key === 'ArrowUp' ? at - 1
+      : searching ? undefined : event.key === 'Home' ? 0 : event.key === 'End' ? order.length - 1 : undefined;
+    if (next === undefined || (searching && event.key === 'ArrowUp')) return;
+    event.preventDefault();
+    if (next < 0) input.current?.focus();
+    else rows.current.get(order[next])?.focus();
+  }
+  function clear() { setQuery(''); input.current?.focus(); }
+  const keep = (id: string) => (node: HTMLButtonElement | null) => { if (node) rows.current.set(id, node); else rows.current.delete(id); };
+
+  return <nav className="settings-menu" id="settingsNav" ref={nav} aria-label={t('app.settings')} onKeyDown={move}>
+    <div className="settings-search"><SearchIcon />
+      <Input type="search" id="settingsSearch" ref={input} value={query} onChange={event => setQuery(event.target.value)}
+        aria-label={t('app.frame.searchSettings')} placeholder={t('app.frame.searchSettings')}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing) return;
+          // Esc は、字があれば検索をやめるだけ（設定は閉じない）
+          if (event.key === 'Escape' && query) { event.preventDefault(); setQuery(''); }
+          else if (event.key === 'Enter' && hits[0]) { event.preventDefault(); onOpen(hits[0].path, hits[0].field); }
+        }} />
+      {query && <Button className="settings-search-clear" aria-label={t('settings.search.clear')} onClick={clear}><CloseIcon /></Button>}
+    </div>
+    {!term && <div className="settings-pages">
+      {settingsGroups.map(([group]) => {
+        const own = pages.filter(page => page.group === group);
+        const label = groupLabel(group);
+        return <section className="settings-group" key={group} data-settings-group={group} hidden={own.every(page => page.hidden)} aria-label={label || undefined}>
+          <h2>{label}</h2>
+          {own.map(page => <ShownButton key={page.id} id={page.button} className="settings-link" kind="fast" shown={!page.hidden}
+            ref={keep(page.id)} aria-current={page.id === current ? 'page' : undefined} aria-label={page.warning}
+            onClick={() => onOpen(page.id.split('/'))}>
+            <SettingsIcon name={page.icon} />
+            {page.sub ? <span className="settings-entry-text">{page.label}<small>{page.sub}</small></span> : <span>{page.label}</span>}
+            {page.warning && <span className="settings-warn" aria-hidden="true">⚠</span>}
+          </ShownButton>)}
+        </section>;
+      })}
+    </div>}
+    {term && <div className="settings-hits">
+      <p className={hits.length ? 'visually-hidden' : 'settings-nohit'} role="status">
+        {hits.length ? t('settings.search.count', { count: hits.length }) : t('settings.search.none', { query: query.trim() })}
+      </p>
+      {hits.map(hit => <Button key={hit.id} className="settings-link settings-hit" ref={keep(hit.id)} onClick={() => onOpen(hit.path, hit.field)}>
+        <span><Marked text={hit.label} term={term} /></span><small>{hit.where}</small>
+      </Button>)}
+    </div>}
   </nav>;
 }

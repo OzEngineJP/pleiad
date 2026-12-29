@@ -9,6 +9,7 @@ import '../lib/source-read-guard.cjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { QUESTION, SHOTS, UI_JA, check, sleep, startCallFromMenu, startVoiceBrowser, until } from '../lib/voice-browser.mjs';
+import { openSettingsPage } from '../lib/settings-page.mjs';
 import { shortcutAria, shortcutLabel } from '../../web/keyboard.mjs';
 
 // 音声入力の文字を整える呼び出しの返り。空は使わない応答なので元の文字のまま（整える場面だけ替える）
@@ -16,15 +17,11 @@ let polished = '';
 const voice = await startVoiceBrowser({ chat: (body) => (typeof polished === 'function' ? polished(body) : polished) });
 const { wavThree, threeUtterances, setStt, resetTranscript, api, launch, shot, newPage } = voice;
 
-/** 設定 › 一般 › 通話を開く */
+/** 設定 › 音声を開く */
 async function openVoiceSettings(page) {
   await page.locator('#settings').click();
   await page.locator('#settingsView').waitFor({ state: 'visible' });
-  const tab = page.locator('#settingsNav [aria-controls="voicePanel"]');
-  const category = tab.locator('xpath=ancestor::div[contains(@class,"settings-category")]').locator('button.settings-category-button').first();
-  if (await category.count() && await category.getAttribute('aria-expanded') === 'false') await category.click();
-  await tab.click();
-  await page.locator('#voicePanel').waitFor({ state: 'visible' });
+  await openSettingsPage(page, 'voice');
 }
 
 await voice.run(async () => {

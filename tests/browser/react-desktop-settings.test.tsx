@@ -55,7 +55,7 @@ test('memory power reads on opening and removes its store subscription on leavin
     getSnapshot: () => snapshot,
     refreshBot, setBot,
   };
-  const entry = desktopSettingsEntries({ memory: { power } }, t).find(item => item.id === 'memory');
+  const entry = desktopSettingsEntries({ memory: { power } }, t).find(item => item.id === 'general');
   expect(refreshBot).not.toHaveBeenCalled();
   const Body = await entry!.loadBody!();
   const view = render(<Body {...section} />);

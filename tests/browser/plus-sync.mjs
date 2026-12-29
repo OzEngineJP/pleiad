@@ -12,19 +12,11 @@ import { startServer } from '../lib/server.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
 import { installPlusPlace } from '../lib/plus-place.mjs';
 import { open as openWs } from '../lib/ws-client.mjs';
+import { openSettingsPage } from '../lib/settings-page.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PW_CORE || 'playwright-core');
 
-/** 設定の列の項目を押す。たたまれた分類の中なら、先に分類を開く */
-async function openTab(page, tab) {
-  const links = await page.locator(`#${tab}`).evaluate(el => el.closest('[id^="settings-category-"]')?.id ?? '');
-  if (links.endsWith('-links')) {
-    const category = page.locator(`#${links.slice(0, -'-links'.length)}`);
-    if ((await category.getAttribute('aria-expanded')) === 'false') await category.click();
-  }
-  await page.locator(`#${tab}`).click();
-}
 const SHOTS = process.env.PLUS_SYNC_SHOTS || '';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -77,7 +69,7 @@ try {
   browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
 
   const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `sync-${name}.png`) }); };
-  const panelText = page => page.locator('#plusPanel').innerText().catch(() => '');
+  const panelText = page => page.locator('#profilePanel').innerText().catch(() => '');
   const syncText = page => page.locator('#plusSyncSection').innerText().catch(() => '');
   async function shots(page, name) {
     if (!SHOTS) return;
@@ -108,10 +100,10 @@ try {
   await page.waitForSelector('html[data-agent-gate]', { state: 'attached' });
   await page.locator('#settings').click();
   await page.waitForSelector('#settingsView:not([hidden])');
-  // 起動の直後（ログインの出来事を起こす前）に、設定の「Pleiad Plus」の項目が出る
-  await page.waitForSelector('#plusTab:not([hidden])');
-  ok('起動直後: 出来事を起こさなくても Pleiad Plus の項目が出る', true);
-  const openPlus = async () => { await openTab(page, 'plusTab'); await page.waitForSelector('#plusPanel:not([hidden])'); };
+  // 起動の直後（ログインの出来事を起こす前）に、設定の「プロフィール」が出る
+  await page.waitForSelector('#profileTab:not([hidden])');
+  ok('起動直後: 出来事を起こさなくてもプロフィールが出る', true);
+  const openPlus = () => openSettingsPage(page, 'profile');
   // 未ログイン: 「同期」のまとまりは無い
   await openPlus();
   ok('未ログイン: 「同期」のまとまりは出さない', !(await page.locator('#plusSyncSection').count()), '');
@@ -120,7 +112,7 @@ try {
   // ---- ログイン（free）→「同期」は出さない ----
   plus.state.accounts[UID] = { uid: UID, email: 'user@example.com', provider: 'google.com', status: 'free', plan: null, limits: null, usage: null, sync: null };
   plus.state.nextLogin = { uid: UID, email: 'user@example.com' };
-  await page.locator('#plusPanel button:has-text("ログイン")').first().click();
+  await page.locator('#profilePanel button:has-text("ログイン")').first().click();
   const loginUrl = await new Promise((resolve, reject) => {
     const deadline = Date.now() + 10_000;
     (async () => { for (;;) {
@@ -132,8 +124,8 @@ try {
   });
   const ext = await ctx.newPage();
   await ext.goto(loginUrl);
-  await page.waitForSelector('#plusPanel button:has-text("ログアウト")', { timeout: 15_000 });
-  await page.locator('#settings-category-workspace').click();
+  await page.waitForSelector('#profilePanel button:has-text("ログアウト")', { timeout: 15_000 });
+  await openSettingsPage(page, 'workspace');
   await page.waitForSelector('#workspacePanel :text("無料")', { timeout: 15_000 });
   await ext.close();
   await openPlus();
@@ -144,9 +136,9 @@ try {
   plus.state.accounts[UID] = PLUS_ACCOUNT;
   seedWaitingKey();
   plus.state.syncLimitBytes = 10;
-  await page.locator('#plusPanel button:has-text("ログアウト")').click();
-  await page.waitForSelector('#plusPanel :text("ログインしていません")');
-  await page.locator('#plusPanel button:has-text("ログイン")').first().click();
+  await page.locator('#profilePanel button:has-text("ログアウト")').click();
+  await page.waitForSelector('#profilePanel :text("ログインしていません")');
+  await page.locator('#profilePanel button:has-text("ログイン")').first().click();
   {
     const deadline = Date.now() + 10_000;
     for (;;) {
@@ -266,8 +258,8 @@ try {
     await page2.locator('#settings').click();
     await page2.waitForSelector('#settingsView:not([hidden])', { timeout: 15_000 });
     // 起動直後の取得は ready の後に送るので、ログインの出来事を起こさなくても tab は出る
-    await page2.waitForSelector('#plusTab:not([hidden])', { timeout: 15_000 });
-    ok('en: 出来事を起こさなくても Pleiad Plus の項目が出る', true);
+    await page2.waitForSelector('#profileTab:not([hidden])', { timeout: 15_000 });
+    ok('en: 出来事を起こさなくてもプロフィールが出る', true);
     // 続きの場面はログインしていない状態から。logout で状態を戻す
     { const c = await openWs({ port: server.port, token: server.token });
       try { await c.cmd('plusLogout'); } finally { c.ws.close(); } }
@@ -288,8 +280,7 @@ try {
         if (!done) await new Promise(r => setTimeout(r, 500));
       }
       if (!done) throw new Error('open-external のページを開けない');
-      await openTab(page2, 'plusTab');
-      await page2.waitForSelector('#plusPanel:not([hidden])', { timeout: 15_000 });
+      await openSettingsPage(page2, 'profile');
       await page2.waitForSelector('#plusSyncSection', { timeout: 30_000 });
     } catch (e) {
       console.log(`  page2 の失敗（loads=${loads}）: ${pageErrs.join(' | ') || '画面のエラーなし'}`);

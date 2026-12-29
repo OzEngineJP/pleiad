@@ -9,8 +9,6 @@ import { UpdateSettings } from '../../web/ui/frame/settings/UpdateSettings';
 import { createUpdateSettings } from '../../web/ui/data/update-settings.mjs';
 import { inputPrefs } from '../../web/composer/input-prefs.mjs';
 import { GeneralSettings } from '../../web/ui/frame/settings/GeneralSettings';
-import { settingsGroups } from '../../web/frame-settings.mjs';
-import { desktopSettingsEntries } from '../../web/ui/frame/desktopSettings';
 
 // 実物の日本語辞書で引く。無い鍵は例外にして、鍵のまま画面に出る不具合を見逃さない
 type Dictionary = { [key: string]: Dictionary | string };
@@ -181,10 +179,7 @@ test('input suggestions and history recall default to on and turn off only when 
   expect(inputPrefs({ composerSuggestions: false })).toEqual({ historyRecall: true, suggestions: false });
 });
 
-test('the "This PC" section is gone: hosts start at remote and the general page has no bot power switch', async () => {
-  const hosts = settingsGroups.find(([id]) => id === 'hosts');
-  expect(hosts?.[2].map(([id]) => id)).toEqual(['remote', 'memory']);
-  expect(desktopSettingsEntries({}, key => key).some(entry => entry.id === 'general')).toBe(false);
+test('the sleep choice is on the general page, and the bot power switch is not part of it', async () => {
   const snapshot = { resident: { available: true, keepRunning: true, sleep: 'off' }, login: null };
   const source = {
     subscribe: () => () => {},
