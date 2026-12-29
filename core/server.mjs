@@ -151,7 +151,7 @@ import { createSecretStore, defaultCipher } from './secret-store.mjs';
 import { createApiKeys, ApiKeyError, USES as API_KEY_USES } from './api-keys.mjs';
 import { createSecrets, SecretsError, ENV_NAME as SECRET_ENV_NAME, reservedEnvName, normalizeSite, normalizeFolder, normalizeScope } from './secrets.mjs';
 import { createSecretMasker, createStreamMasker } from './secret-mask.mjs';
-import { setBeforeCut, beforeCutChanged, beforeCut } from '../web/before-cut.mjs';
+import { setBeforeCut, beforeCut } from '../web/before-cut.mjs';
 import { createSecretsReader, readIfChanged } from './secrets-turn.mjs';
 import { shellSecretsNotice, turnSecretsPrompt } from './secrets-prompt.mjs';
 import { sweepClaudeEnvFiles } from './claude-env-file.mjs';
@@ -326,8 +326,6 @@ const OPERATION_ACCESS_PREFS = new Set(['browserAccess', 'confirmAgentSites', 'c
 const BOOT_ENV = takeBootEnv(process.env);
 // 画面・リモートへ送る前に、秘密情報の値と一致する部分を伏せる（core/secret-mask.mjs）。emitGlobal・sendTo が使うので、どの出来事より先に作る
 const secretMasker = createSecretMasker();
-// 送る時の伏せ字は値の全体しか見つけないので、文字列を切る側には切る直前に伏せさせる（web/before-cut.mjs）
-setBeforeCut(text => secretMasker.json(text));
 let waitingInputs = new WeakMap();
 // 持ち越した切れ端を先に出すのは、画面の流れに並ぶ出来事（streamEvents）と `!` の行の出来事の前だけ。
 // ターンの途中に別の仕組みが出す状態の知らせ（圧縮の予約など）で出すと、値の書き出しが伏せられずに画面へ出る
@@ -1109,7 +1107,7 @@ function refreshSecretMask() {
   maskRefresh = maskRefresh.then(() => secrets.maskValues()).then(values => {
     secretMasker.set(values);
     waitingInputs = new WeakMap();
-    beforeCutChanged();
+    setBeforeCut(secretMasker.size ? text => secretMasker.json(text) : null);
     touchRows();
   }).catch(e => console.error('  secrets: 伏せる値を読めなかった:', String(e?.code ?? e?.message ?? e)));
   return maskRefresh;
