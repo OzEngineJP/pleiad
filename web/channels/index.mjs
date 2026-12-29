@@ -520,6 +520,11 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
       for (const part of parts) { const ctx = part.contextForPanel?.(anchor); if (ctx) return { ...ctx, hostId }; }
       return { sessionId: null, at: undefined, hostId };
     },
+    /** 右パネルのファイルの「会話で使う」の入れ先（そのファイルを開いたスレッドの返信欄）。開いていなければ null */
+    threadInput(origin) {
+      for (const part of parts) { const give = part.inputFor?.(origin); if (give) return give; }
+      return null;
+    },
     /** 表示中のチャンネルのホスト。画像の取得と在席の通知で同じ宛先を使う。 */
     currentHostId: () => viewHostId ?? ownHostIdOrNull(),
     get tab() { return tabs.tab; },
@@ -720,6 +725,7 @@ export function mountClientChannels(ports) {
     },
     remoteHosts: () => state.work?.remoteHosts ?? null,
     plusHost,
+    noteSessionHost: ports.noteSessionHost,
     plusHosts: () => plusHost?.status?.hosts ?? desktopHosts?.() ?? null,
     // ほかのホストの一覧・操作（U-4-3）。hostStateOf は既に張ってある口の状態（web/sidebar-search.mjs の searchHostList と同じ）
     hostConnections, ownHostId: () => ownHostId?.() ?? '', hostStateOf, desktop: () => Boolean(desktop?.()),

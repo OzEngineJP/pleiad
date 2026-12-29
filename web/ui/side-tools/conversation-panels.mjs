@@ -48,6 +48,14 @@ export function createConversationPanels(dependencies) {
     if (channels?.tab === 'channels' && (!id || id === channels.panelSession?.())) return channels.currentHostId();
     return (id ? dependencies.hostOfSession?.(id) : dependencies.currentHostId?.()) ?? null;
   };
+  // 右パネルのファイルを「会話で使う」の入れ先。origin はファイルを開いた面の会話とコメントの束。
+  // Channels では開いた時のスレッドの返信欄、Chats ではその会話を開いている間の入力欄。入れる所が無ければ null（操作を出さない）
+  const inputFor = origin => {
+    const channels = dependencies.channelsUi;
+    if (channels?.tab === 'channels') return channels.threadInput?.(origin) ?? null;
+    if ((origin?.sessionId ?? null) !== (state.current ?? null)) return null;
+    return files => { if (!attachHostFiles(files)) return false; $('prompt').focus(); return true; };
+  };
   const panels = mountConversationSideTools({
     createRoot, mountLinkStatus, request: requestHost,
     currentSession: () => state.current,
@@ -56,11 +64,9 @@ export function createConversationPanels(dependencies) {
     getContext: anchor => dependencies.channelsUi.contextForPanel(anchor) ?? workContext(anchor ?? (inWorkModal() ? $('workBody') : null))
       ?? { sessionId: state.current, at: anchor?.closest('.m')?.dataset.at },
     knownSession: id => state.sessions.some(session => session.id === id),
-    useFile: (file, id, element) => {
+    useFile: (file, id, element, origin = { sessionId: id }) => {
       if (inWorkModal(element) || dependencies.dialogPanelId === id) return dependencies.workComposer?.insert({ files: [file] });
-      if (!attachHostFiles([file])) return false;
-      $('prompt').focus();
-      return true;
+      return inputFor(origin)?.([file]) ?? false;
     },
     useText: (text, id) => dependencies.dialogPanelId === id ? dependencies.workComposer?.insert({ text }) : useGitText(text),
     jump: jumpToConversation, showMenu, notify,
@@ -74,7 +80,14 @@ export function createConversationPanels(dependencies) {
     onLayout: () => { requestAnimationFrame(dependencies.relayoutBranchesStill); paintBrowserEntries(); },
     onMotion: (progress, phase, pixels) => browserEntry?.motion?.(progress, phase, pixels),
     osActions: () => runtime.osActions === true,
-    canUse: element => inWorkModal(element) ? Boolean(dependencies.workComposer?.visible) : undefined,
+    canUse: (element, origin) => {
+      if (inWorkModal(element)) {
+        const shown = workContext(element ?? $('workBody'))?.sessionId ?? state.current;
+        return Boolean(dependencies.workComposer?.visible) && (origin?.sessionId ?? null) === (shown ?? null);
+      }
+      if (origin?.sessionId && dependencies.dialogPanelId === origin.sessionId) return undefined;
+      return inputFor(origin) ? undefined : false;
+    },
     worktrees: {
       ask: row => worktreeOps.ask(row), unask: sent => worktreeOps.unask(sent),
       restore: (row, ref, id) => worktreeOps.restore(row, ref, id),

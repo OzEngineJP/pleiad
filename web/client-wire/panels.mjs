@@ -132,6 +132,7 @@ export function wirePanels() {
     readOffline: (hostId, reads) => app.otherRows.readOffline(hostId, reads),
     otherRows: () => app.otherRows,
     conversationHostId: () => app.hostRouter?.currentHostId ?? ownHostIdOrNull(),   // Chats で開いている会話のホスト
+    noteSessionHost: (id, hostId) => app.noteSessionHost?.(id, hostId),
     hostStateOf: (id) => app.hostConnections?.hostStateIfOpen?.(id) ?? undefined,
     desktop: () => Boolean(desktopBridge(globalThis)),
     // 作る入口の初期値（web/new-item-defaults.mjs）と、組織につないでいないホスト（web/workspace-place.mjs）

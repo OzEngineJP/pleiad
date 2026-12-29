@@ -66,7 +66,7 @@ export function mountConversationSideTools({
   };
   const createTreeViews = () => createFileTreePresentation(createRoot);
   const previewOptions = {
-    getContext, useFile: (file, element) => useFile(file, getContext(element)?.sessionId, element),
+    getContext, useFile: (file, element, origin) => useFile(file, origin?.sessionId, element, origin),
     canUse, onLayout, onMotion, showMenu, fileOperations: operations.files, osActions, fetchForSession,
     createPane: (actions, translate) => createFilePreviewPane(createRoot, actions, translate),
     createFileTreePresentation: createTreeViews,

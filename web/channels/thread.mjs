@@ -877,6 +877,15 @@ export function createThread(host) {
     return Object.values(S.thread?.sessions ?? {}).at(-1) ?? null;
   }
   const sessionIds = () => new Set([...Object.values(S.thread?.sessions ?? {}), ...S.posts.map((p) => p.turn?.sessionId).filter(Boolean)]);
+  // 右パネルのファイルは会話の持ち主のホストから読む。知らせがまだ届いていない会話も、スレッドを読んだホストで覚える
+  function noteSessions() {
+    const at = hostOrOwnOrNull(S.hostId);
+    if (at) for (const sessionId of sessionIds()) host.noteSessionHost?.(sessionId, at);
+  }
+  // 返信欄が替わった・使えなくなった: 右パネルの「会話で使う」の出し入れを合わせる（閉じる途中で呼ぶので、後で知らせる）
+  const announceInput = () => queueMicrotask(() => {
+    if (typeof CustomEvent === 'function') globalThis.document?.dispatchEvent?.(new CustomEvent('pleiad-thread-input'));
+  });
 
   // ---------------------------------------------------------------- サブエージェント（bot が委譲した子）
   /** この会話を持つ bot（スレッドの bot の会話 → bot。一覧は bot ごとに分ける） */
@@ -1319,6 +1328,7 @@ export function createThread(host) {
       S.derived = page.derived ?? [];
       S.branches = page.branches ?? null;
       for (const q of Object.values(page.quotes ?? {})) S.quotes.set(q.id, q);
+      noteSessions();
       S.ready = true;
       void composer.nextActions.load();
       windows = turnWindows(S.posts);
@@ -1340,6 +1350,7 @@ export function createThread(host) {
       probe.shown();
       for (const sid of new Set([...windows.values()].map((w) => w.sessionId))) tools.refresh(sid, { force: true });
       composer.setDisabled(Boolean((threadReadOnly() && !receiver()) || S.channel?.archivedAt), threadReadOnly() ? t('ui:deletedBotReadOnly') : t('channels:feed.archived'));
+      announceInput();
       composer.refresh();
       composer.syncEdit();
       markSelected();
@@ -2031,11 +2042,13 @@ export function createThread(host) {
       const retitled = (S.thread?.title ?? '') !== (ev.thread.title ?? '');
       const placeChanged = JSON.stringify(S.thread?.placeChoice ?? null) !== JSON.stringify(ev.thread.placeChoice ?? null);
       S.thread = { autoTitle: S.thread?.autoTitle, ...ev.thread };
+      noteSessions();
       // 選びが変わったら取り直す。会話が新しくなった（スレッドの sessions が動いた）ときは、まだ読んでいない会話だけ読む（描画の中では取らない）
       ensureChildHosts(receiverSession()?.sessionId, { force: placeChanged });
       paintRdiv();
       if (threadReadOnly()) composer.edit.end({ restore: true });
       composer.setDisabled(Boolean((threadReadOnly() && !receiver()) || S.channel?.archivedAt), threadReadOnly() ? t('ui:deletedBotReadOnly') : t('channels:feed.archived'));
+      announceInput();
       if (retitled) paintHead();
       paintStop();
       paintPlaceholder();
@@ -2061,7 +2074,7 @@ export function createThread(host) {
       // 人が足された・外れた: 名前と @ の候補を読み直す
       if (ev.channel?.kind === 'direct') return;
       if (ev.channel?.id === S.channelId && S.ready && peopleKey(ev.channel) !== peopleKey(S.channel)) void loadPeople(ev.channel);
-      if (ev.channel?.id === S.channelId) { S.channel = ev.channel; paintHead(); paintStop(); composer.setDisabled(Boolean((threadReadOnly() && !receiver()) || ev.channel.archivedAt), threadReadOnly() ? t('ui:deletedBotReadOnly') : t('channels:feed.archived')); }
+      if (ev.channel?.id === S.channelId) { S.channel = ev.channel; paintHead(); paintStop(); composer.setDisabled(Boolean((threadReadOnly() && !receiver()) || ev.channel.archivedAt), threadReadOnly() ? t('ui:deletedBotReadOnly') : t('channels:feed.archived')); announceInput(); }
     },
     botsChanged(ev) {
       if (ev.removed) S.bots.delete(ev.removed);
@@ -2123,6 +2136,7 @@ export function createThread(host) {
     reset();
     syncWatch();   // 別のスレッドを開いたら、前のスレッドの枠は外れて、このスレッドの枠へ替わる
     composer.setDraftKey(threadDraftKey(channelId, threadId, hostId));   // 書きかけはスレッドごと（ほかのスレッドへ移っても残る）
+    announceInput();
     composer.refresh();
     toc.close();
     head.setCrumb({ channel: document.getElementById('channelsPageTitle')?.title ?? '', hash: true });
@@ -2138,6 +2152,7 @@ export function createThread(host) {
     if (!S.threadId) return;
     clearSendingRows();
     composer.setDraftKey(null);   // 書きかけは持ち主の下書きへ残して、入力欄を空に戻す
+    announceInput();
     toc.close();
     todo?.load(null);
     S.seq++;
@@ -2223,8 +2238,19 @@ export function createThread(host) {
       if (!anchor?.closest?.('#chThread')) return null;
       return { sessionId: activeSession(), at: undefined, commentScope: commentScope() };
     },
+    // 右パネルのファイルを返信欄へ。開いているのが、そのファイルを開いたスレッドのときだけ返す（ページのタブはコメントの束を持たないので会話で見る）
+    inputFor(origin) {
+      if (!S.threadId || composer.input?.disabled) return null;
+      const mine = origin?.commentScope ? origin.commentScope === commentScope() : sessionIds().has(origin?.sessionId);
+      if (!mine) return null;
+      return (files) => {
+        const added = composer.attach.attachHost(files);
+        if (added) composer.focus();
+        return added;
+      };
+    },
     panelSession: () => activeSession(),
-    sideTabChanged() { syncUsage(); syncContext(); syncWatch(); if (watching()) flushStaleTodo(); void composer.nextActions.load(); },
+    sideTabChanged() { syncUsage(); syncContext(); syncWatch(); if (watching()) flushStaleTodo(); void composer.nextActions.load(); announceInput(); },
     /** テスト・ほかの部品が見る */
     get state() { return { deck: deck.state, threadId: S.threadId, channelId: S.channelId }; },
   };
