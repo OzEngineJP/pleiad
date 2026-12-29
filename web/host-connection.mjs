@@ -149,9 +149,14 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
   const isLocal = (hostId) => {
     const own = localIdNow();
     if (own !== '' && hostId === own) return true;
-    return screenIsBase && Boolean(hostId) && hostId === plus.status?.host?.id;
+    return screenIsBase && Boolean(hostId) && isBaseHost(hostId);
   };
-  const isBaseHost = (hostId) => Boolean(plus && plus.status?.host?.id === hostId);
+  const isBaseHost = (hostId) => {
+    const base = plus?.status?.host;
+    // PC の接続から先に一覧が届くことがある。自分のクラウドを peer として記憶しない。
+    return base ? base.id === hostId
+      : Boolean(plus?.hosts?.some(h => h.id === hostId && h.kind === 'cloud' && h.mine !== false));
+  };
   const isCloudRow = (hostId) => Boolean(plus && !isBaseHost(hostId) && plus.hosts?.some?.((h) => h.id === hostId && h.kind === 'cloud'));
 
   // 初回の起動前だけ、まだ実 ID のない Plus の画面自身の接続で状態を読み、起動を待つ。
