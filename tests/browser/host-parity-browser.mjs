@@ -108,8 +108,7 @@ try {
     await page.locator('#filePreview').getByRole('button', { name: '再読み込み', exact: true }).first().click();
     await waitUntil(() => called('chromeNavigate'), key + ' 再読み込み');
     assert.equal(calls.find(c => c.command === 'chromeNavigate').args.action, 'reload');
-    await page.getByRole('button', { name: 'AI に戻す', exact: true }).first().click();
-    await waitUntil(() => called('chromeResume'), key + ' AI に戻す');
+
     const hidden = value => page.evaluate(hide => {
       if (hide) Object.defineProperty(document, 'hidden', { configurable: true, value: true });
       else delete document.hidden;
@@ -122,6 +121,15 @@ try {
     const starts = count('browserScreencast');
     await hidden(false);
     await waitUntil(() => count('browserScreencast') > starts, key + ' 表示で再開');
+    // 別端末も同じ静止画を見ていて、配信再開後に新しい画像が来ない場合。
+    assert.ok((await img.getAttribute('src'))?.endsWith(data));
+    const inputs = count('browserScreencastInput');
+    await page.locator('.cp-screen').click();
+    await waitUntil(() => count('browserScreencastInput') > inputs, key + ' 復帰後の入力', 5000);
+    assert.equal(count('chromeTakeOver'), 1);
+    assert.equal(count('chromeResume'), 0);
+    await page.getByRole('button', { name: 'AI に戻す', exact: true }).first().click();
+    await waitUntil(() => called('chromeResume'), key + ' AI に戻す');
     const stops = count('browserScreencastStop');
     if (!localChrome) {
       // パネルを開いたまま、同じ番号の手元の会話へ移る。停止は移る前のホストへ送る。

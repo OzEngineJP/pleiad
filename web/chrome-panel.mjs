@@ -99,7 +99,7 @@ export function setupChromePanel({ operations, hostOfSession = () => null, mount
       viewOnly: () => inputOptions.viewOnly?.() === true, onBlocked: () => inputOptions.onBlocked?.(),
       send: input => {
         const id = sessionId;
-        if (!id || ended || pagePaused || hostId !== hostOfSession(id) || !parts.sink.frame) return Promise.reject(new Error(t('browser.chromeWindow.inputFailed')));
+        if (!id || ended || pagePaused || globalThis.document?.hidden || hostId !== hostOfSession(id) || !parts.sink.frame) return Promise.reject(new Error(t('browser.chromeWindow.inputFailed')));
         // サーバーが「見るだけ」と断った（引き継ぎ・AI への返しが入れ違った）ときは、エラーにせず [引き継ぐ] を強調するだけ
         return operations.inputScreencast({ ...destination(), sessionId: id, source: 'chrome', tabId: state?.tabId ?? undefined, input })
           .catch(error => { if (error?.code === 'view-only') { if (inputOptions.onRefused) inputOptions.onRefused(state?.tabId ?? null); else inputOptions.onBlocked?.(); return null; } throw error; });
@@ -130,10 +130,12 @@ export function setupChromePanel({ operations, hostOfSession = () => null, mount
     const old = sessionId;
     if (old && !pagePaused) operations.stopScreencast({ ...destination(), sessionId: old, source: 'chrome' }).catch(() => {});
     pagePaused = false;   // 新しい会話の映像は受ける（端末内のページを置くなら browser-unify がまた mountPage する）
-    endFade();   // 別の会話に前の映像を重ねない
+    const nextHost = hostOfSession(id);
+    if (hostId === nextHost) startFade();
+    else endFade();
     clearTimeout(holdTimer);
     hold = null; lastShown = undefined; endFrameWait();
-    hostId = hostOfSession(id);
+    hostId = nextHost;
     sessionId = id; state = null; frameMeta = null; ended = false;
     parts.sink.reset(); unifiedInput?.reset();
     connecting = !pagePaused && windows.has(id);
@@ -223,7 +225,7 @@ export function setupChromePanel({ operations, hostOfSession = () => null, mount
     connecting = false;
     clearTimeout(resizeTimer);
     unifiedInput?.reset();
-    parts.sink.reset();
+    // 同じ静止画をほかの端末も見ていると、再開しても次の絵が来ない。座標と絵を残す。
     operations.stopScreencast({ ...destination(), sessionId, source: 'chrome' }).catch(() => {});
   }
   globalThis.document?.addEventListener?.('visibilitychange', visibilityChanged);
