@@ -16512,7 +16512,7 @@ wss.on("connection", (ws, req) => {
               const listArgs = { ...shown, externalWait: since !== undefined };
               const rows = browserScope ? await sessionList({ track: false, browserScope, ...listArgs }) : await deps.sessions.rows(listArgs);
               if (delta === true && paged === true && Number.isInteger(windowSize) && windowSize > 0) {
-                const page = sidebarPage(rows, { size: Math.min(windowSize, rows.length), cursor, keep, recentOnly: recentOnly === true });
+                const page = sidebarPage(rows, { size: Math.min(windowSize, rows.length), cursor, keep, recentOnly: recentOnly === true, listed: listed === true });
                 const shownRows = page.rows.map(sessionListPresentation);
                 const data = listDeltas.reply(ws, shownRows, { since });
                 return { ...data, next: page.next, loaded: page.loaded, unread: page.unread };

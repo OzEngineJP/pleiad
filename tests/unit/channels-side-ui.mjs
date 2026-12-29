@@ -1077,10 +1077,12 @@ export default async function (t) {
       getSettings: () => ({ isOpen: () => false, close() {} }),
       getNativeNavigation: () => ({ applyRoute: async route => { applied.push(route.path.join('/')); return route; }, invalidate() {} }),
     });
-    frame.start({ nativeAlreadyRestored: true });
-    await new Promise(resolve => setTimeout(resolve, 50));
-    t.ok('接続できずに始めても、住所のチャンネルは開き、チャットに置き換えない',
-      applied.includes('channel/c_first') && location.hash === '#pleiad/channels/channel/c_first', JSON.stringify({ applied, hash: location.hash }));
+    try {
+      frame.start({ nativeAlreadyRestored: true });
+      await new Promise(resolve => setTimeout(resolve, 50));
+      t.ok('接続できずに始めても、住所のチャンネルは開き、チャットに置き換えない',
+        applied.includes('channel/c_first') && location.hash === '#pleiad/channels/channel/c_first', JSON.stringify({ applied, hash: location.hash }));
+    } finally { frame.dispose(); }
   });
 
   // ---- 配線（setupChannels に偽の request とルーターを渡して動かして見る）

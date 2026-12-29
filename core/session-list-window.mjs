@@ -22,17 +22,17 @@ function needsAttention(row) {
 
 /**
  * @param {Array<object>} rows 一覧の行（新しい順）
- * @param {{ size?: number, keep?: unknown[], listed?: boolean }} o
+ * @param {{ size?: number, keep?: unknown[], listed?: boolean, page?: Set<object> }} o
  * @returns {Array<object>} 絞った行（元の並び）。size も listed も無ければ rows そのまま
  */
-export function windowRows(rows, { size, keep = [], listed = false } = {}) {
+export function windowRows(rows, { size, keep = [], listed = false, page } = {}) {
   const limit = Number.isInteger(size) && size > 0 ? Math.min(size, WINDOW_MAX) : 0;
-  if (limit ? rows.length <= limit : listed !== true) return rows;
+  if (!page && (limit ? rows.length <= limit : listed !== true)) return rows;
   const byId = new Map(rows.map(row => [row.id, row]));
   // 脇の一覧に出ない行（親が一覧にある委譲された子。web/sidebar-rows.mjs の listed）は、未読・中断でも数えない・出さない。
   // 実データでは未読の 7 割以上がこの子で、数えると小さい一覧が全部に近くなる
   const hiddenChild = row => Boolean(row.delegation) && !row.delegation.remote && byId.has(row.delegation.parentSessionId);
-  if (!limit && !rows.some(hiddenChild)) return rows;
+  if (!page && !limit && !rows.some(hiddenChild)) return rows;
   const children = new Map();
   for (const row of rows) {
     const parent = parentIdOf(row);
@@ -43,7 +43,7 @@ export function windowRows(rows, { size, keep = [], listed = false } = {}) {
   const include = new Set();
   rows.forEach((row, index) => {
     if (hiddenChild(row)) return;
-    if (!limit || index < limit || needsAttention(row)) include.add(row.id);
+    if (page ? page.has(row) : !limit || index < limit || needsAttention(row)) include.add(row.id);
   });
   const wanted = (Array.isArray(keep) ? keep : []).filter(id => typeof id === 'string' && byId.has(id)).slice(0, 20);
   for (const id of wanted) include.add(id);

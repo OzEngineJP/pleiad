@@ -560,7 +560,7 @@ export function mountSessionSidebar(ports) {
     // 読み込み中も操作できる項目はすぐ出し、開いているメニューだけを差し替える。
     const update = otherRowActions.menu(s, x, y);
     void Promise.all([
-      otherRows.detail(hostId, id) ? null : otherRows.retry(hostId),
+      otherRows.detail(hostId, id) ? null : otherRows.retry(hostId, id),
       ports.hostAgents.listOn(hostId) ? null : ports.hostAgents.reloadList(hostId),
     ]).then(() => { if (update && ready()) full(update); });
   }
@@ -619,7 +619,7 @@ export function mountSessionSidebar(ports) {
       chromeWaitIds: state.chromeWaitIds, answerWaitIds: state.answerWaitIds, backendLabels: backendLabels(),
       pendingRows: sidebars.pendingRows(ports.pendingRows), pendingStatuses: ports.pendingStatuses, schedules: ports.schedules.sidebar(),
       activityForHost: activityOf, others: sidebars.view(otherRows.view()),
-      external: otherRows.hasOlder() ? { ...ports.externalState?.(), more: true, loading: otherRows.loadingOlder() } : ports.externalState?.(),
+      external: otherRows.hasOlder() ? { ...ports.externalState?.(), more: true, moreRows: true, loading: otherRows.loadingOlder() } : ports.externalState?.(),
     });
     // チャンネルの画面（投稿の足元・ボード）の印も、脇の行と同じ集合から同時に描き直す（起動の途中は channelsUi がまだ無い）
     try { ports.channelsUi?.workChanged?.(); } catch { /* 起動の途中 */ }

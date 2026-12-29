@@ -10,6 +10,7 @@ import { isAutomatedOrigin } from '../external-origin.mjs';
 import { defineOp, OpError } from './registry.mjs';
 import { CHILD_HOSTS_MAX, normalizeChildHosts } from '../remote/agent-protocol.mjs';
 import { slimRow } from '../session-list-delta.mjs';
+import { windowRows } from '../session-list-window.mjs';
 
 const D = (id, key) => `agent:ops.sessions.${id}.${key}`;
 
@@ -104,9 +105,9 @@ function slicePage(picked, limit, after) {
 }
 
 /** 脇の一覧。選択中の行とその親はページの位置に含めない。 */
-export function sidebarPage(rows, { size, cursor, keep, recentOnly = false }) {
+export function sidebarPage(rows, { size, cursor, keep, recentOnly = false, listed: withBots = false }) {
   const byId = new Map(rows.map(r => [r.id, r]));
-  const listed = rows.filter(r => !r.bot && (!r.delegation || r.delegation.remote || !byId.has(r.delegation.parentSessionId)));
+  const listed = rows.filter(r => (withBots || !r.bot) && (!r.delegation || r.delegation.remote || !byId.has(r.delegation.parentSessionId)));
   const after = cursor ? decodeCursor(cursor) : null;
   if (cursor && !after) throw new OpError('INVALID', 'cursor');
   listed.sort(order);
@@ -118,6 +119,11 @@ export function sidebarPage(rows, { size, cursor, keep, recentOnly = false }) {
     ? { page: recent ? [recent] : [], next: null }
     : slicePage(listed, start < 0 ? listed.length : start + size, null);
   const selected = new Set(page);
+  // listed の一覧は bot の題も検索する。開いている家族はページの件数に含めない。
+  if (withBots) {
+    const shown = windowRows(rows, { page: selected, keep });
+    return { rows: shown, next, loaded: page.length, unread: 0 };
+  }
   for (const id of Array.isArray(keep) ? keep.slice(0, 20) : []) {
     let row = byId.get(id);
     const seen = new Set();
