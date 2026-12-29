@@ -337,7 +337,7 @@ export function createPleiadMcp({ dataDir, secrets }) {
       const stored = await secrets.get(secretKey(name, 'static')) ?? {};
       const timeout = Math.min(MCP_STARTUP_TIMEOUT_SEC * 1000, (definition.startup_timeout_sec ?? MCP_STARTUP_TIMEOUT_SEC) * 1000);
       if (definition.transport === 'stdio') {
-        return { type: 'stdio', command: definition.command, args: definition.args ?? [], cwd: definition.cwd ? path.resolve(cwd, definition.cwd) : cwd,
+        return { type: 'stdio', command: definition.command, args: definition.args ?? [], cwd: definition.cwd ? path.resolve(cwd ?? process.cwd(), definition.cwd) : cwd,
           env: { ...inheritedEnv(getDefaultEnvironment()), ...(stored.env ?? {}) }, timeout, definition };
       }
       const headers = { ...(definition.auth === 'headers' ? stored.headers ?? {} : {}) };

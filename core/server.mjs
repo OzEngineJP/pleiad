@@ -126,6 +126,7 @@ import { connectorListProbe, createClaudeConnectorsWiring } from './claude-conne
 import { shouldMarkUsageExpired } from './backends/claude-usage.mjs';
 import { claudeSdkVersion } from './claude-sdk.mjs';
 import { scanContext, skillList } from './context-scan.mjs';
+import { defaultCommandCwd } from './host-shell.mjs';
 import { createSkillRuns } from './skills-progressive.mjs';
 import { acceptsPleiadContext, attachDocPolicy, followSettings, managed, nativeContextReport, nativeEquivalentTurn, pinChanges, pinnedChanges, resolveRuntime, unstoppedMcp } from './context-runtime.mjs';
 import { AGENTS as INSTRUCTION_AGENTS, changeAccountInstructions, changeHostInstructions, layerInstructions, moveInstruction, normalizeAccountInstructions, normalizePleiadInstructions, migrateRetiredDefaultInstructionsFile, screenState, turnInstructions, widenLegacyAgents, withAdded } from './pleiad-instructions.mjs';
@@ -8860,7 +8861,7 @@ const opsMcp = {
   reconnect: async (name, cwd) => {
     // 接続はターンごとに作り直すので、ここでは今の資格情報でつながるかを確かめる（期限切れならリフレッシュもする）
     const definition = await plyMcp.registration(name);
-    const result = await connectServer({ id: 'manual', name, origins: [{ source: 'ply' }], definition }, { cwd: cwd ?? process.cwd(), plyMcp, oauth: mcpOAuth });
+    const result = await connectServer({ id: 'manual', name, origins: [{ source: 'ply' }], definition }, { cwd: defaultCommandCwd(cwd), plyMcp, oauth: mcpOAuth });
     await result.client?.close().catch(() => {});
     return { name, status: result.status, tools: result.tools?.length ?? 0, reason: result.reason ?? null };
   },
@@ -8901,7 +8902,10 @@ const opsHooks = {
   },
   view: (cwd) => plyHooks.view(cwd),
   readPly: (id) => plyHooks.readHook(id).catch((e) => { throw hookFailure(e); }),
-  saveHook: (value, cwd) => plyHooks.save(value ?? {}, { cwd }),
+  saveHook: (value, cwd) => {
+    const save = () => plyHooks.save(value ?? {}, { cwd });
+    return value?.id ? save() : hooksAgents.addRegistration(save);
+  },
   remove: (id, cwd) => plyHooks.remove(id, { cwd }),
   toggle: (id, enabled, cwd) => plyHooks.toggle(id, enabled, { cwd }),
   setOwner: async (args = {}) => {
