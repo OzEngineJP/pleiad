@@ -1,5 +1,5 @@
-// 可視化の文書（枠の srcdoc・保存する HTML・サーバーが別タブへ返す写し）の組み立て。
-// DOM も i18n も使わない（サーバーの core/isolated-routes.mjs からも読む）。
+// 可視化の文書（枠の srcdoc・保存する HTML・サーバーが別タブへ返す写し・外のブラウザーで開く写し）の組み立て。
+// DOM も i18n も使わない（サーバーの core/isolated-routes.mjs・core/external-html.mjs からも読む）。
 // srcdoc で描く写しは不透明な sandbox の出どころ（allow-same-origin は付けない。周りの画面は資格を持つ）。
 // 隔離の origin へ置いたものは、アプリごとの専用の出どころ（<印>.localhost。core/isolated-origins.mjs）で
 // 本物の origin として動く（localStorage・fetch・相対パスが効く）。保存する HTML は単体でも同じ CSP を持つ
@@ -56,15 +56,23 @@ export const ISOLATED_FRAME_OVERHEAD_BYTES = new TextEncoder().encode(VIOLATION_
 // title: the tab's name when opened on its own. Escaped; it comes from the model.
 // プレビューで配色が変わっても、文書を読み直さず操作中の状態を保つ。
 const THEME_BRIDGE = `<script>addEventListener('message',e=>{if(e.source!==parent||e.data?.type!=='pleiad:env')return;const theme=e.data.env?.theme;if(['light','dark','auto'].includes(theme))document.documentElement.style.colorScheme=theme==='auto'?'light dark':theme})</script>`;
+// base: folder URL of the original file, for a copy opened from another place (core/external-html.mjs).
+// <base> also redirects "#..." links and history URLs to that folder, so BASE_ANCHORS keeps those on the document itself.
+const BASE_ANCHORS = `<script>(()=>{const here=url=>typeof url==='string'&&url.startsWith('#')?location.href.split('#')[0]+url:url;for(const name of['pushState','replaceState']){const original=history[name].bind(history);history[name]=(state,title,url)=>original(state,title,here(url))}addEventListener('click',event=>{const link=event.target.closest?.('a[href^="#"]');if(!link||event.defaultPrevented||event.button||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;event.preventDefault();location.hash=link.getAttribute('href')})})()</script>`;
 const escapeText = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+/** 文書として書かれていない HTML（会話用の断片）か。コメントやスクリプト、スタイル内のタグの例は文書の構造に数えない */
+export function isHtmlFragment(content) {
+  const markup = content.replace(/<!--[\s\S]*?(?:-->|$)|<(script|style)(?=[\s/>])[\s\S]*?(?:<\/\1\s*>|$)/gi, '');
+  return !/<(?:!doctype|html|head|body)(?=[\s/>])/i.test(markup);
+}
 // meta: false when the response header already carries the policy (the isolated origin). A meta CSP is
 // intersected with the header and would block the bundle's own files.
 // preview: the preview's paper (PREVIEW_BRIDGE) instead of the conversation's height report.
-export function visualizationDocument(content, { theme = '', resize: frame = true, title = '', policy = {}, conversation = false, meta = true, activity = false, preview = false } = {}) {
+export function visualizationDocument(content, { theme = '', resize: frame = true, title = '', policy = {}, conversation = false, meta = true, activity = false, preview = false, base = '' } = {}) {
   const resize = frame && !preview, paper = frame && preview, bridged = resize || paper || activity;
   const scheme = ['light', 'dark'].includes(theme) ? `:root{color-scheme:${theme}}` : '';
   // Place policy before ALL model content, even full documents with an existing
   // head, scripts or meta refresh. Nothing from the model enters the parent DOM.
-  return `<!doctype html><html><head><meta charset="utf-8">${meta ? `<meta http-equiv="Content-Security-Policy" content="${previewCsp(policy)}">` : ''}${bridged ? VIOLATION_BRIDGE : ''}<meta name="viewport" content="width=device-width,initial-scale=1">${title ? `<title>${escapeText(title)}</title>` : ''}<style>${BASE}${scheme}${conversation && resize ? CONVERSATION_STYLE : ''}</style>${bridged ? LINK_BRIDGE : ''}${paper ? PREVIEW_BRIDGE : ''}${activity ? ACTIVITY_BRIDGE + THEME_BRIDGE : ''}</head><body>${String(content)}${resize ? RESIZE : ''}${conversation && resize ? CONVERSATION_FADE : ''}</body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8">${base ? `<base href="${escapeText(base)}">${BASE_ANCHORS}` : ''}${meta ? `<meta http-equiv="Content-Security-Policy" content="${previewCsp(policy)}">` : ''}${bridged ? VIOLATION_BRIDGE : ''}<meta name="viewport" content="width=device-width,initial-scale=1">${title ? `<title>${escapeText(title)}</title>` : ''}<style>${BASE}${scheme}${conversation && resize ? CONVERSATION_STYLE : ''}</style>${bridged ? LINK_BRIDGE : ''}${paper ? PREVIEW_BRIDGE : ''}${activity ? ACTIVITY_BRIDGE + THEME_BRIDGE : ''}</head><body>${String(content)}${resize ? RESIZE : ''}${conversation && resize ? CONVERSATION_FADE : ''}</body></html>`;
 }
 
