@@ -101,6 +101,7 @@
     "ui:settings.nav.plus",
     "ui:settings.nav.hooks",
     "ui:settings.nav.skills",
+    "ui:settings.plugins.kind.skill",
     "ui:settings.remote.wizard.pc",
     "channels:routines.kind.cron",
     "channels:routines.kind.webhook",

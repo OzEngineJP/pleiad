@@ -957,10 +957,6 @@
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
     },
-    "ui:secrets.unencrypted.heading": {
-      "kind": "debt",
-      "reason": "既存の待ちの文言。置き換えるまで残す"
-    },
     "ui:session.menu.loading": {
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"

@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { ScopedSection } from '../../web/ui/frame/settings-scope';
 import { SecretsSettings, type SecretsSettingsOptions } from '../../web/ui/frame/settings/SecretsSettings';
-import { MASK } from '../../web/ui/frame/settings/secrets-view';
+import { MASK, arrangeRows, type Row } from '../../web/ui/frame/settings/secrets-view';
 
 vi.mock('../../web/i18n.mjs', async importOriginal => ({ ...(await importOriginal<object>()), t: (key: string) => key }));
 
@@ -68,8 +68,8 @@ const toAccount = () => fireEvent.click(screen.getByRole('button', { name: 'patt
 const toHost = () => fireEvent.click(screen.getByRole('button', { name: 'pattern.scope.host' }));
 const names = () => [...document.querySelectorAll('.secrets-name')].map(node => node.textContent);
 const dialog = () => document.querySelector('dialog[open]') as HTMLElement;
-// 上書きをやめるボタンの名前は「アカウントの値に戻す」（行の部品の既定の言い方）
-const RESET = 'pattern.settingRow.resetToScope';
+// 上書きをやめるボタンの名前は「（名前）をアカウントの値に戻す（値）」（行の部品の既定の言い方）
+const RESET = 'pattern.settingRow.resetNamed';
 const SCOPE = /^secrets\.uses\.scope(?!Hint)/;
 
 async function ready() { await waitFor(() => expect(document.querySelector('.secrets-row')).not.toBeNull()); }
@@ -78,9 +78,9 @@ test('the band scope is the layer that is written: this PC by default, the accou
   const { request, calls } = host();
   mount(request);
   await ready();
-  // 既定はこの PC: この PC の行と、継承したアカウントの行
-  expect(names()).toEqual(['Fake provider', 'LOCAL_TOKEN', 'NODE_ENV', 'NODE_ENV', 'API_TOKEN']);
-  fireEvent.click(screen.getByRole('button', { name: 'secrets.add.open' }));
+  // 既定はこの PC: この PC の行と、アカウントから継いだ行。API キーは次の節。上書きしたアカウントの行は、上書きした行にまとめる
+  expect(names()).toEqual(['API_TOKEN', 'LOCAL_TOKEN', 'NODE_ENV', 'Fake provider']);
+  fireEvent.click(screen.getByRole('button', { name: 'secrets.add.title' }));
   fireEvent.change(within(dialog()).getByLabelText('secrets.fields.envName'), { target: { value: 'FAKE_ONE' } });
   fireEvent.change(within(dialog()).getByLabelText('secrets.fields.value'), { target: { value: FAKE_VALUE } });
   expect((within(dialog()).getByLabelText('secrets.layer.label') as HTMLSelectElement).value).toBe('host');
@@ -93,7 +93,7 @@ test('the band scope is the layer that is written: this PC by default, the accou
   toAccount();
   expect(names()).toEqual(['API_TOKEN', 'NODE_ENV']);
   expect(screen.getByText('secrets.layer.apiKeyHostOnly')).toBeDefined();
-  fireEvent.click(screen.getByRole('button', { name: 'secrets.add.open' }));
+  fireEvent.click(screen.getByRole('button', { name: 'secrets.add.title' }));
   fireEvent.change(within(dialog()).getByLabelText('secrets.fields.envName'), { target: { value: 'FAKE_TWO' } });
   fireEvent.change(within(dialog()).getByLabelText('secrets.fields.value'), { target: { value: FAKE_VALUE } });
   expect((within(dialog()).getByLabelText('secrets.layer.label') as HTMLSelectElement).value).toBe('account');
@@ -102,14 +102,46 @@ test('the band scope is the layer that is written: this PC by default, the accou
   expect(calls.filter(call => call.op === 'secrets.save')[1].args).toMatchObject({ label: 'FAKE_TWO', layer: 'account' });
 });
 
-test('inherited account rows are not editable on this PC, and API keys are not shown in the account', async () => {
+test('an inherited account row leads to the account scope to be edited, and API keys are not shown in the account', async () => {
   const { request } = host();
   mount(request);
   await ready();
-  expect((screen.getByRole('button', { name: 'secrets.actions.editAria:API_TOKEN' }) as HTMLButtonElement).disabled).toBe(true);
-  expect((screen.getByRole('button', { name: 'secrets.actions.editAria:LOCAL_TOKEN' }) as HTMLButtonElement).disabled).toBe(false);
-  toAccount();
+  // この PC の範囲では編集を開けない。押すと範囲がアカウントに替わり、そこで編集する
+  expect(screen.queryByRole('button', { name: 'secrets.actions.editAria:API_TOKEN' })).toBeNull();
+  expect(rowOf('API_TOKEN').textContent).toContain('secrets.layer.account');
+  expect(screen.getByRole('button', { name: 'secrets.actions.editAria:LOCAL_TOKEN' })).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: 'secrets.actions.editInAccountAria:API_TOKEN' }));
+  expect(screen.getByRole('button', { name: 'pattern.scope.account' }).getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByRole('button', { name: 'secrets.actions.editAria:API_TOKEN' })).toBeDefined();
   expect(names()).not.toContain('Fake provider');
+});
+
+test('each section adds its own kind, and the kind can still be changed in the dialog', async () => {
+  const { request } = host();
+  mount(request);
+  await ready();
+  const kind = () => (within(dialog()).getByLabelText('secrets.add.kind') as HTMLSelectElement);
+  for (const [button, value] of [['secrets.add.title', 'secret'], ['secrets.add.apiKeyAria', 'apiKey'], ['secrets.add.loginAria', 'login']]) {
+    fireEvent.click(screen.getByRole('button', { name: button }));
+    expect(kind().value).toBe(value);
+    expect([...kind().options].map(option => option.value)).toEqual(['secret', 'var', 'apiKey', 'login']);
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'dialog.close' }));
+    await waitFor(() => expect(document.querySelector('dialog[open]')).toBeNull());
+  }
+  // アカウントには API キーを置けないので、その節には追加も無い
+  toAccount();
+  expect(screen.queryByRole('button', { name: 'secrets.add.apiKeyAria' })).toBeNull();
+});
+
+test('an account row stays listed while it is still used outside the overriding folder', () => {
+  const env = (scope: 'all' | { folders: string[] }) => ({ name: 'NODE_ENV', scope });
+  const row = (id: string, layer: 'host' | 'account', scope: 'all' | { folders: string[] }, extra: Partial<Row>): Row =>
+    ({ id, kind: 'var', layer, label: 'NODE_ENV', note: '', by: 'human', env: env(scope), ...extra });
+  const shown = (scope: 'all' | { folders: string[] }) => arrangeRows([
+    row('h', 'host', scope, { overrides: ['a'] }), row('a', 'account', 'all', { overriddenBy: ['h'] }),
+  ], 'host', item => item.label).map(item => `${item.row.id}:${item.state}`);
+  expect(shown('all')).toEqual(['h:own']);
+  expect(shown({ folders: ['D:\\work'] })).toEqual(['h:own', 'a:overridden']);
 });
 
 test('moving an account item to this PC asks first, then sends leaveAccount', async () => {
@@ -192,7 +224,7 @@ test('secret values never reach the screen: rows show a mask, the typed value is
   // 変数の値だけは出す
   expect(document.body.textContent).toContain('fake-host');
 
-  fireEvent.click(screen.getByRole('button', { name: 'secrets.add.open' }));
+  fireEvent.click(screen.getByRole('button', { name: 'secrets.add.title' }));
   const value = within(dialog()).getByLabelText('secrets.fields.value') as HTMLInputElement;
   expect(value.type).toBe('password');
   fireEvent.change(within(dialog()).getByLabelText('secrets.fields.envName'), { target: { value: 'FAKE_THREE' } });
@@ -212,7 +244,7 @@ test('an API key is added from the same dialog; its value is masked and it stays
   const { request } = host();
   mount(request);
   await ready();
-  fireEvent.click(screen.getByRole('button', { name: 'secrets.add.open' }));
+  fireEvent.click(screen.getByRole('button', { name: 'secrets.add.title' }));
   fireEvent.change(within(dialog()).getByLabelText('secrets.add.kind'), { target: { value: 'apiKey' } });
   const key = within(dialog()).getByLabelText('apiKeys.add.key') as HTMLInputElement;
   expect(key.type).toBe('password');
@@ -229,7 +261,7 @@ test('a rejected scope is shown in the dialog and the dialog stays open', async 
   const { request } = host(call => (call.op === 'secrets.save' ? Object.assign(new Error('bad scope text'), { code: 'INVALID_SCOPE' }) : {}));
   mount(request);
   await ready();
-  fireEvent.click(screen.getByRole('button', { name: 'secrets.add.open' }));
+  fireEvent.click(screen.getByRole('button', { name: 'secrets.add.title' }));
   fireEvent.change(within(dialog()).getByLabelText('secrets.fields.envName'), { target: { value: 'FAKE_FOUR' } });
   fireEvent.change(within(dialog()).getByLabelText('secrets.fields.value'), { target: { value: FAKE_VALUE } });
   fireEvent.click(within(dialog()).getByRole('button', { name: 'secrets.add.submit' }));
@@ -244,7 +276,7 @@ test('a drive root is shown whole as the delivery place, and an empty folder lis
   mount(request, { recentFolders: () => [] });
   await ready();
   const row = [...document.querySelectorAll('.secrets-row')].find(item => item.querySelector('.secrets-name')?.textContent === 'LOCAL_TOKEN')!;
-  expect(row.textContent).toContain('secrets.row.scope:D:\\');
+  expect(row.querySelector('.setting-row-desc')!.textContent).toBe('secrets.row.secret · D:\\');
   fireEvent.click(screen.getByRole('button', { name: 'secrets.actions.editAria:LOCAL_TOKEN' }));
   const place = within(dialog()).getByLabelText(SCOPE) as HTMLSelectElement;
   expect(place.value).toBe('D:\\');
@@ -297,7 +329,7 @@ test('"don\'t pass" can be chosen, is the only choice while the name is empty, a
   const { request, calls } = host();
   mount(request);
   await ready();
-  fireEvent.click(screen.getByRole('button', { name: 'secrets.add.open' }));
+  fireEvent.click(screen.getByRole('button', { name: 'secrets.add.title' }));
   const place = () => within(dialog()).getByLabelText(SCOPE) as HTMLSelectElement;
   expect(place().disabled).toBe(true);
   expect([...place().options].map(option => option.value)).toEqual(['\u0000none']);
@@ -359,7 +391,7 @@ test('a login item shows the last use and keeps extra sites when only the note c
   mount(request);
   await ready();
   const row = rowOf('example.test').textContent!;
-  expect(row).toContain('secrets.uses.lastUse:');
+  expect(row).toContain('secrets.uses.lastUseAt:');
   expect(row).toContain('|a.example.test');
   edit('example.test');
   type('secrets.fields.note', 'fake note');

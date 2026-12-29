@@ -1,25 +1,28 @@
-// 設定 › 秘密情報と変数。人が預けた値（API キー・ログイン情報・秘密の値・変数）を 1 つの一覧に並べる。
+// 設定 › 秘密情報と変数。人が預けた値を「秘密情報と変数」「API キー」「サイトのログイン」の 3 つの節に並べる。
 // 保存先は「アカウント」（ほかの PC にも渡る）と「この PC」。同じ名前が両方にあれば、この PC のものが勝つ（上書き）。
 // 値は画面に出さない（変数の値だけは出す）。入力欄に打った値は送って捨てる。状態はホストが持つ（secrets.list・apiKeys.list）。
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Button } from '../../components/Button';
 import { Radio } from '../../components/Input';
 import { ConfirmDialog } from '../../patterns/ConfirmDialog';
-import { SettingRow } from '../../patterns/SettingRow';
+import { HelpTip } from '../../patterns/HelpTip';
+import { SettingResetButton, SettingRow } from '../../patterns/SettingRow';
+import { SettingSection } from '../../patterns/SettingSection';
 import { useShows } from '../../patterns/useShows';
 import type { createSettingsConnection } from '../../data/settings-connection.mjs';
 import type { createSecretStorageWatch } from '../../data/secret-storage-watch.mjs';
 import { providerName } from '../../../api-keys-model.mjs';
+import { whenText } from '../../../client-format.mjs';
 import { fmt } from '../../../i18n.mjs';
-import { statusParts } from '../../../api-key-ui.mjs';
 import { useSettingScope } from '../settings-scope';
 import type { Translate } from '../types';
+import { AskBox, CloseButton, RowGlyph, useStatus } from './plugins/shared';
 import { ImportDialog, ItemDialog } from './SecretsDialogs';
 import './secrets-settings.css';
 import {
   FOLD_AT, FOLD_SHOWN, MASK, PROVIDER_CHOICES, arrangeRows, draftOf, emptyDraft, labelOf, layerOf, nothingToSave, rowTitle, saveArgs,
   scopeText, useEffectText, useLabel, useNav,
-  type ApiKeyInfo, type ApiUse, type Draft, type Layer, type Row, type Scope, type ShownRow,
+  type ApiKeyInfo, type ApiUse, type Draft, type Kind, type Layer, type Row, type Scope, type ShownRow,
 } from './secrets-view';
 
 type Request = (command: string, args?: unknown) => Promise<any>;
@@ -49,7 +52,7 @@ interface Loaded {
 }
 
 type Dialog =
-  | { type: 'add' }
+  | { type: 'add'; kind: Kind }
   | { type: 'edit'; row: Row; draft?: Draft; error?: string }
   | { type: 'leave'; row: Row; draft: Draft }
   | { type: 'release'; row: Row; under: Row | undefined }
@@ -81,7 +84,7 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
   const [data, setData] = useState<Loaded | null>(null);
   const [loadError, setLoadError] = useState('');
   const [dialog, setDialog] = useState<Dialog | null>(null);
-  const [message, setMessage] = useState('');
+  const { node: statusNode, say, clear } = useStatus();
   const [checks, setChecks] = useState<Checks | null>(null);
   const [checking, setChecking] = useState<ReadonlySet<string>>(new Set());
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
@@ -136,7 +139,7 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
   const rows = (data?.rows ?? []).filter(row => !(data?.deferred && row.kind === 'apiKey'));
   const shown = arrangeRows(rows, layer, titleOf);
   const recent = recentFolders?.() ?? [];
-  const failed = (e: unknown) => setMessage(t('apiKeys.failed', { error: errorText(e) }));
+  const failed = (e: unknown) => say(t('apiKeys.failed', { error: errorText(e) }), true);
   const close = () => setDialog(null);
 
   // ---- 確かめ直し（API キーの値を差し替えた後・まとめた後）
@@ -144,7 +147,7 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
     const uses = (fresh ?? latest.current)?.keys.find(key => key.id === keyId)?.uses ?? [];
     const results: CheckRow[] = [];
     const publish = (done: boolean, summary = '') => alive.current && setChecks({ title, done, rows: [...results], summary });
-    setMessage('');
+    clear();
     publish(false);
     let keyCheck: { ok?: boolean } | null = null;
     for (const use of uses) {
@@ -192,7 +195,7 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
     close();
     if (row) {
       if (value) await runChecks(id, t('apiKeys.replace.done', { name }), fresh);
-      else setMessage(t('secrets.edit.saved', { name }));
+      else say(t('secrets.edit.saved', { name }));
       return;
     }
     if (info?.checkable) {
@@ -201,9 +204,10 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
       const done = await load();
       setChecking(was => { const next = new Set(was); next.delete(id!); return next; });
       const key = done?.keys.find(item => item.id === id);
-      setMessage(key?.lastCheck?.ok === false ? t('apiKeys.add.registeredFailed', { name }) : t('apiKeys.add.registeredChecked', { name }));
+      const ng = key?.lastCheck?.ok === false;
+      say(ng ? t('apiKeys.add.registeredFailed', { name }) : t('apiKeys.add.registeredChecked', { name }), ng);
     } else {
-      setMessage(t('secrets.add.done', { name }));
+      say(t('secrets.add.done', { name }));
     }
   }
 
@@ -218,7 +222,7 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
       await load();
     }
     close();
-    setMessage(row ? t('secrets.edit.saved', { name }) : t('secrets.add.done', { name }));
+    say(row ? t('secrets.edit.saved', { name }) : t('secrets.add.done', { name }));
   }
 
   /** アカウントからこの PC へ移すときは、ほかの PC から消えることを確かめてから送り直す */
@@ -244,12 +248,12 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
     const r = await invoke('secrets.import', { entries, scope, overwrite, layer });
     await load();
     close();
-    setMessage(t('secrets.import.done', { created: r.created.length, updated: r.updated.length, skipped: r.skipped.length }));
+    say(t('secrets.import.done', { created: r.created.length, updated: r.updated.length, skipped: r.skipped.length }));
   }
 
   // ---- 上書きをやめる・削除・確かめる・まとめる
   async function release(row: Row) {
-    try { await invoke('secrets.delete', { id: row.id }); await load(); close(); setMessage(t('secrets.release.done', { name: titleOf(row) })); }
+    try { await invoke('secrets.delete', { id: row.id }); await load(); close(); say(t('secrets.release.done', { name: titleOf(row) })); }
     catch (e) { close(); failed(e); }
   }
 
@@ -262,7 +266,7 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
       if (checks && row.kind === 'apiKey') setChecks(null);
       await load();
       close();
-      setMessage(uses.length
+      say(uses.length
         ? t('apiKeys.delete.doneWithUses', { name, uses: uses.map(use => useLabel(use, t)).join(t('apiKeys.listSeparator')) })
         : row.kind === 'apiKey' ? t('apiKeys.delete.done', { name }) : t('secrets.delete.done', { name }));
     } catch (e) { close(); failed(e); }
@@ -270,18 +274,18 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
 
   async function check(row: Row) {
     setChecking(was => new Set(was).add(row.id));
-    setMessage('');
+    clear();
     try {
       const r = await invoke('apiKeys.check', { id: row.id });
       await load();
       const name = titleOf(row);
-      setMessage(r.ok === false ? t('apiKeys.check.failed', { name }) : t('apiKeys.check.ok', { name }));
+      say(r.ok === false ? t('apiKeys.check.failed', { name }) : t('apiKeys.check.ok', { name }), r.ok === false);
     } catch (e) { failed(e); }
     setChecking(was => { const next = new Set(was); next.delete(row.id); return next; });
   }
 
   async function keepAll() {
-    try { await request('resolveApiKeyGuide', { keep: null }); setMessage(t('apiKeys.guide.kept')); await load(); }
+    try { await request('resolveApiKeyGuide', { keep: null }); say(t('apiKeys.guide.kept')); await load(); }
     catch (e) { failed(e); }
   }
 
@@ -304,35 +308,52 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
   // ---- 行
   function usesList(row: Row): ReactNode {
     const uses = keyOf(row.id)?.uses ?? row.uses ?? [];
-    if (!uses.length) return null;
+    if (!uses.length) return t('apiKeys.uses.none');
     const fold = uses.length >= FOLD_AT + 1;
     const open = expanded.has(row.id);
     const list = fold && !open ? uses.slice(0, FOLD_SHOWN) : uses;
-    return <span className="secrets-uses" role="list" aria-label={t('apiKeys.uses.aria', { name: titleOf(row) })}>
-      {list.map((use, index) => <span role="listitem" key={`${use.kind}:${use.id ?? index}`}>
-        {/* i18n-dynamic: settings.nav. */}
-        <Button className="secrets-link" title={t('apiKeys.uses.open', { page: t(`settings.nav.${useNav(use)}`) })}
-          onClick={() => openUse(use)}>{useLabel(use, t)}</Button>
-      </span>)}
-      {fold && <span role="listitem"><Button className="secrets-link" aria-expanded={open}
-        onClick={() => setExpanded(was => { const next = new Set(was); if (open) next.delete(row.id); else next.add(row.id); return next; })}>
-        {open ? t('apiKeys.uses.less') : t('apiKeys.uses.more', { count: uses.length - FOLD_SHOWN })}</Button></span>}
-    </span>;
+    return <>
+      {t('secrets.row.usedBy')}
+      <span className="secrets-uses" role="list" aria-label={t('apiKeys.uses.aria', { name: titleOf(row) })}>
+        {list.map((use, index) => <span role="listitem" key={`${use.kind}:${use.id ?? index}`}>
+          {/* i18n-dynamic: settings.nav. */}
+          <Button className="secrets-link" title={t('apiKeys.uses.open', { page: t(`settings.nav.${useNav(use)}`) })}
+            onClick={() => openUse(use)}>{useLabel(use, t)}</Button>
+        </span>)}
+        {fold && <span role="listitem"><Button className="secrets-link" aria-expanded={open}
+          onClick={() => setExpanded(was => { const next = new Set(was); if (open) next.delete(row.id); else next.add(row.id); return next; })}>
+          {open ? t('apiKeys.uses.less') : t('apiKeys.uses.more', { count: uses.length - FOLD_SHOWN })}</Button></span>}
+      </span>
+    </>;
   }
+
+  /** キーを確かめた結果。使えないときだけ強い字にする */
+  function checkText(key: ApiKeyInfo): ReactNode {
+    const last = key.lastCheck;
+    if (!last) return key.checkable ? t('secrets.row.unchecked') : null;
+    const when = fmt.dateTime(last.at, { month: 'numeric', day: 'numeric' });
+    if (last.ok) return t('secrets.row.checked', { when });
+    return <b className="secrets-strong">{last.code === 'invalid' ? t('secrets.row.rejected', { when }) : t('secrets.row.unreachable', { when })}</b>;
+  }
+
+  /** この PC で上書きした行の、アカウントの側の行と、見せてよい値（変数だけ） */
+  const underOf = (row: Row) => (row.overrides?.length ? rows.find(other => other.id === row.overrides![0]) : undefined);
+  const accountValue = (row: Row) => { const under = underOf(row); return under?.kind === 'var' ? under.value : undefined; };
 
   function subLine(item: ShownRow): ReactNode {
     const { row, state } = item;
     const parts: ReactNode[] = [];
-    // i18n-dynamic: secrets.kinds.
-    parts.push(t(`secrets.kinds.${row.kind === 'apiKey' ? 'api' : row.kind}.name`));
+    if (row.kind === 'secret') parts.push(t('secrets.row.secret'));
+    if (row.kind === 'var') parts.push(t('secrets.kinds.var.name'));
     if (row.kind === 'apiKey') {
-      parts.push(providerLabel(row.provider));
+      // 自分で名前を付けた提供元は、見出しがその名前
+      if (row.provider !== 'custom') parts.push(providerLabel(row.provider));
       const key = keyOf(row.id);
-      if (checking.has(row.id)) parts.push(t('apiKeys.checking'));
-      else if (key) { const status = statusParts(key); parts.push(status.failed ? <span key="status" className="secrets-warn">{status.text}</span> : status.text); }
+      const checked = checking.has(row.id) ? t('apiKeys.checking') : key && checkText(key);
+      if (checked) parts.push(checked);
     }
     if (row.kind === 'login') {
-      if (row.username) parts.push(t('secrets.card.username', { name: row.username }));
+      if (row.username) parts.push(row.username);
       if (row.sites?.length) parts.push(row.sites.join(', '));
     }
     // 表示名と環境変数の名前が違うときは、見出しに出ていないほうを足す
@@ -340,44 +361,58 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
     else if (row.env && row.kind !== 'apiKey' && row.label !== row.env.name) parts.push(t('secrets.row.label', { name: row.label }));
     // API キーは、自分で付けた名前（提供元の名前のままでない）が環境変数の名前と違うときだけ足す
     else if (row.env && row.kind === 'apiKey' && row.label && row.label !== row.provider && row.label !== row.env.name) parts.push(t('secrets.row.label', { name: row.label }));
-    if (row.env) parts.push(t('secrets.row.scope', { scope: scopeText(row.env.scope, t) }));
+    if (row.env) parts.push(scopeText(row.env.scope, t));
     else if (row.kind === 'secret' || row.kind === 'var') parts.push(t('secrets.row.noEnv'));
     if (row.lastUse?.at) {
-      const when = fmt.dateTime(row.lastUse.at);
-      parts.push(`${t('secrets.uses.lastUse')}: ${row.lastUse.site ? t('secrets.uses.lastUseAt', { when, site: row.lastUse.site }) : when}`);
+      const when = whenText(row.lastUse.at);
+      // どのサイトで使ったかは、サイトが 1 つなら左に出ている
+      parts.push(row.lastUse.site && row.sites?.length !== 1
+        ? t('secrets.uses.lastUseAt', { when, site: row.lastUse.site }) : t('secrets.uses.lastUse', { when }));
     }
     if (row.note) parts.push(row.note);
     if (row.by === 'ai') parts.push(t('secrets.card.byAi'));
     if (state === 'own' && row.overrides?.length) {
-      const under = rows.find(other => other.id === row.overrides![0]);
-      parts.push(under?.kind === 'var' && under.value !== undefined
-        ? t('secrets.row.overridesValue', { value: under.value }) : t('secrets.row.overrides'));
+      const value = accountValue(row);
+      parts.push(value === undefined ? t('secrets.row.overrides') : t('secrets.row.overridesValue', { value }));
     }
-    if (state === 'inherited') parts.push(t('secrets.row.inherited'));
     if (state === 'overridden' || item.overridden) parts.push(t('secrets.row.overridden'));
+    if (row.kind === 'apiKey') parts.push(usesList(row));
     return parts.map((part, index) => <span key={index}>{index ? ' · ' : ''}{part}</span>);
   }
 
   function renderRow(item: ShownRow) {
     const { row, state } = item;
     const name = titleOf(row);
-    const dim = state !== 'own';
-    const editable = !dim && !(row.layer === 'account' && layer === 'host');
-    const release = state === 'own' && row.layer === 'host' && row.overrides?.length
-      ? rows.find(other => other.id === row.overrides![0]) : undefined;
-    return <SettingRow item="secrets.list" key={`${row.layer}:${row.id}`} className="secrets-row" label={<span className="secrets-name">{name}</span>}
-      description={<>{subLine(item)}{row.kind === 'apiKey' && usesList(row)}</>}
-      locked={!editable}
-      reset={release ? { onReset: () => setDialog({ type: 'release', row, under: release }), targetScope: t('secrets.layer.account') } : undefined}>
-      {row.kind === 'var'
-        ? <span className="secrets-value secrets-mono">{row.value}</span>
-        : <span className="secrets-value" aria-label={t('secrets.valueHidden')}>{MASK}</span>}
-      {row.kind === 'apiKey' && editable && keyOf(row.id)?.checkable && <Button className="btn" disabled={checking.has(row.id)}
+    const inherited = state !== 'own';
+    const under = !inherited && row.layer === 'host' ? underOf(row) : undefined;
+    return <SettingRow unlisted item="secrets.list" key={`${row.layer}:${row.id}`} wide={row.kind !== 'login'} icon={<RowGlyph name="key" />}
+      className={inherited ? 'secrets-row secrets-inherited' : 'secrets-row'}
+      label={<><span className="secrets-name">{name}</span>{inherited && <span className="secrets-badge">{t('secrets.layer.account')}</span>}</>}
+      description={subLine(item)}>
+      {row.kind === 'var' && <span className="secrets-value">{row.value}</span>}
+      {row.kind === 'secret' && <span className="secrets-value" role="img" aria-label={t('secrets.valueHidden')}>{MASK}</span>}
+      {under && <SettingResetButton reset={{
+        onReset: () => setDialog({ type: 'release', row, under }), targetScope: t('secrets.layer.account'), targetValue: accountValue(row), name,
+      }} />}
+      {row.kind === 'apiKey' && keyOf(row.id)?.checkable && <Button className="btn" disabled={checking.has(row.id)}
         aria-label={t('apiKeys.actions.checkAria', { name })} onClick={() => void check(row)}>{t('apiKeys.actions.check')}</Button>}
-      <Button className="btn" disabled={!editable} aria-label={t('secrets.actions.editAria', { name })}
-        onClick={() => setDialog({ type: 'edit', row })}>{t('secrets.actions.edit')}</Button>
+      {inherited
+        ? <Button className="btn" aria-label={t('secrets.actions.editInAccountAria', { name })}
+          onClick={() => band?.choose?.('account')}>{t('secrets.actions.editInAccount')}</Button>
+        : <Button className="btn" aria-label={t('secrets.actions.editAria', { name })}
+          onClick={() => setDialog({ type: 'edit', row })}>{t('secrets.actions.edit')}</Button>}
     </SettingRow>;
   }
+
+  function list(kinds: readonly Kind[]) {
+    const items = shown.filter(item => kinds.includes(item.row.kind));
+    // 台帳を読めないときは、上に理由を出している。「まだありません」とは言わない
+    if (!items.length) return canAdd && <p className="secrets-note">{t('secrets.empty')}</p>;
+    return items.map(renderRow);
+  }
+
+  const addButton = (kind: Kind, name: string) => <Button className="btn secrets-head secrets-add" aria-label={name} disabled={!canAdd}
+    onClick={() => setDialog({ type: 'add', kind })}><RowGlyph name="add" />{t('secrets.add.open')}</Button>;
 
   // ---- 確認の本文
   function deleteBody(row: Row): { message: string; effects: string[] } {
@@ -399,63 +434,58 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
   const hostBroken = Boolean(data?.broken);
   const accountDown = layer === 'account' && Boolean(data?.account.broken);
   const canAdd = Boolean(data) && !hostBroken && !accountDown;
+  const guideName = data?.guide ? { name: providerLabel(data.guide.provider), count: data.guide.keyIds.length } : undefined;
   const takenFirst = PROVIDER_CHOICES.find(provider => provider === 'custom' || !data?.keys.some(key => key.provider === provider)) ?? 'custom';
 
   return <div className="secrets-settings">
     {storage?.encrypted === false && <div className="secrets-storage" role="status">
-      <p className="secrets-storage-head">{`⚠ ${t('secrets.unencrypted.heading')}`}</p>
+      <p>{t('secrets.unencrypted.heading')}</p>
       <p>{why}</p>
       {fix && (storage.cause !== 'noElectron' || shows('secrets.desktopEncryption')) && <p>{fix}</p>}
     </div>}
-    <div className="secrets-toolbar">
-      <p className="secrets-lead">{t('secrets.lead')}</p>
-      <div className="secrets-toolbar-actions">
-        <Button className="btn" disabled={!canAdd} onClick={() => setDialog({ type: 'import' })}>{t('secrets.import.open')}</Button>
-        <Button className="btn btn-primary" disabled={!canAdd} onClick={() => setDialog({ type: 'add' })}>{t('secrets.add.open')}</Button>
-      </div>
-    </div>
-    <p className="secrets-status" role="status" aria-live="polite">{message}</p>
-    {loadError && <p className="secrets-warn" role="alert">{loadError}</p>}
-    {hostBroken && <p className="secrets-warn" role="alert">{t('secrets.broken')}</p>}
-    {data?.account.broken && <p className="secrets-note" role="status">{t('secrets.account.broken')}</p>}
+    {loadError && <p className="secrets-note secrets-strong" role="alert">{loadError}</p>}
+    {hostBroken && <p className="secrets-note secrets-strong" role="alert">{t('secrets.broken')}</p>}
+    {data?.account.broken && <p className="secrets-note secrets-strong" role="status">{t('secrets.account.broken')}</p>}
     {data?.account.otherOwner && <p className="secrets-note" role="status">{t('secrets.account.otherOwner')}</p>}
-    {data?.deferred && <section className="secrets-guide" aria-label={t('apiKeys.deferred.title')}>
-      <strong>{t('apiKeys.deferred.title')}</strong>
-      {/* i18n-dynamic: apiKeys.deferred. */}
-      <p>{t(`apiKeys.deferred.${data.deferred}`)}</p>
-    </section>}
-    {data?.guide && <section className="secrets-guide" aria-label={t('apiKeys.guide.title', { name: providerLabel(data.guide.provider), count: data.guide.keyIds.length })}>
-      <strong>{t('apiKeys.guide.title', { name: providerLabel(data.guide.provider), count: data.guide.keyIds.length })}</strong>
-      <p>{t('apiKeys.guide.body', { name: providerLabel(data.guide.provider) })}</p>
-      <div className="secrets-guide-actions">
-        <Button className="btn btn-primary" onClick={() => { setKeep(data.guide!.keyIds[0]); setDialog({ type: 'merge' }); }}>{t('apiKeys.guide.merge')}</Button>
-        <Button className="btn" onClick={() => void keepAll()}>{t('apiKeys.guide.keep')}</Button>
-      </div>
-    </section>}
-    {checks && <section className="secrets-result" role="group" aria-label={t('apiKeys.result.aria')}>
-      <div className="secrets-result-head">
-        <strong>{`✓ ${checks.title}`}</strong>
-        {checks.done && <Button className="btn btn-icon" aria-label={t('apiKeys.result.close')} onClick={() => setChecks(null)}>
-          <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
-        </Button>}
-      </div>
-      <p>{checks.done ? checks.summary : t('apiKeys.result.running')}</p>
-      {checks.rows.length > 0 && <ul>
-        {checks.rows.map((row, index) => <li key={index} className={row.state}>
-          <span aria-hidden="true">{row.state === 'ok' ? '✓' : row.state === 'ng' ? '⚠' : '…'}</span>
-          <span><b>{useLabel(row.use, t)}</b>{` — ${row.text}`}</span>
-          {row.state === 'ng' && <Button className="secrets-link" onClick={() => openUse(row.use)}>
-            {row.use.kind === 'endpoint' ? t('apiKeys.result.openEndpoint') : t('apiKeys.result.openSettings')}</Button>}
-        </li>)}
-      </ul>}
-    </section>}
-    {layer === 'account' && <p className="secrets-note">{t('secrets.layer.apiKeyHostOnly')}</p>}
-    <div className="secrets-list">
-      {data && !shown.length && <p className="secrets-empty">{t('secrets.empty')}</p>}
-      {shown.map(renderRow)}
-    </div>
+    <SettingSection title={t('secrets.sections.values')} help={t('secrets.sections.valuesHelp')} actions={<>
+      <Button className="btn secrets-head" disabled={!canAdd} onClick={() => setDialog({ type: 'import' })}>{t('secrets.import.open')}</Button>
+      {addButton('secret', t('secrets.add.title'))}
+    </>}>
+      {list(['secret', 'var'])}
+    </SettingSection>
+    <SettingSection title={t('secrets.sections.apiKeys')} actions={layer === 'host' && addButton('apiKey', t('secrets.add.apiKeyAria'))}>
+      {data?.deferred && <div role="group" aria-label={t('apiKeys.deferred.title')}>
+        <p className="secrets-note secrets-strong">{t('apiKeys.deferred.title')}</p>
+        {/* i18n-dynamic: apiKeys.deferred. */}
+        <p className="secrets-note">{t(`apiKeys.deferred.${data.deferred}`)}</p>
+      </div>}
+      {guideName && <AskBox label={t('apiKeys.guide.title', guideName)}
+        question={<>{t('apiKeys.guide.title', guideName)}<HelpTip name={t('apiKeys.guide.title', guideName)} text={t('apiKeys.guide.body', guideName)} /></>}
+        cancel={t('apiKeys.guide.keep')} confirm={t('apiKeys.guide.merge')}
+        onCancel={() => void keepAll()} onConfirm={() => { setKeep(data!.guide!.keyIds[0]); setDialog({ type: 'merge' }); }} />}
+      {checks && <div className="secrets-result" role="group" aria-label={t('apiKeys.result.aria')}>
+        <div className="secrets-result-head">
+          <b>{checks.title}</b>
+          {checks.done && <CloseButton onClick={() => setChecks(null)} />}
+        </div>
+        <p>{checks.done ? checks.summary : t('apiKeys.result.running')}</p>
+        {checks.rows.length > 0 && <ul>
+          {checks.rows.map((row, index) => <li key={index} className={row.state}>
+            <span aria-hidden="true">{row.state === 'ok' ? '✓' : row.state === 'ng' ? '⚠' : '…'}</span>
+            <span>{`${useLabel(row.use, t)} — ${row.text}`}</span>
+            {row.state === 'ng' && <Button className="secrets-link" onClick={() => openUse(row.use)}>
+              {row.use.kind === 'endpoint' ? t('apiKeys.result.openEndpoint') : t('apiKeys.result.openSettings')}</Button>}
+          </li>)}
+        </ul>}
+      </div>}
+      {layer === 'account' ? <p className="secrets-note">{t('secrets.layer.apiKeyHostOnly')}</p> : !data?.deferred && list(['apiKey'])}
+    </SettingSection>
+    <SettingSection title={t('secrets.sections.logins')} help={t('secrets.sections.loginsHelp')} actions={addButton('login', t('secrets.add.loginAria'))}>
+      {list(['login'])}
+    </SettingSection>
+    {statusNode}
 
-    {dialog?.type === 'add' && data && <ItemDialog mode="add" initial={emptyDraft(layer, takenFirst)} rows={data.rows} keys={data.keys}
+    {dialog?.type === 'add' && data && <ItemDialog mode="add" initial={emptyDraft(layer, takenFirst, dialog.kind)} rows={data.rows} keys={data.keys}
       recent={recent} chooseFolder={chooseFolder} t={t} onSubmit={draft => submitItem(draft, undefined)} onClose={close} />}
     {dialog?.type === 'edit' && data && <ItemDialog mode="edit" initial={dialog.draft ?? draftOf(dialog.row)} initialError={dialog.error}
       rowId={dialog.row.id} rows={data.rows} keys={data.keys} recent={recent} chooseFolder={chooseFolder} t={t}

@@ -29,6 +29,8 @@ export const ITEM_SHOWS = Object.freeze({
   'hooks.agentOwn': PC_HOST,
   // 外部 MCP の「ブラウザでログイン」。戻り先が 127.0.0.1 なのでクラウドに届かない
   'mcp.browserLogin': PC_HOST,
+  // 外の AI から使う設定。この PC の実行ファイルを指すので、クラウドでは使えない
+  'plugins.outside': PC_HOST,
   // クラウドには自動入力する Chrome のウィンドウが無い
   'secrets.autofill': PC_HOST,
   // 暗号化していない警告の「デスクトップで開くと暗号化される」。クラウドではできない

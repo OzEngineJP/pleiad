@@ -78,7 +78,10 @@ test('Skills: 追加の流れはインラインのカードで、選んだ範囲
   band.current = ACCOUNT;
   const { source, request } = makeSource({ docMatrix: () => docGrid([]) });
   const { container } = render(<SkillsSettings source={source} />);
-  await screen.findByText('settings.plugins.skillsEmpty');
+  await screen.findByText('settings.plugins.pleiadSkillsEmpty');
+  // ファイルの Skill の決まりにはアカウントの層が無いので、一覧も読みも無い
+  expect(screen.queryByText('settings.plugins.skillFilesTitle')).toBeNull();
+  expect(request.mock.calls.some(c => c[0] === 'docMatrix')).toBe(false);
   fireEvent.click(container.querySelector('.cx-add') as HTMLElement);
   const form = await waitFor(() => container.querySelector('form.mcp-form') as HTMLFormElement);
   expect(form.querySelector('.cx-khead .tbtn')).not.toBeNull();
@@ -426,15 +429,16 @@ test('帯の範囲が書き込み先の層と一致する: この PC は place=d
   expect(inFolder.request).toHaveBeenCalledWith('setDocRow', { kind: 'skill', key: 'review', on: false, place: FOLDER, cwd: FOLDER });
 });
 
-test('受け継ぎの表示: フォルダーで変えていない行は「この PC の設定」、変えた行だけに「変更」の印と戻すがある', async () => {
+test('受け継ぎの表示: 変えた行だけに「変更」の印と戻すがある。変えていない行は、親のフォルダーから受け継いだときだけ元の名前を出す', async () => {
   band.current = IN_FOLDER;
-  const rows = [docRow('inherited'), docRow('edited', { changedHere: true, from: null })];
+  const rows = [docRow('inherited'), docRow('fromParent', { ruleFrom: 'D:/work' }), docRow('edited', { changedHere: true, from: null })];
   const { source, request } = makeSource({ docMatrix: () => docGrid(rows), revertDocRows: () => ({}) });
   const { container } = render(<SkillsSettings source={source} />);
   await screen.findByText('edited');
   const inherited = container.querySelector('[data-key="inherited"]') as HTMLElement;
   const edited = container.querySelector('[data-key="edited"]') as HTMLElement;
-  expect(inherited.textContent).toContain('settings.plugins.fromHost');
+  expect(inherited.textContent).not.toContain('settings.plugins.fromHost');
+  expect(container.querySelector('[data-key="fromParent"]')?.textContent).toContain('context.scope.fromParent');
   expect(inherited.querySelector('.cbadge.changed')).toBeNull();
   expect(inherited.querySelector('.setting-row-reset')).toBeNull();
   expect(edited.querySelector('.cbadge.changed')).not.toBeNull();
@@ -446,17 +450,14 @@ test('受け継ぎの表示: フォルダーで変えていない行は「この
 });
 
 test('この PC の範囲（ファイルの指示・Skill の一番上の段）では、変えた行だけに ↺ を出し、既定の段（place default）を戻す', async () => {
-  for (const scope of [HOST, ACCOUNT]) {
-    band.current = scope;
-    const { source, request } = makeSource({ docMatrix: () => docGrid([docRow('a', { changedHere: true }), docRow('b')]), revertDocRows: () => ({}) });
-    const view = render(<SkillsSettings source={source} />);
-    await screen.findByText('a');
-    expect(view.container.querySelector('[data-key="b"] .setting-row-reset')).toBeNull();
-    expect(view.container.querySelector('[data-key="b"] .cbadge.changed')).toBeNull();
-    fireEvent.click(view.container.querySelector('[data-key="a"] .setting-row-reset') as HTMLElement);
-    await waitFor(() => expect(request).toHaveBeenCalledWith('revertDocRows', { kind: 'skill', keys: ['a'], place: 'default' }));
-    view.unmount();
-  }
+  band.current = HOST;
+  const { source, request } = makeSource({ docMatrix: () => docGrid([docRow('a', { changedHere: true }), docRow('b')]), revertDocRows: () => ({}) });
+  const view = render(<SkillsSettings source={source} />);
+  await screen.findByText('a');
+  expect(view.container.querySelector('[data-key="b"] .setting-row-reset')).toBeNull();
+  expect(view.container.querySelector('[data-key="b"] .cbadge.changed')).toBeNull();
+  fireEvent.click(view.container.querySelector('[data-key="a"] .setting-row-reset') as HTMLElement);
+  await waitFor(() => expect(request).toHaveBeenCalledWith('revertDocRows', { kind: 'skill', keys: ['a'], place: 'default' }));
 });
 
 test('Skills: この PC の範囲で、アカウントの Skill をこの PC で変えた行だけに「アカウントの値に戻す」を出し、この PC の層の上書きを外す', async () => {
@@ -531,7 +532,7 @@ test('外部 MCP: 追加は PC 全体の範囲だけ。フォルダーでは変�
   expect(rows).toHaveLength(2);
   expect(rows[0].querySelector('.setting-row-reset')).not.toBeNull();
   expect(rows[1].querySelector('.setting-row-reset')).toBeNull();
-  expect(rows[1].textContent).toContain('settings.plugins.fromHost');
+  expect(rows[1].textContent).not.toContain('settings.plugins.fromHost');
   fireEvent.click(rows[0].querySelector('.setting-row-reset') as HTMLElement);
   await waitFor(() => expect(inFolder.request).toHaveBeenCalledWith('setContextSettings', { place: FOLDER, cwd: FOLDER, kind: 'mcp', revertRows: ['one'] }));
 });
@@ -542,7 +543,9 @@ test('外部 MCP: 登録が無いときの案内は短く、外の定義を読�
   const { container } = render(<McpSettings source={source} />);
   expect(await screen.findByText('settings.plugins.mcpEmpty')).toBeDefined();
   expect(container.querySelector('.cx-empty')?.textContent).toBe('settings.plugins.mcpEmpty');
-  expect(container.querySelectorAll('button')).toHaveLength(1);
+  expect(container.querySelector('.cx-agent-own')).toBeNull();
+  // 押せるのは、節の説明・追加・ログインの詳細設定（説明と保存）だけ
+  expect([...container.querySelectorAll('button')].map(b => b.className)).toEqual(['help-tip', 'btn cx-add', 'help-tip', 'btn btn-quiet']);
 });
 
 test('Hooks: 追加は PC 全体の範囲だけ。フォルダーで変えた行を戻すときは、その行だけ revertHookRow を呼ぶ', async () => {
@@ -601,16 +604,16 @@ test('指示: PC 全体の指示はフォルダーの範囲では読み取りだ
   expect(host.request).toHaveBeenCalledWith('docMatrix', { kind: 'instruction', place: 'default' });
 });
 
-test('外部サービス: ログインの設定は今までの保存先（setPlyMcpSettings）へ書く', async () => {
-  band.current = null;
+test('外部 MCP: ログインの詳細設定は今までの保存先（setPlyMcpSettings）へ書く', async () => {
+  band.current = HOST;
   const { source, request } = makeSource({
-    invoke: () => ({ json: '{}', claude: 'pleiad mcp' }),
+    mcpMatrix: () => ({ agents: ['claude'], rows: [] }),
     listPlyMcp: () => ({ servers: [], settings: { clientMetadataUrl: null } }),
     setPlyMcpSettings: () => ({}),
   });
-  const { container } = render(<ServicesSettings source={source} />);
-  await waitFor(() => expect(container.querySelector('input')).not.toBeNull());
-  const input = container.querySelector('input') as HTMLInputElement;
+  const { container } = render(<McpSettings source={source} />);
+  await waitFor(() => expect(container.querySelector('.plg-inline input')).not.toBeNull());
+  const input = container.querySelector('.plg-inline input') as HTMLInputElement;
   fireEvent.change(input, { target: { value: 'https://example.invalid/meta.json' } });
   fireEvent.submit(input.closest('form') as HTMLFormElement);
   await waitFor(() => expect(request).toHaveBeenCalledWith('setPlyMcpSettings', { clientMetadataUrl: 'https://example.invalid/meta.json' }), { timeout: 3000 });

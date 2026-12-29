@@ -157,8 +157,6 @@
 .scope .pick .err{margin:0;padding:0 6px;font-size:var(--fs-xs);color:var(--ink-strong)}
 .scope .pick .err:empty{display:none}
 .scope .pick .acts{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px}
-.cx-sec{position:relative}
-.cx-sec h5.n{margin:0}
 .cx-row .nl{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;min-width:0}
 .cx-card>.pending-label{margin:0;font-size:var(--fs-s);color:var(--ink-weak)}
 /* 見つからないフォルダー: 読むだけ */
@@ -205,10 +203,6 @@ dialog.dlg .acts{display:flex;justify-content:flex-end;gap:6px}
 .cx-block>.cx-sub{margin-top:4px}
 .cx-block .cx-sub .n{color:var(--ink)}
 .cx-block+.cx-block{margin-top:10px}
-/* 「指示」のカードの中の区分（Pleiad の指示／ファイルの指示）。本文色の小さな見出し、右に弱い字 */
-.cx-sec{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px}
-.cx-sec .n{font-size:var(--fs-s);font-weight:600;color:var(--ink)}
-.cx-sec .r{margin-left:auto;font-size:var(--fs-s);color:var(--ink-weak)}
 /* Pleiad の指示の並べ替え。取っ手・空き・浮いた行は設定 › 委譲の候補と同じ部品（manage-panel.css の .rt-grip・.rt-order-*）。
    ここは、この一覧に置くための余白と、行と開いた中身のまとまり（.cx-item）だけ */
 .cx-ply .cx-list{position:relative}
@@ -453,7 +447,6 @@ select.hk-input{border:0;border-radius:var(--r-m);font:inherit;font-size:var(--f
   .cx-row>.t,.cx-row .cx-open{flex:1 1 140px}
   .cx-row>.btn,.cx-row>.btn+.cx-sw,.cx-row>.cx-open+.cx-sw,.cx-row>.t+.cx-sw,.cx-row>.cx-tok+.cx-sw{margin-left:auto}
   .cx-seg{grid-template-columns:minmax(0,1fr)}
-  .cx-sec .r{margin-left:0}
   .cx-choice{margin-left:8px}
   .cx-card{padding:12px}
   .cx-row>.hk-state{margin-left:auto}
@@ -581,8 +574,6 @@ select.hk-input{border:0;border-radius:var(--r-m);font:inherit;font-size:var(--f
 .cx-place{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0;font-size:var(--fs-s);color:var(--ink-weak)}
 .cx-place-gone{color:var(--ink-danger)}
 .cx-place .cx-ask{margin:0;flex:1 1 240px}
-.cx-pinned{display:flex;flex-direction:column;gap:8px;margin-top:16px;min-width:0}
-.cx-pinned .cx-ask{margin:0}
 .cx-agent-own{margin-top:12px}
 .cx-agent-own>.cx-sub{margin-top:6px}
 @media (max-width:700px){

@@ -26,6 +26,8 @@ export interface SettingScopeValue {
   get: (key: string) => Promise<any>;
   set: (key: string, value: unknown, options?: WriteOptions) => Promise<any>;
   reset: (key: string, options?: WriteOptions) => Promise<any>;
+  /** 範囲を切り替える（継いだ行の「アカウントで編集」） */
+  choose?: (scope: SettingScope) => void;
 }
 
 /** 本文が呼ぶと、その項目を「範囲を読む項目」にする。戻り値は取り消し（本文が外れたとき） */
@@ -179,8 +181,9 @@ export function ScopedSection({ scopes, source, folders, title, icon, heading, p
       get: key => invoke('settings.get', { key }),
       set: (key, next, options = {}) => invoke('settings.set', { key, value: next, ...options }),
       reset: (key, options = {}) => invoke('settings.reset', { key, ...options }),
+      choose: next => choose({ scope: next }),
     };
-  }, [scope, folder, source, group]);
+  }, [scope, folder, source, group, choose]);
   const context = useMemo(() => ({ value, claim }), [value, claim]);
   const slot = useContext(BandSlotContext);
   const showBand = claimedHere && holder;

@@ -334,13 +334,16 @@ test('読み込み元の一覧: 印があっても固定の読み込み元が 1 
   expect(container.innerHTML).toBe('');
 });
 
-test('読み込み元の一覧: 印のある人には一覧と一度だけの案内が出て、「外す」はその読み込み元だけを抜いて保存する', async () => {
+test('読み込み元の一覧: 印のある人には、何を読んでいるかの一覧が出て、「外す」はその読み込み元だけを抜いて保存する', async () => {
   const view = pinnedView(true);
   const { source, calls } = makeSource({ contextSettings: () => view, setContextSettings: () => ({}) });
   const { container } = render(<PinnedSources source={source} />);
-  await screen.findByText('settings.plugins.pinned.notice');
+  await screen.findByText('settings.plugins.pinned.title');
   expect([...container.querySelectorAll('[data-source]')].map(n => n.getAttribute('data-source'))).toEqual(['claude', 'common']);
-  fireEvent.click(container.querySelector('[data-source="claude"] .tbtn') as HTMLElement);
+  expect([...container.querySelectorAll('[data-source] .p')].map(n => n.textContent)).toEqual([
+    'settings.plugins.kind.instructionsettings.plugins.kind.joinsettings.plugins.kind.skill', 'settings.plugins.kind.instruction',
+  ]);
+  fireEvent.click(container.querySelector('[data-source="claude"] .btn') as HTMLElement);
   await waitFor(() => expect(calls('setContextSettings')).toHaveLength(2));
   const sent = calls('setContextSettings');
   expect(sent.map(c => c.kind)).toEqual(['instruction', 'skill']);
@@ -350,24 +353,12 @@ test('読み込み元の一覧: 印のある人には一覧と一度だけの案
   expect(container.textContent).toContain('settings.plugins.pinned.removed');
 });
 
-test('読み込み元の案内は × で閉じて覚え、次に開いたときは出さない（一覧は残る）', async () => {
-  const { source } = makeSource({ contextSettings: () => pinnedView(true) });
-  const first = render(<PinnedSources source={source} />);
-  await screen.findByText('settings.plugins.pinned.notice');
-  fireEvent.click(first.container.querySelector('.cx-ask .tbtn') as HTMLElement);
-  expect(screen.queryByText('settings.plugins.pinned.notice')).toBeNull();
-  expect(localStorage.getItem('pleiad.pluginSourcesNoticeSeen')).toBe('1');
-  first.unmount();
-  const second = render(<PinnedSources source={source} />);
-  await waitFor(() => expect(second.container.querySelector('[data-source="claude"]')).not.toBeNull());
-  expect(screen.queryByText('settings.plugins.pinned.notice')).toBeNull();
-});
 
 test('読み込み元を外す保存に失敗したら理由を出し、一覧はそのまま', async () => {
   const { source } = makeSource({ contextSettings: () => pinnedView(true), setContextSettings: () => { throw new Error('nope'); } });
   const { container } = render(<PinnedSources source={source} />);
-  await screen.findByText('settings.plugins.pinned.notice');
-  fireEvent.click(container.querySelector('[data-source="claude"] .tbtn') as HTMLElement);
+  await screen.findByText('settings.plugins.pinned.title');
+  fireEvent.click(container.querySelector('[data-source="claude"] .btn') as HTMLElement);
   const alert = await screen.findByRole('alert');
   expect(alert.textContent).toContain('context.saveFailed');
   expect(container.querySelector('[data-source="claude"]')).not.toBeNull();
@@ -390,6 +381,17 @@ test('フォルダーの設定がこの PC の設定どおりなら、そう出�
   expect(container.querySelector('button')).toBeNull();
 });
 
+test('ほかの走査と重なって断られても、待って読み直して件数を出す', async () => {
+  let refused = 1;
+  const { source } = makeSource({ contextScopes: () => {
+    if (refused-- > 0) throw Object.assign(new Error('busy'), { code: 'SCAN_BUSY' });
+    return { places: [{ id: 'f', path: FOLDER, parent: null, changes: { total: 2, roots: 0 } }] };
+  } });
+  render(<PlaceStatus source={source} folder={FOLDER} />);
+  await screen.findByText('context.scope.changesFrom');
+  expect(screen.getByText('context.scope.revertAll')).not.toBeNull();
+});
+
 test('変えたものがあるときは件数と「全部戻す」を出し、確かめてから removeContextPlace を呼ぶ', async () => {
   const made = placeSource({ id: 'f', path: FOLDER, parent: null, changes: { total: 3, roots: 1 } });
   const { container } = render(<PlaceStatus source={made.source} folder={FOLDER} />);
@@ -397,7 +399,7 @@ test('変えたものがあるときは件数と「全部戻す」を出し、�
   fireEvent.click(screen.getByText('context.scope.revertAll'));
   expect(container.querySelector('.cx-ask')).not.toBeNull();
   expect(made.calls('removeContextPlace')).toHaveLength(0);
-  // × でやめると何も送らない
+  // やめると何も送らない
   fireEvent.click(container.querySelector('.cx-ask .tbtn') as HTMLElement);
   expect(container.querySelector('.cx-ask')).toBeNull();
   fireEvent.click(screen.getByText('context.scope.revertAll'));

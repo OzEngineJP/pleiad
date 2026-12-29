@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { t } from '../../../../i18n.mjs';
 import { Button } from '../../../components/Button';
 import { scopedReset } from '../../../patterns/SettingRow';
-import { useShows } from '../../../patterns/useShows';
+import { SettingSection } from '../../../patterns/SettingSection';
 // i18n-dynamic: hooks.matrix.runAria
 import { agentName, rememberAgentNames } from '../../../../agent-brands.mjs';
 import { freshAgents } from '../../../../context-matrix.mjs';
@@ -10,8 +10,8 @@ import { eventLabel, openHookSheet, peekHook } from '../../../../hooks-card.mjs'
 import { openPleiadHookSheet, createPleiadHookDetails, reasonText, warnText } from '../../../../hooks-unify-ui.mjs';
 import { joinLockReasons } from '../../../../lock-tip.mjs';
 import {
-  AgentChip, AgentOwn, AgentStrip, ChangedMark, LoadState, NoFolder, WholeSwitch, baseName, inheritedFrom, useBrands, useLoad, usePluginPlace, useStatus,
-  type ChipCell, type PluginsSource, type SwitchNext, type SwitchState,
+  AddButton, AgentChip, AgentMark, AgentOwn, AgentStrip, AskBox, ChangedMark, LoadState, NoFolder, PluginRow, WholeSwitch,
+  baseName, inheritedFrom, useBrands, useLoad, usePluginPlace, useStatus, type ChipCell, type PluginsSource, type SwitchNext, type SwitchState,
 } from './shared';
 
 type HookCell = {
@@ -73,7 +73,7 @@ function cellView(row: HookRow, agent: string): CellView {
 const rowName = (row: HookRow) => row.name || row.command || row.event || row.key;
 function rowSub(row: HookRow) {
   const bits = [eventLabel(row.event)];
-  if (row.matcher !== null && row.matcher !== undefined && row.matcher !== '') bits.push(t('hooks.row.matcher', { matcher: row.matcher }));
+  if (row.matcher) bits.push(row.matcher);
   return bits.join(' · ');
 }
 
@@ -131,7 +131,6 @@ const ownRowName = (row: HookRow) => row.name || row.command || row.event || row
 
 /** Hooks。Pleiad に登録した Hook と、エージェント自身の設定にある Hook を、エージェントごとに実行するかどうかを決める */
 export function HooksSettings({ source }: { source: PluginsSource }) {
-  const shows = useShows();
   const place = usePluginPlace();
   const status = useStatus();
   useBrands(source);
@@ -149,7 +148,7 @@ export function HooksSettings({ source }: { source: PluginsSource }) {
     return { grid, hookList, scan };
   }, [place.cwd, place.scope], !place.noFolder && place.scope !== 'account');
   if (place.noFolder) return <NoFolder />;
-  if (place.scope === 'account') return <p className="cx-empty">{t('settings.plugins.accountUnsupported')}</p>;
+  if (place.scope === 'account') return <SettingSection><p className="cx-empty">{t('settings.plugins.accountUnsupportedHooks')}</p></SettingSection>;
   const brokenCode = (error as { code?: string } | null)?.code;
   const repairable = brokenCode === 'UNREADABLE' || brokenCode === 'HOOKS_BROKEN' || data?.grid?.unreadable;
   const repairBox = (message: string) => <p className="cx-note hk-broken" role="alert">
@@ -245,17 +244,16 @@ export function HooksSettings({ source }: { source: PluginsSource }) {
     const stops = !a.agent || cell?.stopsDevinImports === true;
     const warnings = (!a.agent ? row.switchConfirm?.warnings : cell?.warnings) ?? [];
     const to = a.agent ? agentName(a.agent) : '';
-    return <div className={`cx-ask${warnings.length ? ' has-warns' : ''}`} role="group"
-      aria-label={stops ? t('hooks.matrix.askStopAria', { name }) : t('hooks.matrix.askAria', { name, to })}>
-      <span className="q">{stops ? t('hooks.matrix.askStop') : t('hooks.matrix.ask', { from: 'Pleiad', to })}</span>
-      {warnings.length > 0 && <ul className="hk-warns">{warnings.map((w, i) => <li key={`${w.code}${i}`}>{warnText(w)}</li>)}</ul>}
-      <Button className="tbtn" aria-label={t('settings.plugins.close')} title={t('settings.plugins.close')} onClick={() => setAsk(null)}>×</Button>
-      <Button className="btn btn-primary" onClick={() => {
+    // エージェント自身の設定ファイルにある Hook は、その持ち主の名前で聞く
+    const from = row.group === 'own' && row.agent ? agentName(row.agent) : 'Pleiad';
+    return <AskBox label={stops ? t('hooks.matrix.askStopAria', { name }) : t('hooks.matrix.askAria', { name, to })}
+      question={stops ? t('hooks.matrix.askStop') : t('hooks.matrix.ask', { from, to })}
+      warnings={warnings.length > 0 && <ul className="hk-warns">{warnings.map((w, i) => <li key={`${w.code}${i}`}>{warnText(w)}</li>)}</ul>}
+      confirm={t('hooks.matrix.confirm')} onCancel={() => setAsk(null)} onConfirm={() => {
         if (a.revert) revert(row, true);
-        else if (!a.agent) toggleRow(row, true);
-        else toggleCell(row, a.agent, true);
-      }}>{t('hooks.matrix.confirm')}</Button>
-    </div>;
+        else if (!a.agent) void toggleRow(row, true);
+        else void toggleCell(row, a.agent, true);
+      }} />;
   };
 
   /** 読めなかったファイル・全体の停止。0 件と取り違えないよう一覧の上に出す */
@@ -286,29 +284,27 @@ export function HooksSettings({ source }: { source: PluginsSource }) {
         onToggle={locked ? undefined : () => toggleCell(row, a)} />;
     });
     return <div key={row.key}>
-      <div className={`cx-row ag${row.on ? '' : ' off'}`} data-key={row.key}>
-        <span className="cx-open">
-          <span className="t">
-            <span className="nl">
-              <Button className="cx-tog nm mono" aria-expanded={open} onClick={() => toggleOpen(row.key)}>{name}</Button>
-              {row.group === 'admin' && <span className="cbadge">{t('hooks.scope.managed')}</span>}
-              {own && row.group !== 'admin' && (row.scope === 'plugin' || row.scope === 'skill')
-                && <span className="cbadge">{row.scope === 'plugin' && row.plugin ? row.plugin : t(row.scope === 'skill' ? 'hooks.scope.skill' : 'hooks.scope.plugin', { name: row.skill ?? '' })}</span>}
-              {place.isFolder && row.overridden && <ChangedMark reset={scopedReset({
-                changed: true, scope: place.scope, scopes: place.scopes, name,
-                parentName: row.from ? baseName(row.from) : undefined, onReset: () => revert(row),
-              })} />}
-            </span>
-            <span className="p">{[rowSub(row), inherited ? inheritedFrom(row.from) : null].filter(Boolean).join(' · ')}</span>
-          </span>
-        </span>
+      <PluginRow className="ag" data-key={row.key} name={name} off={!row.on} open={open} onToggle={() => toggleOpen(row.key)}
+        sub={[rowSub(row), inherited ? inheritedFrom(row.from) : null].filter(Boolean).join(' · ')}
+        marks={<>
+          {own && row.agent && <span className="cx-src" role="img" aria-label={agentName(row.agent)} title={agentName(row.agent)}>
+            <span className={`sm be-${row.agent}`}><AgentMark agent={row.agent} /></span>
+          </span>}
+          {row.group === 'admin' && <span className="cbadge">{t('hooks.scope.managed')}</span>}
+          {own && row.group !== 'admin' && (row.scope === 'plugin' || row.scope === 'skill')
+            && <span className="cbadge">{row.scope === 'plugin' && row.plugin ? row.plugin : t(row.scope === 'skill' ? 'hooks.scope.skill' : 'hooks.scope.plugin', { name: row.skill ?? '' })}</span>}
+          {place.isFolder && row.overridden && <ChangedMark reset={scopedReset({
+            changed: true, scope: place.scope, scopes: place.scopes, name,
+            parentName: row.from ? baseName(row.from) : undefined, onReset: () => revert(row),
+          })} />}
+        </>}>
         <WholeSwitch state={state} next={next} name={name}
           fixed={Boolean(row.rowFixed) && !row.rowChangeableOn} fixedReason={lockedReasons(row)}
           disabledReason={row.switchable ? null
             : (hookTip(row.switchLock ?? {}) ?? t('context.lockReason.own', { agent: agentName(row.switchLock?.agent ?? row.agent ?? '') }))}
           onToggle={() => toggleRow(row)} />
         <AgentStrip name={name} solo={row.group === 'admin' || Object.values(row.cells).filter(c => c.mode !== 'none').length === 1}>{strip}</AgentStrip>
-      </div>
+      </PluginRow>
       {ask?.key === row.key && askBox(find(row.key) ?? row, ask)}
       {open && <div className="hk-details">
         {own
@@ -326,26 +322,25 @@ export function HooksSettings({ source }: { source: PluginsSource }) {
   };
   const ownChanged = ownRows.some(r => r.overridden || !r.on || r.rowMixed);
 
-  return <div className="cx-block">
-    {grid.adopted === false && <p className="cx-note hk-adopt">{t('hooks.matrix.adopted')}</p>}
-    {Boolean(grid.orphans?.length) && <p className="cx-note">{t('hooks.matrix.orphans', { n: grid.orphans!.length })}</p>}
-    <div className="cx-list" role="group" aria-label={t('hooks.matrix.regAria')}>
-      {rows.map(row => renderRow(row, false))}
-      {!rows.length && <p className="cx-empty">{t('hooks.matrix.regEmpty')}</p>}
-      {!place.isFolder && <Button className="cx-add" onClick={addHook}>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>{t('hooks.add')}
-      </Button>}
-    </div>
-    {shows('hooks.agentOwn') && <AgentOwn count={ownRows.length} autoOpen={ownChanged} note={t('settings.plugins.agentOwn.noteHooks')}>
-      {fileNotes()}
-      <div className="cx-list" role="group" aria-label={t('hooks.matrix.userAria')}>
-        {ownRows.map(row => renderRow(row, true))}
-        {!ownRows.length && <p className="cx-empty">{t('context.scope.sec.nothing')}</p>}
-        {scan && !place.isFolder && <Button className="cx-add" onClick={addOwnHook}>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>{t('hooks.scope.addUser')}
-        </Button>}
+  return <>
+    <SettingSection title={t('settings.plugins.hooksTitle')} help={t('settings.plugins.help.hooks')}>
+      {Boolean(grid.orphans?.length) && <p className="cx-note">{t('hooks.matrix.orphans', { n: grid.orphans!.length })}</p>}
+      <div className="cx-list" role="group" aria-label={t('hooks.matrix.regAria')}>
+        {rows.map(row => renderRow(row, false))}
+        {!rows.length && <p className="cx-empty">{t('hooks.matrix.regEmpty')}</p>}
+        {!place.isFolder && <AddButton label={t('hooks.add')} onClick={addHook} />}
       </div>
-    </AgentOwn>}
+    </SettingSection>
+    <SettingSection item="hooks.agentOwn">
+      <AgentOwn count={ownRows.length} autoOpen={ownChanged} note={t('settings.plugins.agentOwn.noteHooks')}>
+        {fileNotes()}
+        <div className="cx-list" role="group" aria-label={t('hooks.matrix.userAria')}>
+          {ownRows.map(row => renderRow(row, true))}
+          {!ownRows.length && <p className="cx-empty">{t('context.scope.sec.nothing')}</p>}
+          {scan && !place.isFolder && <AddButton label={t('hooks.scope.addUser')} onClick={addOwnHook} />}
+        </div>
+      </AgentOwn>
+    </SettingSection>
     {status.node}
-  </div>;
+  </>;
 }

@@ -246,7 +246,7 @@
       "noFolder": "There is no folder to set up",
       "fromHost": "This PC's setting",
       "pcWide": "This applies to the whole PC. It cannot be changed per folder",
-      "mcpPcWide": "Add, edit and delete from the This PC setting. Here you choose whether this folder uses each one",
+      "mcpPcWide": "Add, edit and delete in \"This PC\"",
       "mcpEmpty": "No external MCP registered",
       "skillsEmpty": "No Skills are being handed over",
       "docsTitle": "Instructions from files",
@@ -255,12 +255,11 @@
       "moveUpShort": "Up",
       "moveDownShort": "Down",
       "close": "Close",
-            "accountReach": "This is account scope, so Plus sync also reaches agents on your other PCs",
+            "accountReach": "Also reaches agents on your other PCs",
       "hostOnlyFold": "This PC only ({{n}})",
       "moveToAccount": "Move to account",
       "moveToAccountAria": "Move {{name}} to your account",
       "moveToHostAria": "Keep {{name}} on this PC only",
-      "accountUnsupported": "External MCP and Hooks are configured for this PC and folders",
       "hostOverrideOn": "Turned on for this PC",
       "hostOverrideOff": "Turned off for this PC",
       "skillShadowed": "A Skill with the same name on this PC takes priority",
@@ -293,18 +292,40 @@
       },
       "agentOwn": {
         "title": "Agents' own settings ({{n}})",
-        "noteMcp": "These come from each agent's settings files, Claude plugins and claude.ai connectors. Switches you change here are kept in Pleiad's settings.",
-        "noteHooks": "These are the hooks in each agent's settings files. Switches you change here are kept in Pleiad's settings."
+        "noteMcp": "These come from each agent's settings files, plugins and claude.ai connectors",
+        "noteHooks": "These are the hooks in each agent's settings files"
       },
       "placeStatus": "Settings status of {{name}}",
       "pinned": {
         "title": "Settings files being read",
-        "notice": "To keep things working as before, reading from agents' settings files was saved to your settings. You can remove it here.",
-        "note": "Instructions, Skills and external MCP are also read from these agents' settings files. Removing one stops passing what it provides.",
-        "reads": "Reads {{n}} kinds",
+        "note": "Pleiad also reads these agents' settings files. Removing one stops passing what it provides.",
         "remove": "Remove",
         "removeAria": "Stop reading {{name}}'s settings files",
         "removed": "Stopped reading {{name}}"
+      },
+      "mcpTitle": "Registered in Pleiad",
+      "hooksTitle": "Registered in Pleiad",
+      "skillFilesTitle": "From agents' settings files",
+      "tokens": "{{n}} tokens",
+      "accountUnsupportedMcp": "External MCP is configured for this PC and folders",
+      "accountUnsupportedHooks": "Hooks are configured for this PC and folders",
+      "help": {
+        "instructions": "These are passed from top to bottom. The icons on the right are the agents that receive each one; press to switch.",
+        "files": "The icons on the right are the agents that use each one; press to switch. Agents with a lock read it themselves, so it cannot be turned off here.",
+        "skills": "These are passed to every agent.",
+        "mcp": "The icons on the right are the agents that use each one. Press to switch.",
+        "hooks": "The icons on the right are the agents that run each one; press to switch. An empty slot means that agent cannot run it."
+      },
+      "kind": {
+        "instruction": "Instructions",
+        "skill": "Skills",
+        "mcp": "External MCP",
+        "join": ", "
+      },
+      "outside": {
+        "json": "MCP config",
+        "claude": "claude mcp add command",
+        "copy": "Copy"
       }
     },
     "workspace": {
@@ -529,8 +550,7 @@
       },
       "releaseNotes": "Release notes",
       "docs": "User guide",
-      "mcpTitle": "Use Pleiad from other AI tools",
-      "mcpMigration": "If you already registered Pleiad, replace that entry with the new config copied here. The old entry uses an executable inside the install folder and can block updates.",
+      "mcpMigration": "Replace any config you registered before with the one copied here. The old config can get in the way of updates",
       "copyMcpJson": "Copy MCP config",
       "copyMcpClaude": "Copy claude mcp add",
       "copied": "Copied",
@@ -1912,8 +1932,8 @@
       "removed": "Deleted the settings for {{name}}",
       "confirmBody": "This deletes {{what}} in {{name}}.",
       "confirmJoin": " and ",
-      "revertAll": "Return to {{from}}…",
-      "removeAll": "Delete settings…",
+      "revertAll": "Return to {{from}}",
+      "removeAll": "Delete settings",
       "confirmRevert": "Return",
       "confirmRemove": "Delete",
       "confirmChanged_one": "{{count}} change",
@@ -1952,7 +1972,6 @@
       "ariaState": "{{name}} ({{state}})"
     },
     "matrix": {
-      "tokensTotal": "~{{n}} tokens",
       "agentsAria": "Agents using {{name}}",
       "agentAria": "Use {{name}} in {{agent}}",
       "askAria": "Confirm providing {{name}} to {{to}} too",
@@ -1979,8 +1998,6 @@
     "repairedDocAgents": "Repaired. The broken file is kept as {{file}}",
     "ply": {
       "title": "Pleiad's instructions",
-      "scope": "Shared by all locations · {{tokens}} tokens",
-      "scopePlain": "Shared by all locations",
       "unavailable": "Couldn't read Pleiad's instructions",
       "add": "Add instruction",
       "heavy": "These are added every turn, so long ones use more of your quota.",
@@ -2027,14 +2044,14 @@
     "accounts": {
       "status": {
         "nologin": "Not logged in · Use \"Sign in\" on the connection",
-        "off": "Off · Logged in to claude.ai",
+        "off": "Off",
         "stopped": "On · Stopped · {{why}}",
         "unusable": "Unavailable · {{why}}",
-        "readFailed": "On · Couldn't read the connector list",
-        "reading": "On · Loading connectors…",
-        "none": "On · No connectors on claude.ai",
-        "on": "On · {{n}} available",
-        "onAuth": "On · {{n}} available · {{auth}} need auth",
+        "readFailed": "Couldn't read the connector list",
+        "reading": "Loading connectors…",
+        "none": "No connectors on claude.ai",
+        "on": "{{n}} available",
+        "onAuth": "{{n}} available · {{auth}} need authorization",
         "login": "Can't read the claude.ai login",
         "version": "Unverified Claude Code version",
         "platform": "Not available on this OS yet",
@@ -2117,7 +2134,7 @@
     },
     "choice": {
       "aria": "Choose the definition for {{name}}",
-      "lead": "Which definition should be used? (If you don't choose, the one found first)"
+      "lead": "{{n}} Skills share this name. Use"
     },
     "fact": {
       "transport": "Connection",
@@ -2153,8 +2170,8 @@
     },
     "advanced": {
       "summary": "Advanced sign-in settings",
-      "desc": "Client ID metadata document URL (optional). If you enter the https URL of a published document, supported services use it instead of app registration. You can leave it empty.",
-      "aria": "Client ID metadata document URL"
+      "desc": "Services that support it use this instead of registering an app. You can leave it empty.",
+      "aria": "Client ID document URL"
     },
     "sheet": {
       "editTitle": "Edit {{name}}",
@@ -4582,16 +4599,15 @@
     "dropFailed": "Couldn't read the folder ({{error}})"
   },
   "secrets": {
-    "lead": "Saving something here does not hand it to anything. It is used only where you choose.",
-    "empty": "No secrets yet",
+    "empty": "None yet",
     "broken": "Cannot read the secrets and variables file (secrets.json). Fix or move the file.",
     "unencrypted": {
-      "heading": "Secrets are stored unencrypted",
-      "noKeyring": "No OS keyring was found, so keys, passwords and tokens are saved in a file only you can read.",
-      "noElectron": "Pleiad is not running as the desktop app, so keys, passwords and tokens are saved in a file only you can read.",
-      "unavailable": "The OS keystore can't be used, so keys, passwords and tokens are saved in a file only you can read.",
-      "fixKeyring": "Install GNOME Keyring or KWallet and reopen Pleiad to encrypt what is already saved too.",
-      "fixDesktop": "Open it in Pleiad Desktop to encrypt what is already saved too."
+      "heading": "Stored unencrypted.",
+      "noKeyring": "No OS keyring was found, so they are in a file only you can read.",
+      "noElectron": "Pleiad is not running as the desktop app, so they are in a file only you can read.",
+      "unavailable": "The OS keystore can't be used, so they are in a file only you can read.",
+      "fixKeyring": "Install GNOME Keyring or KWallet and reopen Pleiad to encrypt what is already saved too",
+      "fixDesktop": "Open it in Pleiad Desktop to encrypt what is already saved too"
     },
     "scope": {
       "none": "Don't pass",
@@ -4603,8 +4619,8 @@
     },
     "uses": {
       "scope": "Folders",
-      "lastUse": "Last entered",
-      "lastUseAt": "{{when}} · {{site}}",
+      "lastUse": "last used {{when}}",
+      "lastUseAt": "last used {{when}} ({{site}})",
       "sitesOn": "Use for autofill on the site",
       "sitesEmpty": "Enter a site",
       "scopeHint": "Only items with a name are passed as environment variables."
@@ -4617,21 +4633,25 @@
       "value": "Enter a value"
     },
     "row": {
-      "scope": "Passed to: {{scope}}",
-      "inherited": "Inherited from the account",
       "overridden": "Overridden on this PC",
       "overrides": "Overrides the account on this PC",
       "overridesValue": "Overrides the account on this PC (account: {{value}})",
       "envName": "Variable: {{name}}",
       "label": "Display name: {{name}}",
-      "noEnv": "Not passed"
+      "noEnv": "Not passed",
+      "secret": "Secret",
+      "usedBy": "Used by",
+      "unchecked": "Not checked",
+      "checked": "Checked ({{when}})",
+      "rejected": "This key doesn't work (checked {{when}})",
+      "unreachable": "Couldn't reach the provider ({{when}})"
     },
     "valueHidden": "Value is not shown",
     "layer": {
       "label": "Store in",
       "account": "Account",
       "host": "This PC",
-      "apiKeyHostOnly": "API keys are stored on this PC only. They can't be kept in the account."
+      "apiKeyHostOnly": "API keys are stored on \"This PC\" only"
     },
     "release": {
       "title": "Stop overriding",
@@ -4672,7 +4692,9 @@
       "title": "Add a secret or variable",
       "kind": "Type",
       "submit": "Add",
-      "done": "Added {{name}}."
+      "done": "Added {{name}}.",
+      "apiKeyAria": "Add an API key",
+      "loginAria": "Add a site login"
     },
     "fields": {
       "label": "Display name",
@@ -4705,15 +4727,16 @@
       "sitesEffect": "the AI can no longer enter it"
     },
     "card": {
-      "username": "Username {{name}}",
       "byAi": "Added by AI"
     },
     "actions": {
       "edit": "Edit",
-      "editAria": "Edit · {{name}}"
+      "editAria": "Edit · {{name}}",
+      "editInAccount": "Edit in Account",
+      "editInAccountAria": "Edit in Account · {{name}}"
     },
     "import": {
-      "open": "Import",
+      "open": "Import .env",
       "title": "Import .env",
       "text": "Contents",
       "preview": "To import",
@@ -4731,6 +4754,13 @@
       "overwrite": "Overwrite existing names",
       "layer": "Store in: {{layer}}",
       "done": "Imported ({{created}} new · {{updated}} overwritten · {{skipped}} skipped)."
+    },
+    "sections": {
+      "values": "Secrets and variables",
+      "valuesHelp": "Saving something here does not hand it to anything. Only items with a folder chosen are passed.",
+      "apiKeys": "API keys",
+      "logins": "Site logins",
+      "loginsHelp": "Agents can only fill these into fields. They can't read the values."
     }
   },
   "apiKeys": {
@@ -4849,8 +4879,7 @@
       "keyFailed": "Check failed: the key was not accepted",
       "error": "Check failed: {{error}}",
       "openEndpoint": "Open connection",
-      "openSettings": "Open settings",
-      "close": "Close"
+      "openSettings": "Open settings"
     },
     "delete": {
       "withUses": "Delete the {{name}} key? These places will stop working.",
@@ -4860,10 +4889,10 @@
       "doneWithUses": "Deleted the {{name}} key. Choose a key again for the places that used it ({{uses}})."
     },
     "guide": {
-      "title": "There are {{count}} {{name}} keys",
+      "title": "There are {{count}} {{name}} keys. Merge them into one?",
       "body": "The move found {{name}} keys with different values. Merging them means replacing or deleting only once.",
-      "merge": "Merge…",
-      "keep": "Leave as is",
+      "merge": "Merge",
+      "keep": "Keep them",
       "kept": "Left as is. This notice won't appear again.",
       "pick": "Key to keep",
       "usedBy": "Used by: {{uses}}",
@@ -5418,7 +5447,6 @@
       "askStopAria": "Confirm that changing {{name}} stops Devin's imports",
       "confirm": "Run",
       "repaired": "Fixed.",
-      "adopted": "Hook choices you haven't saved yet are shown as they work now. Your first press saves them as shown.",
       "orphans": "{{n}} choices point to definitions that can no longer be found (the definition changed or was removed). They take effect again if the same definition comes back.",
       "tip": {
         "managed": "Set for {{agent}} by an administrator",
@@ -5462,7 +5490,7 @@
       "plugin": "Plugin",
       "managed": "Managed",
       "compat": "Compatibility sources",
-      "addUser": "Add to user scope"
+      "addUser": "Add to an agent's settings"
     },
     "state": {
       "claude": "Registered · No per-hook off switch",
