@@ -643,9 +643,9 @@ async function mainControlsOnRemoteHost(t) {
     controls.presetDraftHost(cloud);
     await controls.syncTopbar({ list: false });
     const stoppedBefore = mounted.get();
-    t.ok('表示だけでは起こさない', wakes.length === 0);
-    stoppedBefore.startCloud?.();
-    t.ok('発言を送らずに選択中のクラウドだけを起こせる', wakes.join() === 'hostbzzzzzzzzzzzzzzq4kuqxt');
+    t.ok('停止中・作成前の表示で起動・接続・外への読み取りをしない', !requests.length && !wakes.length, JSON.stringify(requests));
+    await stoppedBefore.startCloud?.();
+    t.ok('発言を送らずに選択中のクラウドだけを起こせる', requests.join() === 'wake' && !wakes.length, JSON.stringify(requests));
     t.ok('止まっているクラウドでは、一覧が未取得でもモデル・エフォート・モードを読み込み中にしない',
       stoppedBefore.cloudStopped === true && stoppedBefore.modelsPending === false && stoppedBefore.effortsPending === false && stoppedBefore.modesPending === false,
       JSON.stringify({ cloudStopped: stoppedBefore.cloudStopped, m: stoppedBefore.modelsPending, e: stoppedBefore.effortsPending, d: stoppedBefore.modesPending }));
@@ -654,7 +654,7 @@ async function mainControlsOnRemoteHost(t) {
     const agent = STOPPED_CLOUD_AGENTS[0], shown = mounted.get();
     t.ok('前の一覧がなくても停止中のクラウドのエージェント名を写しから出す',
       shown.backend === agent.id && shown.destination.backendLabel(agent.id) === agent.label, JSON.stringify(shown.backends.map(b => b.label)));
-    t.ok('停止中・作成前の表示で起動・接続・外への読み取りをしない', requests.length === 0, JSON.stringify(requests));
+    t.ok('写しの再表示では追加の要求を出さない', requests.join() === 'wake' && !wakes.length, JSON.stringify(requests));
     Object.assign(hostConnections, previous);
     stoppedRouter = null;
     ports.loadVocab = loadVocab;
