@@ -79,6 +79,13 @@ function awaitReady(connection, limitMs, { setTimer = setTimeout, clearTimer = c
   });
 }
 
+/** 読み直しでは PC への接続だけを急ぐ。再試行中に offline が再通知されても上限まで待つ。 */
+export function retryBeforeRead(connection, limitMs = 10_000) {
+  if (connection?.kind !== 'desktop' || connection.cloud || !['connecting', 'offline'].includes(connection.state)) return null;
+  void connection.retry();
+  return awaitReady(connection, limitMs, { waiting: new Set(['connecting', 'offline']) });
+}
+
 /** promise を ms まで待つ。先に過ぎたら TIMED_OUT（promise はそのまま続く） */
 function withinLimit(promise, ms, { setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
   let timer = null;
@@ -170,7 +177,7 @@ function unknownId(kind) {
  * @param {() => number} [o.localGeneration]
  * @param {(sessionId: string) => boolean} [o.ownHasSession] 自分のホストの会話の一覧（state.sessions）にその id があるか。自分の会話は登録せずここで持ち主が分かる
  * @param {typeof fetch} [o.fetch]
- * @param {(state: string) => string} [o.statusMessage]
+ * @param {(state: string, connection?: object) => string} [o.statusMessage]
  * @param {number} [o.wakeReadyLimitMs]
  * @param {typeof setTimeout} [o.setTimer]
  * @param {typeof clearTimeout} [o.clearTimer]
@@ -185,7 +192,7 @@ export function createHostRouter({
   hostConnections,
   localGeneration = () => 0,
   fetch: send = globalThis.fetch?.bind(globalThis),
-  statusMessage = (state) => hostStatusText(state),
+  statusMessage = (state, connection) => hostStatusText(state, connection),
   wakeReadyLimitMs = WAKE_READY_LIMIT_MS,
   setTimer = setTimeout,
   clearTimer = clearTimeout,
@@ -371,7 +378,7 @@ export function createHostRouter({
       const prepared = await prepareSend(payload, (name, args) => send(name, args, options), waited);
       if (connection.generation !== generation || connection.state !== HOST_READY) {
         const state = connection.state === HOST_READY ? 'connecting' : connection.state;
-        throw Object.assign(failureOf(targetHost, state, { message: statusMessage(state) }), { commandRejected: true });
+        throw Object.assign(failureOf(targetHost, state, { message: statusMessage(state, connection) }), { commandRejected: true });
       }
       return send(command, prepared, options);
     }
@@ -415,7 +422,7 @@ export function createHostRouter({
     }
     // 止まったクラウドでも、読み取りは stopped-read が答える（起こさない）。送りは上で起こしてから届く
     if (connection.state !== HOST_READY && !(connection.canReadStopped && !sending)) {
-      const message = statusMessage(connection.state);
+      const message = statusMessage(connection.state, connection);
       throw failureOf(targetHost, connection.state, {
         ...(connection.kind === 'none' ? { code: 'no-transport' } : {}),
         message,
@@ -472,7 +479,7 @@ export function createHostRouter({
     const waiting = wake && settleForSend(connection, { wakeReadyLimitMs, setTimer, clearTimer, now, cause: 'file' });
     if (waiting) await waiting;
     if (connection.state !== HOST_READY) {
-      throw failureOf(targetHost, connection.state, { message: statusMessage(connection.state) });
+      throw failureOf(targetHost, connection.state, { message: statusMessage(connection.state, connection) });
     }
     const reply = await connection.http(path, {
       method: init.method ?? 'GET',

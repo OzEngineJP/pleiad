@@ -2726,6 +2726,8 @@
       "unknownReason": "理由不明",
       "modeSaveFailed": "承認モードを保存できませんでした: {{error}}",
       "historyFailed": "履歴を読めなかった: {{error}}",
+      "pcDisconnected": "この PC の接続が切れています。つなぎ直しています",
+      "pcReconnecting": "つなぎ直しています",
       "hostOffline": "{{host}} がオフラインです",
       "bodyUnavailable": "本文を読み込めません: {{reason}} · 送ると起動します",
       "bodyReason": {

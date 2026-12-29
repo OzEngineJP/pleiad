@@ -22,7 +22,7 @@ export function carryHosts(host, channel, source) {
   return rows.filter(h => h.id !== source).map(h => {
     const available = ready(h);
     const state = available ? 'ready' : 'offline';
-    return { id: h.id, name: h.name, available, state, status: hostStatusText(state) };
+    return { id: h.id, name: h.name, available, state, status: hostStatusText(state, { reason: host.hostConnections?.hostReasonIfOpen?.(h.id) }) };
   });
 }
 

@@ -306,7 +306,7 @@ function sameInput(snap, v) {
   return false;
 }
 
-export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, onGroupContext, onFamilyContext,
+export function createSide({ hostReasonIfOpen, onOpen, onNew, onSetStatus, onSetIcon, onContext, onGroupContext, onFamilyContext,
                              onSetGrouped, onJoinGroup, onMoveGroup, onListContext, onSettings, onSearch, visible: isVisible = () => true,
                              onOpenChannel, onNewBot, onNavigate, onThreadFolderMenu, channelExtras = () => [], createViewport, setSearchResults, mountRecentSearch, mountSidebarFilter, searchHosts = null, onHostsChanged, onMoreExternal, onMoreThreads, onVisible }) {
   const $ = (id) => document.getElementById(id);
@@ -1501,13 +1501,15 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   const rowWhen = (s, markState, pendingRow) => pendingRow?.visible || markState.sendAt || markState.missed
     ? null : s.id == null ? fmt.justNow() : relTime(s.lastModified);
 
-  /** 会話の場所の字。「ホスト名 / フォルダー名」（ホスト名が要らない一覧ではフォルダー名だけ）。offline ならフォルダー名の代わりに「オフライン」。一覧の行と検索の結果で同じ物を使う */
-  function placeMark({ cwd, worktree }, host, { offline = false, folder = offline ? hostStatusText("offline") : shortDir(worktree?.origin ?? cwd) } = {}) {
+  /** 会話の場所の字。「ホスト名 / フォルダー名」（ホスト名が要らない一覧ではフォルダー名だけ）。offline ならフォルダー名の代わりに接続状態。一覧の行と検索の結果で同じ物を使う */
+  function placeMark({ cwd, worktree, hostId }, host, { offline = false, folder = shortDir(worktree?.origin ?? cwd) } = {}) {
+    const reason = offline && hostReasonIfOpen?.(hostId);
+    if (offline) folder = hostStatusText("offline", { reason, compact: true });
     const name = el("span", "row-cwd");
     // worktree の中の会話は、元の場所の名前に枝分かれの印
     if (worktree && !offline) { const mark = el("span", "wt-ic"); mark.innerHTML = branchIcon; mark.setAttribute("aria-hidden", "true"); name.append(mark); }
     name.append(folder);
-    const full = offline ? folder : worktree && worktree.origin !== cwd ? `${worktree.origin} · ${cwd}` : cwd;
+    const full = offline ? hostStatusText("offline", { reason }) : worktree && worktree.origin !== cwd ? `${worktree.origin} · ${cwd}` : cwd;
     if (!host) {
       if (full) name.title = full;
       return name;
@@ -1583,7 +1585,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const host = rowHost(s.hostId);
     const signature = JSON.stringify([s, level, branch,
       disclosure && [disclosure.open, disclosure.here, disclosure.list.map(s => s.id), disclosure.summary?.innerHTML], isCurrentRow(s),
-      markState, waitingLabel(s.id, snapshot), offline,
+      markState, waitingLabel(s.id, snapshot), offline, offline && hostReasonIfOpen?.(s.hostId),
       pendingRow, last.backendLabels, document.documentElement.lang, when, host, metaClass(),
       s.bot ? [botOf(s.hostId, s.bot.botId), s.bot.channelId ? channelOf(s.hostId, s.bot.channelId) : null] : null]);
     const cached = renderedRows.get(key);
@@ -1723,7 +1725,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (last.outdated.has(h.id)) return hostStatusText("update-required");
     const missed = directory.unreached.find(u => u.hostId === h.id);
     if (!missed && h.askable) return undefined;
-    return hostStatusText(missed ? missed.state : h.state);
+    return hostStatusText(missed ? missed.state : h.state, { reason: hostReasonIfOpen?.(h.id) });
   }
   function filterKinds() {
     const cache = filterKindsCache;
@@ -2487,7 +2489,12 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     // ワークスペースの切り替え中は、一覧を帯の下に隠していて高さが 0 になる。すぐ出すので、窓の高さの分を読む
     channelHeight() { return face === 'channels' && !searchBox.value.trim() && isVisible() ? root.clientHeight || globalThis.innerHeight : 0; },
     onMoreChannels(fn) { moreChannels = fn; return () => { moreChannels = null; }; },
-    remoteActivityChanged(hostId) {
+    remoteActivityChanged(hostId, { statusChanged = false } = {}) {
+      // 同じ offline の中で理由だけが変わると、ホスト一覧の更新は来ない。
+      if (statusChanged) {
+        filterKindsCache = null;
+        if (!skeletal && isVisible()) renderChips();
+      }
       if (!last.activityForHost || !hostPass(hostId) || skeletal || !painted) return;
       if (!isVisible() || frame?.active === false || $("q")?.value.trim()) { dirty = true; return; }
       // 畳んだ見出しは複数のホストを集計する。絞り込み中は行が増減することもある。

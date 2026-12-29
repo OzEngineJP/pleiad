@@ -322,7 +322,7 @@ test('まとめるでは手元の完了後に接続済みの PC だけを順に�
   await act(async () => location.actions.start({ kind: 'merge', from: 'current', to: 'plus' }));
   expect(calls).toEqual([]);
   invoke.mockResolvedValue(state({ current: { kind: 'plus' }, move: { ...move, status: 'done' } }));
-  await waitFor(() => expect(calls).toEqual(['a', 'b', 'c']), { timeout: 2500 });
+  await waitFor(() => expect(calls).toEqual(['a', 'b', 'c']));
   expect(snapshot().left.map(row => row.name)).toEqual(['b']);
 });
 

@@ -467,7 +467,7 @@ export function createWorkspacePlace({
     if (failedMain && row(failedMain.id)) {
       const host = row(failedMain.id).name;
       return { id: failedMain.id, text: failedMain.state === 'approval-required' ? t('composer.place.pending.denied', { host })
-        : t('composer.place.pending.failed', { host, reason: hostStatusText(failedMain.state) }) };
+        : t('composer.place.pending.failed', { host, reason: hostStatusText(failedMain.state, { reason: connections.hostReasonIfOpen?.(failedMain.id) }) }) };
     }
     return null;
   }

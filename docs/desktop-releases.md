@@ -114,6 +114,13 @@ powershell -NoProfile -File scripts/build-evaluation.ps1
 
 Repository Variable `PLEIAD_MAC_RELEASE` が `on` のとき、`Evaluation release` は macOS 版も作る。`on` でなければ今までどおり Windows だけ。
 
+Intel 版と Apple シリコン版は、それぞれ Intel の実行機（`macos-15-intel`、Xcode 16.4）で組み、署名・公証とその検査まで行う。環境とキーチェーンの試験を終えてから、Apple シリコン版の配布用の依存を arm64 に差し替える。アプリ内の Mach-O はすべて arm64 を含むことを確かめる。両 CPU 分を同梱する node-pty のうち Intel 用の pty.node と spawn-helper だけは x86_64 を確認する。
+
+Apple シリコンの実機（`macos-26`）では、同じコミットの配布用 zip を展開し、環境・キーチェーン・音声ヘルパー・画面の起動を確認する。署名用の資格情報は渡さない。
+
+- 正式版は実機確認が通るまで公開しない。実行機を取得できなかった場合は、既存の自動再試行で成功済みのビルドを残して確認からやり直す。
+- β・α は実機確認を別の実行として起動し、公開と公開後の処理を先に進める。配布の要約から `Apple Silicon smoke` を開くと、実行機が割り当てられなかった場合も確認結果を要約で追える。
+
 初回設定（Apple Developer Program の管理者）:
 1. 「Developer ID Application」の証明書を作り、秘密鍵ごと `.p12` に書き出す。Base64 を `MAC_CSC_LINK`、書き出しのパスワードを `MAC_CSC_KEY_PASSWORD` として Environment `release` の Secrets に登録する（`gh secret set <名前> --env release`）。
 2. App Store Connect の「ユーザーとアクセス → 統合 → App Store Connect API」でチームのキー（役割は Developer）を作る。`.p8` の中身を `APPLE_API_KEY`、キー ID を `APPLE_API_KEY_ID`、Issuer ID を `APPLE_API_ISSUER` として同じく Environment `release` の Secrets に登録する（`.p8` は 1 度しか取れない）。

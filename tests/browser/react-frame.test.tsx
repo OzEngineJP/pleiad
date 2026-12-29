@@ -104,7 +104,7 @@ test('the Plus page reads only after opening and uses the shared account source'
   expect(props.onNavigate).toHaveBeenCalledWith({ area: 'settings', path: ['plus'] });
   expect(request).not.toHaveBeenCalled();
   update({ route: { area: 'settings', path: ['plus'] } });
-  expect(await screen.findByText('person@example.invalid', {}, { timeout: 5000 })).toBeDefined();
+  expect(await screen.findByText('person@example.invalid')).toBeDefined();
   expect(request).toHaveBeenCalledWith('plusStatus', { refresh: true });
   fireEvent.click(screen.getByRole('button', { name: 'settings.plus.rebind' }));
   expect(document.activeElement).toBe(screen.getByRole('button', { name: 'settings.plus.cancel' }));
@@ -130,7 +130,7 @@ test('plugin pages read nothing until opened, then stack as one page that only r
   expect(request).not.toHaveBeenCalled();
   expect(subscribe).not.toHaveBeenCalled();
   update({ route: { area: 'settings', path: ['skills'] } });
-  expect(await screen.findByText('settings.plugins.skillsEmpty', {}, { timeout: 5000 })).toBeDefined();
+  expect(await screen.findByText('settings.plugins.skillsEmpty')).toBeDefined();
   // 同じ分類の項目は 1 枚に重なるので、開いたときに 5 つの画面がそれぞれの読み取りを出す。書き込みの命令は 1 つも出ない
   // 画面は別々の束で読むので、読み取りが出そろうのを待つ
   const issued = () => [...new Set(request.mock.calls.map(call => String(call[0])))];
@@ -155,7 +155,7 @@ test('the plugin page has one scope band for all five screens; the folder range 
     desktopSettings: { context: { request, subscribe: () => () => {} }, scope: { invoke, recentFolders: () => [] } },
   });
   const lane = () => props.outlets.settingsBody.querySelector<HTMLElement>('.settings-lane')!;
-  await screen.findByText('settings.plugins.skillsEmpty', {}, { timeout: 5000 });
+  await screen.findByText('settings.plugins.skillsEmpty');
   await waitFor(() => expect(lane().querySelectorAll('.settings-scope-band')).toHaveLength(1));
   const seg = () => [...lane().querySelectorAll<HTMLButtonElement>('.settings-scope-band .scope-header-bar-seg button')];
   // アカウント・この PC・フォルダーの 3 つ。最初はこの PC
@@ -202,9 +202,9 @@ test('remote settings fetch on open and release nothing global when the body clo
     const { props, update } = renderFrame({ desktopSettings: { remote: source } });
     expect(request).not.toHaveBeenCalled();
     update({ route: { area: 'settings', path: ['remote'] } });
-    await waitFor(() => expect(within(props.outlets.settingsBody).getByRole('switch', { name: 'settings.remote.allow' })).toBeDefined(), { timeout: 5000 });
+    await waitFor(() => expect(within(props.outlets.settingsBody).getByRole('switch', { name: 'settings.remote.allow' })).toBeDefined());
     // 状態を取りに行くのは、本体が付いた直後の effect。スイッチが出た描画と同じ瞬間には間に合わないことがあるので待つ
-    await waitFor(() => expect(request).toHaveBeenCalledWith('remoteStatus'), { timeout: 5000 });
+    await waitFor(() => expect(request).toHaveBeenCalledWith('remoteStatus'));
     update({ route: { area: 'chats', path: [] } });
     expect(props.outlets.settingsBody.querySelector('.hs-section')).toBeNull();
   } finally {
@@ -246,7 +246,7 @@ test('the agent settings route attaches the requested agent and rechecks without
   const { update } = renderFrame({ desktopSettings: { setup: { connections, recheck } } });
   expect(subscribe).not.toHaveBeenCalled();
   update({ route: { area: 'settings', path: ['setup', 'codex'] } });
-  const button = await screen.findByRole('button', { name: 'settings.agents.recheck' }, { timeout: 5000 });
+  const button = await screen.findByRole('button', { name: 'settings.agents.recheck' });
   expect(openAgent).toHaveBeenCalledWith('codex');
   expect(document.querySelector('#authSec [data-agent="codex"] .agent-meta')?.textContent).toBe('codex');
   fireEvent.click(button);
@@ -480,7 +480,7 @@ test('the desktop Plus pages separate account (without usage or storage) from wo
     route: { area: 'settings', path: ['plus'] }, plus,
     desktopSettings: { plus: { source, openExternal: vi.fn() } },
   });
-  expect(await screen.findByText('person@example.invalid', {}, { timeout: 5000 })).toBeDefined();
+  expect(await screen.findByText('person@example.invalid')).toBeDefined();
   const page = props.outlets.settingsBody.querySelector('#plusPanel') as HTMLElement;
   expect([...page.querySelectorAll('#plusAccount, #plusOperator, #plusThisPc')].map(section => section.id))
     .toEqual(['plusAccount', 'plusOperator', 'plusThisPc']);
@@ -501,7 +501,7 @@ test('the desktop Plus pages separate account (without usage or storage) from wo
     const node = props.outlets.settingsBody.querySelector('#workspacePanel');
     if (!node || !node.textContent?.includes('settings.plus.free')) throw new Error('workspace not mounted');
     return node as HTMLElement;
-  }, { timeout: 5000 });
+  });
   expect(wsPage.querySelector('[data-plus-entry="storage"]')).not.toBeNull();
 });
 
@@ -523,7 +523,7 @@ test('the desktop account row names the person without the email, and changes or
     const node = props.outlets.settingsBody.querySelector('#plusAccountRow') as HTMLElement | null;
     if (!node) throw new Error('account row not mounted');
     return node;
-  }, { timeout: 5000 });
+  });
   // 名前の無い人: 名前はメールの @ より前。メールは下の行に識別として出すだけで、名前の欄には出さない
   expect(row.querySelector('.rm-nm')?.textContent).toBe('person');
   expect(row.querySelector('.rm-sub')?.textContent).toBe('person@example.invalid');
