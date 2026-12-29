@@ -10,6 +10,7 @@ import { channelChoices, channelLookup } from './channel-lookup.mjs';
 // ［試しに動かす］は保存してある内容で走る（routines.run { dryRun: true } は routineId を取る）。新しい下書きは、一時停止のまま作ってから走らせ、
 // 取り消すと消す（作るを押したら再開）。保存済みのルーティンは、直した内容を先に保存してから走らせる。
 // i18n-dynamic: channels:routines.notify.
+import { storedDirectory } from '../items/screen.mjs';
 import { remoteBridge } from '../shell-bridge.mjs';
 import { el } from '../dom.mjs';
 import { t } from '../i18n.mjs';
@@ -64,7 +65,9 @@ export function createRoutineSheet(host, { onClose }) {
     sheetHostId = at;
     const routine = detail.routineId ? (fresh?.id ? fresh : store.get(detail.routineId)) : null;
     if (detail.routineId && !routine) return;   // 消えている
-    const made = buildSheet({ host, invokeBase: invokeAt, store, hostId: at, routine, bots: (bl?.bots ?? []).filter((b) => !b.plain), channels: cl?.channels ?? [], channelId: detail.channelId, botId: detail.botId, done: () => {
+    const choices = { bots: bl?.bots ?? [], channels: cl.channels };
+    const { bots, channels } = store.fromPlace ? storedDirectory(host.items, choices) : choices;
+    const made = buildSheet({ host, invokeBase: invokeAt, store, hostId: at, routine, bots: bots.filter(b => !b.plain), channels, channelId: detail.channelId, botId: detail.botId, done: () => {
       if (sheet !== made) return;
       sheet = null;
       if (targetId) onClose();
