@@ -2784,8 +2784,9 @@ function remoteTaskEvent(row) {
   const attempts = row.routing?.attempts ?? [];
   const limitSwitches = row.routing?.limitSwitches ?? attempts.flatMap(attempt => attempt.continuedTo
     ? [{ ...attempt.continuedTo, ...(attempt.reason ? { reason: attempt.reason } : {}) }] : []);
-  // ページに分けて送る長い結果は、分ける前に伏せる（続きの位置も伏せた後の字数で数える。agent-tasks の view と同じ）
-  const result = String(row.result ?? ''), shown = result.length > RESULT_PAGE ? beforeCut(result) : result;
+  // view の先頭ページは伏せた全文の字数を持つ。完了通知の全文も同じ基準で数える。
+  const result = String(row.result ?? '');
+  const shown = beforeCut(result);
   return {
     taskId: row.taskId, requesterSessionId: parsed?.sessionId ?? null, title: row.title ?? null,
     status: waiting ? 'waiting' : row.status, rawStatus: row.status, notification: row.notification ?? null,
