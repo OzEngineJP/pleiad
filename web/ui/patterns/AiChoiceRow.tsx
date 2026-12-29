@@ -1,15 +1,15 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
-import { CHEV, checkParts, keyName, statusParts } from '../../api-key-ui.mjs';
+import { checkParts, keyName, statusParts } from '../../api-key-ui.mjs';
 import { t } from '../../i18n.mjs';
 import { openExternalLink } from '../../link-open.mjs';
 import { plusRowVisible, resetDateText } from '../../plus-key-row.mjs';
 import { Button } from '../components/Button';
 import { DelayedWait } from '../components/DelayedWait';
-import { Glyph } from '../components/Glyph';
 import { Input } from '../components/Input';
 import { Menu, type MenuItem } from '../components/Menu';
 import { SettingRow, type SettingReset } from './SettingRow';
 import { useShows } from './useShows';
+import { WarnMark } from './WarnMark';
 import './patterns.css';
 
 /** 登録済みのキー（apiKeys.list の 1 件） */
@@ -88,7 +88,7 @@ function RegisterForm({ label, storage, openKeys, onSubmit, onCancel }: {
       <Button className="btn" onClick={() => setShown(value => !value)}>{shown ? t('apiKeys.hide') : t('apiKeys.show')}</Button>
     </div>
     <small className="ak-cost">{t('apiKeys.register.hint')}</small>
-    {storage?.encrypted === false && <p className="mp-warn ak-warn">⚠ {t('apiKeys.notEncrypted')}
+    {storage?.encrypted === false && <p className="mp-warn ak-warn"><WarnMark />{t('apiKeys.notEncrypted')}
       <Button className="ak-link" onClick={openKeys}>{t('apiKeys.howToFix')}</Button></p>}
     <div className="mp-card-actions">
       <Button className="btn" onClick={onCancel}>{t('apiKeys.cancel')}</Button>
@@ -143,10 +143,13 @@ export function AiChoiceRow({ item, label, help, what, to = 'OpenRouter', value,
   }
   if (deferred) items.push({ key: 'deferred', label: 'OpenRouter', radio: true, checked: unknownKey, disabled: true,
     note: deferred.inUse ? t('apiKeys.deferredInUse') : t('apiKeys.deferredShort') });
-  else for (const key of keys ?? []) items.push({
-    key: key.id, label: keyName(key), radio: true, checked: key.id === selected?.id,
-    note: `OpenRouter · ${checkParts(key)?.text ?? t('apiKeys.status.registered')}`, onClick: () => choose(key.id),
-  });
+  else for (const key of keys ?? []) {
+    const check = checkParts(key);
+    items.push({
+      key: key.id, label: keyName(key), radio: true, checked: key.id === selected?.id, icon: check?.failed ? <WarnMark /> : undefined,
+      note: `OpenRouter · ${check?.text ?? t('apiKeys.status.registered')}`, onClick: () => choose(key.id),
+    });
+  }
   if (none && keys) items.push({ key: 'none', label: t('apiKeys.select.none'), radio: true, checked: !viaPlus && !selected && !unknownKey, note: none.note,
     onClick: () => choose(null) });
   if (keys && !deferred) {
@@ -173,7 +176,7 @@ export function AiChoiceRow({ item, label, help, what, to = 'OpenRouter', value,
     description = t('apiKeys.deferredInUse');
   } else if (selected && failedCheck?.failed) {
     strong = true;
-    description = <>{failedCheck.text} · {manageKeys}</>;
+    description = <><WarnMark />{failedCheck.text} · {manageKeys}</>;
   } else if (selected || unknownKey) {
     description = <>{t('apiKeys.choice.sent', { what, to })} · {manageKeys}</>;
   } else {
@@ -193,7 +196,7 @@ export function AiChoiceRow({ item, label, help, what, to = 'OpenRouter', value,
           const box = event.currentTarget.getBoundingClientRect();
           setMenu(open => open ? null : { x: box.right, y: box.bottom + 4 });
         }}>
-        <span className="ak-seltxt">{current}</span><span className="ak-chev" aria-hidden="true"><Glyph markup={CHEV} /></span>
+        <span className="ak-seltxt">{current}</span><span className="ak-chev" aria-hidden="true" />
       </Button>
     </SettingRow>
     {registering && keys && !deferred && <RegisterForm label={label} storage={storage} openKeys={openKeys} onCancel={closeForm}

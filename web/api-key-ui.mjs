@@ -1,5 +1,5 @@
 // 登録したキーを見せる・選ぶ画面で共通の部品（秘密情報と変数・接続先のフォーム・使う AI の行 web/ui/patterns/AiChoiceRow.tsx）:
-//   - キーの名前と、確認の結果の文（登録済み · 確認 ✓ / ⚠ 確認に失敗）
+//   - キーの名前と、確認の結果の文（登録済み · 確認 ✓ / 確認に失敗）
 //   - 接続先のフォームの「使うキー」の選択（既存の .pop のリストボックス。↑↓ Enter Esc。標準の select ではない）
 // キーの値は画面に持たない（入力欄を出すだけで、送ったら捨てる）。
 import { el } from './dom.mjs';
@@ -28,7 +28,7 @@ export function statusParts(key) {
 }
 export const statusText = key => { const s = statusParts(key); return s.text; };
 
-/** 「登録済み」を言い終えた後ろに続ける確認の結果（「確認 ✓ 10/7」「⚠ 確認に失敗: …」）。まだ確かめていなければ null */
+/** 「登録済み」を言い終えた後ろに続ける確認の結果（「確認 ✓ 10/7」「確認に失敗: …」）。まだ確かめていなければ null */
 export function checkParts(key) {
   const c = key.lastCheck;
   if (!c) return null;
@@ -36,8 +36,7 @@ export function checkParts(key) {
   return { text: c.ok ? t('apiKeys.status.checkedBare', { when: when(c.at) }) : s.text, failed: s.failed };
 }
 
-export const CHEV = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
-const chev = () => { const s = el('span', 'ak-chev'); s.setAttribute('aria-hidden', 'true'); s.innerHTML = CHEV; return s; };
+const chev = () => { const s = el('span', 'ak-chev'); s.setAttribute('aria-hidden', 'true'); return s; };
 
 /** 回る弧（既存の .run。確かめている間） */
 export function spinner(label) {

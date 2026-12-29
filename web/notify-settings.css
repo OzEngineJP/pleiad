@@ -7,8 +7,6 @@
   :is(.appearance-settings, .t-prefs) .seg button { flex:none; padding:4px 12px; }
 }
 
-.nf-row { display:flex; align-items:center; gap:12px; min-height:48px; padding:6px 0; cursor:pointer; }
-
 /* スマホのアプリで、最初の作業が終わったときに会話の上へ出す帯（web/mobile-notify.mjs）。押したら閉じる */
 .notify-band { display:flex; align-items:center; gap:8px; margin:6px 12px; padding:10px 8px 10px 16px; background:var(--surface-1); border-radius:var(--r-l); }
 .notify-band[hidden] { display:none; }

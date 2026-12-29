@@ -28,7 +28,7 @@ body.settings .settings-menu{display:block;flex:1;min-height:0;overflow-y:auto;o
 .settings-link[aria-current]{background:var(--surface-paper);color:var(--ink-blue);font-weight:600}
 .settings-link[aria-current] > :is(.i,.side-face-ico){color:inherit}
 .settings-link:focus-visible{outline-offset:-2px}
-.settings-link > .settings-warn{flex:none;margin-inline-start:auto;color:var(--ink-strong);font-size:var(--fs-s);font-weight:400}
+.settings-link > .setting-warn-mark{margin:0 0 0 auto;color:var(--ink-strong)}
 .settings-entry-text{display:flex;flex-direction:column}
 .settings-entry-text small{overflow:hidden;color:var(--ink-weak);font-size:var(--fs-xs);font-weight:400;text-overflow:ellipsis;white-space:nowrap}
 /* 検索の結果。欄の名前の下に、それがあるページとタブ */
@@ -46,8 +46,8 @@ body.settings .settings-menu{display:block;flex:1;min-height:0;overflow-y:auto;o
 .settings-page-head{position:sticky;top:0;z-index:6;padding:2px 0 var(--sp-2);background:var(--surface-paper)}
 .settings-page-title{display:flex;align-items:center;flex-wrap:wrap;gap:var(--sp-2) var(--sp-3);min-height:34px}
 .settings-content h3.settings-heading{min-width:0;margin:0;color:var(--ink-strong);font-size:var(--fs-xl);font-weight:600;line-height:1.4;overflow-wrap:anywhere}
-.settings-heading:focus{outline:none}
-.settings-heading:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
+/* ページが替わったことを読み上げに伝えるためだけに焦点を受ける。押せる物ではないので枠は出さない */
+.settings-heading:is(:focus,:focus-visible){outline:none}
 /* 範囲の切り替えは名前の右。共有の帯（.band）の貼りつき・余白・地は、見出しの塊が持つ */
 .settings-page-title > .settings-scope-bar{position:static;flex:none;max-width:100%;min-width:0;margin:0 0 0 auto;padding:0;background:transparent}
 .settings-scope-bar .scope-header-bar-folder .scope-btn{max-width:220px}
@@ -66,24 +66,13 @@ body.settings .settings-menu{display:block;flex:1;min-height:0;overflow-y:auto;o
 .settings-page-body{min-width:0;margin-top:18px}
 
 /* ---- 本文の中の灰色の面をなくす（項目の中の札・箱は本文の地に置き、区切りは余白で付ける） ---- */
-.settings-lane :is(.nf-card,.mp-panel,.cx-card,.agent-list,.mp-card,.rt-tier,.rt-policy,.rm-group,.ps-section,
-  .ta-panel,.usage-card,.tenant-billing,.billing-metrics,.st-col,.st-use,.t-head,.t-prefs,.rn-group,.cx-fold,.cx-block){
+.settings-lane :is(.mp-panel,.cx-card,.agent-list,.mp-card,.rt-tier,.rm-group,.ps-section,
+  .ta-panel,.tenant-billing,.billing-metrics,.st-col,.st-use,.t-head,.t-prefs,.rn-group,.cx-fold,.cx-block){
   background:transparent;box-shadow:none;border-radius:0;padding-inline:0}
 .settings-lane :is(.agent-card,.rt-cand-row,.cx-list,.cx-note){background:transparent}
 /* 接続先の行は、札にせず 1 行ずつ並べる（左端は見出しに揃える） */
 .settings-lane .agent-list{gap:0;padding-block:0}
 .settings-lane .agent-card{padding:var(--sp-1) 0}
-.settings-lane .rt-table :is(th,td){background:transparent}
-
-/* ---- 設定 › エージェント › チャットの既定値。1 行に 1 つの値。押すと一覧が開く（面は敷かず、触れたときだけ地を変える） ---- */
-.chat-defaults-sub{margin:0 0 var(--sp-1);font-size:var(--fs-s);font-weight:600;color:var(--ink-strong)}
-.chat-defaults-pick{display:inline-flex;align-items:center;gap:var(--sp-1);min-height:var(--hit);max-width:100%;padding-inline:var(--sp-2);
-  background:transparent;color:var(--ink);border-radius:var(--r-pill)}
-.chat-defaults-pick:hover{background:var(--surface-1)}
-.chat-defaults-pick .i{flex:none;width:14px;height:14px;color:var(--ink-weak)}
-.chat-defaults-value{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.chat-defaults-note{margin:var(--sp-2) 0 0}
-.chat-defaults-note:empty{display:none}
 
 @media (max-width:1000px) and (min-width:701px){
   .settings-lane{padding-inline:var(--sp-4) 22px}

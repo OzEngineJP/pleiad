@@ -31,7 +31,7 @@
 .t-prefs .off .setting-row-label { color:var(--ink-weak); }
 .t-prefs .seg button[aria-disabled="true"] { opacity:.45; cursor:default; }
 @media (max-width: 700px) {
-  .t-acts:has(#updateConfirm:not([hidden]), > .btn-primary:not([hidden])) { flex-basis:100%; justify-content:space-between; }
+  .t-acts:has(#updateConfirm:not([hidden]), > .btn-primary:not([hidden])) { flex-basis:100%; }
 }
 /* 版ごとの変更点 */
 .rn-group + .rn-group { margin-top:20px; }

@@ -169,9 +169,23 @@
     flex: 1 1 100%;
   }
 
+  .setting-row-wide > .setting-row-info:has(> .setting-row-desc) {
+    padding-bottom: 4px;
+  }
+
   .setting-row-wide > .setting-row-actions {
     flex: 1 1 100%;
     justify-content: space-between;
+  }
+
+  /* 選ぶ欄が無く、ボタンだけの行は右に寄せる */
+  .setting-row-wide > .setting-row-actions:not(:has(> :is(select, .ak-selbtn, .seg, .cx-ags, form))) {
+    justify-content: flex-end;
+  }
+
+  /* 共通の選択欄（<select>）の字と同じ大きさ */
+  .setting-row-actions > .ak-selbtn {
+    font-size: var(--fs-target);
   }
 
   .setting-row-wide > .setting-row-actions > :is(select, .ak-selbtn, .seg) {
@@ -194,7 +208,7 @@
     width: 100%;
   }
 
-  .setting-row-actions > :is(.btn:not(.btn-icon), .ak-selbtn),
+  .setting-row-actions > .btn:not(.btn-icon),
   .setting-row-actions > .seg > * {
     min-height: 40px;
   }
@@ -252,19 +266,20 @@
 }
 
 /* ---- WarnMark ---- */
-.warn-mark {
+.setting-warn-mark {
+  flex: none;
   width: 14px;
   height: 14px;
   margin-right: 5px;
   vertical-align: -2px;
 }
 
-.warn-mark circle {
+.setting-warn-mark circle {
   fill: currentColor;
   stroke: none;
 }
 
-.warn-mark path {
+.setting-warn-mark path {
   fill: none;
   stroke: var(--surface-paper);
   stroke-width: 1.8;
@@ -358,7 +373,6 @@
 
 /* ---- AiChoiceRow ---- */
 .ai-choice-btn {
-  justify-content: space-between;
   min-width: 176px;
   max-width: 300px;
 }

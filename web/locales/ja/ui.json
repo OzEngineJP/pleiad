@@ -704,7 +704,7 @@
       "accessNotice": "つないだ端末は、この PC でできることがすべてできます",
       "relays": {
         "title": "中継先",
-        "add": "＋ 追加",
+        "add": "追加",
         "help": "外にいる端末と、この PC をつなぐサーバーです。",
         "devices": "端末",
         "addTitle": "中継先を追加",
@@ -4699,7 +4699,7 @@
       "registered": "登録済み",
       "checked": "登録済み · 確認 ✓ {{when}}",
       "checkedBare": "確認 ✓ {{when}}",
-      "failed": "⚠ 確認に失敗: {{reason}}（{{when}}）",
+      "failed": "確認に失敗: {{reason}}（{{when}}）",
       "reason": {
         "invalid": "キーが受け付けられませんでした",
         "unreachable": "確かめに行けませんでした"
@@ -4708,7 +4708,7 @@
     "select": {
       "none": "使わない",
       "register": "＋ {{provider}} のキーを登録…",
-      "failedHint": "⚠ 確認に失敗",
+      "failedHint": "確認に失敗",
       "checkedHint": "確認 ✓ {{when}}"
     },
     "register": {

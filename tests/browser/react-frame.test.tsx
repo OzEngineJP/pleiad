@@ -310,7 +310,7 @@ test.each([
   expect(status.textContent).not.toContain(otherFix);
   if (!fix) expect(status.querySelectorAll('p')).toHaveLength(2);
   const nav = screen.getByRole('button', { name: 'settings.nav.secretsUnencrypted' });
-  expect(nav.textContent).toContain('⚠');
+  expect(nav.querySelector('.setting-warn-mark')).not.toBeNull();
 });
 
 test('the frame is told to redraw when the storage state arrives after the settings page opened', async () => {
@@ -347,7 +347,7 @@ test('encrypted storage shows no warning and no list mark', async () => {
   expect(document.querySelector('.secrets-storage')).toBeNull();
   expect(screen.queryByRole('button', { name: 'settings.nav.secretsUnencrypted' })).toBeNull();
   expect(document.body.textContent).not.toContain('secrets.unencrypted.heading');
-  expect(document.body.textContent).not.toContain('⚠');
+  expect(document.querySelector('.settings-link .setting-warn-mark')).toBeNull();
 });
 
 test('the registered list and body share the route and the list can close the narrow drawer', () => {

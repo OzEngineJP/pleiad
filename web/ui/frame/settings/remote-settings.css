@@ -24,6 +24,10 @@
 /* 絵は 16 の枠で描いてあるので、ほかの行の絵（24 の枠）と同じ太さに見えるよう線を細くする */
 .hs-other .rm-row > svg.i:first-child { flex: none; width: 18px; height: 18px; margin: 1px; stroke-width: 1.15; }
 .hs-other-ws-gear > svg.i { stroke-width: 1.15; }
+/* 見出しと本文の間は .settings-page-body が持つ。縦に並べる箱の中では余白が重ならないので、最初の節の分を消す */
+.hs-section > :first-child,
+.hs-section > .hs-sub:first-child > .setting-section:first-child,
+.hs-section > :first-child > .hs-other > .rm-group:first-child { margin-top: 0; }
 /* 文・表・ボタンも、行と同じ左の端にそろえる */
 .settings-content .hs-other .rm-warn { padding-inline: 0; }
 .settings-content .hs-other :is(.rm-kv, .rm-acts, .rm-weak, .rm-err, .rm-confirm, .rm-dt-name) { margin-inline: 0; }

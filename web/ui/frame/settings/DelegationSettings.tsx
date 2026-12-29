@@ -3,7 +3,7 @@ import type { MouseEvent, ReactNode } from 'react';
 import { diffFromDefaults } from '../../../routing-patch.mjs';
 import { RoutingLevels as SharedRoutingLevels, type RoutingLevelsProps } from '../../channels/RoutingLevels';
 import { kindText, difficultyText, splitCandidate } from '../../../delegation-routing-view.mjs';
-import { CHEV, keepFocus } from '../../../api-key-ui.mjs';
+import { keepFocus } from '../../../api-key-ui.mjs';
 import { fmt } from '../../../i18n.mjs';
 import { chevRightIcon, plusIcon } from '../../../icons.mjs';
 import { Button } from '../../components/Button';
@@ -184,7 +184,7 @@ function KindTable({ data, source, save, t }: {
                   save({ table: diffFromDefaults({ ...table, [kind.id]: row }, data.defaults.table) });
                 },
               })), `${name(kind)} · ${difficultyText(difficulty)}`)}>
-              <span className="ak-seltxt rt-cell-name">{tier}</span><span className="ak-seltxt rt-cell-no">{position < 0 ? tier : position + 1}</span><SelectChev />
+              <span className="ak-seltxt rt-cell-name">{tier}</span><span className="ak-seltxt rt-cell-no">{position < 0 ? tier : position + 1}</span><span className="ak-chev" aria-hidden="true" />
             </Button></td>;
           })}</tr>
           {open && <tr className="rt-kind-ed" id={`rt-kind-ed-${kind.id}`}><td colSpan={4}><div className="rt-kind-card">
@@ -234,10 +234,6 @@ function KindTable({ data, source, save, t }: {
       setOpenKind(id); setDeleting(false); setFocus(`kin:${id}`);
     }}><Glyph markup={plusIcon} />{t('routing.settings.kindAdd')}</Button>
   </div>;
-}
-
-function SelectChev() {
-  return <span className="ak-chev" aria-hidden="true"><Glyph markup={CHEV} /></span>;
 }
 
 /** 使用量の方針の数値。焦点が外れたとき・Enter で保存し、既定と同じ値なら既定に戻す（null） */
@@ -440,7 +436,7 @@ export function DelegationSettings({ source, t, tab, openTab }: {
                 },
               })), { sep: true }, { label: judgeName('none'), checked: settings.judge === 'none',
                 onClick: () => { if (settings.judge !== 'none') save({ judge: 'none' }); },
-              }], t('routing.settings.judgeModel'))}><span className="ak-seltxt">{judgeName(settings.judge)}</span><SelectChev /></Button>
+              }], t('routing.settings.judgeModel'))}><span className="ak-seltxt">{judgeName(settings.judge)}</span><span className="ak-chev" aria-hidden="true" /></Button>
           </SettingRow>
           {hostScope && <KeyChoices data={data} keyList={keys} source={source} changed={refresh} failed={saveFailed} selectControl={keySelectControl} t={t} />}
         </SettingSection>}

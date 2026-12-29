@@ -19,7 +19,7 @@
 .rt-stack .rt-tier-name{min-width:0;margin:0;font-size:var(--fs-s);font-weight:600;color:var(--ink-strong);overflow-wrap:anywhere}
 .rt-tier-tools{flex:none;display:flex;align-items:center;gap:4px;margin-left:auto}
 .rt-stack .rt-lv-in{background:var(--surface-1)}
-.rt-depth{font-size:var(--fs-s);padding-block:4px}
+.rt-depth{font-size:var(--fs-s)}
 .rt-more{margin-right:-7px;color:var(--ink-weak)}
 .rt-stack .rt-cand-list{gap:0}
 .rt-stack .mp-note{margin:6px 0}
@@ -53,7 +53,7 @@
 /* レベルの削除（移し先を選ぶ） */
 .rt-ask{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:0 0 6px;padding:8px 8px 8px 14px;background:var(--surface-1);border-radius:var(--r-m);font-size:var(--fs-s)}
 .rt-ask .q{flex:1 1 200px;min-width:0;margin:0;color:var(--ink);font-weight:600;overflow-wrap:anywhere}
-.rt-ask .ak-selbtn{background:var(--surface-paper);font-size:inherit;padding-block:4px}
+.rt-ask .ak-selbtn{font-size:inherit}
 .rt-ask .acts{display:flex;gap:4px;margin-left:auto}
 
 /* ---- 作業の種類 ---- */
@@ -63,7 +63,7 @@
 .rt-kinds thead th{font-size:var(--fs-s);font-weight:500;color:var(--ink-weak)}
 .rt-kinds tbody th{font-weight:400;color:var(--ink)}
 .rt-kinds tr>:is(th,td):not(:first-child){width:112px;padding-left:8px}
-.rt-cell{width:100%;justify-content:space-between;padding:4px 8px 4px 12px}
+.rt-cell{width:100%}
 .rt-cell .ak-seltxt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rt-cell-no{display:none}
 .rt-kind{display:inline-flex;align-items:center;gap:4px;min-width:0;min-height:24px;padding:0 4px 0 0;border-radius:var(--r-s);background:transparent;color:inherit;text-align:start;cursor:pointer}
@@ -93,7 +93,8 @@
 @media (max-width:700px){
   .rt-eff p,.rt-lead,.rt-usage-at,.rt-usage-at .btn,.rt-ask,.rt-kind-card,.rt-flat .rt-cand-usage small{font-size:var(--fs-meta)}
   .rt-usage-at .btn,.rt-eff .btn{min-height:40px}
-  .rt-depth,.rt-cell,.rt-add-level{min-height:40px}
+  .rt-eff .btn{margin:0 -12px 0 auto}
+  .rt-add-level{min-height:40px}
   .rt-depth{font-size:var(--fs-ui)}
   .rt-more,.rt-flat .rt-move{width:44px;height:44px}
   .rt-more{margin-right:-14px}
@@ -105,7 +106,6 @@
   .rt-flat .rt-relogin{min-height:32px}
   .rt-stack .rt-add,.rt-kind-add{min-height:40px}
   .rt-kinds tr>:is(th,td):not(:first-child){width:62px;padding-left:4px}
-  .rt-cell{padding:4px 6px 4px 10px;gap:2px}
   .rt-cell-name{display:none}
   .rt-cell-no{display:inline}
   .rt-kind{min-height:40px;font-size:var(--fs-target)}

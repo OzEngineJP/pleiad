@@ -1,7 +1,5 @@
 import { useRef, useState, type Ref } from 'react';
-import { CHEV } from '../../api-key-ui.mjs';
 import { Button } from '../components/Button';
-import { Glyph } from '../components/Glyph';
 import { Menu, type MenuItem } from '../components/Menu';
 import './patterns.css';
 
@@ -28,7 +26,7 @@ export function SelectMenu({ label, value, items, disabled, buttonRef }: {
         const box = event.currentTarget.getBoundingClientRect();
         setAnchor(open => open ? null : { x: box.right, y: box.bottom + 4 });
       }}>
-      <span className="ak-seltxt">{value}</span><span className="ak-chev" aria-hidden="true"><Glyph markup={CHEV} /></span>
+      <span className="ak-seltxt">{value}</span><span className="ak-chev" aria-hidden="true" />
     </Button>
     {anchor && <Menu label={label} items={items()} anchor={{ ...anchor, alignRight: true }} opener={button.current} onClose={() => setAnchor(null)} />}
   </>;

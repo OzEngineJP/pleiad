@@ -68,7 +68,7 @@ export interface SettingsPage {
   title: string;
   icon: string;
   sub?: string;
-  /** 行の右に ⚠ を出す。読み上げる名前（状態を含める） */
+  /** 行の右に注意の印を出す。読み上げる名前（状態を含める） */
   warning?: string;
   hidden: boolean;
   /** 出せるタブ。1 つだけなら、枠はタブの列を出さない */
@@ -105,7 +105,7 @@ export interface SettingsEntry {
   fields?: readonly SettingsField[];
   /** タブを出すか（中身が無いときに消すもの）。scope はページで選んでいる範囲（ページの一覧を作るときは渡らない）。画面とホストの種類で決まるものは web/frame-settings.mjs に書く */
   tabVisible?: (tab: string, scope?: SettingScope) => boolean;
-  /** 行の右に ⚠ を出す（色だけにしない）。warningLabel は読み上げる名前（状態を含める） */
+  /** 行の右に注意の印を出す（色だけにしない）。warningLabel は読み上げる名前（状態を含める） */
   warning?: boolean;
   warningLabel?: string;
   /**

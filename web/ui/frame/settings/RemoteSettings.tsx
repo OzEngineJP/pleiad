@@ -220,7 +220,7 @@ function HostRemote({ source, t, tab, focusWorkspace }: { source: RemoteSettings
     </SettingSection>
     <div className={enabled ? 'hs-sub' : 'hs-sub hs-gated'} inert={!enabled}>
       <SettingSection title={t('settings.remote.relays.title')} help={t('settings.remote.relays.help')}
-        actions={editable && <Button className="btn hs-add-small" disabled={busy} onClick={() => setAdding(true)}>{t('settings.remote.relays.add')}</Button>}>
+        actions={editable && <Button className="btn hs-add-small" disabled={busy} onClick={() => setAdding(true)}><PlusIcon />{t('settings.remote.relays.add')}</Button>}>
         {noRelays && <p className="setting-note">{t('settings.remote.relays.empty')}</p>}
         {plusAdded && renderRelay({ which: 'plus', icon: 'plus', name: t('settings.remote.groups.plus'), sub: plusSub(), extra: plusExtra() })}
         {ownAdded && renderRelay({ which: 'own', icon: 'server', name: relayName('own'), sub: ownSub(),
@@ -474,7 +474,7 @@ function AddDevice({ source, state, t, which, onClose }: {
         <Button className="btn btn-quiet" onClick={() => void copy()}>{t('settings.remote.wizard.copy')}</Button>
       </div>
       {copied && <p className="rm-weak" role="status">{copied}</p>}
-      <p className="hs-warn">⚠ {t('settings.remote.fullAccess')}</p>
+      <p className="hs-warn"><WarnMark />{t('settings.remote.fullAccess')}</p>
     </>;
   }
   const close = () => { source.closeOffer(); onClose(); };
