@@ -453,7 +453,7 @@ test('the move menu offers first, up, down and last, disables what the position 
   expect(menuItems(showMenu).map(item => item.disabled)).toEqual([false, false, true, true]);
   fireEvent.click(grip('codex:gpt-6'));
   const items = menuItems(showMenu);
-  expect(items.map(item => item.label)).toEqual(['common.reorder.first', 'common.reorder.up', 'common.reorder.down', 'common.reorder.last']);
+  expect(items.filter(item => item.label).map(item => item.label)).toEqual(['common.reorder.first', 'common.reorder.up', 'common.reorder.down', 'common.reorder.last']);
   expect(items.map(item => item.disabled)).toEqual([false, false, false, false]);
   act(() => items[3].onClick());
   await waitFor(() => expect(order()).toEqual(['claude:sonnet', 'claude:haiku', 'codex:gpt-6']));
@@ -605,6 +605,26 @@ test('picking another judge model shows it at once, sends null for the default, 
   act(() => menuItems(showMenu).find(item => item.label === 'routing.settings.judgeNone')!.onClick());
   await waitFor(() => expect(server.sent.at(-1)).toEqual({ judge: 'none' }));
   await waitFor(() => expect(judgeButton().textContent).toBe('routing.settings.judgeNone'));
+});
+
+test('the judge model hides only the provider prefix, while saving the original identifier', async () => {
+  const server = createServer({ settings: { judge: 'perplexity/pplx-decider-v1.2' } });
+  const { showMenu } = await mount(server);
+  expect(judgeButton().textContent).toBe('pplx-decider-v1.2');
+  fireEvent.click(judgeButton());
+  const items = menuItems(showMenu);
+  expect(items.filter(item => item.label).map(item => item.label)).toEqual(['judge-a', 'pplx-decider-v1.2', 'routing.settings.judgeNone']);
+  act(() => items.find(item => item.label === 'judge-a')!.onClick());
+  await waitFor(() => expect(server.sent.at(-1)).toEqual({ judge: null }));
+});
+
+test('the judge model keeps provider prefixes when stripping them would duplicate a choice', async () => {
+  const server = createServer({ settings: { judge: 'other/foo' } });
+  server.defaults.judge = 'perplexity/foo';
+  const { showMenu } = await mount(server);
+  expect(judgeButton().textContent).toBe('other/foo');
+  fireEvent.click(judgeButton());
+  expect(menuItems(showMenu).filter(item => item.label).map(item => item.label)).toEqual(['perplexity/foo', 'other/foo', 'routing.settings.judgeNone']);
 });
 
 test('a failed judge change goes back to the previous model and shows the failure', async () => {

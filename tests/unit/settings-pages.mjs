@@ -48,6 +48,16 @@ export default function (t) {
     [['概要', 'plus-workspace', true, []], ['料金', 'plus-workspace', true, []]]);
   t.ok('契約の節は 1 節 = 1 ページで並び、固定のプロフィール・ワークスペースと入れ替わる。layout の無い項目は今までの本文のまま', true);
 
+  // アカウントの契約は、固定のプロフィール・連携の場所に入る（データの保存先より前）
+  const account = list([contract('plus-account', { group: 'plus', category: 'account', layout: 2,
+    sections: [{ id: 'profile', label: 'プロフィール' }, { id: 'identity', label: '連携' }] })]);
+  const accountIds = shown(account).filter(id => account.find(page => page.id === id)?.group === 'account');
+  assert.deepEqual(accountIds, ['plus-account/profile', 'plus-account/identity', 'data']);
+  assert.ok(accountIds.indexOf('plus-account/identity') < accountIds.indexOf('data'));
+  const fixedAccount = shown(list([{ id: 'links', label: '連携' }])).filter(id => ['profile', 'links', 'remote', 'data'].includes(id));
+  assert.deepEqual(fixedAccount.filter(id => id !== 'remote'), ['profile', 'links', 'data']);
+  t.ok('契約のアカウントの節はプロフィール・連携の位置に入り、契約が無い並びは変わらない', true);
+
   // 道筋
   const at = (path, pages = fixed) => { const place = settingsPlace(path, pages); return place && [place.page.id, place.tab, place.rest, place.exact, place.path]; };
   assert.deepEqual(at(['connections']), ['connections', 'agents', [], true, ['connections']]);

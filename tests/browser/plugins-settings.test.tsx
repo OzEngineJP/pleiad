@@ -576,6 +576,21 @@ test('Hooks: 追加は PC 全体の範囲だけ。フォルダーで変えた行
   await waitFor(() => expect(inFolder.request).toHaveBeenCalledWith('revertHookRow', { cwd: FOLDER, key: 'h1', revision: 'r1' }));
 });
 
+test('Hooks: 行が 1 つも無いときは、未保存の選択の案内を出さない', async () => {
+  band.current = HOST;
+  const empty = makeSource({ hooksMatrix: () => ({ agents: ['claude'], rows: [], adopted: false }), plyHooks: () => ({ hooks: [] }) });
+  const first = render(<HooksSettings source={empty.source} />);
+  await screen.findByText('hooks.matrix.regEmpty');
+  expect(first.container.textContent).not.toContain('hooks.matrix.adopted');
+  first.unmount();
+
+  const one = { key: 'h1', group: 'ply', name: 'h1', event: 'PreToolUse', on: true, cells: {} };
+  const present = makeSource({ hooksMatrix: () => ({ agents: ['claude'], rows: [one], adopted: false }), plyHooks: () => ({ hooks: [] }) });
+  render(<HooksSettings source={present.source} />);
+  await screen.findByText('h1');
+  expect(document.body.textContent).toContain('hooks.matrix.adopted');
+});
+
 test('指示: PC 全体の指示はフォルダーの範囲では読み取りだけ（追加も入れ替えもない）で、並べ替えはボタンで保存する', async () => {
   const handlers = { plyInstructions: () => plyState, docMatrix: () => docGrid([]), setPlyInstructions: () => plyState };
   band.current = IN_FOLDER;

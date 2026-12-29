@@ -25,6 +25,8 @@ export interface SettingScopeValue {
   /** 範囲がフォルダーのときの絶対パス。フォルダーを選んでいないときは無い */
   folder?: string;
   get: (key: string) => Promise<any>;
+  /** 別の範囲で効く値を読む（↺ の戻り先の値を出すため。停止中などで読めなければ失敗のまま投げる） */
+  getAt?: (key: string, scope: SettingScope) => Promise<any>;
   set: (key: string, value: unknown, options?: WriteOptions) => Promise<any>;
   reset: (key: string, options?: WriteOptions) => Promise<any>;
   /** 範囲を切り替える（継いだ行の「アカウントで編集」） */
@@ -112,12 +114,13 @@ export function ScopedSection({ scopes, source, folders, choice, onChoose, head 
     const where = scope === 'folder' ? { scope, folder } : { scope };
     const inSection = (section: string): SettingScopeValue => {
       const request = source?.stopped?.forSection(section);
-      const invoke = (op: string, args: Record<string, unknown>) =>
-        request ? request('invoke', { op, args: { ...args, ...where } })
-          : source ? source.invoke(op, { ...args, ...where }) : Promise.reject(new Error('settings scope is not available'));
+      const invoke = (op: string, args: Record<string, unknown>, at: Record<string, unknown> = where) =>
+        request ? request('invoke', { op, args: { ...args, ...at } })
+          : source ? source.invoke(op, { ...args, ...at }) : Promise.reject(new Error('settings scope is not available'));
       return {
         scope, folder, scopes: group.split(',') as SettingScope[], forSection: inSection,
         get: key => invoke('settings.get', { key }),
+        getAt: (key, target) => invoke('settings.get', { key }, { scope: target }),
         set: (key, next, options = {}) => invoke('settings.set', { key, value: next, ...options }),
         reset: (key, options = {}) => invoke('settings.reset', { key, ...options }),
         choose: next => latest.current({ scope: next }),

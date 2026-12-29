@@ -324,7 +324,7 @@ export function HooksSettings({ source }: { source: PluginsSource }) {
 
   return <>
     <SettingSection title={t('settings.plugins.hooksTitle')} help={t('settings.plugins.help.hooks')}>
-      {grid.adopted === false && <p className="cx-note">{t('hooks.matrix.adopted')}</p>}
+      {grid.adopted === false && grid.rows.length > 0 && <p className="cx-note">{t('hooks.matrix.adopted')}</p>}
       {Boolean(grid.orphans?.length) && <p className="cx-note">{t('hooks.matrix.orphans', { n: grid.orphans!.length })}</p>}
       <div className="cx-list" role="group" aria-label={t('hooks.matrix.regAria')}>
         {rows.map(row => renderRow(row, false))}
