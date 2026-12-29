@@ -28,7 +28,7 @@ export function hostLine(host, { plusState = null } = {}) {
   const isPlus = host?.via === 'plus';
   let sub = '';
   if (revoked) {
-    sub = t('settings.remote.hosts.revoked');
+    sub = isPlus ? t('settings.remote.hosts.revokedPlus') : t('settings.remote.hosts.revoked');
   } else if (isPlus) {
     if (state === 'reapprove') {
       sub = t('settings.remote.hosts.reapprove');
@@ -178,7 +178,7 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
     const line = hostLine(host, { plusState: plus.state });
     const key = `host-${host.hostId}`;
     const row = listRow({
-      icon: deviceIcon(host), name: line.name, key,
+      icon: deviceIcon(host), name: line.name, key, detail: true, off: line.revoked,
       sub: line.sub || (line.needsApproval ? t('settings.remote.hosts.unpaired')
         : host.state === 'connected' ? t('settings.remote.relays.online') : ''),
       onclick: () => line.needsApproval ? startPlusPair(host) : openDetail(host.hostId),

@@ -79,7 +79,7 @@ test('consent is sent only after confirming the dialog, and turning it off sends
   expect(document.querySelector('dialog.confirm-dialog')).toBeNull();
 });
 
-test('each workspace registers its own folders and secrets (checking a secret adds only its id to that workspace)', async () => {
+test('each workspace registers its own folders and secrets (turning a secret on adds only its id to that workspace)', async () => {
   const { request } = host({ consented: true, workspaces: [
     { id: 'T1', name: 'Team', folders: ['D:/work/a'], secrets: [] },
     { id: 'T2', name: '', folders: [], secrets: ['key-1'] },
@@ -91,8 +91,8 @@ test('each workspace registers its own folders and secrets (checking a secret ad
   render(<Body {...section} />);
   const team = (await screen.findByRole('region', { name: 'Team' }));
   const unnamed = screen.getByRole('region', { name: 'settings.sharing.unnamed' });
-  const github = await within(team).findByRole('checkbox', { name: 'settings.sharing.useSecret:GitHub' });
-  expect((within(unnamed).getByRole('checkbox', { name: 'settings.sharing.useSecret:OPENAI_API_KEY' }) as HTMLInputElement).checked).toBe(true);
+  const github = await within(team).findByRole('switch', { name: 'settings.sharing.useSecret:GitHub' });
+  expect(within(unnamed).getByRole('switch', { name: 'settings.sharing.useSecret:OPENAI_API_KEY' }).getAttribute('aria-checked')).toBe('true');
   fireEvent.click(github);
   await waitFor(() => expect(request).toHaveBeenCalledWith('sharedHostPolicySet', { tenantId: 'T1', folders: ['D:/work/a'], secrets: ['sec-1'] }));
   fireEvent.click(within(team).getByRole('button', { name: 'settings.sharing.addFolder' }));

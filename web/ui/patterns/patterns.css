@@ -237,6 +237,26 @@
   }
 }
 
+/* ---- WarnMark ---- */
+.warn-mark {
+  width: 14px;
+  height: 14px;
+  margin-right: 5px;
+  vertical-align: -2px;
+}
+
+.warn-mark circle {
+  fill: currentColor;
+  stroke: none;
+}
+
+.warn-mark path {
+  fill: none;
+  stroke: var(--surface-paper);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+
 /* ---- SettingSection ---- */
 .setting-section {
   margin-top: 18px;
@@ -254,7 +274,13 @@
   min-width: 0;
 }
 
-.setting-section-head > h4 {
+/* 節の中の小さな節（1 つのワークスペースの作業フォルダー・秘密情報）。字下げで親を示す */
+.setting-section.setting-section-sub {
+  margin-top: 0;
+  padding-left: 20px;
+}
+
+.setting-section-head > :is(h4, h5) {
   min-width: 0;
   margin: 0;
   font-size: var(--fs-s);
@@ -277,7 +303,7 @@
 }
 
 @media (max-width: 700px) {
-  .setting-section-head > h4 {
+  .setting-section-head > :is(h4, h5) {
     font-size: var(--fs-meta);
   }
 }

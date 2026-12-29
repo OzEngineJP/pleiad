@@ -708,6 +708,7 @@
         "removeRelayEnv": "\"{{name}}\" uses environment variables (PLEIAD_RELAY_URL and PLEIAD_RELAY_SECRET), so it cannot be removed here.",
         "orphanTitle": "Devices with a removed relay",
         "orphanHint": "Registered devices stay here after you remove a relay. Detach the ones you no longer use.",
+        "orphanState": "Can't connect. Add the relay again to use it",
         "openPlusSettings": "Open settings",
         "manageAccount": "Manage account",
         "detail": "Details"
@@ -744,7 +745,7 @@
         "plusNeedsUpdate": "Please update Pleiad",
         "own": "Your own relay server",
         "reapprove": "Devices that need approval again",
-        "revoked": "Revoked devices"
+        "revoked": "Revoked devices ({{n}})"
       },
       "state": {
         "connected": "Connected · {{where}}",
@@ -785,7 +786,8 @@
         "hideRevoked": "Remove from list",
         "approvedBy": "Allowed by",
         "revokedAt": "Revoked",
-        "revokedBy": "Revoked by"
+        "revokedBy": "Revoked by",
+        "revokedOn": "Revoked {{date}}"
       },
       "wizard": {
         "steps": {
@@ -827,7 +829,8 @@
         "detachBody": "Chats and threads started on {{host}} ({{count}}) will also disappear from the list.",
         "removeConfirm": "Delete \"{{host}}\" from this PC? It stays in the other PC's device list, so revoke it there when you no longer use it.",
         "removeYes": "Delete",
-        "revoked": "Revoked",
+        "revoked": "Revoked. To use it, add it again from that PC",
+        "revokedPlus": "Revoked. To use it, ask for approval again",
         "revokedHint": "To connect again, create a new code on the other PC and paste it under \"Add PC\".",
         "revokedPlusHint": "To connect again, press \"Ask for approval again\" and check the code shown on the other PC before it approves.",
         "ask": "Ask for approval",

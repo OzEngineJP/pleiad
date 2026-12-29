@@ -164,8 +164,8 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
   if (remote) page('remote', async () => {
     const [{ RemoteSettings }, { SharingSettings }] = await Promise.all([import('./settings/RemoteSettings'), import('./settings/SharingSettings')]);
     return ({ tab, path }) => <>
-      {tab === 'share' && sharing?.visible() && <SharingSettings source={sharing} t={t} />}
       <RemoteSettings source={remote} tab={tab} t={t} focusWorkspace={path[0] === 'workspaces' ? path[1] : undefined} />
+      {tab === 'share' && sharing?.visible() && <SharingSettings source={sharing} t={t} />}
     </>;
   }, { tabVisible: tab => tab === 'share' ? shareable(sources) : tab === 'hosts' ? reachesOthers(sources) : true });
   if (location) page('data', async () => {

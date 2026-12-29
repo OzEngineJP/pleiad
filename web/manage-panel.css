@@ -194,6 +194,11 @@ button.rm-row:hover { background:var(--surface-hover); }
 .rm-plain { font-weight:400; color:var(--ink); }
 .rm-nm { color:var(--ink); overflow-wrap:anywhere; }
 .rm-sub { font-size:var(--fs-s); color:var(--ink-weak); line-height:1.4; }
+/* 名前の左の ›（設定の行の .setting-row-fold と同じ形）。行を押すと詳しい画面が開く */
+.rm-lead-nm { display:inline-flex; align-items:center; gap:4px; align-self:flex-start; max-width:100%; min-width:0; min-height:24px; margin-left:-4px; padding-right:4px; border-radius:var(--r-s); }
+.rm-lead-nm > svg.i { flex:none; width:12px; height:12px; stroke-width:1.8; color:var(--ink-weak); }
+.rm-lead-nm > .rm-nm { min-width:0; }
+.rm-row.rm-off .rm-nm { color:var(--ink-weak); }
 .rm-end { display:flex; color:var(--ink-weak); }
 .rm-end.rm-ok { color:var(--ink-blue); }
 .settings-content .rm-warn { margin:0; padding:2px 8px 6px; font-weight:600; color:var(--ink-strong); line-height:var(--lh); }

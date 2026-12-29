@@ -704,6 +704,7 @@
         "removeRelayEnv": "「{{name}}」は環境変数（PLEIAD_RELAY_URL・PLEIAD_RELAY_SECRET）の値を使っているので、この画面からは外せません。",
         "orphanTitle": "中継先を外した端末",
         "orphanHint": "中継先を外したあとも、登録した端末はここに残ります。使わなくなった端末は外してください。",
+        "orphanState": "つながりません。中継先をもう一度追加すると使えます",
         "openPlusSettings": "設定を開く",
         "manageAccount": "アカウントを管理",
         "detail": "詳細"
@@ -740,7 +741,7 @@
         "plusNeedsUpdate": "Pleiad を更新してください",
         "own": "自分の中継サーバー",
         "reapprove": "もう一度の許可が要る端末",
-        "revoked": "取り消した端末"
+        "revoked": "取り消した端末（{{n}}）"
       },
       "state": {
         "connected": "つながっています · {{where}}",
@@ -781,7 +782,8 @@
         "hideRevoked": "一覧から消す",
         "approvedBy": "許可した端末",
         "revokedAt": "取り消した日",
-        "revokedBy": "取り消した端末"
+        "revokedBy": "取り消した端末",
+        "revokedOn": "{{date}}に取り消し"
       },
       "wizard": {
         "steps": {
@@ -823,7 +825,8 @@
         "detachBody": "{{host}}で始めたチャットとスレッド {{count}} 件も、一覧から消えます。",
         "removeConfirm": "「{{host}}」をこの PC から削除しますか。相手の PC の端末の一覧には残るので、使わなくなったら相手の PC で取り消してください。",
         "removeYes": "削除する",
-        "revoked": "取り消されました",
+        "revoked": "取り消されました。使うには、その PC で追加し直します",
+        "revokedPlus": "取り消されました。使うには、もう一度許可を依頼します",
         "revokedHint": "もう一度つなぐには、相手の PC で新しいコードを作り、「PC を追加」に貼り付けます。",
         "revokedPlusHint": "もう一度つなぐには「もう一度許可を依頼する」を押し、相手の PC に出る確認コードを見比べてから許可してもらいます。",
         "ask": "許可を依頼",
