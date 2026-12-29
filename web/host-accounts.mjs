@@ -17,7 +17,7 @@ export function createHostAccounts({ local, connectionOf, agents, onChange, repa
       if (!allowed()) throw new Error('unavailable');
       return connection.command(name, args);
     };
-    const connections = connectionRequests(read, () => false);
+    const connections = connectionRequests(read, () => false, () => hostId);
     const { claude, accounts, endpoints } = connections;
     const endpointInfo = () => endpoints.cache.get('endpoints');
     const compatEndpoints = {

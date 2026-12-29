@@ -8,7 +8,6 @@ export const direct = {
   'history-actions.mjs': 'authCancel chromeConnect chromeRaiseDialog',
   'hooks-unify-ui.mjs': 'plyHookPreview removePlyHook readPlyHook scanHooks plyHookPreview savePlyHook',
   'plus-settings-source.mjs': 'setPref',
-  'session-store.mjs': 'claudeAccounts accounts.list compatEndpoints',
   'session-todo-tabs.mjs': 'todoBoards.create todoLists.create todoLists.catalog todoBoards.catalog todoBoards.targets todoBoards.catalog',
   'settings-operations.mjs': 'setPref authCancel',
   'sharing-settings-source.mjs': 'secrets.list',

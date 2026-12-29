@@ -74,7 +74,7 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
   const usage = createUsageSource((command, args) => restricted() ? Promise.resolve(null) : request(command, args), {
     readUsage: args => restricted() ? Promise.resolve(null) : usageReads.get(args),
   });
-  const connections = connectionRequests(request, restricted);
+  const connections = connectionRequests(request, restricted, ownHostId);
   const worktrees = candidates('worktree', key => request('worktreeCheck', JSON.parse(key)));
   const gitStatus = candidates('gitStatus', ([args]) => request('gitStatus', args), { staleTime: 2_000, gcTime: 60_000 });
   const folders = candidates('folders', path => request('listDirs', { path, hostId: ownHostId() }), { staleTime: 0, gcTime: 0 });

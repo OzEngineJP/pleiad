@@ -28,7 +28,8 @@ export default async function (t) {
     const local = {}, id = 'hostbzzzzzzzzzzzzzzq4kuqxt', reads = [];
     const connection = {
       state: 'ready', kind: 'peer', cloud: true, ready: { browserAccess: 'conversation' },
-      async command(name) {
+      async command(name, args) {
+        if (name === 'invoke' || name === 'compatEndpoints') t.ok(name + ' の宛先は B', args?.hostId === id);
         reads.push(name);
         if (name === 'compatEndpoints') return { endpoints: [{ id: 'e', name: 'B', agent: 'fake' }] };
         if (name === 'providerUsage') return { quota: { windows: [{ usedPercent: 76 }] } };
