@@ -35,6 +35,7 @@ export const ITEM_SHOWS = Object.freeze({
   'secrets.desktopEncryption': PC_HOST,
   'secrets.list': ANYWHERE,
   // PC のアプリのページの行
+  'appearance': ANYWHERE,
   'general.sleep': DESKTOP_SCREEN,
   'remote.connection': DESKTOP_SCREEN,
   'sharing': DESKTOP_SCREEN,

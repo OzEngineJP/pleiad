@@ -214,16 +214,17 @@
     "appearance": {
       "language": {
         "title": "言語",
-        "auto": "OS に合わせる",
-        "autoResolved": "OS に合わせる（{{lang}}）",
+        "auto": "自動",
+        "autoResolved": "自動（{{lang}}）",
         "saveFailed": "言語を保存できませんでした: {{error}}"
       },
       "theme": {
-        "title": "配色",
+        "title": "テーマ",
         "auto": "自動",
-        "light": "明",
-        "dark": "暗"
-      }
+        "light": "ライト",
+        "dark": "ダーク"
+      },
+      "title": "表示"
     },
     "category": {
       "general": "一般",
@@ -388,23 +389,22 @@
     },
     "input": {
       "historyRecall": {
-        "title": "↑ キーで送信済みのメッセージを呼び出す",
-        "description": "入力欄の先頭で ↑ を押すと、前に送ったメッセージが入ります。"
+        "title": "↑ キーで前のメッセージを出す"
       },
       "suggestions": {
-        "title": "次のメッセージの候補を表示する",
-        "description": "返答の後、空の入力欄に候補を表示します。Tab で入力できます（{{agents}}）。{{covered}}{{stopped}}",
-        "descriptionNoAgents": "候補を出せるエージェントはありません。{{stopped}}",
-        "coveredNote": "{{agents}} は候補を作るのに使用量を少し使います。",
-        "stoppedNote": "{{agents}} は内部の呼び出しを会話と分けて実行できないため、候補を出せません。"
+        "title": "次のメッセージの候補",
+        "description": "返答の後、空の入力欄に出ます。Tab で入ります。",
+        "descriptionNoAgents": "候補を出せるエージェントはありません。",
+        "coveredNote": "作るのに使用量を少し使います"
       },
-      "saveFailed": "保存できませんでした: {{error}}"
+      "saveFailed": "保存できませんでした: {{error}}",
+      "title": "入力"
     },
     "usage": {
       "refresh": "更新"
     },
     "memory": {
-      "botEnabled": "bot をオンにする",
+      "botEnabled": "bot を使う",
       "botOffNote": "bot がオフなので、記憶は使えません。",
       "botOffLink": "設定 › ホストと端末 › bot で bot をオンにする",
       "enableTitle": "bot をオンにしますか？",
@@ -511,20 +511,18 @@
       "blockers": "止めている会話",
       "blockerUntitled": "無題の会話",
       "switchNow": "今すぐ切り替える",
-      "channel": "配布チャネル",
+      "channel": "受け取る版",
       "channelStable": "正式版",
       "channelBeta": "ベータ",
-      "experimental": "試験的な機能",
-      "alpha": "α 版を受け取る",
       "alphaConfirm": {
         "title": "α 版を受け取りますか？",
         "unstable": "α 版には作りかけの画面が入っていて、動きが不安定なことがあります。",
-        "leave": "あとでオフにすると、今の α 版より新しい β 版か安定版が出たときに、そちらへ移ります。前の版には戻りません。",
+        "leave": "ほかの版を選ぶと、今のアルファより新しい対象の版が出たときに、そちらへ移ります。前の版には戻りません。",
         "data": "新しい β 版や安定版が出てそちらへ移っても、データはそのまま読めます。",
         "report": "不具合を見つけたら知らせてください。",
         "accept": "受け取る"
       },
-      "releaseNotes": "リリースノート",
+      "releaseNotes": "新しくなったこと",
       "docs": "使い方の文書",
       "mcpTitle": "外の AI から Pleiad を使う",
       "mcpMigration": "以前に登録した設定は、ここからコピーした新しい設定に置き換えてください。古い設定はインストール先の実行ファイルを使うため、更新を妨げることがあります。",
@@ -534,13 +532,14 @@
       "copyFailed": "コピーできませんでした",
       "resident": {
         "launchAtLogin": "ログイン時に起動",
-        "launchAtLoginNote": "ウィンドウは出さずに起動します",
+        "launchAtLoginNote": "ウィンドウは出さずに起動します。",
         "launchAtLoginBlockedWin": "Windows の設定またはタスクマネージャーの「スタートアップ」で無効になっています。そこで有効にすると起動します。",
         "launchAtLoginBlockedMac": "システム設定の「ログイン項目」で許可すると起動します。",
-        "sleep": "スリープ",
-        "sleepWorking": "作業中だけ防ぐ",
-        "sleepOff": "防がない"
-      }
+        "sleep": "作業中はスリープしない"
+      },
+      "channelAlpha": "アルファ",
+      "channelHelp": "ベータは、次の正式版を先に試せます。アルファは作りかけの画面が入り、不安定なことがあります。",
+      "license": "ライセンス"
     },
     "notify": {
       "pc": {
@@ -548,19 +547,18 @@
         "done": "終わったとき",
         "reply": "返事が要るとき（承認・質問）",
         "failed": "失敗したとき",
-        "viewing": "その会話を見ている間は出しません。",
+        "viewing": "その会話を見ている間は出ません。",
         "switch": "この PC：{{label}}"
       },
       "phone": {
         "title": "スマホ",
-        "empty": "ペアリングしたスマホはありません。ホストと端末 › この PC への接続で追加します。",
-        "lastSent": "最後に送った {{when}}",
+        "empty": "スマホはまだつないでいません",
+        "lastSent": "最後の通知は {{when}}",
         "never": "まだ送っていません",
-        "on": "オン",
-        "off": "オフ",
-        "offOnPhone": "スマホ側でオフ",
+        "offOnPhone": "スマホ側で通知がオフです",
         "noRelay": "中継につながっていません。つながるまでスマホには届きません。",
-        "switch": "{{name}}：通知"
+        "switch": "{{name}}：通知",
+        "add": "スマホを追加"
       }
     },
       "plus": {
@@ -4093,10 +4091,10 @@
     "phase": {
       "idle": "更新を確認できます",
       "checking": "更新を確認しています…",
-      "current": "最新バージョンです",
-      "available": "新しいバージョンがあります",
+      "current": "最新です",
+      "available": "新しい版があります",
       "downloading": "ダウンロード中",
-      "downloaded": "再起動すると更新を適用できます",
+      "downloaded": "再起動すると更新できます",
       "installing": "更新を準備しています…",
       "error": "更新を取得できませんでした",
       "unavailable": "自動更新は配布版のデスクトップアプリで利用できます"
@@ -4125,7 +4123,7 @@
       "count_other": "{{count}} バージョン",
       "showMore_other": "ほか {{count}} バージョンを表示",
       "more": "さらに表示",
-      "current": "現在のバージョン"
+      "current": "今の版"
     },
     "switch": {
       "reason": "（{{reason}}）",
@@ -4137,8 +4135,7 @@
       "next": "動いている作業が終わると自動で切り替えます。次の確認は {{when}} ごろです。急ぐときは「今すぐ切り替える」を押してください。",
       "hint": "動いている作業が終わると自動で切り替えます。急ぐときは「今すぐ切り替える」を押してください。"
     },
-    "lastChecked": "最終確認：{{when}}",
-    "retry": "再試行",
+    "lastChecked": "{{when}} に確認",
     "settingsHasUpdate": "設定・更新があります",
     "updated": "Pleiad {{version}} に更新しました",
     "promptReady": "Pleiad {{target}} の更新準備ができました",
@@ -4619,9 +4616,9 @@
   "apiKeys": {
     "call": {
       "title": "通話の返事と音声入力に使うキー",
-      "missing": "通話の返事に使えるキーがないため、bot が通話で返事できません。",
-      "limit": "今月の Plus の上限に達したため、{{date}} まで bot が通話で返事できません。",
-      "choose": "キーを選ぶ",
+      "missing": "使う AI がないため、bot が通話で返事できません",
+      "limit": "今月の Pleiad Plus の上限に達しました。{{date}} まで、bot が通話で返事できません",
+      "choose": "AI を選ぶ",
       "nextMonth": "来月"
     },
     "unnamed": "名前のないキー",
@@ -4792,7 +4789,7 @@
       "register": "キーを登録…",
       "toPerplexity": "OpenRouter（Perplexity）",
       "what": {
-        "call": "bot の設定・最近の投稿・通話の書き起こし",
+        "call": "bot の設定・最近の投稿・関連する記憶の引用・通話の書き起こし",
         "screen": "撮った画面",
         "delegation": "依頼文と作業の種類"
       }
@@ -5768,19 +5765,19 @@
       "saved": "保存しました",
       "failed": "保存できませんでした: {{error}}",
       "polishDictation": "音声入力の文字を整える",
-      "polishDictationHint": "話し終わったときに、聞き違い・つなぎ言葉・言い直しを直します。話した文字と、その会話の最近のやり取り、bot が覚えている名前を OpenRouter に送ります。",
-      "polishDictationNoKey": "キーを選ぶと使えます。",
-      "callPages": "終わった通話をページに残す",
-      "callPagesHint": "書き起こしを「この PC › 通話の記録」に残します。この PC が通話を管理するときは、通話のまとめもスレッドに投稿します",
+      "polishDictationHint": "話した文字・その会話の最近のやり取りと題名・チャンネル名・フォルダー名・bot の名前と覚えている名前",
+      "polishDictationNoKey": "使う AI を選ぶと使えます",
+      "callPages": "通話の記録を残す",
+      "callPagesHint": "書き起こしを「この PC › 通話の記録」に残します。この PC が通話を管理するときは、通話のまとめもスレッドに投稿します。",
       "callSummary": "終わった通話のまとめをスレッドに投稿する",
       "callSummaryHint": "通話が終わると、まとめをそのスレッドに投稿します",
       "models": {
-        "engine": "読み上げ",
-        "standard": "Supertonic 3（標準）",
-        "download": "Qwen3-TTS 1.7B（初回 約2.3 GB）",
-        "extra": "代読用の Supertonic 3 も約 {{mb}} MB 取り込みます。",
+        "engine": "読み上げの品質",
+        "standard": "標準（Supertonic 3）",
+        "download": "高い（Qwen3-TTS 1.7B、初回 約 2.3 GB）",
+        "extra": "「高い」を選ぶと代読用の Supertonic 3 も約 {{mb}} MB 取り込みます。",
         "progress": "{{model}} を取り込み中 {{percent}}%",
-        "fallback": "現在は Supertonic 3 で読み上げます。",
+        "fallback": "今は「標準」で読み上げます",
         "unavailable": "対応する GPU が見つかりません。ドライバーを確認してください。",
         "recheck": "再確認",
         "space": "ディスクの空き容量を増やしてください。",
@@ -5791,18 +5788,23 @@
         "startFailed": "Qwen3-TTS を準備できませんでした。",
         "tts": "読み上げ · Supertonic 3 · BigScience OpenRAIL-M",
         "restrictions": "利用制限（Attachment A）",
-        "sttEngine": "聞き取りのモデル",
-        "sttStandard": "標準（Nano）",
-        "sttHigh": "高精度（2B・GPU）",
-        "sttDownload": "高精度（2B・GPU）（初回 約 {{size}}）",
-        "sttFallback": "現在は標準（Nano）で聞き取ります。",
+        "sttEngine": "聞き取りの精度",
+        "sttHelp": "標準は Nano を使います。「高い」は GPU を使って 2B モデルで聞き取ります。",
+        "sttStandard": "標準",
+        "sttHigh": "高い",
+        "sttDownload": "高い（初回 約 {{size}}）",
+        "sttFallback": "今は「標準」で聞き取ります",
         "sttStartFailed": "高精度（2B）のモデルを準備できませんでした。",
         "voice": "声",
-        "language": "聞き取りと読み上げの言語",
+        "language": "言語",
         "auto": "自動（画面の言語）",
         "ja": "日本語",
-        "en": "英語"
-      }
+        "en": "英語",
+        "high": "高い（Qwen3-TTS 1.7B）"
+      },
+      "modelSection": "聞き取りと読み上げ",
+      "callSection": "通話と音声入力",
+      "polishHelp": "聞き違い・つなぎ言葉・言い直しを直します。"
     }
   },
   "storage": {

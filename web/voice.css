@@ -227,10 +227,13 @@
   .vc-ghost.in,.vc-ghost.settle .vc-gl{animation:none}
 }
 
-/* 設定 › 通話（web/voice/settings.mjs）。面は .nf-card（--surface-1）に載せる（入力欄は --surface-paper で、面の上で見える） */
-#voicePanel .nf-card{padding-block:4px 14px;margin:0}
-#voicePanel .nf-card .mp-row{margin-top:10px}
-#voicePanel .setting-row-actions input:not([type=radio]){width:220px;max-width:100%;min-width:0;padding:8px 12px;border-radius:var(--r-s);background:var(--surface-paper);box-shadow:inset 0 0 0 1px var(--line-strong);color:var(--ink)}
-#voicePanel select{border:0;padding:8px 12px;border-radius:var(--r-pill);background:var(--surface-paper);color:var(--ink);max-width:100%}
-#voicePanel .mp-check{display:flex;align-items:center;gap:6px;margin-top:10px}
-#voicePanel .nf-card>small{display:block;margin-top:10px}
+/* 設定 › 音声 */
+.vc-models select { width:176px; min-width:0; text-overflow:ellipsis; }
+.vc-models select::picker(select) { max-width:min(360px, 94vw); }
+.vc-models option { white-space:normal; overflow-wrap:anywhere; }
+.vc-license { margin:6px 0 0; font-size:var(--fs-s); color:var(--ink-weak); overflow-wrap:anywhere; }
+.vc-warning { display:flex; align-items:center; gap:8px; margin:8px 0 0; font-size:var(--fs-s); font-weight:600; color:var(--ink-strong); }
+.vc-warning .btn { flex:none; font-weight:400; }
+@media (max-width:700px) {
+  .vc-license, .vc-warning { font-size:var(--fs-meta); }
+}

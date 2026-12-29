@@ -68,13 +68,13 @@ function NoteRow({ release, current, opened, fresh, focus }:
   const meta = [release.version, date, release.version === current ? t('updates.notes.current') : ''].filter(Boolean).join(' · ');
   return <div className={`rn-row${open ? ' open' : ''}${fresh ? ' rn-in' : ''}`}>
     <Button className="rn-head" aria-expanded={open} onClick={toggle} ref={head}>
+      <svg className="rn-chev" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
       <span className="rn-txt">
         <span className="rn-meta">{meta}</span>
         <span className="rn-title">{release.title || `Pleiad ${release.version}`}</span>
       </span>
-      <svg className="rn-chev" viewBox="0 0 16 16" aria-hidden="true">
-        <path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
     </Button>
     <div className="rn-body"><div>{read && <ReleaseBody release={release} />}</div></div>
   </div>;
@@ -118,7 +118,10 @@ export function ReleaseNotes({ info, state, retained, headingRef, reduceMotion }
 }) {
   const { current, groups } = planNotes({ info, state });
   const shape = JSON.stringify(groups.map(group => [group.key, (group.rows as Release[]).map(release => release.version)]));
-  const autoOpened = groups.flatMap(group => group.open ? [(group.rows[0] as Release).version] : []);
+  const autoOpened = groups.flatMap(group => {
+    const first = group.rows[0] as Release | undefined;
+    return first && (group.open || (groups.length === 1 && group.past)) ? [first.version] : [];
+  });
   const defaults = JSON.stringify(autoOpened);
   const active = useMemo(() => retained.shape === shape ? retained : {
     shape, opened: new Set<string>([...retained.opened, ...JSON.parse(defaults)]), shown: new Map<string, number>(),
