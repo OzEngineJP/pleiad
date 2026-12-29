@@ -7,6 +7,8 @@ import { Glyph } from '../components/Glyph';
 import { Menu, type MenuItem } from '../components/Menu';
 import { SettingRow } from '../patterns/SettingRow';
 import { SettingSection } from '../patterns/SettingSection';
+import { shortDate } from '../patterns/shortDate';
+import { WarnMark } from '../patterns/WarnMark';
 import type { DataLocation } from './location';
 import { choiceOf, settingsFor, type Account, type DataLocationState, type LeftRow, type SettingsView } from './model';
 import { CheckButton, dayText, Details, nameInText, PlaceIcon, placeName, sizeText, spaced } from './parts';
@@ -45,7 +47,7 @@ export function DataLocationSettings({ location }: { location: DataLocation }) {
 function CurrentRow({ location, state, view }: { location: DataLocation; state: DataLocationState; view: SettingsView }) {
   const { account, current } = state;
   const browser = state.device === 'browser';
-  const description = view.down ? t('dataLocation.row.down') : <Details parts={view.plan === 'grace' ? [
+  const description = view.down ? <><WarnMark />{t('dataLocation.row.down')}</> : <Details parts={view.plan === 'grace' ? [
     account.paymentFailed ? t('dataLocation.notice.paymentFailed') : !browser && (account.endsAt ? t('dataLocation.row.planEnded', { date: dayText(account.endsAt) }) : t('dataLocation.row.planOver')),
     account.readableUntil && (browser ? t('plusEntrance.grace', { date: dayText(account.readableUntil) })
       : t('dataLocation.row.movableUntil', { date: dayText(account.readableUntil) })),
@@ -81,7 +83,7 @@ function LeftDataRow({ row, account, location }: { row: LeftRow; account: Accoun
     plan === 'grace' && account.readableUntil ? t('dataLocation.row.movableUntil', { date: dayText(account.readableUntil) }) : plan === 'ends' && t('dataLocation.row.planEnds', { date: dayText(account.endsAt) }),
     statusOf(row),
   ]} />}>
-    {action === 'add' && <Button className="btn" aria-label={spaced(t('dataLocation.action.addNamed', { name }))}
+    {action === 'add' && <Button className="btn btn-quiet" aria-label={spaced(t('dataLocation.action.addNamed', { name }))}
       onClick={() => location.show({ type: 'add', id: data.id })}>{t('dataLocation.action.add')}</Button>}
     {action === 'remove' && <Button className="btn" aria-label={spaced(t('dataLocation.action.removeNamed', { name }))}
       onClick={() => location.show({ type: 'remove', id: data.id })}>{t('dataLocation.action.remove')}</Button>}
@@ -94,17 +96,25 @@ function LeftDataRow({ row, account, location }: { row: LeftRow; account: Accoun
 function PreviousRow({ previous, account, location }: { previous: NonNullable<SettingsView['previous']>; account: Account; location: DataLocation }) {
   const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
   const { data, plan, canRestore, lock } = previous, label = t('dataLocation.row.previousMenu');
+  const restore = () => location.show({ type: 'choose', choice: choiceOf(data.kind), go: true });
+  const remove = () => location.show({ type: 'delete-previous' });
   const items: MenuItem[] = [
-    ...(canRestore ? [{ label: t('dataLocation.action.switchBack'), icon: undoIcon, onClick: () => location.show({ type: 'choose', choice: choiceOf(data.kind), go: true }) }] : []),
-    { label: t('dataLocation.action.delete'), icon: trashIcon, danger: true, disabled: lock !== null, note: lockText(lock) ?? undefined, onClick: () => location.show({ type: 'delete-previous' }) },
+    ...(canRestore ? [{ label: t('dataLocation.action.switchBack'), icon: undoIcon, onClick: restore }] : []),
+    { label: t('dataLocation.action.delete'), icon: trashIcon, danger: true, disabled: lock !== null, note: lockText(lock) ?? undefined, onClick: remove },
   ];
   return <SettingSection title={t('dataLocation.row.previous')}>
     <SettingRow unlisted item="dataLocation" icon={<PlaceIcon place={data} />} label={placeName(data)} description={<Details parts={[
       sizeText(data.contents),
       plan === 'active' ? t('dataLocation.row.subscribed') : plan === 'ends' ? t('dataLocation.row.planEnds', { date: dayText(account.endsAt) })
-        : plan === 'grace' && account.readableUntil && t('dataLocation.row.keptUntil', { date: dayText(account.readableUntil) }),
+        : plan === 'grace' && account.readableUntil && t('dataLocation.row.keptUntil', { date: shortDate(account.readableUntil) }),
+      lockText(lock),
     ]} />}>
-      <Button className="btn btn-icon" aria-haspopup="menu" aria-expanded={Boolean(trigger)} aria-label={label} title={label}
+      {/* 幅が足りる画面では行に並べ、狭い画面では ⋮ のメニューにまとめる（出し分けは data-location.css） */}
+      <span className="dl-previous-acts">
+        {canRestore && <Button className="btn" onClick={restore}>{t('dataLocation.action.switchBack')}</Button>}
+        <Button className="btn danger" disabled={lock !== null} onClick={remove}>{t('dataLocation.action.delete')}</Button>
+      </span>
+      <Button className="btn btn-icon dl-previous-menu" aria-haspopup="menu" aria-expanded={Boolean(trigger)} aria-label={label} title={label}
         onClick={event => setTrigger(event.currentTarget)}><Glyph markup={moreIcon} /></Button>
       {trigger && <Menu label={label} items={items} anchor={{ x: 0, y: 0, beside: trigger }} opener={trigger} onClose={() => setTrigger(null)} />}
     </SettingRow>
@@ -115,7 +125,7 @@ function PreviousRow({ previous, account, location }: { previous: NonNullable<Se
 function Loading() {
   const bar = (name: string) => <span className={`history-line dl-bar ${name}`} aria-hidden="true" />;
   const row = <SettingRow unlisted item="dataLocation" icon={bar('dl-bar-icon')} label={bar('dl-bar-name')} description={bar('dl-bar-size')}>
-    <Button className="btn" disabled>{t('dataLocation.action.change')}</Button>
+    <Button className="btn btn-quiet" disabled>{t('dataLocation.action.change')}</Button>
   </SettingRow>;
   // すぐに届く時は骨組みを見せない。その間も行の高さは取っておき、下の設定を動かさない
   return <section className="hs-section">

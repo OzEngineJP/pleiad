@@ -98,8 +98,7 @@ export function listRow({ icon, name, sub = '', onclick, key, detail = false, of
 
 /** 設定のスイッチの行（SettingRow と同じ見た目）。行のどこを押しても切り替わる */
 export function switchRow({ label, reason = '', checked, disabled, key, onToggle }) {
-  const row = el('div', 'setting-row setting-row-clickable');
-  const info = el('div', 'setting-row-info'), name = el('div', 'setting-row-name'), actions = el('div', 'setting-row-actions');
+  const [row, info, name, actions] = ['setting-row setting-row-clickable', 'setting-row-info', 'setting-row-name', 'setting-row-actions'].map(cls => el('div', cls));
   name.append(el('span', 'setting-row-label', label));
   info.append(name);
   if (reason) info.append(el('small', 'setting-row-desc setting-row-strong', reason));

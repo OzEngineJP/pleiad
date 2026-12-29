@@ -39,7 +39,7 @@ function AccountRow({ account, uid, avatar, profile, t }: { account: Account; ui
 
 function loginProgress(source: Source, status: Status, t: Translate) {
   const phase = status.login?.phase;
-  if (phase === 'waiting' || phase === 'finishing') return <><SettingRow item="plus.relays" label={t('settings.remote.groups.plus')} description={<span className="rm-wait" role="status">
+  if (phase === 'waiting' || phase === 'finishing') return <><SettingRow item="plus.relays" unlisted label={t('settings.remote.groups.plus')} description={<span className="rm-wait" role="status">
     <RemoteSpinner /><span>{t('settings.plus.signingIn')}</span></span>}>
     <Button className="btn" data-fk="cancel" onClick={() => source.send('plusLoginCancel')}>{t('settings.plus.cancel')}</Button></SettingRow></>;
   if (phase === 'failed') return <><p className="rm-err" role="alert">{status.error?.code === 'save_failed' ? t('settings.plus.saveFailed') : t('settings.plus.signInFailed')}</p>
@@ -191,7 +191,7 @@ export function PlusDataSync({ source }: Pick<PlusSettingsOptions, 'source'>) {
   useEffect(() => { source.openMain(); }, [source]);
   const status = state.status as Status | null;
   const progress = status && loginProgress(source, status, translate);
-  if (progress) return progress;
+  if (progress) return <SettingSection><div className="plus-page">{progress}</div></SettingSection>;
   return status?.signedIn && status.account?.status === 'plus' && !status.needsUpdate && status.state !== 'maintenance'
     ? <PlusSync view={state.sync} /> : null;
 }

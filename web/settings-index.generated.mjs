@@ -48,7 +48,6 @@ export const SETTINGS_INDEX = [
   { at: 'remote/share', label: 'settings.sharing.secrets', item: 'sharing' },
   { at: 'data', label: 'dataLocation.row.left' },
   { at: 'data', label: 'dataLocation.row.previous' },
-  { at: 'data', label: 'settings.remote.groups.plus', item: 'plus.relays' },
   { at: 'data', label: 'settings.plus.syncTitle' },
   { at: 'data', label: 'settings.plus.syncSwitch', item: 'dataLocation' },
 ];

@@ -16,6 +16,7 @@ import { ConfirmDialog } from '../../patterns/ConfirmDialog';
 import { FoldMark, SettingRow } from '../../patterns/SettingRow';
 import { SettingSection } from '../../patterns/SettingSection';
 import { formatJaSpacing } from '../../patterns/jaSpacing';
+import { shortDate } from '../../patterns/shortDate';
 import { WarnMark } from '../../patterns/WarnMark';
 import { PlusIcon } from '../icons';
 import { DeviceIcon } from './DeviceIcon';
@@ -47,10 +48,6 @@ function WaitLine({ children }: { children: ReactNode }) {
 }
 
 const dateText = (when: string) => fmt.dateTime(when, { year: 'numeric', month: 'long', day: 'numeric' });
-/** 行の中の短い日付（12/2）。去年より前なら年も付ける */
-const shortDate = (when: string) => fmt.dateTime(when, {
-  ...(new Date(when).getFullYear() !== new Date().getFullYear() && { year: 'numeric' }), month: 'numeric', day: 'numeric',
-});
 
 /** つながらない・使えない理由（強い字と「!」の丸） */
 function Warn({ children }: { children: ReactNode }) {

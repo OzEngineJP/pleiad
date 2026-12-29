@@ -235,13 +235,19 @@ button.rm-row:hover { background:var(--surface-hover); }
 /* データの保存先で同期の許可を待つ間、照合する番号を案内の下に置く */
 .sync-live:has(.sync-code) { padding:12px 14px; border-radius:var(--r-l); background:var(--surface-1); text-align:center; }
 .sync-live:has(.sync-code) > .rm-sub { margin:0; }
-.sync-st { display:flex; align-items:center; gap:6px; margin-top:2px; font-size:var(--fs-s); font-weight:400; color:var(--ink-weak); line-height:1.4; overflow-wrap:anywhere; }
+.sync-st { display:flex; align-items:flex-start; gap:6px; margin-top:2px; font-size:var(--fs-s); font-weight:400; color:var(--ink-weak); line-height:1.4; overflow-wrap:anywhere; }
 .sync-st > span { min-width:0; }
-.sync-st.is-wait { color:var(--ink-strong); font-weight:600; }
+.sync-st:is(.is-wait, .is-fail) { color:var(--ink-strong); font-weight:600; }
+/* 印は 1 行目の字の高さに。折り返しても動かさない */
+.sync-st > .rm-dot { margin-top:5px; }
+.sync-st > :is(.rm-spin, .warn-mark) { flex:none; margin:2px 0 0; }
 /* 許可を待つ PC の確認コード（ほかの PC の許可の窓と同じ数字） */
 .sync-live .sync-code { margin:12px 0 0; font-size:24px; }
 /* 状態の行の下の補足（失敗の詳細・更新の案内・渡した PC など）: ほかの行と同じ左の端にそろえる */
-.sync-live > p.rm-sub { margin:4px 8px 0; }
+.sync-live > p.rm-sub { margin:4px 0 0; }
+.settings-content .sync-live > p.rm-warn { padding-inline:0; }
+#plusSyncSection > .rm-err { margin-inline:0; }
+#plusSyncSection > .rm-acts { margin-inline:-12px 0; }
 /* 消す操作の確定（設定 › 委譲のレベル・作業の種類の削除）。メニューの .li.danger（style.css）と同じ赤 */
 .btn.danger { color:var(--ink-danger); font-weight:600; }
 .rm-strong { color:var(--ink-strong); font-weight:600; }

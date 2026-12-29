@@ -64,7 +64,7 @@ export function ContentIcon({ name }: { name: keyof Contents | 'cloud' | 'settin
 /** ［今すぐ確かめる］。確かめている間は押せない */
 export function CheckButton({ location, state }: { location: DataLocation; state: DataLocationState }) {
   const checking = state.current.link === 'checking';
-  return <Button className="btn" disabled={checking} onClick={() => location.actions.check()}>
+  return <Button className="btn btn-quiet" disabled={checking} onClick={() => location.actions.check()}>
     {checking ? t('dataLocation.action.checking') : t('dataLocation.action.check')}
   </Button>;
 }

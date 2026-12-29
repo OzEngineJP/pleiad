@@ -1,11 +1,12 @@
 import type { ReactNode } from 'react';
 import { t } from '../../../i18n.mjs';
-import { megaBytes, pcName, pcNames, syncCodeText, syncStatusLine, syncTimeText } from '../../../plus-sync.mjs';
+import { pcName, pcNames, syncCodeText, syncStatusLine, syncTimeText } from '../../../plus-sync.mjs';
 import { Button } from '../../components/Button';
 import { RemoteSpinner } from '../../components/RemoteSpinner';
 import { Switch } from '../../components/Switch';
 import { SettingRow } from '../../patterns/SettingRow';
 import { SettingSection } from '../../patterns/SettingSection';
+import { WarnMark } from '../../patterns/WarnMark';
 import type { createPlusSettings } from '../../../plus-settings-source.mjs';
 
 type SyncView = ReturnType<ReturnType<typeof createPlusSettings>['getSnapshot']>['sync'];
@@ -34,11 +35,11 @@ function syncState(view: Partial<SyncView>, now: Date) {
   let message: ReactNode;
   let action: ReactNode;
   switch (sync.state) {
-    case 'disabled':
-    case 'syncing':
-      break;
     case 'idle':
       action = syncNow;
+      break;
+    case 'error':
+      if (sync.error !== 'api_downgraded') action = syncNow;
       break;
     case 'waiting_key': {
       const wait: Wait | null = sync.wait ?? null;
@@ -54,43 +55,18 @@ function syncState(view: Partial<SyncView>, now: Date) {
       }
       break;
     }
-    case 'unregistered':
-      if (!alert) message = <><p className="rm-weak">{t('settings.plus.syncUnregistered')}</p><p className="rm-sub">{t('settings.plus.syncUnregisteredHint')}</p></>;
-      break;
-    case 'update_required':
-      message = <><p className="rm-err">{t('settings.plus.syncUpdateRequired')}</p><p className="rm-sub">{t('settings.plus.syncUpdateRequiredHint')}</p></>;
-      break;
-    case 'quota':
-      message = <>
-        <p className="rm-err">{t('settings.plus.syncQuota')}</p>
-        <p className="rm-sub">{t('settings.plus.syncQuotaUsage', { used: megaBytes(sync.totalBytes), limit: megaBytes(sync.limitBytes) })}</p>
-        <p className="rm-sub">{t('settings.plus.syncQuotaNote')}</p>
-      </>;
-      break;
-    case 'stopped':
-      message = <><p className="rm-weak">{t('settings.plus.syncStopped')}</p>
-        <p className="rm-sub">{sync.error === 'not_plus' ? t('settings.plus.syncStoppedNotPlus') : t('settings.plus.syncStoppedDisabled')}</p></>;
-      break;
-    case 'error': {
-      const code = sync.error;
-      if (code === 'unavailable') {
-        message = <><p className="rm-weak">{t('settings.plus.paused')}</p><p className="rm-sub">{t('settings.plus.syncPausedNote')}</p></>;
-      } else {
-        const detail = code === 'network' ? t('settings.plus.syncErrUnavailable') : code === 'rate_limited' ? t('settings.plus.syncErrRetry')
-          : code === 'api_downgraded' ? t('settings.plus.syncErrServer') : t('settings.plus.syncErrOther');
-        message = <><p className="rm-err">{t('settings.plus.syncFailed')}</p><p className="rm-sub">{detail}</p></>;
-      }
-      if (code !== 'api_downgraded') action = syncNow;
-      break;
-    }
-    default:
-      if (!alert) message = <p className="rm-weak">{t('settings.plus.syncOff')}</p>;
   }
   return {
     message, action, alert,
-    line: alert ? null : syncStatusLine(sync, { now }),
+    line: syncStatusLine(sync, { now, alert: Boolean(alert) }),
     shared: !alert && (sync.state === 'idle' || sync.state === 'syncing') && Array.isArray(sync.sharedTo) ? sync.sharedTo as DeviceTime[] : [],
   };
+}
+
+function StatusMark({ kind }: { kind: string }) {
+  if (kind === 'spin') return <RemoteSpinner />;
+  if (kind === 'fail') return <WarnMark />;
+  return <i className={`rm-dot ${kind === 'ok' ? 'rm-dot-ok' : 'rm-dot-off'}`} />;
 }
 
 export function PlusSync({ view, now = new Date() }: { view: Partial<SyncView>; now?: Date }) {
@@ -102,8 +78,8 @@ export function PlusSync({ view, now = new Date() }: { view: Partial<SyncView>; 
     <div id="plusSyncSection">
       <SettingRow item="dataLocation" className="sync-row" label={t('settings.plus.syncSwitch')} help={t('settings.plus.syncHelp')}
         wide={enabled && view.sync?.state === 'waiting_key' && Boolean(action)}
-        description={!enabled ? t('settings.plus.syncOff') : line && <span className={`sync-st${line.kind === 'wait' ? ' is-wait' : ''}`} role="status" data-state={line.kind}>
-          {line.kind === 'spin' ? <RemoteSpinner /> : <i className={`rm-dot ${line.kind === 'ok' ? 'rm-dot-ok' : 'rm-dot-off'}`} />}<span>{line.text}</span>
+        description={!enabled ? t('settings.plus.syncOff') : line && <span className={`sync-st${line.kind === 'wait' ? ' is-wait' : ''}${line.kind === 'fail' ? ' is-fail' : ''}`} role="status" data-state={line.kind}>
+          <StatusMark kind={line.kind} /><span>{line.text}</span>
         </span>}>
         {enabled && action}
         <Switch aria-label={switchLabel} checked={enabled === true} disabled={busy}
