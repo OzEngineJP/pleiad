@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 import { EventEmitter } from 'node:events';
-import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
+import { watchCurrentWorkspace, workspaceClaim } from '../../web/current-workspace.mjs';
 import { createCompletionNotifications, mountNotificationNavigation } from '../../web/notifications.mjs';
 import { createCompletionNotices, hasPendingChild } from '../../core/completion-notices.mjs';
 import { channelNoticeAddress, channelNoticeId } from '../../web/view-address.mjs';
@@ -17,6 +17,7 @@ export default async function(t) {
     && hasPendingChild([{ status: 'completed', notification: 'none' }])
     && !hasPendingChild([{ status: 'cancelled', notification: 'suppressed' }]));
   const previous = globalThis.document;
+  const { workspaceId } = workspaceClaim();
   globalThis.document = { addEventListener() {} };
   try {
     for (const hostId of [undefined, HOST_B]) {
@@ -33,7 +34,11 @@ export default async function(t) {
         t.ok('通知元で所有先を確かめ、切り替えてからスレッドを開く', steps[0] === hostId && steps.slice(1).join() === 'channels.get,second,thread', JSON.stringify(steps));
       } finally { off(); }
     }
-  } finally { globalThis.document = previous; }
+  } finally {
+    globalThis.document = previous;
+    // 監視を外しても選択は残る。次の試験に通知先の組織を持ち越さない。
+    watchCurrentWorkspace({ getState: () => ({ status: workspaceId === undefined ? 'loading' : 'ready', current: workspaceId }) })();
+  }
   const events = [];
   const busy = { turn: false, preparing: false, child: false, delivery: false, background: false, connected: true };
   const completions = createCompletionNotices({

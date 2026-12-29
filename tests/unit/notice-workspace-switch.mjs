@@ -131,10 +131,10 @@ export default async function (t) {
     const calls = [];
     const { notificationNavigation } = mountNotificationNavigation({
       narrowView: { matches: false },
-      transport: { request: async (command, { op, args }) => {
+      requestHost: async (command, { op, args }) => {
         calls.push([command, op, args.channelId]);
         return { workspaceId: 'tenant-b' };
-      } },
+      },
       nativeNavigation: { open: target => calls.push([sw.getState().current, target.threadId]) },
     });
     await notificationNavigation.open({ channelId: 'dev', threadId: 'thread' });

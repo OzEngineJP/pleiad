@@ -15,12 +15,16 @@ export const title = '発言へのリンク: 今の住所 + ?msg= で作り、�
 const OWN = 'ownhostownhostownhoqgp5zic';
 const CLOUD = 'cloudzzzzzzzzzzzzzzsuqzjlw'; // 組織のクラウドのホストの実 ID（/^[a-z2-7]{26}$/）
 const HOST_B = 'hostbzzzzzzzzzzzzzzq4kuqxt'; // 別のホストの実 ID
-setOwnHostSource(() => OWN);
 
 const ORIGIN = 'http://127.0.0.1:7777';
 const loc = (search = '') => ({ origin: ORIGIN, pathname: '/', search });
 
 export default async function (t) {
+  setOwnHostSource(() => OWN);
+  try { await verify(t); } finally { setOwnHostSource(null); }
+}
+
+async function verify(t) {
   configureMessageRefs({ local: () => true, workspace: () => null });
 
   const chat = messageLink({ sessionId: 'sess-1', uuid: 'u-123456789' }, loc());
