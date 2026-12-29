@@ -386,7 +386,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   if (plusBrowser) update({ accountActions: { signOut, avatar: browserAvatarActions(plusBrowser, { changed: avatarChanged }) } });
   // 本当に外へ出る行（運営者の画面・請求の戻り先・退会など）。デスクトップ版・埋め込みは既定のブラウザーへ、ブラウザー版はこの窓で移る
   const openLink = url => {
-    if (desktopHost() || remoteBridge(window)?.shell === 'desktop' || window.top !== window) openExternalLink(url);
+    if (desktopHost() || window.top !== window) openExternalLink(url);
     else location.assign(url);
   };
   const unmount = mountAppFrame(byId('appFrameMount'), store, {

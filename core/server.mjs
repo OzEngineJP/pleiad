@@ -1226,7 +1226,7 @@ let plusHostsCache = null;
 let plusHostsCacheAt = 0;
 const PLUS_HOSTS_CACHE_TTL_MS = 30_000;
 // デスクトップの「ほかの PC」が開くクラウドのホスト。見るだけ（inspect）は 30 秒覚え、起こす（wake）は毎回取り直す。
-// 中継の URL とホストの鍵は worker の返事に残り、画面へは remote-windows が cloudForScreen で落としてから渡す。
+// 中継の URL とホストの鍵は worker の返事に残り、画面へは remote-hosts が一覧に必要な項目だけを渡す。
 const cloudCache = new Map();
 const workspaceCatalogs = new Map();
 let ownTenant = null; // { uid, row }: ログインした人ごとの、自分の個人のワークスペース
@@ -15838,7 +15838,7 @@ wss.on("connection", (ws, req) => {
     now: Date.now(),
     // 離れた端末への通知を受けられる。古いホストにはこの欄が無く、端末は鍵の登録を送らない
     notify: 1,
-    // 通話モード（/voice-ws）に対応している。この PC の画面・中継越しのペアリング済み端末（スマホ・リモートの窓）・ブラウザー範囲が remote の画面。
+    // 通話モード（/voice-ws）に対応している。この PC の画面・中継越しのペアリング済み端末（スマホ・ほかの PC）・ブラウザー範囲が remote の画面。
     // 鍵はホストが持ったまま（音声だけが中継を通る）。ブラウザー範囲が conversation の画面には出さない（docs/specs/web.md）
     voice: voiceAllowed({ local, via, browserScope }) ? 1 : 0,
     // クラウドの声: チャットはホストの持ち主だけ、通話は組織のメンバー全員（それぞれの券で読む）
@@ -16723,7 +16723,7 @@ wss.on("connection", (ws, req) => {
           // slot: 'windows' は PC 版のプレビューの窓のタブの会話の一覧（{ sessionIds }。一覧ごと置き換え、空なら外す。main は外れない）
           const { sessionId, slot, channelId, threadId, checkEmpty } = msg.args ?? {};
           if (slot === "windows") {
-            // ブラウザー範囲が remote の接続（つなぎ先の画面）では、一覧の会話 1 つずつに main の枠と同じ確かめを当て、通らない会話は落とす。
+            // ブラウザー範囲が remote の接続では、一覧の会話 1 つずつに main の枠と同じ確かめを当て、通らない会話は落とす。
             // 範囲の絞られた接続は入口の browserCommandTarget が断る。ブラウザーでない接続（ホストの画面・ペアリング済み端末）は今までどおり
             const sessionIds = [...new Set((Array.isArray(msg.args?.sessionIds) ? msg.args.sessionIds : [])
               .filter((id) => typeof id === "string" && id && id.length <= 200))].slice(0, WINDOW_SESSIONS_MAX);
@@ -16935,7 +16935,7 @@ wss.on("connection", (ws, req) => {
           await backend.auth.login({
             emit: (ev) => { if (ev?.phase === 'error') told = true; emitGlobal({ ...ev, backend: backend.id, sessionId: null }); },
           }).catch((e) => {
-            // 始めた窓は応答で知るが、ほかの窓（リモートの窓も）はイベントで待ちを畳み、時間切れ・失敗の一文を出す。
+            // 始めた窓は応答で知るが、ほかの窓はイベントで待ちを畳み、時間切れ・失敗の一文を出す。
             // やめたものは失敗として出さない。エージェントが失敗を出さずに投げたもの（Codex・Claude）はここで出す
             if (e?.code === 'CANCELLED') emitGlobal({ type: 'auth', phase: 'cancelled', backend: backend.id, sessionId: null });
             else if (!told) emitGlobal({ type: 'auth', phase: 'error', code: e?.code, message: String(e?.message ?? e), backend: backend.id, sessionId: null });
@@ -16948,7 +16948,7 @@ wss.on("connection", (ws, req) => {
           return reply(true, { supported: true, ...noteAuth(backend.id, await backend.auth.status?.() ?? {}) });
         }
 
-        // 待っているログイン（authLogin）をやめる（設定のカード・初回の案内・会話の失敗の行の［やめる］。リモートの窓からも）。authLogin は CANCELLED の失敗で返る
+        // 待っているログイン（authLogin）をやめる（設定のカード・初回の案内・会話の失敗の行の［やめる］）。authLogin は CANCELLED の失敗で返る
         case "authCancel": {
           const backend = await pickBackend(null, msg.args?.backend);
           if (!backend.auth?.cancel) return reply(true, { supported: false });

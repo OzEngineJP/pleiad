@@ -142,9 +142,6 @@
     }
   },
   "remote": {
-    "windowTitle": "Pleiad — Remote: {{host}}",
-    "overlay": "Remote",
-    "notifyBody": "[{{host}}] {{body}}",
     "hosts": {
       "unknown": "This host is not paired"
     }

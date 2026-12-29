@@ -1,4 +1,4 @@
-import { remoteBridge } from './shell-bridge.mjs';
+import { desktopBridge, remoteBridge } from './shell-bridge.mjs';
 import { conversationMenuTitle, createSideToolOperations, createThreadPresentation, mountConversation } from './generated/react.mjs';
 import { createConversationView } from './conversation-view.mjs';
 import { t, onLanguageChange } from './i18n.mjs';
@@ -380,11 +380,11 @@ export function createReadonlyHistory(dependencies) {
       return add(node);
     };
     const remember = (node, sig, role = null) => { if (sig !== null) rowMeta.set(node, { sig, role }); return node; };
-    // ホストの子の長い会話は末尾だけ運ぶ。省いた分は先頭に 1 行（デスクトップ版は「ホストで開く」で全文へ）
+    // ホストの子の長い会話は末尾だけ運ぶ。省いた分は先頭に 1 行（子の会話を開くと全文へ）
     if (omitted) {
       const note = el('div', 'work-head omitted', t('dialog.work.hostOmitted', { count: omitted.count }));
       if (!remoteBridge(window) && omitted.item?.remoteSessionId) {
-        const open = el('button', 'btn btn-quiet', t('dialog.work.openOnHost'));
+        const open = el('button', 'btn btn-quiet', desktopBridge(window) ? t('timeline.delegate.openChild') : t('dialog.work.openOnHost'));
         open.type = 'button';
         open.onclick = () => openOnHost(omitted.item);
         note.append(open);

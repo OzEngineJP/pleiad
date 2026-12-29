@@ -164,7 +164,7 @@ export function createClientSettings(dependencies) {
   }
 
   // bot のページの記憶の整理の［ログイン］（元の MemorySettings と同じ動き: ログインを始め、設定の案内を開く）。
-  // authLogin はリモートの窓では始めないガードを持つ（web/agent-connections.mjs）
+  // authLogin はスマホのアプリでは始めないガードを持つ（web/agent-connections.mjs）
   function loginMemory(backend) {
     if (!backend) return;
     authLogin(backend);

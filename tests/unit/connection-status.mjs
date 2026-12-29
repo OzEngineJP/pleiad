@@ -3,7 +3,7 @@
 //   - 続けて 2 回開けなかったら HTTP で 1 回確かめ、401 なら再接続をやめて案内に替える（送信は押せない）
 //   - 案内の「再確認」: 「確認しています…」→ 確かめた時刻と結果。通れば開き直し、戻ったら時刻を出す
 //   - サーバーの /auth-check: トークンが合えば 204、合わなければ 401（本物のサーバーを起動する）
-//   - リモートの窓で線が止まった（取り消し・外された・止められた ほか）: 回る印も「再接続しています」も出さず、何が起きたかと次の一手。
+//   - スマホのアプリで線が止まった（取り消し・外された・止められた ほか）: 回る印も「再接続しています」も出さず、何が起きたかと次の一手。
 //     Plus が止まっている（paused）: 待っていることを出す。どちらも開き直さず、線が戻ったら開き直す
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -65,7 +65,7 @@ export default async function (t) {
     s.c.closed();   // 開き直しが 1 回失敗（まだ確かめない）
     t.ok('開けなかったのが 1 回なら確かめない', s.checks.length === 0);
     s.c.setRemoteState('offline');
-    t.ok('リモートの窓で中継につながらない間は、同じ理由の語で書く', s.view.text === '[app.connLostRelay]' && s.view.side === '[app.connLostRelay]');
+    t.ok('スマホのアプリで中継につながらない間は、同じ理由の語で書く', s.view.text === '[app.connLostRelay]' && s.view.side === '[app.connLostRelay]');
     s.c.setRemoteState('host-offline');
     t.ok('ホストがオフラインの間も、同じ理由の語で書く', s.view.text === '[app.connLostHost]' && s.view.side === '[app.connLostHost]');
     s.c.setRemoteState('connected');
@@ -121,7 +121,7 @@ export default async function (t) {
     s.flush();
     t.ok('しばらくして消える', s.view.kind === 'hidden');
   }
-  // ---- リモートの窓で線が止まった: 何が起きたかと次の一手。回る印・「再接続しています」・開き直しは出さない
+  // ---- スマホのアプリで線が止まった: 何が起きたかと次の一手。回る印・「再接続しています」・開き直しは出さない
   for (const state of ['revoked', 'reapprove', 'removed', 'blocked', 'limit', 'update', 'signed-out']) {
     const s = setup();
     s.c.opened(); s.c.ready();
@@ -181,7 +181,7 @@ export default async function (t) {
       hostId: 'host', status: async () => ({ state: 'paused' }),
       onStatus(fn) { notify = fn; },
     } });
-    t.ok('リモート窓の起動時に初期状態を表示する', s.view.kind === 'paused');
+    t.ok('スマホのアプリの起動時に初期状態を表示する', s.view.kind === 'paused');
     notify({ state: 'revoked' });
     t.ok('接続の取り消しを受けると停止理由と次の操作を表示する', s.view.kind === 'stop'
       && s.view.title === '[app.remoteStop.revoked.title]' && s.view.text === '[app.remoteStop.revoked.body]' && s.c.blocksSend());

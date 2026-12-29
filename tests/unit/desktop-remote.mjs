@@ -1,10 +1,7 @@
-import { JSDOM } from 'jsdom';
 import { bootDesktop } from '../lib/desktop-boot.mjs';
 // デスクトップ版の端末（docs/specs/remote-relay.md。issue #14）の、Electron を起こさずに確かめられる部分。
 //   - 窓ごとのオリジンの表（desktop/window-trust.cjs）: 送り元の窓・本体フレーム・オリジン・窓の種類
-//   - 接続とリモートの窓の部品（desktop/remote-hosts.cjs・desktop/remote-windows.cjs）: partition・名前・引数の往復（秘密を入れない）・帯の色・重ねアイコン
-//   - preload の出し分け: リモートの窓に同じ PC のブリッジ（chooseFolder・update・openRemoteHosts・hosts）を出さない
-//   - 画面のバッジ（web/remote-badge.mjs）: plyRemote の有無・状態の添え書き・再試行・この窓を閉じる
+//   - 接続と権限・ページの保持、端末の設定、スマホの帯
 //   - 本体の文言（desktop/i18n.cjs）: desktop の辞書を言語ごとに引く
 import { EventEmitter } from 'node:events';
 import http from 'node:http';
@@ -23,11 +20,10 @@ const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const { createWindowTrust, originOf } = require('../../desktop/window-trust.cjs');
 const rh = require('../../desktop/remote-hosts.cjs');
-const rw = require('../../desktop/remote-windows.cjs');
 const desktopI18n = require('../../desktop/i18n.cjs');
 
 export const name = 'desktop-remote';
-export const title = 'デスクトップ版の端末: 窓ごとの信頼・preload の出し分け・リモートの印';
+export const title = 'デスクトップ版の端末: 窓ごとの信頼・接続・ページの保持';
 
 const HOST_ID = 'abcdefghijklmnopqrstuvwxyz';   // base32（小文字）の 26 字
 
@@ -64,31 +60,30 @@ export default async function (t) {
   {
     const trust = createWindowTrust();
     const local = fakeWindow('http://127.0.0.1:7420/');
-    const remote = fakeWindow('http://127.0.0.1:51001/?token=x');
+    const preview = fakeWindow('http://127.0.0.1:51001/?token=x');
     trust.register(local, { kind: 'local', origin: 'http://127.0.0.1:7420' });
-    trust.register(remote, { kind: 'remote', origin: 'http://127.0.0.1:51001', hostId: HOST_ID });
+    trust.register(preview, { kind: 'preview', origin: 'http://127.0.0.1:51001', hostId: HOST_ID });
     const main = win => ({ sender: win.webContents, senderFrame: win.webContents.mainFrame });
     t.ok('ローカルの窓はローカルの口を通る', trust.find(main(local), ['local'])?.kind === 'local');
-    t.ok('リモートの窓からローカルの口（choose-folder・update）は通らない', trust.find(main(remote), ['local']) === null);
-    t.ok('リモートの窓はリモートの口を通り、どのホストか分かる', trust.find(main(remote), ['remote'])?.hostId === HOST_ID);
-    t.ok('ローカルの窓からリモートの口は通らない', trust.find(main(local), ['remote']) === null);
+    t.ok('プレビューの窓からローカルの口（choose-folder・update）は通らない', trust.find(main(preview), ['local']) === null);
+    t.ok('ローカルの窓からプレビューの口は通らない', trust.find(main(local), ['preview']) === null);
     t.ok('ほかの PC へ の口（hosts-*）を受けるローカルの窓を一覧できる', trust.entries('local').length === 1 && trust.entries('local')[0].window === local);
-    remote.frame.url = 'http://127.0.0.1:51002/';
-    t.ok('リモートの窓が別のポート（別のオリジン）に移っていたら通らない', trust.find(main(remote), ['remote']) === null);
-    remote.frame.url = 'http://127.0.0.1:51001/x';
-    const sub = { sender: remote.webContents, senderFrame: { url: 'http://127.0.0.1:51001/' } };
-    t.ok('埋め込みの枠（本体フレームでない）からは通らない', trust.find(sub, ['remote']) === null);
-    t.ok('表に無い送り元は通らない', trust.find({ sender: {}, senderFrame: {} }, ['local', 'remote']) === null);
-    remote.frame.url = 'http://evil.example/';
-    let threw = false; try { trust.check(main(remote), ['remote']); } catch { threw = true; }
+    preview.frame.url = 'http://127.0.0.1:51002/';
+    t.ok('プレビューの窓が別のポート（別のオリジン）に移っていたら通らない', trust.find(main(preview), ['preview']) === null);
+    preview.frame.url = 'http://127.0.0.1:51001/x';
+    const sub = { sender: preview.webContents, senderFrame: { url: 'http://127.0.0.1:51001/' } };
+    t.ok('埋め込みの枠（本体フレームでない）からは通らない', trust.find(sub, ['preview']) === null);
+    t.ok('表に無い送り元は通らない', trust.find({ sender: {}, senderFrame: {} }, ['local', 'preview']) === null);
+    preview.frame.url = 'http://evil.example/';
+    let threw = false; try { trust.check(main(preview), ['preview']); } catch { threw = true; }
     t.ok('check は通らなければ例外', threw);
-    remote.fire('closed');
-    t.ok('閉じた窓は表から消える', trust.find(main(remote), ['remote']) === null && trust.entries('remote').length === 0);
+    preview.fire('closed');
+    t.ok('閉じた窓は表から消える', trust.find(main(preview), ['preview']) === null && trust.entries('preview').length === 0);
     t.ok('originOf: http はオリジン、file は ? と # を除いた URL、ほかは null',
       originOf('http://127.0.0.1:1/a?b') === 'http://127.0.0.1:1' && originOf('file:///a/b.html?x#y') === 'file:///a/b.html' && originOf('javascript:alert(1)') === null);
   }
 
-  // ---------------------------------------------------------------- リモートの窓の部品
+  // ---------------------------------------------------------------- ホストごとの保存先と状態
   {
     t.ok('partition はホストごと（persist:remote-<hostId>）', rh.partitionFor(HOST_ID) === `persist:remote-${HOST_ID}`);
     let threw = false; try { rh.partitionFor('../x'); } catch { threw = true; }
@@ -97,85 +92,27 @@ export default async function (t) {
       rh.displayName({ label: 'home', hostName: 'desk' }) === 'home' && rh.displayName({ hostName: 'desk' }) === 'desk' && rh.displayName({ hostId: HOST_ID }) === HOST_ID.slice(0, 8));
     t.ok('中継はホスト名だけを出す', rh.relayLabel('https://relay.example.net/path?x') === 'relay.example.net' && rh.relayLabel('nope') === '');
     t.ok('確認コードは 3 桁ずつ', rh.formatCode('482193') === '482 193' && rh.formatCode(12) === '12');
-    {
-      // 帯は塗らない（2026-09-23）。画面が色を送るまでの一瞬も、ローカルの窓と同じ脇の面（tokens.css の --surface-0 / --ink）
-      const { window } = new JSDOM('<style></style>');
-      const { document } = window;
-      document.querySelector('style').textContent = fs.readFileSync(path.join(ROOT, 'web/tokens.css'), 'utf8');
-      const style = window.getComputedStyle(document.documentElement);
-      const light = style.getPropertyValue('--surface-0').trim(), ink = style.getPropertyValue('--ink').trim();
-      window.close();
-      t.ok('リモートの窓の帯の既定の色は脇の面（塗りの --fill-primary ではない）', rw.REMOTE_BAR.light.color === light && rw.REMOTE_BAR.light.symbolColor === ink
-        && rw.REMOTE_BAR.dark.color === '#121318' && !/3a499e|5665cd/i.test(JSON.stringify(rw.REMOTE_BAR)), JSON.stringify(rw.REMOTE_BAR));
-    }
-    t.ok('帯の色は #rrggbb の 2 つだけ', rw.validTitleBarColors({ color: '#3a499e', symbolColor: '#F4F5FF' })?.color === '#3a499e'
-      && rw.validTitleBarColors({ color: 'red', symbolColor: '#fff' }) === null && rw.validTitleBarColors(null) === null);
-    const arg = rw.encodeRemoteArg({ hostId: HOST_ID, hostName: 'desk — ホーム', relay: 'relay.example.net', device: 'thinkpad', token: 'SECRET', url: 'http://127.0.0.1:1/?token=SECRET' });
-    t.ok('preload への引数に秘密（トークン・URL）を入れない', !arg.includes('SECRET'));
-    const back = rw.decodeRemoteArg(['electron', arg]);
-    t.ok('引数は往復する（ホスト名の日本語も）', back?.hostId === HOST_ID && back.hostName === 'desk — ホーム' && back.shell === 'desktop');
-    t.ok('hostId の形でない引数は捨てる', rw.decodeRemoteArg([rw.encodeRemoteArg({ hostId: 'X' })]) === null && rw.decodeRemoteArg(['--pleiad-remote=%E0']) === null);
     const st = rh.publicStatus({ state: 'offline', since: 1, retryAt: 2, closeCode: 1006, port: 5, hostName: 'desk', url: 'x' }, 9);
     t.ok('画面へ渡す状態に内部のもの（port・URL）を入れない', st.state === 'offline' && st.connectedAt === 9 && !('port' in st) && !('url' in st));
     t.ok('状態が無ければ接続中', rh.publicStatus(null).state === 'connecting');
     const row = rh.hostRow({ hostId: HOST_ID, hostName: 'desk', label: '', relayUrl: 'https://r.example/', state: 'revoked', deviceId: 'd1', port: 3 });
     t.ok('一覧の行: 取り消し済みは revoked、deviceId・port は出さない', row.state === 'revoked' && !('deviceId' in row) && !('port' in row) && row.relay === 'r.example');
-    t.ok('--remote-hosts 引数・wantsHostsWindow は廃止済み', !('HOSTS_ARG' in rw) && !('wantsHostsWindow' in rw));
-    const bmp = rw.drawOverlayBitmap(32);
-    const px = (x, y) => [...bmp.subarray((y * 32 + x) * 4, (y * 32 + x) * 4 + 4)];
-    const blue = [...Array(32 * 32).keys()].some(i => bmp[i * 4 + 3] === 255 && bmp[i * 4] > bmp[i * 4 + 2] + 40);
-    t.ok('重ねアイコン: 32×32 の BGRA、角は透明・中は不透明、塗りの色の矢印がある',
-      bmp.length === 32 * 32 * 4 && px(0, 0)[3] === 0 && px(16, 16)[3] === 255 && blue);
   }
 
   // ---------------------------------------------------------------- preload の出し分け
   {
-    const info = { hostId: HOST_ID, hostName: 'desk', relay: 'relay.example.net', device: 'thinkpad' };
-    const remote = runPreload('remote-preload.cjs', ['electron', rw.encodeRemoteArg(info)]);
-    const pd = remote.exposed.plyDesktop, pr = remote.exposed.plyRemote;
-    t.ok('リモートの新旧名には同じ制限付きの機能だけを渡す',
-      remote.exposed.pleiadDesktop === pd && remote.exposed.pleiadRemote === pr && Object.keys(remote.exposed).length === 4);
-    t.ok('リモートの窓: plyRemote にホストの名前（引数の読み方は decodeRemoteArg と同じ）', pr?.hostId === HOST_ID && pr.hostName === 'desk' && pr.relay === 'relay.example.net' && pr.shell === 'desktop');
-    t.ok('リモートの窓: 同じ PC のブリッジ（chooseFolder・update・onUpdate・openRemoteHosts・hosts・hostConnections）を出さない',
-      pd && !('chooseFolder' in pd) && !('update' in pd) && !('onUpdate' in pd) && !('openRemoteHosts' in pd) && !('hosts' in pd) && !('hostConnections' in pd));
-    t.ok('リモートの窓: 通話の画面共有の口（callShare）を出さない（ホストが配るコードに、この PC の画面の一覧と取り込みを渡さない）',
-      !('callShare' in pd) && !('callShare' in pr));
-    t.ok('リモートの窓: 窓の枠・帯の色・完了通知は出す', pd.platform === 'win32' && typeof pd.setTitleBar === 'function' && typeof pd.notifyCompletion === 'function' && typeof pd.onNotificationClick === 'function');
-    const pw = pd.previewWindows ?? {};
-    t.ok('リモートの窓: プレビューの窓の口は、タブの行き来・ページの頼み・AI のブラウザーの映像の中継（chrome*）だけ',
-      Object.keys(pw).sort().join() === 'chromeDrop,chromeHeld,chromeSend,chromeSync,onChromeRequest,onNotice,onPageRequest,onPanelHot,onReceive,onSessions,open,pageReply,panelDrag,panelDrop,panelStrip,sessions'
-      && Object.values(pw).every(v => typeof v === 'function'), Object.keys(pw).join());
-    {
-      // 映像の中継の口は、手元の窓と同じ IPC の名前（送り元と触れるタブは main が確かめる。desktop/preview-windows.cjs）
-      const sentBefore = remote.sent.length, invokedBefore = remote.invoked.length;
-      pw.chromeSend({ sessionId: 's1', message: { type: 'frame' } }); pw.chromeDrop({ sessionId: 's1' }); pw.chromeSync(); pw.chromeHeld();
-      t.ok('リモートの窓: 映像の中継の口は preview-chrome-* の IPC だけを使う',
-        remote.sent.slice(sentBefore).map(s => s[0]).join() === 'pleiad:preview-chrome-send,pleiad:preview-chrome-drop,pleiad:preview-chrome-sync'
-        && remote.invoked.slice(invokedBefore).map(s => s[0]).join() === 'pleiad:preview-chrome-held');
-      remote.sent.length = sentBefore; remote.invoked.length = invokedBefore;
-    }
-    pd.setTitleBar({ color: '#3a499e', symbolColor: '#f4f5ff' });
-    pd.notifyCompletion({ sessionId: 's' });
-    pr.closeWindow(); pr.retry(); pr.status();
-    t.ok('リモートの窓の IPC はリモート用の口だけ',
-      remote.sent.map(s => s[0]).join() === 'pleiad:remote-title-bar,pleiad:remote-close'
-      && remote.invoked.map(s => s[0]).join() === 'pleiad:remote-notify-completion,pleiad:remote-retry,pleiad:remote-status');
-    t.ok('引数が無い・壊れた窓には何も出さない',
-      Object.keys(runPreload('remote-preload.cjs', []).exposed).length === 0
-      && Object.keys(runPreload('remote-preload.cjs', ['--pleiad-remote={bad']).exposed).length === 0
-      && Object.keys(runPreload('remote-preload.cjs', [rw.encodeRemoteArg({ hostId: 'NOPE' })]).exposed).length === 0);
     const local = runPreload('preload.cjs');
     t.ok('ローカルの新旧名に同じ機能を渡し、リモート用は公開しない',
       local.exposed.pleiadDesktop === local.exposed.plyDesktop && Object.keys(local.exposed).length === 2);
     t.ok('窓の前面状態は窓ごとに一度だけ購読する',
-      [local, remote].every(w => w.listeners['pleiad:window-front-changed']?.length === 1));
+      local.listeners['pleiad:window-front-changed']?.length === 1);
     const hosts = local.exposed.plyDesktop?.hosts;
     const hostConns = local.exposed.plyDesktop?.hostConnections;
-    t.ok('ローカルの窓: 同じ PC のブリッジと ほかの PC へ・ホストごとの口を出し、plyRemote・旧窓入口は出さない',
+    t.ok('ローカルの窓: 同じ PC のブリッジと ほかの PC へ・ホストごとの口を出し、plyRemoteは出さない',
       typeof local.exposed.plyDesktop?.chooseFolder === 'function' && typeof local.exposed.plyDesktop.update === 'function'
-      && !('openRemoteHosts' in local.exposed.plyDesktop) && !('openRemoteSession' in local.exposed.plyDesktop) && !('plyRemote' in local.exposed)
-      && ['init', 'list', 'pair', 'cancelPair', 'open', 'rename', 'remove', 'onCode', 'onChange'].every(k => typeof hosts?.[k] === 'function')
-      && !('openCloud' in (hosts ?? {})) && !('onOpen' in (hosts ?? {}))
+      && !('plyRemote' in local.exposed)
+      && ['init', 'list', 'pair', 'cancelPair', 'rename', 'remove', 'onCode', 'onChange'].every(k => typeof hosts?.[k] === 'function')
+      && !('open' in hosts) && !('openCloud' in (hosts ?? {})) && !('onOpen' in (hosts ?? {}))
       && ['open', 'close', 'http', 'onStatus'].every(k => typeof hostConns?.[k] === 'function'));
     hosts.pair('pleiad://pair?x');
     t.ok('ペアリングの口', local.invoked.map(s => s[0]).join() === 'pleiad:hosts-pair');
@@ -207,8 +144,6 @@ export default async function (t) {
     };
     t.ok('plyRemote が無ければ描かない（ローカルの窓・ブラウザー版）', setupHostBar({ remote: undefined, doc: mkDoc() }) === null && remoteInfo({}) === null);
     t.ok('殻の名前が空ならホストの申告名へ退き、それも無ければ従来どおり短い id', remoteHostDisplay({ hostId: HOST_ID, hostName: '' }, 'desk') === 'desk' && remoteHostDisplay({ hostId: HOST_ID, hostName: '' }) === HOST_ID.slice(0, 8));
-    t.ok('デスクトップの窓ではモバイルの帯を描かない',
-      setupHostBar({ remote: { hostId: HOST_ID, hostName: 'desktop-home', shell: 'desktop' }, doc: mkDoc() }) === null);
     t.ok('知らない状態は接続中として扱う', badgeView(remoteInfo({ hostId: HOST_ID, hostName: 'desktop-home' }), { state: 'weird' }).state === 'connected');
     for (const state of ['reapprove', 'removed', 'blocked', 'limit', 'update', 'signed-out', 'paused']) {
       const v = badgeView(remoteInfo({ hostId: HOST_ID, hostName: 'desktop-home' }), { state });
@@ -302,20 +237,17 @@ export default async function (t) {
     t.ok('通常のサーバー版にはデスクトップの通知を送らない', sent.length === 5);
   }
 
-  // ---------------------------------------------------------------- タスクバーの重ねアイコン（close で外す・複数窓の維持）
+  // ---------------------------------------------------------------- ホストへの接続
   {
     const hostId1 = HOST_ID;
     const hostId2 = 'bcdefghijklmnopqrstuvwxyza';
-    const setupHarness = ({ platform = 'win32', plusUse = true, workerRequest = null, cloudHostId = null, customPort = null, extraDeps = {} } = {}) => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-desktop-remote-overlay-'));
+    const setupHarness = ({ plusUse = true, workerRequest = null, cloudHostId = null, customPort = null, extraDeps = {} } = {}) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-desktop-remote-'));
       const remoteDir = path.join(dir, 'remote-hosts-dev');
       fs.mkdirSync(remoteDir, { recursive: true });
       fs.writeFileSync(path.join(remoteDir, 'settings.json'), JSON.stringify({ plus: { use: plusUse }, ...(cloudHostId ? { cloudHostId } : {}) }));
 
-      const timeline = [];
-      const createdWindows = [];
       const ipcHandles = new Map();
-      const ipcListeners = new Map();
       let nextPort = 52001;
       const ports = new Map();
       const portOf = id => {
@@ -328,52 +260,20 @@ export default async function (t) {
         { hostId: 'zzzzzzzzzzzzzzzzzzzzzzzzzz', hostName: 'plus-pc', relayUrl: 'https://relay.example.net', via: 'plus', port: portOf('plus-pc'), state: 'connected' },
       ];
       let removed = new Set();
-      let loadQueue = null;
-      const retries = [];
-
       class FakeWindow extends EventEmitter {
         constructor(opts = {}) {
           super();
-          this.label = opts._label || `remote#${createdWindows.length + 1}`;
           this._destroyed = false;
-          this.overlayCalls = [];
           this.webContents = new EventEmitter();
           this.webContents.mainFrame = { url: opts._url || 'about:blank' };
-          this.webContents.setWindowOpenHandler = handler => { this.openLink = handler; };
-          this.webContents.session = { setPermissionRequestHandler: () => {} };
           this.webContents.send = () => {};
-          this.webContents.reload = () => {};
           this.webContents.isDestroyed = () => this._destroyed;
-          if (!opts._local) createdWindows.push(this);
         }
         isDestroyed() { return this._destroyed; }
-        isMinimized() { return false; }
-        removeMenu() {}
-        show() {}
-        focus() {}
-        setTitle() {}
-        setTitleBarOverlay() {}
-        setOverlayIcon(overlay, description) {
-          this.overlayCalls.push({ overlay, description, destroyed: this._destroyed });
-          timeline.push({ label: this.label, hasIcon: overlay !== null, description, destroyed: this._destroyed });
-        }
-        loadURL(u) {
-          this.webContents.mainFrame.url = u;
-          if (loadQueue) return new Promise(resolve => loadQueue.push(resolve));
-          return Promise.resolve();
-        }
-        close() {
-          if (this._destroyed) return;
-          let prevented = false;
-          this.emit('close', { preventDefault() { prevented = true; } });
-          if (prevented) return;
-          this._destroyed = true;
-          this.emit('closed');
-        }
       }
 
       const trust = createWindowTrust();
-      const localWin = new FakeWindow({ _local: true, _label: 'local', _url: 'http://127.0.0.1:7420/' });
+      const localWin = new FakeWindow({ _url: 'http://127.0.0.1:7420/' });
       trust.register(localWin, { kind: 'local', origin: 'http://127.0.0.1:7420' });
 
       const closedHosts = [];
@@ -393,7 +293,6 @@ export default async function (t) {
           const port = customPort?.(id) ?? portOf(id);
           return { port, token: `tok-${id}`, url: `http://127.0.0.1:${port}/?token=tok-${id}`, status: { state: 'connected' } };
         },
-        retry(id) { retries.push({ line: 'link', id }); },
         async close(id) { closedHosts.push(id); },
         async disconnect() {},
         async remove(id) { removed.add(id); },
@@ -403,41 +302,25 @@ export default async function (t) {
       const deps = {
         app: { getPath: () => dir, getAppPath: () => dir, isPackaged: false, getVersion: () => '1.2.3', on() {}, setUserTasks() {} },
         dir: remoteDir,
-        platform,
-        BrowserWindow: FakeWindow,
         session: { fromPartition: () => ({ setPermissionRequestHandler() {}, cookies: { async set() {} } }) },
         ipcMain: {
           handle: (ch, fn) => ipcHandles.set(ch, fn),
-          on: (ch, fn) => ipcListeners.set(ch, fn),
         },
-        nativeImage: { createFromBitmap: (buf, size) => ({ kind: 'overlay', size, bytes: buf.length }) },
-        nativeTheme: { shouldUseDarkColors: false, on() {} },
-        Notification: class {},
-        Menu: { buildFromTemplate: () => ({}) },
         safeStorage: {},
         trust,
-        icon: 'icon.png',
-        external: () => {},
         createDevice: () => fakeDevice,
         workerRequest,
-        onLoopPrompt: async () => 'restart',
-        onRestart: async () => {},
-        isQuitting: () => false,
         ...extraDeps,
       };
-      const rwInstance = rw.createRemoteWindows(deps);
-      const hosts = rh.createRemoteHosts({ ...deps, remoteWindows: rwInstance });
+      const hosts = rh.createRemoteHosts(deps);
       hosts.attach();
-      rwInstance.attach(hosts);
 
       const senderOf = win => ({ sender: win.webContents, senderFrame: win.webContents.mainFrame });
       const invokeIpc = (ch, win, ...args) => ipcHandles.get(ch)(senderOf(win), ...args);
-      const sendIpc = (ch, win, ...args) => ipcListeners.get(ch)(senderOf(win), ...args);
 
       return {
-        dir, localWin, createdWindows, timeline, hosts, rwInstance, invokeIpc, sendIpc, retries,
+        dir, localWin, hosts, invokeIpc,
         ipcHandles, trust, closedHosts, deviceEmitter, admitted,
-        deferLoads: () => { loadQueue = []; return () => { const q = loadQueue; loadQueue = null; q.forEach(fn => fn()); }; },
         cleanup: () => fs.rmSync(dir, { recursive: true, force: true }),
       };
     };
@@ -484,78 +367,11 @@ export default async function (t) {
       try {
         const { hosts } = await h.invokeIpc('pleiad:hosts-list', h.localWin);
         t.ok('クラウドのホストも Plus のホストの一覧に出す（1 画面から選べる）', hosts.some(row => row.hostId === hostId1) && hosts.some(row => row.hostId === hostId2), JSON.stringify(hosts));
-        t.ok('登録済みのクラウドの行には cloud の印が残り、設定の「開く」が起こす対象を分かる', hosts.find(row => row.hostId === hostId1)?.cloud === true, JSON.stringify(hosts));
-        t.ok('クラウド専用の窓開く・Jump/Dock IPC は登録しない',
-          !h.ipcHandles.has('pleiad:hosts-open-cloud') && !h.ipcHandles.has('pleiad:open-remote-hosts') && !h.ipcHandles.has('pleiad:open-remote-session'));
-        const plusOpen = await h.invokeIpc('pleiad:hosts-open', h.localWin, 'zzzzzzzzzzzzzzzzzzzzzzzzzz');
-        t.ok('Plus ホストも移行措置の別窓で開ける', plusOpen?.ok === true && h.createdWindows.length === 1
-          && h.createdWindows[0].webContents.mainFrame.url.includes('token=tok-zzzzzzzzzzzzzzzzzzzzzzzzzz'), JSON.stringify(plusOpen));
+        t.ok('登録済みのクラウドの行には cloud の印が残る', hosts.find(row => row.hostId === hostId1)?.cloud === true, JSON.stringify(hosts));
         await h.invokeIpc('pleiad:hosts-set-plus-use', h.localWin, false);
         const saved = JSON.parse(fs.readFileSync(path.join(h.dir, 'remote-hosts-dev', 'settings.json'), 'utf8'));
         t.ok('公式の中継のスイッチを変えてもクラウドのホストの id は残る', saved.cloudHostId === hostId1 && saved.plus.use === false, JSON.stringify(saved));
       } finally { h.cleanup(); }
-    }
-
-    // 1a-0a. 自前の中継の PC では、クラウドの状態を尋ねずに別窓を開く（Plus の失敗や遅さで止めない）
-    {
-      const calls = [];
-      let releaseCloud = null;
-      const cloudRequest = new Promise(resolve => { releaseCloud = resolve; });
-      const h = setupHarness({ workerRequest: kind => {
-        calls.push(kind);
-        if (kind === 'plus-cloud') return cloudRequest;
-        return Promise.resolve(null);
-      } });
-      try {
-        let opened = null;
-        const opening = h.invokeIpc('pleiad:hosts-open', h.localWin, hostId1).then(r => { opened = r; });
-        await new Promise(resolve => setImmediate(resolve));
-        await new Promise(resolve => setImmediate(resolve));
-        t.ok('自前の中継の PC はクラウドの状態を待たずに開ける', opened?.ok === true && h.createdWindows.length === 1, JSON.stringify(opened));
-        t.ok('自前の中継の PC を開くときは plus-cloud を呼ばない', !calls.includes('plus-cloud'), JSON.stringify(calls));
-        releaseCloud({ cloud: { visible: false } });
-        await opening;
-      } finally {
-        releaseCloud({ cloud: { visible: false } });
-        h.cleanup();
-      }
-    }
-
-    // 1a-0c. リモートの窓の権限はマイクだけ。カメラと画面の取り込みは、本体の画面からでも許さない（ホストが配るコードが動くため）
-    {
-      const outside = [];
-      const permissionHandlers = [];
-      const displayHandlers = [];
-      const h = setupHarness({ extraDeps: {
-        external: url => outside.push(url),
-        session: { fromPartition: () => ({
-          setPermissionRequestHandler: fn => permissionHandlers.push(fn),
-          setDisplayMediaRequestHandler: fn => displayHandlers.push(fn),
-        }) },
-      } });
-      try {
-        const opened = await h.invokeIpc('pleiad:hosts-open', h.localWin, hostId1);
-        const win = h.createdWindows[0];
-        const handler = permissionHandlers[0];
-        for (const url of ['https://example.org/', 'http://localhost/', win.webContents.mainFrame.url, 'file:///bad']) {
-          t.ok('別窓を作らない', win.openLink({ url }).action === 'deny');
-        }
-        t.ok('Web だけを外部に送る', outside.join() === 'https://example.org/');
-
-        const ask = (permission, mediaTypes, contents = win.webContents, requestingUrl = win.webContents.mainFrame.url) => new Promise(resolve => handler(contents, permission, resolve, {
-          isMainFrame: true, requestingUrl, mediaTypes,
-        }));
-        t.ok('クリップボードは同じホストの origin の窓の view にも通す', await ask('clipboard-sanitized-write') && await ask('clipboard-sanitized-write', [], h.localWin.webContents));
-        t.ok('クリップボードは別の origin・メインフレーム以外には通さない', !(await ask('clipboard-sanitized-write', [], win.webContents, 'https://example.org/'))
-          && !(await new Promise(resolve => handler(win.webContents, 'clipboard-sanitized-write', resolve, { isMainFrame: false, requestingUrl: win.webContents.mainFrame.url, mediaTypes: [] }))));
-        t.ok('マイクは本人の窓だけ（プレビューの view には通さない）', await ask('media', ['audio']) && !(await ask('media', ['audio'], h.localWin.webContents)));
-        t.ok('リモートの窓: 本体の画面のマイクは許す', opened?.ok === true && typeof handler === 'function' && await ask('media', ['audio']) === true, JSON.stringify(opened));
-        t.ok('リモートの窓: カメラは許さない（カメラだけでも、マイクと一緒でも）', await ask('media', ['video']) === false && await ask('media', ['audio', 'video']) === false);
-        t.ok('リモートの窓: 画面の取り込み（media で種類が空）は許さない', await ask('media', []) === false);
-        t.ok('リモートの窓: 画面の取り込みの口（setDisplayMediaRequestHandler）を付けない', displayHandlers.length === 0);
-      } finally { h.cleanup(); }
-      const { remote } = await bootDesktop();
-      t.ok('リモートに画面共有を渡さない', !remote.callShare && !remote.desktopCapturer);
     }
 
     // 1a-0d. worker が混んでいて券の返事が main の待ちに届かないときは、ログで見分けられる（main の時間切れは code を持たない）
@@ -586,27 +402,6 @@ export default async function (t) {
         t.ok('worker が返事をしない券の要求は code=worker-timeout でログに出る',
           lines.includes('remote device: ticket failed state=offline status=- code=worker-timeout'), JSON.stringify(lines));
       } finally { link?.stop(); h.cleanup(); }
-    }
-
-    // 1a-0b. 設定の「開く」は人の操作なので、止まっているクラウドは起こしてから別窓を開く
-    {
-      const calls = [];
-      const h = setupHarness({ cloudHostId: hostId1, workerRequest: async (kind, args) => {
-        calls.push([kind, args?.op]);
-        if (kind === 'plus-hosts') return { ok: true, hosts: [{ hostId: hostId1, kind: 'cloud', online: false }] };
-        if (kind === 'plus-cloud') return { cloud: args?.op === 'wake'
-          ? { visible: true, state: 'running', relayHostId: hostId1, relayHostKey: 'K'.repeat(43), relayUrl: 'https://relay.example.net' }
-          : { visible: true, state: 'stopped', reason: null } };
-        if (kind === 'plus-token') return { ok: true, idToken: 'id-token', uid: 'u-1' };
-        return null;
-      } });
-      try {
-        const opened = await h.invokeIpc('pleiad:hosts-open', h.localWin, hostId1);
-        t.ok('止まっているクラウドは、設定の「開く」で起こして許可を済ませてから別窓を開く',
-          opened?.ok === true && calls.some(([kind, op]) => kind === 'plus-cloud' && op === 'wake')
-          && h.admitted.some(input => input.hostId === hostId1) && h.createdWindows.length === 1,
-          JSON.stringify({ opened, calls, admitted: h.admitted }));
-      } finally { h.cleanup(); }
     }
 
     // 1a. 止まっているクラウドのホストは、人が開いたときだけ起こす（お金）
@@ -922,133 +717,6 @@ export default async function (t) {
       }
     }
 
-    // 1b. 一覧の push は、開いている窓のホストを windowOpen 付きで送る（後でよいもの 3）
-    {
-      const sent = [];
-      const h = setupHarness();
-      h.localWin.webContents.send = (channel, payload) => sent.push({ channel, payload });
-      try {
-        await h.rwInstance.openHost(hostId1);
-        h.deviceEmitter.emit('agent-state');
-        await new Promise(resolve => setTimeout(resolve, 300));
-        const changed = sent.filter(item => item.channel === 'pleiad:hosts-changed').at(-1)?.payload;
-        const opened = changed?.hosts.find(row => row.hostId === hostId1);
-        const closed = changed?.hosts.find(row => row.hostId === hostId2);
-        t.ok('一覧の push は、開いている窓のホストを windowOpen: true で送る', opened?.windowOpen === true && closed?.windowOpen === false,
-          JSON.stringify(changed?.hosts));
-      } finally { h.cleanup(); }
-    }
-
-    // 1. 1 枚だけ開いて閉じると、閉じる窓とローカルの窓で印を外す
-    {
-      const h = setupHarness();
-      try {
-        await h.rwInstance.openHost(hostId1);
-        const w1 = h.createdWindows[0];
-        t.ok('単一のリモート窓: 開いた時に重ねアイコンを付ける',
-          w1.overlayCalls.length >= 1 && w1.overlayCalls.at(-1).overlay !== null && w1.overlayCalls.at(-1).description === 'リモート',
-          JSON.stringify(w1.overlayCalls));
-        w1.close();
-        t.ok('単一のリモート窓: 閉じる時に壊れる前に setOverlayIcon(null, "") で外し、ローカルの窓からも外す',
-          w1.overlayCalls.at(-1).overlay === null && w1.overlayCalls.at(-1).description === '' && w1.overlayCalls.at(-1).destroyed === false
-          && h.localWin.overlayCalls.at(-1)?.overlay === null && h.localWin.overlayCalls.at(-1)?.description === '',
-          JSON.stringify(h.timeline));
-      } finally { h.cleanup(); }
-    }
-
-    // 2. 2 枚開いて 1 枚だけ閉じると、閉じた窓で外した後に残りのリモート窓へ付け直し、最後を閉じたときだけローカルからも外す
-    {
-      const h = setupHarness();
-      try {
-        await h.rwInstance.openHost(hostId1);
-        await h.rwInstance.openHost(hostId2);
-        const [w1, w2] = h.createdWindows;
-        const lenBeforeClose = h.timeline.length;
-        w1.close();
-        const afterFirstClose = h.timeline.slice(lenBeforeClose);
-        const clearIdx = afterFirstClose.findIndex(e => e.label === w1.label && e.hasIcon === false && e.destroyed === false);
-        const reapplyIdx = afterFirstClose.findIndex(e => e.label === w2.label && e.hasIcon === true && e.destroyed === false);
-        t.ok('複数窓で 1 枚だけ閉じた: 閉じる窓を外したあとに残りの窓の印を付け直し、ローカルからは外さない',
-          clearIdx !== -1 && reapplyIdx > clearIdx && h.localWin.overlayCalls.length === 0,
-          JSON.stringify(afterFirstClose));
-
-        const lenBeforeSecondClose = h.timeline.length;
-        w2.close();
-        const afterSecondClose = h.timeline.slice(lenBeforeSecondClose);
-        t.ok('最後のリモート窓を閉じた: その窓とローカルの窓の両方で印を外す',
-          afterSecondClose.some(e => e.label === w2.label && e.hasIcon === false && e.destroyed === false)
-          && afterSecondClose.some(e => e.label === 'local' && e.hasIcon === false && e.destroyed === false),
-          JSON.stringify(afterSecondClose));
-      } finally { h.cleanup(); }
-    }
-
-    // 窓の「再試行」(pleiad:remote-retry) は、窓と AI の口が使うそのホストの 1 本の線を張り直す
-    {
-      const h = setupHarness();
-      try {
-        await h.rwInstance.openHost(hostId1);
-        const w1 = h.createdWindows[0];
-        await h.invokeIpc('pleiad:remote-retry', w1);
-        t.ok('窓の再試行で、そのホストの線（窓と AI の口が共有する 1 本）を 1 回だけ張り直す',
-          h.retries.length === 1 && h.retries[0].line === 'link' && h.retries[0].id === hostId1,
-          JSON.stringify(h.retries));
-      } finally { h.cleanup(); }
-    }
-
-    // 3. バッジの閉じる・ホスト削除・Plus をオフの全経路で close を通して外れる
-    {
-      const h1 = setupHarness();
-      try {
-        await h1.rwInstance.openHost(hostId1);
-        const w1 = h1.createdWindows[0];
-        h1.sendIpc('pleiad:remote-close', w1);
-        t.ok('バッジの「この窓を閉じる」(pleiad:remote-close) でも外れる',
-          w1.isDestroyed() && w1.overlayCalls.at(-1)?.overlay === null && h1.localWin.overlayCalls.at(-1)?.overlay === null);
-      } finally { h1.cleanup(); }
-
-      const h2 = setupHarness();
-      try {
-        await h2.rwInstance.openHost(hostId1);
-        const w2 = h2.createdWindows[0];
-        await h2.invokeIpc('pleiad:hosts-remove', h2.localWin, hostId1, 'own');
-        t.ok('設定のホスト削除 (pleiad:hosts-remove) でも外れる',
-          w2.isDestroyed() && w2.overlayCalls.at(-1)?.overlay === null && h2.localWin.overlayCalls.at(-1)?.overlay === null);
-      } finally { h2.cleanup(); }
-    }
-
-    // 4. 読み込み途中や ready-to-show 前に閉じ始めた窓には後から印を付け直さない
-    {
-      const h = setupHarness();
-      try {
-        const resolveLoads = h.deferLoads();
-        const openP = h.rwInstance.openHost(hostId1);
-        await new Promise(r => setTimeout(r, 10));
-        const w1 = h.createdWindows[0];
-        w1.emit('close', { preventDefault() {} });
-        const countAtClose = w1.overlayCalls.length;
-        w1.emit('ready-to-show');
-        resolveLoads();
-        await openP;
-        t.ok('close 発火後に ready-to-show / loadURL 完了が来ても印を付け直さない',
-          w1.overlayCalls.length === countAtClose && w1.overlayCalls.at(-1)?.overlay === null,
-          JSON.stringify(w1.overlayCalls));
-        w1._destroyed = true;
-        w1.emit('closed');
-      } finally { h.cleanup(); }
-    }
-
-    // 5. macOS / Linux では重ねアイコンを付け外ししない
-    for (const plat of ['darwin', 'linux']) {
-      const h = setupHarness({ platform: plat });
-      try {
-        await h.rwInstance.openHost(hostId1);
-        const w1 = h.createdWindows[0];
-        w1.emit('ready-to-show');
-        w1.close();
-        t.ok(`${plat} では setOverlayIcon を呼ばない`,
-          w1.overlayCalls.length === 0 && h.localWin.overlayCalls.length === 0);
-      } finally { h.cleanup(); }
-    }
     // 6. ホストごとの口（pleiad:host-connection-open / close / http）の信頼検査・他オリジン／iframe 遮断・HTTP 中継・プロキシ共有
     {
       const seenReqs = [];
@@ -1096,13 +764,6 @@ export default async function (t) {
         t.ok('ローカル窓の中の iframe（サブフレーム）からは open / http / close いずれも取れない',
           blockedIframeOpen && blockedIframeHttp && blockedIframeClose);
 
-        // リモートの窓からも取れない
-        await h.rwInstance.openHost(hostId1);
-        const remoteWin = h.createdWindows[0];
-        let blockedRemoteWin = false;
-        try { await h.invokeIpc('pleiad:host-connection-open', remoteWin, hostId1); } catch { blockedRemoteWin = true; }
-        t.ok('リモートの窓からは host-connection-open が取れない', blockedRemoteWin);
-
         // main 経由の HTTP 中継: Cookie と Sec-Fetch-Site を付け、set-cookie を落として返す
         const res = await h.invokeIpc('pleiad:host-connection-http', h.localWin, hostId1, { path: '/file-preview?path=a.md', method: 'GET', headers: { accept: 'application/json' } });
         const body = JSON.parse(Buffer.from(res.bodyBase64, 'base64').toString('utf8'));
@@ -1128,38 +789,32 @@ export default async function (t) {
           && sentStatus[0].status.migrated === true && !('port' in sentStatus[0].status) && !('url' in sentStatus[0].status),
           JSON.stringify(sentStatus));
 
-        // 参照共有: リモートの窓が開いている間に host-connection-close してもプロキシを閉じず、両方閉じて初めて閉じる
         await h.invokeIpc('pleiad:host-connection-close', h.localWin, hostId1);
-        t.ok('リモートの窓が開いている間は host-connection-close でもプロキシを閉じない', !h.closedHosts.includes(hostId1));
-        remoteWin.close();
-        t.ok('リモートの窓も閉じたらプロキシを閉じる', h.closedHosts.includes(hostId1));
       } finally {
         await new Promise(resolve => proxyStub.close(resolve));
         h.cleanup();
       }
     }
 
-    // 主の画面が接続を手放した後も、別窓とページは同じ口を最後まで使える。
-    for (const windowFirst of [true, false]) {
+    // 主の画面の接続とページのタブをどちらから閉じても、残る側が接続を保つ。
+    for (const connectionFirst of [true, false]) {
       const tabs = new Set();
       const h = setupHarness({ extraDeps: { pageTabs: { shows: id => tabs.has(id), drop: id => tabs.delete(id) } } });
       try {
         await h.invokeIpc('pleiad:host-connection-open', h.localWin, hostId1);
         const page = await h.hosts.pages.prepare(hostId1);
         tabs.add(hostId1);
-        await h.rwInstance.openHost(hostId1);
-        const win = h.createdWindows[0];
-        t.ok('窓とページの配信元が同じ', page && page.origin === new URL(win.webContents.mainFrame.url).origin);
-        await h.invokeIpc('pleiad:host-connection-close', h.localWin, hostId1);
         const closePage = () => { tabs.delete(hostId1); h.hosts.releasePages(hostId1); };
-        if (windowFirst) {
-          win.close();
-          t.ok('窓を先に閉じてもページが残る', !h.closedHosts.length && h.hosts.pages.context(hostId1)?.origin === page.origin);
+        const closeConnection = () => h.invokeIpc('pleiad:host-connection-close', h.localWin, hostId1);
+        if (connectionFirst) {
+          await closeConnection();
+          t.ok('接続を先に手放してもページが残る', !h.closedHosts.length && h.hosts.pages.context(hostId1)?.origin === page.origin);
           closePage();
         } else {
           closePage();
-          t.ok('ページを先に閉じても窓から状態を読める', (await h.invokeIpc('pleiad:remote-status', win)).state === 'connected' && !h.closedHosts.length);
-          win.close();
+          await new Promise(resolve => setImmediate(resolve));
+          t.ok('ページを先に閉じても主の画面の接続が残る', !h.closedHosts.length);
+          await closeConnection();
         }
         await new Promise(resolve => setImmediate(resolve));
         t.ok('最後の持ち主が閉じたときに一度だけ解放', h.closedHosts.length === 1 && h.closedHosts[0] === hostId1);
@@ -1173,22 +828,17 @@ export default async function (t) {
         for (const id of [hostId1, hostId2]) {
           await h.invokeIpc('pleiad:host-connection-open', h.localWin, id);
           await h.hosts.pages.prepare(id);
-          await h.rwInstance.openHost(id);
         }
         const resumed = [];
-        for (const win of [h.localWin, ...h.createdWindows]) {
-          win.webContents.send = channel => { if (channel === 'pleiad:host-connection-resume') resumed.push(win); };
-        }
+        h.localWin.webContents.send = channel => { if (channel === 'pleiad:host-connection-resume') resumed.push(h.localWin); };
         h.hosts.resume();
         t.ok('復帰を主の画面だけに知らせる', resumed.length === 1 && resumed[0] === h.localWin);
-        let reloads = 0;
-        h.createdWindows[0].webContents.reload = () => reloads++;
         h.deviceEmitter.emit('status', { hostId: hostId1, state: 'revoked' });
-        t.ok('取り消されたホストだけページを閉じて窓を読み直す', reloads === 1 && dropped.length === 1 && dropped[0] === hostId1
+        t.ok('取り消されたホストだけページを閉じる', dropped.length === 1 && dropped[0] === hostId1
           && !h.hosts.pages.context(hostId1) && h.hosts.pages.context(hostId2));
         const removed = await h.invokeIpc('pleiad:hosts-remove', h.localWin, hostId2, 'own');
-        t.ok('登録を外したホストだけページと窓を閉じる', removed.ok && dropped.length === 2 && dropped[1] === hostId2
-          && !h.hosts.pages.context(hostId2) && h.createdWindows[1].isDestroyed() && !h.createdWindows[0].isDestroyed());
+        t.ok('登録を外したホストだけページを閉じる', removed.ok && dropped.length === 2 && dropped[1] === hostId2
+          && !h.hosts.pages.context(hostId2));
       } finally { h.cleanup(); }
     }
 
@@ -1233,23 +883,7 @@ export default async function (t) {
       }
     }
 
-    // 8. 開いている途中のリモートの窓のプロキシは、画面の口を閉じても閉じない
-    {
-      const h = setupHarness();
-      try {
-        const resolveLoads = h.deferLoads();
-        const openP = h.rwInstance.openHost(hostId1);
-        await new Promise(r => setTimeout(r, 10));
-        await h.invokeIpc('pleiad:host-connection-open', h.localWin, hostId1);
-        await h.invokeIpc('pleiad:host-connection-close', h.localWin, hostId1);
-        t.ok('リモートの窓を開いている途中は host-connection-close でもプロキシを閉じない', !h.closedHosts.includes(hostId1), JSON.stringify(h.closedHosts));
-        resolveLoads();
-        await openP;
-        h.createdWindows[0]?.close();
-      } finally { h.cleanup(); }
-    }
-
-    // 9〜12. U-3-2b の後始末: 画面が pagehide で閉じに来ない経路の解放・失敗文・createHostWindow の失敗経路
+    // 9〜12. U-3-2b の後始末: 画面が pagehide で閉じに来ない経路の解放・失敗文
     {
       /** 信頼済みの手元の窓をもう 1 枚足す（webContents は EventEmitter。Electron の webContents と同じく destroyed・did-start-navigation などを発する） */
       const addLocal = h => {
@@ -1263,14 +897,14 @@ export default async function (t) {
       /** 窓が消える（Electron は webContents に destroyed を発してから isDestroyed が true になる） */
       const destroy = win => { win._destroyed = true; win.webContents.emit('destroyed'); win.emit('closed'); };
       const settle = () => new Promise(r => setTimeout(r, 5));
-      /** createDevice の差し替え。open を待たせる・list や open を失敗させる・記録を空にする */
-      const makeDevice = ({ gate = null, listError = null, openError = null, empty = false } = {}) => {
+      /** createDevice の差し替え。open を待たせる・open を失敗させる */
+      const makeDevice = ({ gate = null, openError = null } = {}) => {
         const closed = [];
         const emitter = new EventEmitter();
         const record = { hostId: hostId1, hostName: 'desk1', relayUrl: 'https://relay.example.net', via: 'own', port: 52001, state: 'connected' };
         return { closed, make: () => ({
           on: (ev, fn) => emitter.on(ev, fn),
-          async list() { if (listError) throw listError; return empty ? [] : [record]; },
+          async list() { return [record]; },
           async open(id) {
             if (gate) await gate;
             if (openError) throw openError;
@@ -1348,34 +982,6 @@ export default async function (t) {
         } finally { h.cleanup(); }
       }
 
-      // 11. createHostWindow の失敗経路: list が落ちても・記録が無くても、開いたプロキシを残さない（画面が口を持っていれば残す）
-      {
-        const dev = makeDevice({ listError: new Error('list failed') });
-        const h = setupHarness({ extraDeps: { createDevice: dev.make } });
-        try {
-          let failed = null;
-          try { await h.rwInstance.openHost(hostId1); } catch (e) { failed = e; }
-          t.ok('list が失敗したら、開いたプロキシを閉じて失敗を返す', failed?.message === 'list failed' && dev.closed.includes(hostId1) && h.createdWindows.length === 0, JSON.stringify(dev.closed));
-        } finally { h.cleanup(); }
-        const dev2 = makeDevice({ empty: true });
-        const h2 = setupHarness({ extraDeps: { createDevice: dev2.make } });
-        try {
-          let failed = null;
-          try { await h2.rwInstance.openHost(hostId1); } catch (e) { failed = e; }
-          t.ok('記録が無ければ、開いたプロキシを閉じて unknown-host を返す', failed?.code === 'unknown-host' && dev2.closed.includes(hostId1), JSON.stringify(dev2.closed));
-        } finally { h2.cleanup(); }
-        // 1 つの画面が同じホストの口を持っている間は、窓の失敗でプロキシを閉じない
-        const dev3 = makeDevice({ empty: true });
-        const h3 = setupHarness({ extraDeps: { createDevice: dev3.make } });
-        try {
-          await h3.invokeIpc('pleiad:host-connection-open', h3.localWin, hostId1);
-          try { await h3.rwInstance.openHost(hostId1); } catch {}
-          t.ok('画面が口を持っているホストは、リモートの窓の失敗でプロキシを閉じない', !dev3.closed.includes(hostId1), JSON.stringify(dev3.closed));
-          await h3.invokeIpc('pleiad:host-connection-close', h3.localWin, hostId1);
-          t.ok('その口を閉じたら、プロキシを閉じる', dev3.closed.includes(hostId1));
-        } finally { h3.cleanup(); }
-      }
-
       // 12. 手元の窓へ返す失敗の文: 分かっている code は固定の文、それ以外は例外の文（パスなど）を載せない
       {
         const internalPath = '/home/someone/.config/pleiad/remote/details.json';
@@ -1401,11 +1007,6 @@ export default async function (t) {
   // ---------------------------------------------------------------- 本体の文言
   {
     try {
-      await desktopI18n.initDesktopI18n({ env: { PLEIAD_LOCALE: 'en' } });
-      const en = desktopI18n.t('remote.windowTitle', { host: 'desk' });
-      await desktopI18n.initDesktopI18n({ env: { PLEIAD_LOCALE: 'ja' } });
-      const ja = desktopI18n.t('remote.windowTitle', { host: 'desk' });
-      t.ok('OS の窓タイトルは言語ごと', en === 'Pleiad — Remote: desk' && ja === 'Pleiad — リモート: desk', `${en} / ${ja}`);
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-desktop-i18n-'));
       try {
         fs.writeFileSync(path.join(tmp, 'prefs.json'), JSON.stringify({ locale: 'en' }));

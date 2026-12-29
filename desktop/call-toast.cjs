@@ -34,15 +34,13 @@ function createCallToasts({ Notification, trust, frontMainWindow, markTray, plat
 
   // 本人宛てに届いた画面だけに返す。再読込やログアウトをまたいで照合値を残さない。
   function update(event, hostId, data, labels, uid = null) {
-    const owner = trust.find(event, ['local', 'remote']);
-    if (!owner || (owner.kind === 'remote' && hostId !== 'local' && owner.hostId !== hostId)) return;
-    // リモート窓の制御部も、自分の接続先を local と呼ぶ。照合には登録済みの実際のホストを使う。
-    const target = owner.kind === 'remote' ? owner.hostId : hostId;
+    const owner = trust.find(event, ['local']);
+    if (!owner) return;
     const parsed = DeviceNotice.safeParse(data);
     if (!parsed.success || !NotificationAction.shape.hostId.safeParse(hostId).success
       || (uid !== null && typeof uid !== 'string')) return;
     const { ringId, kind, fromName, label, expiresAt } = parsed.data;
-    const key = JSON.stringify([target, ringId]);
+    const key = JSON.stringify([hostId, ringId]);
     const contents = event.sender, frame = event.senderFrame;
     const previous = live.get(key);
     if (kind === 'callClose') {
@@ -52,7 +50,7 @@ function createCallToasts({ Notification, trust, frontMainWindow, markTray, plat
     const remaining = expiresAt - now();
     if (previous || remaining <= 0 || remaining > RING_MS) return;
     const win = owner.window;
-    const valid = () => trust.find({ sender: contents, senderFrame: frame }, ['local', 'remote']) === owner;
+    const valid = () => trust.find({ sender: contents, senderFrame: frame }, ['local']) === owner;
     let notification;
     const timer = setTimeout(close, remaining);
     function close() {

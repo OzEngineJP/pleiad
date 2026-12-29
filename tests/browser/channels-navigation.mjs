@@ -51,7 +51,7 @@ async function checkNavigation(rig) {
   const feedHash = '#pleiad/channels/channel/' + encodeURIComponent(channel.id);
   const threadHash = feedHash + '/' + encodeURIComponent(post.id);
   await rig.ctx.addInitScript(() => {
-    window.plyRemote = { onOpenSession(callback) { window.openFixtureNotice = callback; } };
+    window.plyRemote = { notify: {} };
     const send = WebSocket.prototype.send;
     window.delayBotSettings = () => {
       const pending = [];
@@ -79,7 +79,7 @@ async function checkNavigation(rig) {
   await page.goto(rig.url + feedHash);
   await page.locator('#chFeed [data-post-id="' + post.id + '"]').waitFor();
   const before = await page.evaluate(() => history.length);
-  await page.evaluate(id => window.openFixtureNotice(id), `channel:${channel.id}:${post.id}:${reply.id}`);
+  await page.evaluate(id => window.dispatchEvent(new CustomEvent('plyremote:open', { detail: { sessionId: id } })), `channel:${channel.id}:${post.id}:${reply.id}`);
   await page.waitForURL(url => url.hash === threadHash);
   const result = page.locator('#chThread [data-post-id="' + reply.id + '"]');
   await result.waitFor();
@@ -103,7 +103,7 @@ async function checkNavigation(rig) {
   await page.reload();
   await page.locator('#chThread').getByText('Newer reply 50', { exact: true }).waitFor();
   assert.equal(await result.count(), 0);
-  await page.evaluate(id => window.openFixtureNotice(id), `channel:${channel.id}:${post.id}:${reply.id}`);
+  await page.evaluate(id => window.dispatchEvent(new CustomEvent('plyremote:open', { detail: { sessionId: id } })), `channel:${channel.id}:${post.id}:${reply.id}`);
   await result.and(page.locator('.flash')).waitFor();
   assert.equal(await page.evaluate(() => history.length), before + 1);
 

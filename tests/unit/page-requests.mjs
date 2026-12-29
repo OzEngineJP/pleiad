@@ -99,7 +99,7 @@ export default async function (t) {
       else delete globalThis[key];
     });
   }
-  // プレビューの OS の窓の view（つなぎ先の画面から開いたタブ）: 親の枠が無いので、開いた画面の中継（pleiad.preview）から
+  // プレビューの OS の窓の view（別ホストのページを開いたタブ）: 親の枠が無いので、開いた画面の中継（pleiad.preview）から
   // コメントの道具の条件を受ける。決まりは窓の iframe と同じ（そのタブの会話が、その画面で今開いている会話か、束の見えている会話）
   {
     const viewKeys = ['window', 'parent', 'location', 'matchMedia', 'pleiadPreviewView', 'BroadcastChannel'];

@@ -470,7 +470,7 @@ try {
     check(s.errors.length === 0, 'ページの例外が無い', s.errors);
   }]);
 
-  startup.push(['行の形: 期限切れ・リモートの窓・SDK を取り直している間', async () => {
+  startup.push(['行の形: 期限切れ・スマホのアプリ・SDK を取り直している間', async () => {
     const s = await scene({ login: true, sdk: 'local', backends: 'claude' });
     const { page } = s;
     await page.waitForSelector('#prompt', { timeout: 20_000 });
@@ -496,7 +496,7 @@ try {
       };
     });
     check(/ログインが切れています/.test(rows.expired.text) && rows.expired.ops.includes('ログインし直す'), '期限切れの行: 文言と［ログインし直す］', rows.expired);
-    check(/ホストの PC でログイン/.test(rows.remote.text) && rows.remote.ops.length === 0, 'リモートの窓の行: 「ホストの PC でログイン」で操作が無い', rows.remote);
+    check(/ホストの PC でログイン/.test(rows.remote.text) && rows.remote.ops.length === 0, 'スマホのアプリの行: 「ホストの PC でログイン」で操作が無い', rows.remote);
     check(/取得しています/.test(rows.refetch.text), 'SDK を取り直している間の行: 「取得しています」', rows.refetch);
     check(s.errors.length === 0, 'ページの例外が無い', s.errors);
   }]);
@@ -858,12 +858,12 @@ try {
     check(took <= 5000, 'ログインしたのを 5 秒以内に見つける', took);
   }]);
 
-  notice.push(['リモートの窓（ホストにつないだ側）: 初回案内を出さず、会話の中の一覧が「ホストの PC でログイン」を出す・歯車で設定へ行ける', async () => {
-    const s = await scene({ login: false, sdk: 'local', backends: 'claude', init: () => { window.plyRemote = { shell: 'desktop', hostId: 'abcdef012345', hostName: 'dev-host' }; } });
+  notice.push(['スマホのアプリ（ホストにつないだ側）: 初回案内を出さず、会話の中の一覧が「ホストの PC でログイン」を出す・歯車で設定へ行ける', async () => {
+    const s = await scene({ login: false, sdk: 'local', backends: 'claude', init: () => { window.plyRemote = { shell: 'mobile', hostId: 'abcdef012345', hostName: 'dev-host' }; } });
     const { page } = s;
     await page.waitForSelector('#prompt', { timeout: 20_000 });
     await listFilled(page).catch(() => {});
-    check(!(await dialogOpen(page)), 'リモートの窓には初回案内を出さない');
+    check(!(await dialogOpen(page)), 'スマホのアプリには初回案内を出さない');
     check(await listShown(page), '会話の中の一覧が出る');
     const text = await page.innerText('#noAgent');
     check(text.includes('ホストの PC でログイン'), '一覧の行が「ホストの PC でログイン」を案内する', text);

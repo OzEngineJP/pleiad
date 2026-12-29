@@ -81,15 +81,15 @@ export default async function (t) {
     && deviceIcon({ platform: 'desktop', name: 'MacBook Air' }) === 'laptop' && deviceIcon() === 'monitor');
   t.ok('中継はホスト名だけ見せ、読めない値はそのまま',
     relayHost('https://relay.example.com/x?y=1') === 'relay.example.com' && relayHost('relay.local') === 'relay.local' && relayHost(null) === '');
-  t.ok('ホストの行: つながらないときだけ「オフライン」、取り消されたら開けない',
+  t.ok('ホストの行: つながらないときだけ「オフライン」、取り消されたら理由を出す',
     hostLine({ hostId: 'h1', name: 'desk', state: 'offline' }).sub === 'オフライン' && hostLine({ hostId: 'h1', name: 'desk', state: 'host-offline' }).sub === 'オフライン'
-    && hostLine({ hostId: 'h1', name: 'desk', state: 'connected' }).sub === '' && hostLine({ hostId: 'h1', name: 'desk', state: 'closed' }).canOpen
-    && (h => h.revoked && !h.canOpen && h.sub === '取り消されました。使うには、その PC で追加し直します')(hostLine({ hostId: 'h1', name: 'desk', state: 'revoked' }))
+    && hostLine({ hostId: 'h1', name: 'desk', state: 'connected' }).sub === ''
+    && (h => h.revoked && h.sub === '取り消されました。使うには、その PC で追加し直します')(hostLine({ hostId: 'h1', name: 'desk', state: 'revoked' }))
     && hostLine({ hostId: 'h1' }).name === 'h1');
-  t.ok('Plus のホストの行: 中継が更新を求めたら「Pleiad を更新してください」で開けない',
-    (h => !h.canOpen && h.sub === 'この版の Pleiad では公式の中継を使えません。Pleiad を更新してください')(hostLine({ hostId: 'h1', name: 'desk', via: 'plus', state: 'update' })));
-  t.ok('クラウドの行は未許可に見えても承認待ちにせず、詳しい画面から開ける',
-    (h => h.canOpen && !h.needsApproval)(hostLine({ hostId: 'h1', name: 'cloud', via: 'plus', state: 'unpaired', cloud: true })));
+  t.ok('Plus のホストの行: 中継が更新を求めたら「Pleiad を更新してください」',
+    (h => h.sub === 'この版の Pleiad では公式の中継を使えません。Pleiad を更新してください')(hostLine({ hostId: 'h1', name: 'desk', via: 'plus', state: 'update' })));
+  t.ok('クラウドの行は未許可に見えても承認待ちにしない',
+    (h => !h.needsApproval)(hostLine({ hostId: 'h1', name: 'cloud', via: 'plus', state: 'unpaired', cloud: true })));
   t.ok('AI から任せる: オフなら何も出さず、ホストが古ければ更新を促す',
     agentLine({ agentState: 'ready', agentAllowed: true }) === '' && agentLine({ agentState: 'offline', agentAllowed: false }) === ''
     && agentLine({ agentState: 'ready', agentAllowed: false, name: 'desk' }) === 'desk の Pleiad を更新すると使えます'
@@ -132,7 +132,6 @@ export default async function (t) {
       onChange: () => {}, onCode: () => {},
       init: async () => ({ ok: true, hosts: all, encrypted: true, plus: plusState }),
       list: async () => ({ ok: true, hosts: all, plus: plusState }),
-      open: async id => { calls.push(`open:${id}`); return { ok: true }; },
       admit: async id => { calls.push(`admit:${id}`); return { ok: true, host: all.find(h => h.hostId === id) }; },
       remove: async () => ({ ok: true }), rename: async () => ({ ok: true }),
     } } };
@@ -190,23 +189,16 @@ export default async function (t) {
       }
       calls.length = 0;
       const direct = find(panel.build(), n => n?.dataset?.fk === 'open-h-connected');
-      t.ok('一覧から開けるのは許可済みの PC だけ', Boolean(direct)
+      t.ok('一覧には「開く」を出さず、再承認の依頼は残す', !direct
         && !find(panel.build(), n => n?.dataset?.fk === 'open-h-revoked')
         && !find(panel.build(), n => n?.dataset?.fk === 'open-h-reapprove')
         && Boolean(find(panel.build(), n => n?.dataset?.fk === 'ask-h-reapprove')));
-      direct.onclick();
-      await settle();
-      t.ok('一覧の「開く」からも同じ PC を開く', calls.join(',') === 'open:h-connected', calls.join(','));
-      calls.length = 0;
       row('h-connected').onclick();
       await settle();
       const plusOpen = find(panel.build(), n => n?.dataset?.fk === 'open');
-      t.ok('つながる Plus の行は詳しい画面に「開く」を出す（移行の間の別窓）',
-        calls.length === 0 && Boolean(plusOpen) && Boolean(find(panel.build(), n => n?.dataset?.fk === 'rename')),
+      t.ok('許可済みの Plus の詳細に「開く」を出さず、改名を残す',
+        calls.length === 0 && !plusOpen && Boolean(find(panel.build(), n => n?.dataset?.fk === 'rename')),
         calls.join(','));
-      plusOpen.onclick();
-      await settle();
-      t.ok('Plus の行の「開く」で窓の口を呼ぶ', calls.join(',') === 'open:h-connected', calls.join(','));
       find(panel.build(), n => n?.dataset?.fk === 'back').onclick();
       await settle();
       calls.length = 0;
@@ -218,10 +210,7 @@ export default async function (t) {
       row('h-own').onclick();
       await settle();
       const ownOpen = find(panel.build(), n => n?.dataset?.fk === 'open');
-      t.ok('自分の中継（via: own）の行にも、代替の窓を開く入口を残す', Boolean(ownOpen));
-      ownOpen.onclick();
-      await settle();
-      t.ok('自分の中継の行の「開く」で窓の口を呼ぶ', calls.join(',') === 'open:h-own', calls.join(','));
+      t.ok('自分の中継の詳細にも「開く」を出さず、改名と削除を残す', !ownOpen && at('rename') && at('remove'));
     } finally {
       globalThis.window = savedWindow;
       document.createElement = savedCreate;

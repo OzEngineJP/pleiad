@@ -882,8 +882,6 @@
         "hostConnecting": "Connecting to the other PC…"
       },
       "hosts": {
-        "open": "Open",
-        "opening": "Opening…",
         "rename": "Rename",
         "renameLabel": "PC name",
         "renameSave": "Rename",
@@ -2424,7 +2422,8 @@
       "answeredByHost": "{{what}} on {{host}} · {{time}}",
       "answeredByDevice": "{{what}} on {{device}} · {{time}}",
       "hostOnly": "This approval has to be answered on the host. Answer it on the host's screen.",
-      "hostOnlyDesktop": "This approval has to be answered on the host. Answer it on the host's screen (you can also open it from View details → Open on host).",
+      "hostOnlyBrowser": "This approval has to be answered on the host. Answer it on the host's screen (you can also open it from View details → Open on host).",
+      "hostOnlyDesktop": "Choose View details and open the child conversation to respond to this approval.",
       "answered": "answered",
       "hostOffline": "Host offline",
       "viewDetail": "View details",

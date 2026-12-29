@@ -73,12 +73,6 @@ const desktopBridge = {
       ipcRenderer.on('pleiad:preview-panel-hot', handler);
       return () => ipcRenderer.removeListener('pleiad:preview-panel-hot', handler);
     },
-    // 落としたタブを右パネルが受けなかった理由（{ reason: 'foreign' }。ほかの画面で開いたタブ）。画面が案内を出す
-    onNotice: listener => {
-      const handler = (_event, notice) => listener(notice);
-      ipcRenderer.on('pleiad:preview-panel-notice', handler);
-      return () => ipcRenderer.removeListener('pleiad:preview-panel-notice', handler);
-    },
   },
   windowFront: {
     get: () => windowFront,
@@ -104,7 +98,6 @@ const desktopBridge = {
     admit: hostId => ipcRenderer.invoke('pleiad:hosts-admit', hostId),
     pair: payload => ipcRenderer.invoke('pleiad:hosts-pair', payload),
     cancelPair: () => ipcRenderer.invoke('pleiad:hosts-pair-cancel'),
-    open: (hostId, opts) => ipcRenderer.invoke('pleiad:hosts-open', hostId, opts),
     rename: (hostId, label, via) => ipcRenderer.invoke('pleiad:hosts-rename', hostId, label, via),
     remove: (hostId, via, uid) => ipcRenderer.invoke('pleiad:hosts-remove', hostId, via, uid),
     onCode: listener => {
