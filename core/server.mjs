@@ -148,7 +148,7 @@ import { createSecretStore, defaultCipher } from './secret-store.mjs';
 import { createApiKeys, ApiKeyError, USES as API_KEY_USES } from './api-keys.mjs';
 import { createSecrets, SecretsError, ENV_NAME as SECRET_ENV_NAME, reservedEnvName, normalizeSite, normalizeFolder, normalizeScope } from './secrets.mjs';
 import { createSecretMasker, createStreamMasker } from './secret-mask.mjs';
-import { setBeforeCut, beforeCutChanged, beforeCut } from '../web/before-cut.mjs';
+import { setBeforeCut, beforeCut } from '../web/before-cut.mjs';
 import { createSecretsReader, readIfChanged } from './secrets-turn.mjs';
 import { shellSecretsNotice, turnSecretsPrompt } from './secrets-prompt.mjs';
 import { sweepClaudeEnvFiles } from './claude-env-file.mjs';
@@ -186,6 +186,7 @@ import { createTurnCredentials, turnRequester } from './plus/turn.mjs';
 import { plusSettingsLink, plusSettingsNavigation } from './plus/settings-link.mjs';
 import { createIdTokenVerifier } from './plus/verify.mjs';
 import { createTicketIssuer, createTicketVerifier } from './plus/tickets.mjs';
+import { answerPlusTicket } from './plus/ticket-bridge.mjs';
 import { createPlusHost } from './plus/hosts.mjs';
 import { cloudFromApi, personalTenantId } from './plus/cloud-desktop.mjs';
 import { isPersonalKind, ownPersonalTenant, recordWorkspace, storedWorkspace } from '../web/workspace-key.mjs';
@@ -323,8 +324,6 @@ const OPERATION_ACCESS_PREFS = new Set(['browserAccess', 'confirmAgentSites', 'c
 const BOOT_ENV = takeBootEnv(process.env);
 // 画面・リモートへ送る前に、秘密情報の値と一致する部分を伏せる（core/secret-mask.mjs）。emitGlobal・sendTo が使うので、どの出来事より先に作る
 const secretMasker = createSecretMasker();
-// 送る時の伏せ字は値の全体しか見つけないので、文字列を切る側には切る直前に伏せさせる（web/before-cut.mjs）
-setBeforeCut(text => secretMasker.json(text));
 let waitingInputs = new WeakMap();
 // 持ち越した切れ端を先に出すのは、画面の流れに並ぶ出来事（streamEvents）と `!` の行の出来事の前だけ。
 // ターンの途中に別の仕組みが出す状態の知らせ（圧縮の予約など）で出すと、値の書き出しが伏せられずに画面へ出る
@@ -1106,7 +1105,7 @@ function refreshSecretMask() {
   maskRefresh = maskRefresh.then(() => secrets.maskValues()).then(values => {
     secretMasker.set(values);
     waitingInputs = new WeakMap();
-    beforeCutChanged();
+    setBeforeCut(secretMasker.size ? text => secretMasker.json(text) : null);
     touchRows();
   }).catch(e => console.error('  secrets: 伏せる値を読めなかった:', String(e?.code ?? e?.message ?? e)));
   return maskRefresh;
@@ -17475,29 +17474,24 @@ mainPort.on("message", async ({ data }) => {
   }
   // 端末の券を取る api の呼び出し（desktop/remote-windows.cjs。証明は端末の鍵を持つ main が作る）。通すのは券の 2 つの口だけ
   if (data?.type === 'plus-ticket') {
-    const admission = await plusAdmission();
-    const p = data.path === '/v1/tickets/challenge' || data.path === '/v1/tickets' ? data.path : null;
-    try {
-      if (!p) throw Object.assign(new Error('bad path'), { status: 400, code: 'bad_request' });
-      if (!plusSession.snapshot().signedIn) throw Object.assign(new Error('not signed in'), { code: 'not_signed_in' });
-      let body;
-      if (data.tenantId) {
+    const reply = await answerPlusTicket(data, {
+      admission: plusAdmission, session: plusSession, request: plusTicketRequest,
+      workspaceTicket: async ({ path: p, next }) => {
         const { tenantId, hostId } = data;
         await checkDesktopWorkspace(data);
         const row = (await desktopCatalog(tenantId)).find(h => h.id === hostId);
         if (!row) throw new Error('host outside workspace');
         const origin = BOOT_ENV.PLEIAD_REMOTE_BROWSER_ORIGIN || 'https://app.pleiad.dev';
         const path = '/v1/tenants/' + tenantId + '/hosts/' + encodeURIComponent(hostId) + '/ticket';
-        body = await plusSession.client.request('POST', path + (p.endsWith('/challenge') ? '/challenge' : ''), {
+        next();
+        const body = await plusSession.client.request('POST', path + (p.endsWith('/challenge') ? '/challenge' : ''), {
           headers: { origin }, body: data.body,
         });
         body.origin = origin;
-      } else body = await plusTicketRequest('POST', p, data.body && typeof data.body === 'object' ? data.body : {});
-      mainPort.postMessage({ type: 'plus-ticket', id: data.id, ok: true, body, admission });
-    } catch (e) {
-      mainPort.postMessage({ type: 'plus-ticket', id: data.id, ok: false, status: typeof e?.status === 'number' ? e.status : null,
-        code: typeof e?.code === 'string' ? e.code : null, error: String(e?.message ?? e), admission });
-    }
+        return body;
+      },
+    });
+    mainPort.postMessage({ type: 'plus-ticket', id: data.id, ...reply });
   }
   // デスクトップの main が拾った pleiad://plus/enable|disable（desktop/plus-link.cjs。ほかの pleiad://… は来ない）
   if (data?.type === 'plus-entrance' && (data.action === 'enable' || data.action === 'disable')) {

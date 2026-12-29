@@ -3,7 +3,7 @@
 import { el, svgEl } from '../dom.mjs';
 import { t, fmt } from '../i18n.mjs';
 import { getRoutineStore, normalizeRoutineHost, routineHostUnavailable } from './routine-store.mjs';
-import { foldRow } from '../generated/react.mjs';
+import { foldRow, loadErrorRow } from '../generated/react.mjs';
 import { dayKind, triggerText, lastFailed, sortForSide } from './routine-model.mjs';
 import { isOwnHost } from '../host-ref.mjs';
 
@@ -62,7 +62,8 @@ export function headingButton(host, channel, hostId) {
   const paint = () => {
     const n = store.forChannel(channel.id).length;
     count.textContent = n ? String(n) : '';
-    const label = n ? t('channels:routines.headingTitle', { count: n }) : t('channels:routines.headingNone');
+    const label = n ? t('channels:routines.headingTitle', { count: n })
+      : store.failed ? t('ui:settings.plus.loadFailed') : store.loaded ? t('channels:routines.headingNone') : t('channels:side.loading');
     paintAvailability(b, host, at, label);
     b.setAttribute('aria-label', n ? `${t('channels:routines.heading')} ${n}` : t('channels:routines.heading'));
   };
@@ -71,6 +72,8 @@ export function headingButton(host, channel, hostId) {
   b.onclick = (e) => {
     if (b.disabled) return;
     const mine = store.forChannel(channel.id);
+    if (store.failed && !mine.length) { void store.refresh(); return; }
+    if (!mine.length && !store.loaded) return;
     if (!mine.length) { host.openRoutine({ channelId: channel.id, ...detailHost }); return; }
     const r = b.getBoundingClientRect();
     host.showChannelMenu({ x: Math.round(r.left), y: Math.round(r.bottom + 4) }, [
@@ -111,7 +114,8 @@ export function botBlock(host) {
     const mine = botId ? sortForSide(store.forBot(botId)) : [];
     // bot が無い間（畳んでいる間）はホストを調べない。自分のホストが無い画面では宛先が決まらず NO_HOST になる
     const reason = botId ? routineHostUnavailable(host, hostId) : '';
-    fold.setValue(mine.length ? t('channels:bot.fold.count', { n: mine.length }) : t('channels:bot.fold.none'));
+    fold.setValue(mine.length ? t('channels:bot.fold.count', { n: mine.length })
+      : store?.failed ? t('ui:settings.plus.loadFailed') : store?.loaded ? t('channels:bot.fold.none') : t('channels:side.loading'));
     const rows = mine.map((r) => {
       const row = el('button', `bp-rt${r.paused ? ' paused' : ''}`);
       row.type = 'button';
@@ -127,6 +131,9 @@ export function botBlock(host) {
       row.onclick = () => { if (!row.disabled) host.openRoutine({ routineId: r.id, ...hostDetail(hostId) }); };
       return row;
     });
+    if (store?.failed) {
+      rows.push(loadErrorRow({ className: '', retryLabel: t('channels:feed.retry'), retry: () => store.refresh() }));
+    }
     list.replaceChildren(...rows);
     add.disabled = Boolean(reason);
     if (reason) add.title = reason;

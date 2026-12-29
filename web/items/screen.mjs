@@ -2,6 +2,7 @@
 // 保存先を使う時、顔ぶれと定義は保存先の物、未読・最後の投稿・行き先のホストはホストの答えの物。使わない時は、どれも渡した物のまま。
 import { HOST_READY } from '../host-connection.mjs';
 import { hasNoOwnHost, ownHostIdOrNull } from '../host-ref.mjs';
+import { isTimed, nextFireAt, zoneOf } from '../channels/routine-schedule.mjs';
 
 const NO_COUNTS = { unread: 0, mentions: 0, unreadThreads: 0 };
 // 保存先に無ければ「無い」の欄。ホストの行に残っている値は使わない
@@ -92,6 +93,23 @@ export function storedRead(items, hosts, hostId, op, args = {}, unavailable = fa
   if (op !== 'channels.get') return null;
   const row = storedDefinition(items, 'channel', args.channelId);
   return row ? Promise.resolve({ ...NO_COUNTS, ...row, fromPlace: true }) : null;
+}
+
+/**
+ * ホストの routines.list が読めないときの、保存先のルーティン定義の一覧。
+ * 写しには last・armedAt が無いので、次の時刻はどのホストの分も今から数える。
+ * @returns {object[]|null} null は使う保存先が無い。空配列は保存先にルーティンが無い
+ */
+export function storedRoutines(items, hostId, now = Date.now()) {
+  return items?.list('routine')?.map(routine => {
+    const timed = isTimed(routine.trigger);
+    return {
+      ...routine,
+      runsHere: routine.hostId === hostId,
+      nextAt: routine.paused || !timed ? null : nextFireAt(routine.trigger, now),
+      timeZone: timed ? zoneOf(routine.trigger) : null,
+    };
+  }) ?? null;
 }
 
 /**

@@ -13,6 +13,8 @@ import { validDisplayName } from '../../web/plus-profile.mjs';
 
 export { PlusError };
 
+// ID トークンの更新が失敗して眠っている間に要求が来たら、眠りを切り上げる。直前の失敗からはこれだけ空ける（連打しない）
+const REFRESH_WAKE_GAP_MS = 2_000;
 const STORE_KEY = 'plus:session';
 /** 期限が切れたログインの { uid }。もう一度ログインするかログアウトするまで、誰のデータを開いているかをこれで覚える */
 const EXPIRED_KEY = 'plus:expired';
@@ -78,7 +80,25 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
   now = Date.now, timers = { setTimeout, clearTimeout },
   loginTtlMs = 10 * 60_000, refreshRetryMs = 60_000, refreshRetries = 5, accountIntervalMs = 15 * 60_000, accountThrottleMs = 30_000,
   appVersion = '0.0.0', log = console.error } = {}) {
-  const wait = ms => new Promise(r => { const id = timers.setTimeout(r, ms); id?.unref?.(); });
+  let wakeRefresh = null;       // 更新の失敗の後で眠っている間だけ、起こす手
+
+  /** 更新の失敗の後の眠り。ふだんは refreshRetryMs、要求が来たら失敗から REFRESH_WAKE_GAP_MS で起きる。眠った長さを返す */
+  function pauseRefresh() {
+    return new Promise(resolve => {
+      const since = now();
+      let timer = null, woken = false;
+      const done = () => { wakeRefresh = null; resolve(woken ? Math.min(refreshRetryMs, now() - since) : refreshRetryMs); };
+      const arm = ms => { timer = timers.setTimeout(done, ms); timer?.unref?.(); };
+      arm(refreshRetryMs);
+      wakeRefresh = () => {
+        wakeRefresh = null;
+        woken = true;
+        timers.clearTimeout(timer);
+        const gap = Math.min(refreshRetryMs, REFRESH_WAKE_GAP_MS) - (now() - since);
+        if (gap > 0) arm(gap); else done();
+      };
+    });
+  }
 
   let generation = 0;
   let stored = null;            // { refreshToken, uid, email, tokenProjectId, apiKey, savedAt }
@@ -190,15 +210,18 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
   // ---- /v1/auth/config と tokenProjectId の照合 -----------------------------------------------------------
 
   async function loadConfig({ fresh = false } = {}) {
-    const before = cachedCfg?.state;
-    cachedCfg = await config.get({ fresh });
+    const next = await config.get({ fresh });
+    const before = cachedCfg;
+    cachedCfg = next;
     // 保管した tokenProjectId が /v1/auth/config の projectId と違う → 保管を消して relogin
     if (stored && cachedCfg?.token?.projectId && stored.tokenProjectId !== cachedCfg.token.projectId) {
       await clearSession({ code: 'relogin' });
     }
-    if (cachedCfg?.state !== before && listeners.size) emit('config');
+    // state だけでなく minClient・URL の変化も、裏の読み直しの後に画面と判定へ伝える
+    if (listeners.size && JSON.stringify(cachedCfg ?? null) !== JSON.stringify(before ?? null)) emit('config');
     return cachedCfg;
   }
+  config.onChange?.(() => { loadConfig().catch(() => {}); });
 
   // ---- ID トークンの取り直し -------------------------------------------------
 
@@ -244,17 +267,17 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
 
   async function doRefresh() {
     const session = generation;
-    let last = null;
-    for (let attempt = 0; attempt < refreshRetries; attempt++) {
+    // 諦めるまでに眠る長さの合計。要求で早く起きた分は回数でなく長さで引く（要求が続いても早く諦めない）
+    let rest = (refreshRetries - 1) * refreshRetryMs;
+    for (;;) {
       try { return await refreshOnce(session); }
       catch (e) {
-        last = e;
         if (!(e instanceof PlusError) || e.code !== 'network') throw e;
         if (reachable) { reachable = false; emit('account'); }
-        if (attempt + 1 < refreshRetries) await wait(refreshRetryMs);
+        if (rest <= 0) throw e;
+        rest -= await pauseRefresh();
       }
     }
-    throw last;
   }
 
   /** 使ってよい ID トークン。期限の 5 分前を過ぎていたら取り直す（single-flight）。force は 401 の取り直し */
@@ -262,6 +285,7 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
     if (!signedIn()) throw new PlusError({ status: 401, code: 'unauthenticated', message: t('plus.notSignedIn') });
     if (!force && idToken && now() < idTokenExpiresAt - 5 * 60_000) return idToken;
     refreshing ??= doRefresh().finally(() => { refreshing = null; });
+    wakeRefresh?.();   // 前の失敗の後で眠っていれば、この要求のためにすぐやり直す
     return refreshing;
   }
 

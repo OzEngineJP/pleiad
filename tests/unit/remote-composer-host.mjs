@@ -658,7 +658,20 @@ async function mainControlsOnRemoteHost(t) {
     const agent = STOPPED_CLOUD_AGENTS[0], shown = mounted.get();
     t.ok('前の一覧がなくても停止中のクラウドのエージェント名を写しから出す',
       shown.backend === agent.id && shown.destination.backendLabel(agent.id) === agent.label, JSON.stringify(shown.backends.map(b => b.label)));
+    ports.models = { cached: { label: 'Cached' } };
+    const cached = mounted.get();
+    t.ok('停止中でもモデルがあれば通常の欄と起動操作を一緒に出す',
+      cached.models.cached && !cached.cloudStopped && typeof cached.startCloud === 'function');
     t.ok('写しの再表示では追加の要求を出さない', requests.join() === 'wake' && !wakes.length, JSON.stringify(requests));
+    // ブラウザー版の自分のクラウドは、モデルの取得先としては手元と同じ扱いになる。
+    ports.hostAgents = { ...hostAgents, isRemote: () => false };
+    t.ok('自分のクラウドも選択中のホストから起動できる', typeof mounted.get().startCloud === 'function');
+    ports.hostAgents = hostAgents;
+    const starting = cached.startCloud();
+    t.ok('起動中に欄を開き直しても押し直せない', !mounted.get().startCloud);
+    await Promise.all([starting, cached.startCloud()]);
+    t.ok('同じ欄の起動操作を続けて呼んでも起動は一度だけ', requests.join() === 'wake,wake');
+    t.ok('起動に失敗したらもう一度起動できる', typeof mounted.get().startCloud === 'function');
     Object.assign(hostConnections, previous);
     stoppedRouter = null;
     ports.loadVocab = loadVocab;
