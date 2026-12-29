@@ -185,8 +185,9 @@ export function CliExecutableRow({ exe, fallbackPath, title, t }: { exe: CliExec
   let description: ReactNode = pathNode;
   if (missing) {
     // 文の中のパスだけ等幅で出す
-    const [before, after] = tr('missingPath', { path: '\u0000' }).split('\u0000');
-    description = <>{before}{pathNode}{after}</>;
+    const around = (key: string, node: ReactNode) => { const [before, after] = tr(key, { path: '\u0000' }).split('\u0000'); return <>{before}{node}{after}</>; };
+    const instead = shownPath(exe.shown);
+    description = <>{around('missingPath', pathNode)}{instead && <><br />{around('insteadPath', <span className="agent-path">{instead}</span>)}</>}</>;
   } else if (unreadable) description = <>{pathNode} · {tr('unreadable')}</>;
   else if (locked) description = <>{pathNode}{pathNode && <br />}{tr('envOverride')}</>;
 
@@ -205,11 +206,11 @@ export function CliExecutableRow({ exe, fallbackPath, title, t }: { exe: CliExec
     if (!cli || !status) return [];
     const unlisted = status.mode === 'custom' && !listed;
     return [
-      { key: 'auto', label: automatic, radio: true, checked: status.mode === 'auto', note: note(waiting(null) && tr('pendingBadge'), tr('autoNote')), onClick: () => choose(null) },
+      { key: 'auto', label: automatic, radio: true, checked: status.mode === 'auto', note: note(waiting(null) && tr('pendingBadge'), tr('autoNote'), shownPath(status.automatic)), onClick: () => choose(null) },
       ...status.candidates.map(row => ({
         key: row.path, label: row.version || shownPath(row), radio: true, checked: listed === row,
         // i18n-dynamic: ui:cliSelection.source.
-        note: note(waiting(row.path) && tr('pendingBadge'), row.prerelease && preTag(row.version, tr), row.unreadable && tr('unreadable'),
+        note: note(waiting(row.path) ? tr('pendingBadge') : sameExePath(row.path, status.effective?.path) && tr('inUse'), row.prerelease && preTag(row.version, tr), row.unreadable && tr('unreadable'),
           tr(`source.${row.source || 'other'}`), shownPath(row)),
         onClick: () => choose(row.path),
       })),

@@ -6599,6 +6599,8 @@
     "customPath": "指定したパス",
     "reselect": "選び直す",
     "missingPath": "{{path}} が見つかりません",
+    "insteadPath": "今は {{path}} を使っています",
+    "inUse": "使用中",
     "pendingTitle": "{{version}} への切り替え待ち",
     "pendingNote": "動いている会話 {{count}} 件が終わると替わります"
   },

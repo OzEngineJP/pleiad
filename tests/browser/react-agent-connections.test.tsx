@@ -420,6 +420,29 @@ test('the version line names the PC only when the screen looks at another PC', (
   expect(row('claude').querySelector('[data-part="host"]')?.textContent).toBe('Study PC');
 });
 
+test('when the chosen executable is gone, the row still says what runs instead, where, and how the connections are', () => {
+  const automatic = { path: '/bin/claude', version: '2.1.123' };
+  const { source } = outdatedClaude(null, { mode: 'auto', selected: '/opt/gone/claude', missingSelected: true, newerVersion: null, automatic, effective: automatic },
+    { hostName: 'Study PC' });
+  mount(source);
+  const part = (name: string) => row('claude').querySelector(`[data-part="${name}"]`)?.textContent;
+  expect(part('missing')).toContain('cliSelection.missingRow');
+  expect(part('state')).toBeTruthy();
+  expect(part('host')).toBe('Study PC');
+  expect(part('version')).toBe('2.1.123');
+  const paths = [...row('claude').querySelectorAll('.agent-exe .agent-path')].map(node => node.textContent);
+  expect(paths).toEqual(['/opt/gone/claude', '/bin/claude']);
+  // 候補には、今使っているものの印と、自動が指す場所が付く
+  const items = openPicker('claude');
+  expect(items[0].textContent).toContain('/bin/claude');
+  expect(items[1].textContent).toContain('cliSelection.inUse');
+  cleanup();
+  // 代わりに動くものも無ければ、見つからないことだけを出す
+  mount(outdatedClaude(null, { selected: '/opt/gone/claude', missingSelected: true, newerVersion: null, automatic: null, effective: null, candidates: [] }).source);
+  expect(line(row('claude'))).toContain('cliSelection.missingRow');
+  expect(part('state') ?? part('version')).toBeUndefined();
+});
+
 test('after an in-place update that waits for running conversations, the new version is shown as waiting, not in use', () => {
   const path = '/bin/claude';
   const { source } = outdatedClaude(null, {

@@ -158,23 +158,25 @@ function AgentCard({ b, st, near, accounts, endpoints, hasConns, source, toUpdat
   const status = exe.status;
   const missing = status?.missingSelected === true;
   const unreadable = !missing && status?.unreadableSelected === true;
-  const line: Line = missing ? { text: exe.tr('missingRow'), strong: true }
-    : counts && !onlyLogin ? (counts.fix ? { text: t('conn.needFix', { n: counts.fix }), strong: true } : { text: t('conn.count', { n: counts.n }) })
+  const line: Line = counts && !onlyLogin ? (counts.fix ? { text: t('conn.needFix', { n: counts.fix }), strong: true } : { text: t('conn.count', { n: counts.n }) })
     : bodyLine(body, remote, t);
   const version = exe.shown?.version || st.cliVersion || '';
   const account = !hasConns && st.loggedIn && st.account;
+  // 選んだファイルが無くても、自動で選んだ版があればそれで動く。そのときは接続先の状態と、動いている版も出す
+  const usable = !missing || Boolean(exe.shown);
   const parts: ReactNode[] = [
-    <span key="state" data-part="state">{line.text}</span>,
-    account && <span key="account" data-part="account">{account}</span>,
-    !missing && exe.cli?.hostName && <span key="host" className="agent-host" data-part="host"><Glyph markup={HOST} /><span>{exe.cli.hostName}</span></span>,
+    missing && <span key="missing" data-part="missing">{exe.tr('missingRow')}</span>,
+    usable && <span key="state" data-part="state">{line.text}</span>,
+    usable && account && <span key="account" data-part="account">{account}</span>,
+    exe.cli?.hostName && <span key="host" className="agent-host" data-part="host"><Glyph markup={HOST} /><span>{exe.cli.hostName}</span></span>,
     unreadable ? <span key="version" data-part="unreadable">{exe.tr('unreadable')}</span>
-      : !missing && version && <span key="version" data-part="version">{version}</span>,
+      : usable && version && <span key="version" data-part="version">{version}</span>,
     status?.switching ? <span key="news" role="status"><RunningMark />{exe.tr('switchingAria')}</span>
       : exe.updating ? <span key="news" role="status"><RunningMark />{exe.tr('updating')}</span>
       : exe.newer && <span key="news" data-part="newer">{exe.tr('newer', { version: exe.newer })}</span>,
     exe.runningVersion !== null && <span key="differs">{exe.tr('runningDiff', { version: exe.runningVersion })}</span>,
   ].filter(Boolean);
-  const strong = line.strong || unreadable;
+  const strong = line.strong || unreadable || missing;
 
   // 待っている間の、ログインの画面を開く・リンクを写す入口（URL はホストの窓にだけ届く）
   const pending = state.authUrl.get(b.id);

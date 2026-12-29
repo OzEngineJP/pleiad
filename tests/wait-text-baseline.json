@@ -625,6 +625,10 @@
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
     },
+    "ui:cliSelection.inUse": {
+      "kind": "debt",
+      "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
     "ui:cliSelection.updating": {
       "kind": "state",
       "reason": "押してから数十秒かかることがある更新が、今走っていることを示す版の行の状態（どの端末の画面にも同じものが出る）。2026-12-29 に承認された形"

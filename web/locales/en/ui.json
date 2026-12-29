@@ -6726,6 +6726,8 @@
     "customPath": "Chosen path",
     "reselect": "Choose again",
     "missingPath": "{{path}} was not found",
+    "insteadPath": "Using {{path}} for now",
+    "inUse": "In use",
     "pendingTitle": "Waiting to switch to {{version}}",
     "pendingNote": "Switches when {{count}} running conversations finish"
   },
