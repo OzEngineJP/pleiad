@@ -44,7 +44,9 @@
 .hs-icon-fill-accent { fill: var(--ink-blue); stroke: none; } /* allow-blue: Pleiad Plus のロゴの色 */
 .hs-icon-fill-primary { fill: var(--fill-primary); stroke: none; }
 .hs-actions-row > .btn { margin-inline: auto -12px; }
-.hs-actions-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; }
+/* 一行だけの節は行の高さが無いので、次の見出しとの間を足す */
+.sharing-settings .setting-section-sub > p { margin-bottom: var(--sp-2); }
+.hs-actions-row { margin-top: var(--sp-2); display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; }
 .hs-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
 .hs-dialog-head > h2 { margin: 0; font-size: var(--fs-title); }
 .hs-dialog-body { display: flex; flex-direction: column; gap: var(--sp-3); margin-top: var(--sp-3); min-width: 0; }

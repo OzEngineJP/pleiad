@@ -190,6 +190,7 @@ button.rm-row:hover { background:var(--surface-hover); }
 #plusThisPc + .setting-section { margin-top:28px; }
 /* 設定 › プロフィール・ワークスペースの文・表・ボタンを、行と同じ左の端にそろえる */
 .plus-page { display:contents; }
+#plusAccount > .setting-error { margin-bottom:var(--sp-2); }
 .plus-page .rm-gh { padding-inline:0; }
 .plus-page :is(.rm-kv, .rm-acts, .rm-weak, .rm-confirm) { margin-inline:0; }
 .plus-page #plusThisPc .rm-confirm { margin:4px 0 12px; }
