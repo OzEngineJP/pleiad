@@ -96,6 +96,7 @@ body.settings .settings-menu{display:block;flex:1;min-height:0;overflow-y:auto;o
   .settings-lane .conn-panel{margin-inline:0}
   .settings-content h3.settings-heading{font-size:var(--fs-title)}
   .settings-page-title.scoped > .settings-scope-bar{flex:1 1 100%;margin:0}
+  .settings-scope-bar .scope-header-bar-seg .btn{min-height:40px;font-size:var(--fs-ui)}
   .settings-scope-bar .scope-header-bar-folder{order:1}
   .settings-scope-bar .scope-header-bar-folder .scope-btn{width:auto;max-width:100%}
   .settings-top > .back-chat{min-height:44px;font-size:var(--fs-ui)}
