@@ -5,6 +5,7 @@
   "api-keys.mjs": 27,
   "approval-options.cjs": {"seconds": 32, "env": {"PLEIAD_BACKENDS": "fake,codex", "PLEIAD_CODEX_BIN": "node tests/lib/fake-codex.mjs"}},
   "attachment-undo.mjs": 68,
+  "host-parity-only.mjs": 35,
   "bot-effort.mjs": 44,
   "bot-memory-todo.mjs": 12,
   "bot-model-pick.mjs": 3,

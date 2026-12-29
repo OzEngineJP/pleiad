@@ -5,7 +5,7 @@
 // 開いている間、+ は × に回る（style.css の .attach-plus。aria-expanded で切り替わる）。
 //
 // 面は出どころで見出しを分ける:
-//   「この端末から」: ファイル…（今までのクリップの動き）。デスクトップ版のリモートの窓だけ、フォルダーを送る…（web/folder-upload.mjs）
+//   「この端末から」: ファイル…（今までのクリップの動き）。別ホストへはフォルダーを送る…（web/folder-upload.mjs）
 //   「ホストから <ホスト名>」: ファイルを選ぶ… → 同じ面がホストのファイルの一覧に替わる。場所のパンくず・このフォルダーでの絞り込み・
 //     フォルダー（押すと入る）とファイル（✓ で複数選択）。「添付する」でホストのパスのまま添付に積む（送らない。
 //     ファイルプレビューの「会話で使う」と同じ仕組み）。件数の上限は無い
@@ -28,7 +28,7 @@ const NEXT = 'M9 6l6 6-6 6';
  * @param {object} o
  * @param {HTMLButtonElement} o.button 添付のボタン
  * @param {() => { folder: boolean }} o.sources 出せる出どころ（folder: この端末のフォルダーを送れるか）
- * @param {ReturnType<import('./folder-upload.mjs').createFolderUpload> | null} o.upload フォルダーを送る（デスクトップ版のリモートの窓だけ）
+ * @param {ReturnType<import('./folder-upload.mjs').createFolderUpload> | null} o.upload フォルダーを送る
  * @param {() => void} o.pickFiles この端末のファイルを選ぶ（今までのクリップの動き）
  * @param {() => Array<{value:string,time?:number}>} o.recent 最近の作業フォルダー（送り先の候補）
  * @param {(command: string, args?: object) => Promise<any>} o.cmd
@@ -92,6 +92,7 @@ export function setupAttachMenu({ button, sources, upload = null, pickFiles, rec
       device,
       action([CLIP], t('chat.attach.source.files'), () => { self.hide(false); pickFiles(); }, 'files'),
       ...(src.folder && upload ? [action([FOLDER, FOLDER_UP], t('upload.menu.folder'), () => {
+        if (!upload.current()) upload.reset();
         const phase = upload.state.phase;
         if (phase === 'done') upload.reset();
         view = 'upload';
