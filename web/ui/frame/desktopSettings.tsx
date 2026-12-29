@@ -87,13 +87,15 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
     return () => {
       const host = useHostView();
       const power = host.remote ? host.sources?.memory : memory;
-      const bot = power && !host.blocked && <MemorySettings source={power} t={t} />;
       return <>
         {device && saves('appearance', <AppearanceSettings source={device.appearance} t={t} />)}
         {input && saves('input', <InputSettings source={input} t={t} />)}
         {host.remote && device
-          ? <GeneralSettings source={device.general} t={t}>{bot && saves('general', bot, host.sources?.scope)}</GeneralSettings>
-          : saves('general', device ? <GeneralSettings source={device.general} t={t}>{bot}</GeneralSettings> : bot)}
+          ? <GeneralSettings source={device.general} t={t}>
+              {power && !host.blocked && saves('general', <MemorySettings source={power} t={t} />, host.sources?.scope)}
+            </GeneralSettings>
+          : saves('general', device ? <GeneralSettings source={device.general} t={t}>{power && <MemorySettings source={power} t={t} />}</GeneralSettings>
+            : power && <MemorySettings source={power} t={t} />)}
       </>;
     };
   });
