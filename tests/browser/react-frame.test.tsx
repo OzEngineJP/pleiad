@@ -1460,9 +1460,11 @@ test('operation permissions hide browser controls when off and protect required 
     update({ route: { area: 'settings', path: ['browser'] } });
     const toggle = await screen.findByRole('button', { name: /settings\.browser\.profiles\.title/ });
     fireEvent.click(toggle);
-    const boxes = await screen.findAllByRole('checkbox', { name: 'settings.operationAccess.allowProfile' });
-    expect((boxes[0] as HTMLInputElement).disabled).toBe(true);
-    expect((boxes[1] as HTMLInputElement).disabled).toBe(false);
+    const switches = await screen.findAllByRole('switch', { name: 'settings.operationAccess.allowProfile' });
+    expect(switches.map(item => item.getAttribute('aria-disabled'))).toEqual(['true', null]);
+    expect(switches[0].title).toBe('settings.operationAccess.defaultLocked');
+    fireEvent.click(switches[0]);
+    expect(setSettingCalls(host)).toEqual([]);
     expect(screen.getByRole('combobox', { name: 'settings.browser.agentBrowser.idleClose.label' })).toBeDefined();
     const access = screen.getByRole('combobox', { name: 'settings.browser.access' });
     await act(async () => { fireEvent.change(access, { target: { value: 'off' } }); });
@@ -1496,7 +1498,23 @@ test('browser settings save the bot and routine Chrome window reuse and backgrou
   } finally { source.dispose(); host.connection.dispose(); }
 });
 
-test('the last usable Chrome profile cannot be unchecked and default-unset focuses the first profile without a check', async () => {
+test('the background-window switch is offered only when the host is macOS or its OS is unknown', async () => {
+  const host = settingsHost();
+  const source = createBrowserSettings(host.transport, { prefs: {}, chromeCapability: null, chromeWaiting: [] });
+  const row = () => screen.queryByRole('switch', { name: 'settings.browser.agentBrowser.windowBackground.label' });
+  try {
+    const { update } = renderFrame({ desktopSettings: { browser: { source, available: true, getAgentLabel: id => id } } });
+    update({ route: { area: 'settings', path: ['browser'] } });
+    await screen.findByRole('combobox', { name: 'settings.browser.agentBrowser.windowReuse.label' });
+    expect(row()).not.toBeNull();
+    act(() => source.receiveHost(null, 'win32'));
+    expect(row()).toBeNull();
+    act(() => source.receiveHost(null, 'darwin'));
+    expect(row()).not.toBeNull();
+  } finally { source.dispose(); host.connection.dispose(); }
+});
+
+test('the last usable Chrome profile cannot be turned off, and the list opens in place under its row', async () => {
   const host = settingsHost();
   const source = createBrowserSettings(host.transport, { prefs: {
     confirmAgentSites: true,
@@ -1509,13 +1527,23 @@ test('the last usable Chrome profile cannot be unchecked and default-unset focus
   try {
     const { update } = renderFrame({ desktopSettings: { browser: { source, available: true, getAgentLabel: id => id } } });
     update({ route: { area: 'settings', path: ['browser'] } });
-    fireEvent.click(await screen.findByRole('button', { name: /settings\.browser\.profiles\.title/ }));
-    const radio = await screen.findByRole('radio', { name: 'settings.operationAccess.makeDefault' }) as HTMLInputElement;
-    expect(radio.checked).toBe(false);
-    expect(document.activeElement).toBe(radio);
-    const box = screen.getByRole('checkbox', { name: 'settings.operationAccess.allowProfile' }) as HTMLInputElement;
-    expect(box.disabled).toBe(true);
-    expect(box.title).toBe('settings.operationAccess.lastLocked');
+    const opener = await screen.findByRole('button', { name: /settings\.browser\.profiles\.title/ });
+    expect(opener.textContent).toContain('settings.browser.profiles.lastUsed');
+    fireEvent.click(opener);
+    expect(opener.getAttribute('aria-expanded')).toBe('true');
+    // 既定を選んでいない間は「既定」の印が無く、既定にするボタンが出る
+    expect(screen.queryByText('settings.operationAccess.defaultBadge')).toBeNull();
+    expect(screen.getByRole('button', { name: 'settings.operationAccess.makeDefault' })).toBeDefined();
+    const last = screen.getByRole('switch', { name: 'settings.operationAccess.allowProfile' });
+    expect(last.getAttribute('aria-disabled')).toBe('true');
+    expect(last.title).toBe('settings.operationAccess.lastLocked');
+    fireEvent.click(last);
+    expect(setSettingCalls(host)).toEqual([]);
+    // 一覧の中の Escape は一覧だけを閉じ、開いたボタンへ戻る
+    last.focus();
+    fireEvent.keyDown(last, { key: 'Escape' });
+    expect(screen.queryByRole('switch', { name: 'settings.operationAccess.allowProfile' })).toBeNull();
+    expect(document.activeElement).toBe(opener);
   } finally { source.dispose(); host.connection.dispose(); }
 });
 
@@ -1615,9 +1643,9 @@ test('an unchecked non-default profile is saved as the narrower chromeProfiles l
     chromeProfiles: [ref('Default'), ref('Profile 1'), ref('Profile 2')] }, THREE);
   try {
     fireEvent.click(await screen.findByRole('button', { name: /settings\.browser\.profiles\.title/ }));
-    const boxes = await screen.findAllByRole('checkbox', { name: 'settings.operationAccess.allowProfile' }) as HTMLInputElement[];
-    expect(boxes.map(box => box.disabled)).toEqual([true, false, false]);
-    await act(async () => { fireEvent.click(boxes[1]); });
+    const switches = await screen.findAllByRole('switch', { name: 'settings.operationAccess.allowProfile' });
+    expect(switches.map(item => item.getAttribute('aria-disabled'))).toEqual(['true', null, null]);
+    await act(async () => { fireEvent.click(switches[1]); });
     expect(setSettingCalls(host)).toEqual([{ op: 'settings.set', key: 'chromeProfiles', value: [ref('Default'), ref('Profile 2')] }]);
   } finally { source.dispose(); host.connection.dispose(); }
 });
@@ -1627,8 +1655,10 @@ test('making a not-yet-usable profile the default allows it first, then saves th
     chromeProfiles: [ref('Default')] }, THREE);
   try {
     fireEvent.click(await screen.findByRole('button', { name: /settings\.browser\.profiles\.title/ }));
-    const radios = await screen.findAllByRole('radio', { name: 'settings.operationAccess.makeDefault' });
-    await act(async () => { fireEvent.click(radios[1]); });
+    // 既定のプロフィールの行には「既定にする」が出ない
+    const makeDefault = await screen.findAllByRole('button', { name: 'settings.operationAccess.makeDefault' });
+    expect(makeDefault).toHaveLength(2);
+    await act(async () => { fireEvent.click(makeDefault[0]); });
     expect(setSettingCalls(host)).toEqual([
       { op: 'settings.set', key: 'chromeProfiles', value: [ref('Default'), ref('Profile 1')] },
       { op: 'settings.set', key: 'chromeNewProfile', value: ref('Profile 1') },
@@ -1641,7 +1671,7 @@ test('resetting the Chrome profiles clears the usable list before the default', 
     chromeProfiles: [ref('Default'), ref('Profile 1')] }, THREE);
   try {
     await screen.findByRole('button', { name: /settings\.browser\.profiles\.title/ });
-    const reset = document.querySelector('.oa-chrome-summary-wrap .setting-row-reset') as HTMLElement;
+    const reset = document.querySelector('.oa-profile-row .setting-row-reset') as HTMLElement;
     await act(async () => { fireEvent.click(reset); });
     expect(setSettingCalls(host)).toEqual([
       { op: 'settings.reset', key: 'chromeProfiles', value: undefined },
@@ -1709,6 +1739,37 @@ test('the Chrome connection row shows the waiting-for-permission state and offer
     expect(await screen.findByText('settings.browser.agentBrowser.waiting')).not.toBeNull();
     expect(document.body.textContent).not.toContain('autoAllow');
     expect(host.request).not.toHaveBeenCalledWith('invoke', expect.objectContaining({ args: expect.objectContaining({ key: 'chromeAutoAllow' }) }));
+  } finally { source.dispose(); host.connection.dispose(); }
+});
+
+test('the Chrome setup state offers turning it on, giving up, and the manual steps behind a disclosure', async () => {
+  const host = settingsHost();
+  const source = createBrowserSettings(host.transport, { prefs: {}, chromeCapability: 'available', chromeWaiting: [] });
+  host.request.mockImplementation(async (command: string, args?: any) => {
+    if (command === 'chromeStatus') return { state: 'setup', enable: true };
+    if (command === 'invoke' && args?.op === 'browser.listProfiles') return { profiles: [] };
+    return {};
+  });
+  const K = 'settings.browser.agentBrowser.';
+  try {
+    const { update } = renderFrame({ desktopSettings: { browser: { source, available: true, getAgentLabel: id => id } } });
+    update({ route: { area: 'settings', path: ['browser'] } });
+    const enable = await screen.findByRole('button', { name: K + 'enable.connect' });
+    await act(async () => { fireEvent.click(enable); });
+    expect(host.request).toHaveBeenCalledWith('chromeEnable');
+    expect(screen.queryByText('chrome://inspect/#remote-debugging')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: K + 'enable.manual' }));
+    expect(screen.getByText('chrome://inspect/#remote-debugging')).toBeDefined();
+    expect(screen.getByRole('button', { name: K + 'setup.copy' })).toBeDefined();
+    // 自分でオンにするしかないときは、手順とコピーをはじめから出す
+    act(() => host.emit({ type: 'chromeBrowser', state: 'setup', assist: 'enable-failed', enable: true, enableReason: 'screen-permission' }));
+    expect(screen.getByText(K + 'enable.failed')).toBeDefined();
+    expect(screen.getByText(K + 'enable.macScreenPermission')).toBeDefined();
+    expect(screen.queryByRole('button', { name: K + 'enable.manual' })).toBeNull();
+    expect(screen.getByRole('button', { name: K + 'setup.copy' })).toBeDefined();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: K + 'denied.retry' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: K + 'giveUp' })); });
+    expect(host.request).toHaveBeenLastCalledWith('chromeDisconnect');
   } finally { source.dispose(); host.connection.dispose(); }
 });
 

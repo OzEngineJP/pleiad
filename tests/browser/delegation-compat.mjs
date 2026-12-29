@@ -1,6 +1,6 @@
 import '../lib/source-read-guard.cjs';
 // 設定 › 委譲「レベルごとの候補」に互換の接続先を実ブラウザーで確かめる:
-//   候補の行は ◇ と「モデル · 接続先」、下の行は「エージェント · 使用量は読めない」。確認に失敗した接続先の候補は .off と
+//   候補の行の札はエージェントの印と「モデル」、その右は「接続先 · 使用量は読めません」。確認に失敗した接続先の候補は .off と
 //   「使えない（確認に失敗） · 確認し直す」。押すと確かめ直して使える行に戻る。
 //   ［候補を追加］の接続先の段は CLI のログイン → 互換の接続先 → 接続先を管理… の順。確認に失敗した接続先は理由付きで選べない。
 //   互換の接続先を選ぶとモデルの段は接続先のモデル（メインに「既定」）。モデルを選んで追加すると段に `codex@<接続先>:<モデル>` が入る。
@@ -79,19 +79,19 @@ try {
     return document.body.classList.contains('settings') && !document.querySelector('dialog[open]');
   }), '設定を開く');
   await page.evaluate(() => document.getElementById('delegationTab')?.click());
-  await page.waitForSelector('#delegationPanel .rt-advanced', { state: 'attached' });
-  const row = c => page.locator(`#delegationPanel .rt-cand-row[data-candidate="${c}"]`);
+  await page.waitForSelector('.rt-page .rt-stack', { state: 'attached' });
+  const row = c => page.locator(`.rt-page .rt-cand-row[data-candidate="${c}"]`);
   await row(candA).waitFor();
   await row(candF).locator('.rt-recheck').waitFor();
   // ---- 1. 候補の行 ----
   {
     const tx = await row(candA).innerText();
-    ok('互換の候補: 「vendor/fake-large · 偽の互換 A」', tx.includes(`${MODEL} · 偽の互換 A`), tx);
-    ok('互換の候補: 下の行は「Codex · 使用量は読めない」', tx.includes('Codex · 使用量は読めない'), tx);
+    ok('互換の候補: 札はモデルの名前', (await row(candA).locator('.rt-picker-chip').innerText()).includes(MODEL), tx);
+    ok('互換の候補: 札の右は「偽の互換 A · 使用量は読めません」', tx.includes('偽の互換 A · 使用量は読めません'), tx);
     ok('互換の候補: 使える（.off でない）', !(await row(candA).evaluate(n => n.classList.contains('off'))));
-    ok('互換の候補: チップに ◇ の印', (await row(candA).locator('.rt-picker-chip .compat-mark').innerText()).includes('◇'), await row(candA).locator('.rt-picker-chip').innerHTML());
+    ok('互換の候補: 札にエージェントの印', await row(candA).locator('.rt-picker-chip .row-be').count() === 1, await row(candA).locator('.rt-picker-chip').innerHTML());
     const fx = await row(candF).innerText();
-    ok('確認に失敗した候補: .off と「使えない（確認に失敗）」', (await row(candF).evaluate(n => n.classList.contains('off'))) && fx.includes('確認に失敗'), fx);
+    ok('確認に失敗した候補: .off と理由', (await row(candF).evaluate(n => n.classList.contains('off'))) && fx.includes('確認に失敗'), fx);
     ok('確認に失敗した候補: 「確認し直す」がある', await row(candF).locator('.rt-recheck').count() === 1);
     await row(candA).scrollIntoViewIfNeeded();
     await shot(page, 'rows');
@@ -101,7 +101,7 @@ try {
   {
     await row(candF).locator('.rt-recheck').focus();
     await page.keyboard.press('Enter');
-    await until(async () => !(await row(candF).evaluate(n => n.classList.contains('off'))) && (await row(candF).innerText()).includes('使用量は読めない'), '確認し直して使える');
+    await until(async () => !(await row(candF).evaluate(n => n.classList.contains('off'))) && (await row(candF).innerText()).includes('使用量は読めません'), '確認し直して使える');
     ok('「確認し直す」で使える行に戻る', true);
     // もう一度失敗させておく（ピッカーの「選べない」を見るため）
     api.set({ keys: ['sk-other-' + 'x'.repeat(20)] });
@@ -114,7 +114,7 @@ try {
   const pop = page.locator('.rt-picker:not([hidden])');
   const item = key => pop.locator(`[data-key="${key}"]`);
   {
-    const add = page.locator('#delegationPanel [data-fk="add|t1"]');
+    const add = page.locator('.rt-page [data-fk="add|t1"]');
     await add.scrollIntoViewIfNeeded();
     await add.click();
     await pop.waitFor();
@@ -162,10 +162,10 @@ try {
     await until(async () => (await admin.cmd('delegationRouting')).settings.tiers.t1.includes(added), '段に追加された');
     ok('段に codex@<接続先>:<モデル> が入る（明示のモデル ID）', true);
     await row(added).waitFor();
-    ok('追加した候補の行: 「fake-small · 偽の互換 A」', (await row(added).innerText()).includes(`${SMALL} · 偽の互換 A`));
+    ok('追加した候補の行: 札は fake-small、右は 偽の互換 A', (await row(added).locator('.rt-picker-chip').innerText()).includes(SMALL) && (await row(added).innerText()).includes('偽の互換 A · '));
     ok('追加の後、フォーカスは追加した候補のチップ', await page.evaluate(() => document.activeElement?.dataset?.fk ?? '') === 'picker|t1|3',
       await page.evaluate(() => document.activeElement?.dataset?.fk ?? ''));
-    await page.locator('#delegationPanel .rt-cand-list').scrollIntoViewIfNeeded().catch(() => {});
+    await row(added).scrollIntoViewIfNeeded().catch(() => {});
     await shot(page, 'rows-added');
   }
 

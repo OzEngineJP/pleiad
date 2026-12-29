@@ -158,7 +158,7 @@ test('delegation reads and writes the layer chosen in the scope band, and the po
   const Body = await entry!.loadBody!();
   render(<ScopedDelegation Body={Body as any} invoke={invoke} />);
   // この PC: 方針の ↺ は変えた項目だけに出て、押すとその項目だけを既定に戻す（書くのはこの PC の層）
-  const resets = await screen.findAllByRole('button', { name: 'pattern.settingRow.resetToDefaultWithValue' });
+  const resets = await screen.findAllByRole('button', { name: 'pattern.settingRow.resetNamed' });
   expect(resets).toHaveLength(2);
   fireEvent.click(resets[1]);
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.set', { key: 'delegationRouting', value: { paceLimit: null }, scope: 'host' }));
@@ -166,14 +166,16 @@ test('delegation reads and writes the layer chosen in the scope band, and the po
   expect(layers.host.paceLimit).toBe(defaults.paceLimit);
   expect(layers.account.avoidPercent).toBe(defaults.avoidPercent);
   expect(layers.folder.paceLimit).toBe(2);
-  // フォルダー: 方針は読むだけ。↺ は見えても押せない（書くと拒まれる項目は、押せる所に出さない）
+  // フォルダー: 方針はこの PC の値を読むだけ。欄は押せず、↺ は出さない（書くと拒まれる項目は、押せる所に出さない）
   const seg = () => [...document.querySelectorAll<HTMLButtonElement>('.scope-header-bar-seg button')];
   // 帯は「この PC」「フォルダー」の 2 つ。アカウントの範囲は無い（委譲はこの PC のエージェント・接続先を指す）
   expect(seg()).toHaveLength(2);
   fireEvent.click(seg()[1]);
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.get', expect.objectContaining({ scope: 'folder', folder: 'D:/work/a' })));
-  const folderResets = await screen.findAllByRole('button', { name: 'pattern.settingRow.resetToDefaultWithValue' });
-  expect(folderResets.every(button => (button as HTMLButtonElement).disabled)).toBe(true);
+  await screen.findByText('routing.settings.policyHost');
+  const policy = screen.getAllByRole('spinbutton') as HTMLInputElement[];
+  expect(policy.map(input => [input.value, input.disabled])).toEqual([['60', true], ['2', true]]);
+  expect(screen.queryByRole('button', { name: 'pattern.settingRow.resetNamed' })).toBeNull();
   expect(invoke.mock.calls.some(([op, args]) => op === 'settings.get' && (args as any).scope === 'account')).toBe(false);
 });
 

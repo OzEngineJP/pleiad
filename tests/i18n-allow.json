@@ -54,7 +54,6 @@
     "ui:secrets.uses.pleiad",
     "ui:browser.agentFallback",
     "server:codex.subagent.collab",
-    "ui:settings.browser.agentBrowser.name",
     "channels:side.tabs.chats",
     "ui:inbox.place.chat",
     "channels:side.tabs.channels",

@@ -582,7 +582,7 @@ export function createConversationPanels(dependencies) {
       dependencies.remoteSettings.setReviewMode(c?.reviewMode === true);
       dependencies.deviceSettings.receiveCapabilities(runtime.hostCaps);
       // エージェントのブラウザー（PC の Chrome）への接続の入口。使える環境なら今の状態を取る（設定 › ブラウザー）
-      dependencies.browserSettings.receiveHost(c?.chromeBrowser ?? null);
+      dependencies.browserSettings.receiveHost(c?.chromeBrowser ?? null, c?.platform);
       runtime.receiveHostScreen(c, remoteBridge(window));
       dependencies.remoteSettings.setHostScreen(runtime.osActions);
       // 可視化を隔離の originの localhost で描く。隔離のリスナーはループバックだけで待つので、LAN のブラウザーの画面では使わず srcdoc で描く
