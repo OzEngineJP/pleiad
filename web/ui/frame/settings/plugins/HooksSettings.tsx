@@ -281,6 +281,8 @@ export function HooksSettings({ source }: { source: PluginsSource }) {
       return <AgentChip key={a} agent={a} name={name} ariaLabelKey="hooks.matrix.runAria" cell={v.cell}
         onToggle={locked ? undefined : () => toggleCell(row, a)} />;
     });
+    // クラウドの列は Pleiad Agent だけ。ほかのエージェントにだけ入っている行は、スイッチはオンでもマスはオフになる
+    const split = Boolean(row.on) && grid.agents.some(a => row.cells[a] && row.cells[a].mode !== 'none' && row.cells[a].state !== 'on');
     return <div key={row.key}>
       <PluginRow className="ag" data-key={row.key} name={name} off={!row.on} open={open} onToggle={() => toggleOpen(row.key)}
         sub={[rowSub(row), inherited ? inheritedFrom(row.from) : null].filter(Boolean).join(' · ')}
@@ -301,7 +303,7 @@ export function HooksSettings({ source }: { source: PluginsSource }) {
           disabledReason={row.switchable ? null
             : (hookTip(row.switchLock ?? {}) ?? t('context.lockReason.own', { agent: agentName(row.switchLock?.agent ?? row.agent ?? '') }))}
           onToggle={() => toggleRow(row)} />
-        <AgentStrip name={name} solo={row.group === 'admin' || Object.values(row.cells).filter(c => c.mode !== 'none').length === 1}>{strip}</AgentStrip>
+        <AgentStrip name={name} split={split} solo={row.group === 'admin' || Object.values(row.cells).filter(c => c.mode !== 'none').length === 1}>{strip}</AgentStrip>
       </PluginRow>
       {ask?.key === row.key && askBox(find(row.key) ?? row, ask)}
       {open && <div className="hk-details">

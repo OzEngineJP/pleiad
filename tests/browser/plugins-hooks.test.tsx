@@ -109,6 +109,22 @@ test('確認が要るチップ・行は、確かめるまで書かず、× で�
   await waitFor(() => expect(calls('setHookRow')).toHaveLength(1));
 });
 
+test('列が 1 つの表（クラウドの Pleiad Agent）: マスとスイッチが食い違う行だけ、狭い画面でもマスを出す', async () => {
+  band.current = HOST;
+  const cells = (state: 'on' | 'off') => ({ claude: tog('on'), codex: tog('off'), 'pleiad-agent': tog(state) });
+  const { source, calls } = makeSource({
+    hooksMatrix: () => gridOf([plyRow('elsewhere', { rowMixed: true, cells: cells('off') }), plyRow('here', { cells: cells('on') })], { agents: ['pleiad-agent'] }),
+    plyHooks: () => ({ hooks: [] }), scanHooks: () => scanOf(), setHookAgent: () => ({}),
+  });
+  const { container } = render(<HooksSettings source={source} />);
+  await waitFor(() => expect(container.querySelector('[data-key="here"]')).not.toBeNull());
+  expect(container.querySelector('[data-key="here"] .cx-ags.one.solo')).not.toBeNull();
+  expect(container.querySelector('[data-key="elsewhere"] .cx-ags.one:not(.solo)')).not.toBeNull();
+  fireEvent.click(container.querySelector('[data-key="elsewhere"] [data-agent="pleiad-agent"]') as HTMLElement);
+  await waitFor(() => expect(calls('setHookAgent')).toHaveLength(1));
+  expect(calls('setHookAgent')[0]).toMatchObject({ key: 'elsewhere', agent: 'pleiad-agent', on: true });
+});
+
 test('保存に失敗したら理由を出す', async () => {
   band.current = HOST;
   const { source } = makeSource({
