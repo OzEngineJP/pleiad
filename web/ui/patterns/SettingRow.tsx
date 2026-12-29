@@ -2,13 +2,10 @@ import { useRef, type MouseEvent, type ReactNode } from 'react';
 import { t } from '../../i18n.mjs';
 import { Button } from '../components/Button';
 import { Switch } from '../components/Switch';
+import { HelpTip } from './HelpTip';
+import { formatJaSpacing } from './jaSpacing';
 import { useShows } from './useShows';
 import './patterns.css';
-
-export type SettingSource =
-  | { kind: 'default' }
-  | { kind: 'inherited'; scopeName: string }
-  | { kind: 'local'; scopeName: string };
 
 export type SettingReset = {
   onReset: () => void;
@@ -35,16 +32,24 @@ export type SettingRowProps = {
   /** 設定の画面の行が指す設定のキーか項目の名前（web/setting-shows.mjs）。出ない画面・ホストでは行を描かない */
   item?: string;
   label: ReactNode;
+  /** 名前の右の「？」に入れる説明（2 文まで）。label が文字列でないときは helpName も渡す */
+  help?: string;
+  helpName?: string;
+  /** 名前の下にいつも出す説明。料金・外へ送るもの・警告・操作できない理由はここに書く */
   description?: ReactNode;
+  /** 説明を強い字で出す（失敗・上限・操作できない理由） */
+  strong?: boolean;
   icon?: ReactNode;
   status?: ReactNode;
-  source?: SettingSource;
-  /** source から自動生成する注記を上書きするときに渡す。 */
-  sourceNote?: ReactNode;
-  /** 継承による薄字表示。省略時は source が local 以外のときに true。 */
-  inherited?: boolean;
   /** 編集できない範囲で操作を抑える。 */
   locked?: boolean;
+  /** 設定の検索の一覧に載せない行（端末・エージェントの名前など、名前がデータで決まる行）。見た目は変わらない */
+  unlisted?: boolean;
+  /** 狭い画面で、操作（選択・並んだボタン・エージェントのアイコン）を名前の下の段へ広げる */
+  wide?: boolean;
+  /** 上の行にぶら下がる行（字下げ） */
+  sub?: boolean;
+  /** この範囲で変えた行だけに渡す。操作の左に ↺ を出す */
   reset?: SettingReset;
   /** 行全体をクリックして切り替えられるスイッチ行として使う（旧 SwitchRow の統合）。 */
   toggle?: SettingToggle;
@@ -53,22 +58,6 @@ export type SettingRowProps = {
 };
 
 const INTERACTIVE = 'button, a, input, select, textarea, label';
-
-// 英字で終わるスコープ名・行の名前（この PC・CLAUDE.md など）の直後に日本語の助詞が続くときだけ空白を入れる。
-export function formatJaSpacing(text: string): string {
-  return text.replace(/([!-~])(の|から|で|を|に|が)/g, '$1 $2');
-}
-
-export function formatSettingSourceNote(source: SettingSource): string {
-  switch (source.kind) {
-    case 'default':
-      return t('pattern.settingRow.default');
-    case 'inherited':
-      return formatJaSpacing(t('pattern.settingRow.inheritedFrom', { scope: source.scopeName }));
-    case 'local':
-      return formatJaSpacing(t('pattern.settingRow.setIn', { scope: source.scopeName }));
-  }
-}
 
 export function formatSettingResetLabel(reset: Pick<SettingReset, 'targetScope' | 'targetValue' | 'label' | 'name'>): string {
   if (reset.label) return reset.label;
@@ -121,13 +110,15 @@ function ResetIcon() {
 export function SettingRow({
   item,
   label,
+  help,
+  helpName,
   description,
+  strong = false,
   icon,
   status,
-  source,
-  sourceNote,
-  inherited,
   locked = false,
+  wide = false,
+  sub = false,
   reset,
   toggle,
   className,
@@ -135,14 +126,14 @@ export function SettingRow({
 }: SettingRowProps) {
   const switchRef = useRef<HTMLButtonElement>(null);
   const shows = useShows();
-  const isInherited = inherited ?? (source ? source.kind !== 'local' : false);
-  const note = sourceNote ?? (source ? formatSettingSourceNote(source) : undefined);
+  const text = typeof label === 'string' ? label : undefined;
   const switchDisabled = Boolean(toggle?.disabled || locked);
 
   const rowClasses = [
     'setting-row',
     toggle ? 'setting-row-clickable' : '',
-    isInherited ? 'setting-row-inherited' : '',
+    wide ? 'setting-row-wide' : '',
+    sub ? 'setting-row-sub' : '',
     locked ? 'setting-row-locked' : '',
     className ?? '',
   ].filter(Boolean).join(' ');
@@ -155,21 +146,23 @@ export function SettingRow({
 
   if (item && !shows(item)) return null;
 
-  return <div className={rowClasses} data-inherited={isInherited ? 'true' : undefined} data-locked={locked ? 'true' : undefined}
+  return <div className={rowClasses} data-setting-label={text} data-locked={locked ? 'true' : undefined}
     onClick={toggle ? handleRowClick : undefined}>
     {icon && <span className="setting-row-icon" aria-hidden="true">{icon}</span>}
     <div className="setting-row-info nf-info">
-      <span className="setting-row-label nf-label">{label}</span>
-      {note && <span className="setting-row-note">{note}</span>}
-      {description && <small className="setting-row-desc">{description}</small>}
+      <div className="setting-row-name">
+        <span className="setting-row-label nf-label">{label}</span>
+        {help && <HelpTip name={text ?? helpName ?? ''} text={help} />}
+      </div>
+      {description && <small className={strong ? 'setting-row-desc setting-row-strong' : 'setting-row-desc'}>{description}</small>}
     </div>
     <div className="setting-row-actions">
+      {reset && <SettingResetButton reset={reset} />}
       {status}
       {toggle ? (
-        <Switch ref={switchRef} aria-label={toggle.name ?? (typeof label === 'string' ? label : undefined)}
+        <Switch ref={switchRef} aria-label={toggle.name ?? text}
           checked={toggle.checked} disabled={switchDisabled} onClick={toggle.onChange} />
       ) : children}
-      {reset && <SettingResetButton reset={reset} />}
     </div>
   </div>;
 }

@@ -38,7 +38,6 @@ export const RULES = Object.freeze([
 /** OWNER 以外で許す行。ファイル・形・理由で固定する（空が理想） */
 export const EXCEPTIONS = Object.freeze([
   { file: 'web/hooks-card.mjs', pattern: /\blocal\b/, reason: 'フックの設定の保存先（user / project / local）の名前で、ホストの印ではない' },
-  { file: 'web/ui/patterns/SettingRow.tsx', pattern: /case 'local':/, reason: '設定の値の出どころの印（SettingSource）の分岐' },
 ]);
 
 /** 1 つのファイルの見つけたもの。[{ rule, line }] */

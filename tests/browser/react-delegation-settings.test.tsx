@@ -212,17 +212,6 @@ test('the key section is chosen per PC: a folder shows nothing (no missing-key w
   expect(order()).toEqual(DEFAULTS.tiers.t1);
 });
 
-test('the note on the switch row says where the value comes from: default, or inherited from above', async () => {
-  const server = createServer();
-  const { invoke } = createLayers(server.defaults, { host: 'default', folder: 'host' });
-  await mount(server, { scope: invoke });
-  const note = () => document.querySelector('.nf-row')!.textContent ?? '';
-  await waitFor(() => expect(note()).toContain('pattern.settingRow.default'));
-  fireEvent.click(seg()[1]);
-  await waitFor(() => expect(note()).toContain('pattern.settingRow.inheritedFrom'));
-  expect(note()).not.toContain('pattern.settingRow.setIn');
-});
-
 // ---- 戻すマーク（↺）。設定の行と同じ部品で、今の範囲の層が持つ項目にだけ出る
 
 const resetButton = (within: Element | Document = document) => within.querySelector<HTMLButtonElement>('.setting-row-reset');
@@ -242,8 +231,7 @@ test('the switch row shows the shared reset mark only when this scope holds its 
   // フォルダーは、上（この PC）から継いでいる間は戻すものが無い
   fireEvent.click(seg()[1]);
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.get', expect.objectContaining({ scope: 'folder' })));
-  await waitFor(() => expect(row().textContent).toContain('pattern.settingRow.inheritedFrom'));
-  expect(resetButton(row())).toBeNull();
+  await waitFor(() => expect(resetButton(row())).toBeNull());
 });
 
 test('a level whose candidates were changed shows the same reset mark in its head, and the mark sends only that level back to the default', async () => {
@@ -639,23 +627,23 @@ test('a refresh after the first read keeps the shown value while it waits', asyn
 test('choosing Pleiad Plus while the registration form is open closes the form and moves the mark', async () => {
   const server = createServer({ key: { hasKey: false, via: null, keyRef: null, plus: PLUS } });
   await mount(server);
-  const plusRow = () => document.querySelector<HTMLElement>('.rm-opt[data-fk="plus"]')!;
-  await waitFor(() => expect(document.querySelector('.ak-selbtn')).not.toBeNull());
-  fireEvent.click(document.querySelector('.ak-selbtn')!);
-  const register = [...document.querySelectorAll<HTMLElement>('.ak-pop .li')].at(-1)!;
-  expect(register.textContent).toContain('apiKeys.select.register');
-  fireEvent.click(register);
+  const choice = () => screen.getByRole<HTMLButtonElement>('button', { name: /^apiKeys\.choice\.label/ });
+  const plusRow = () => screen.getByRole('menuitemradio', { name: /Pleiad Plus/ });
+  await waitFor(() => expect(choice().disabled).toBe(false));
+  fireEvent.click(choice());
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'apiKeys.choice.register' }));
   const form = await waitFor(() => {
     const found = document.querySelector('.rt-key-form');
     expect(found).not.toBeNull();
     return found!;
   });
   form.querySelector('input')!.focus();
+  fireEvent.click(choice());
   expect(plusRow().getAttribute('aria-checked')).toBe('false');
   fireEvent.click(plusRow());
   await waitFor(() => expect(server.keyUses).toEqual([{ use: 'judge:routing', id: 'plus' }]));
   await waitFor(() => expect(document.querySelector('.rt-key-form')).toBeNull());
-  await waitFor(() => expect(plusRow().getAttribute('aria-checked')).toBe('true'));
+  await waitFor(() => expect(choice().textContent).toBe('Pleiad Plus'));
 });
 
 // ---- つなぎ込み

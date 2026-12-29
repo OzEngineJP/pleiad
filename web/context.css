@@ -480,7 +480,7 @@ select.hk-input{border:0;border-radius:var(--r-m);font:inherit;font-size:var(--f
 .scx-empty-result{display:flex;align-items:center;gap:6px;margin:6px 0 0;font-size:var(--fs-s)}
 .scx-state .run svg{animation-duration:1.2s}
 /* ---- 外部 MCP の一覧（名前 × エージェント） ---- */
-.cx-ags{flex:none;display:grid;grid-template-columns:repeat(6,28px);gap:4px}
+.cx-ags{flex:none;display:grid;grid-auto-flow:column;grid-auto-columns:28px;gap:4px}
 /* 押せるマスが無い行（.empty）も同じ幅にして、行のスイッチの列をそろえる（style.css の汎用の .empty の余白を打ち消す） */
 .cx-ags.empty{padding:0}
 .cx-ag{position:relative;display:grid;place-items:center;width:28px;height:28px;padding:0;border-radius:var(--r-s);background:transparent;cursor:pointer;
@@ -532,6 +532,8 @@ select.hk-input{border:0;border-radius:var(--r-m);font:inherit;font-size:var(--f
   background:var(--surface-paper);box-shadow:0 4px 16px var(--shadow);font-size:var(--fs-xs);line-height:1.6;color:var(--ink);text-wrap:balance;
   white-space:pre-line;   /* 理由が 2 つ以上のときは、理由ごとに改行（lock-tip.mjs の joinLockReasons） */
   pointer-events:none;opacity:0;visibility:hidden;transition:opacity var(--dur-fast) var(--ease-out),visibility 0s linear var(--dur-fast)}
+/* 設定の「？」の説明（data-tip-help） */
+.cx-tip.help{max-width:min(280px,calc(100vw - 16px));padding:8px 12px;border-radius:var(--r-m);font-size:var(--fs-s);text-wrap:pretty}
 .cx-tip.on{opacity:1;visibility:visible;transition-delay:0s}
 @media (prefers-reduced-motion:reduce){.cx-tip{transition:none}}
 /* 広げる前の確認。行のすぐ下に、その場で出す */
@@ -542,7 +544,7 @@ select.hk-input{border:0;border-radius:var(--r-m);font:inherit;font-size:var(--f
   .cx-tabs{gap:2px}
   /* 狭い幅: 1 段目に名前とスイッチ、2 段目にアイコン（押す面は 40px） */
   .cx-row.ag{flex-wrap:wrap}
-  .cx-ags{flex:1 0 100%;justify-content:end;grid-template-columns:repeat(6,40px)}
+  .cx-ags{flex:1 0 100%;justify-content:end;grid-auto-columns:40px}
   .cx-ags:is(.empty,.solo){display:none}
   .cx-ag{width:40px;height:40px}
   .cx-ag .mk{width:20px;height:20px}

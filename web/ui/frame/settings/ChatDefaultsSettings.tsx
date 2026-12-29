@@ -1,6 +1,6 @@
 import { useEffect, useState, type MouseEvent } from 'react';
 import { Button } from '../../components/Button';
-import { SettingRow, type SettingSource } from '../../patterns/SettingRow';
+import { SettingRow } from '../../patterns/SettingRow';
 import { useSettingScope } from '../settings-scope';
 import type { Translate } from '../types';
 
@@ -83,13 +83,6 @@ export function ChatDefaultsSettings({ source, t }: { source: ChatDefaultsSource
   if (folderMissing) return <p className="mp-note chat-defaults-note">{t('settings.chatDefaults.pickFolder')}</p>;
 
   const scopeName = (layer: string) => t(`pattern.scope.${layer}`);
-  const sourceOf = (key: Key): SettingSource => {
-    const read = rows[key];
-    if (!read || read.source === 'default') return { kind: 'default' };
-    return read.source === scope.scope
-      ? { kind: 'local', scopeName: scopeName(read.source) }
-      : { kind: 'inherited', scopeName: scopeName(read.source) };
-  };
   const resetOf = (key: Key, backend?: string) => rows[key]?.source === scope.scope
     ? { onReset: () => void run(() => scope.reset(key, backend ? { backend } : {})),
       targetScope: scope.scope === 'host' ? scopeName('account') : scope.scope === 'folder' ? scopeName('host') : undefined }
@@ -121,29 +114,29 @@ export function ChatDefaultsSettings({ source, t }: { source: ChatDefaultsSource
 
   return <div className="chat-defaults" data-scope={scope.scope}>
     <h4 className="chat-defaults-sub">{t('settings.chatDefaults.agentAndModel')}</h4>
-    <SettingRow item="backend" label={t('settings.chatDefaults.agent')} source={sourceOf('backend')} reset={resetOf('backend')}>
+    <SettingRow item="backend" label={t('settings.chatDefaults.agent')} reset={resetOf('backend')}>
       {picker(t('settings.chatDefaults.agent'), agentLabel, () => agents.map(agent => ({
         label: agent.label, checked: agent.id === agentId, onClick: () => void write('backend', agent.id),
       })))}
     </SettingRow>
-    <SettingRow item="account" label={t('settings.chatDefaults.connection')} source={sourceOf('account')} reset={resetOf('account', agentId)}>
+    <SettingRow item="account" label={t('settings.chatDefaults.connection')} reset={resetOf('account', agentId)}>
       <Button className="chat-defaults-pick" onClick={() => agentId && source.openConns(agentId)}>
         <span className="chat-defaults-value">{text(rows.account?.value) || t('settings.chatDefaults.connectionDefault')}</span><Chevron />
       </Button>
     </SettingRow>
-    <SettingRow item="model" label={t('settings.chatDefaults.model')} source={sourceOf('model')} reset={resetOf('model', agentId)}>
+    <SettingRow item="model" label={t('settings.chatDefaults.model')} reset={resetOf('model', agentId)}>
       {picker(t('settings.chatDefaults.model'), itemLabel(vocab.models, modelId), () =>
         Object.entries(vocab.models ?? {}).map(([id, item]) => ({
           label: itemLabel(vocab.models, id), hint: id === '' ? item.resolvesTo : undefined,
           checked: id === modelId, onClick: () => void write('model', id, agentId),
         })))}
     </SettingRow>
-    {effortIds.length > 1 && <SettingRow item="effort" label={t('settings.chatDefaults.effort')} source={sourceOf('effort')} reset={resetOf('effort', agentId)}>
+    {effortIds.length > 1 && <SettingRow item="effort" label={t('settings.chatDefaults.effort')} reset={resetOf('effort', agentId)}>
       {picker(t('settings.chatDefaults.effort'), itemLabel(efforts, effort), () => effortIds.map(id => ({
         label: itemLabel(efforts, id), checked: id === effort, onClick: () => void write('effort', id, agentId),
       })))}
     </SettingRow>}
-    <SettingRow item="mode" label={t('settings.chatDefaults.mode')} source={sourceOf('mode')} reset={resetOf('mode', agentId)}>
+    <SettingRow item="mode" label={t('settings.chatDefaults.mode')} reset={resetOf('mode', agentId)}>
       {picker(t('settings.chatDefaults.mode'), itemLabel(vocab.modes, text(rows.mode?.value)), () =>
         Object.entries(vocab.modes ?? {}).map(([id, item]) => ({
           label: itemLabel(vocab.modes, id), hint: item.note, checked: id === text(rows.mode?.value),

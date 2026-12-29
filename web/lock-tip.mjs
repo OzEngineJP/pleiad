@@ -1,6 +1,7 @@
 // ==================== 鍵付きの項目（変更できない理由）の吹き出し ====================
 // 追補 1（2026-11-15 承認）。見た目は .tc-when-pop（web/tools.css）と同じ浮く面（--surface-paper + 影）。
 // 対象（[data-tip]）へホバー（150ms）・キーボードのフォーカス（:focus-visible）・タップのいずれでも同じ吹き出しを出す。
+// 設定の「？」（data-tip-help。web/ui/patterns/HelpTip.tsx）も同じ吹き出しを使う。通り過ぎただけで開かないよう少し遅らせ、名前の側（左）へ寄せて出す。
 // 押しても状態は変えず（click を止める）、Esc（焦点を残す）・外を押す・フォーカスが外れる・スクロールで相手が見えなくなる・窓のリサイズで消す。
 import { el } from './dom.mjs';
 import { t } from './i18n.mjs';
@@ -46,6 +47,12 @@ export function spokenLockReason(reason) {
 export function lockAriaLabel(baseLabel, reason) {
   return t('context.lockAria', { label: baseLabel, reason: spokenLockReason(reason) });
 }
+
+const HOVER_MS = 150, HELP_HOVER_MS = 200;
+/** ？の左端から、吹き出しの左端までの寄せ */
+const HELP_INSET = 24;
+const isHelp = node => Boolean(node?.hasAttribute?.('data-tip-help'));
+const hoverDelay = node => (isHelp(node) ? HELP_HOVER_MS : HOVER_MS);
 
 let bound = false, tip = null, who = null, tapped = null, tm = null, lastPointer = '', watch = null;
 
@@ -110,7 +117,7 @@ function watchAnchor() {
     hideLockTip();
     let again = null;
     try { again = document.querySelector('[data-tip]:hover'); } catch { /* :hover を使えない環境では出し直さない */ }
-    if (again) tm = setTimeout(() => { if (again.isConnected !== false) show(again); }, 150);
+    if (again) tm = setTimeout(() => { if (again.isConnected !== false) show(again); }, hoverDelay(again));
   });
   watch.disconnect();
   watch.observe(document.body, { childList: true, subtree: true });
@@ -124,7 +131,8 @@ function place(anchor) {
   if (r.bottom <= clip.top || r.top >= clip.bottom || r.right <= clip.left || r.left >= clip.right) { hideLockTip(); return; }
   const tr = tip.getBoundingClientRect?.();
   const tw = tr?.width ?? 0, th = tr?.height ?? 0;
-  const x = Math.max(8, Math.min(r.right - tw, (clip.vw || 9999) - tw - 8));
+  const want = isHelp(anchor) ? r.left + r.width / 2 - HELP_INSET : r.right - tw;
+  const x = Math.max(8, Math.min(want, (clip.vw || 9999) - tw - 8));
   let y = r.top - th - 8;
   if (y < clip.top + 4) y = r.bottom + 8;
   tip.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
@@ -141,6 +149,7 @@ function show(anchor) {
   if (tip.parentElement !== host) host.append(tip);
   who = anchor;
   tip.textContent = anchor.dataset.tip;
+  tip.classList.toggle('help', isHelp(anchor));
   place(anchor);
   if (who === anchor) { tip.classList.add('on'); watchAnchor(); }
 }
@@ -159,7 +168,7 @@ export function ensureLockTips() {
     if (e.relatedTarget?.closest?.('[data-tip]') === tNode) return;
     if (who === tNode && tip?.classList?.contains('on')) { clearTimeout(tm); return; }
     clearTimeout(tm);
-    tm = setTimeout(() => { if (tNode.isConnected !== false) show(tNode); }, 150);
+    tm = setTimeout(() => { if (tNode.isConnected !== false) show(tNode); }, hoverDelay(tNode));
   });
   document.addEventListener('pointerout', e => {
     const tNode = targetOf(e);

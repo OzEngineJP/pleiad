@@ -1,12 +1,10 @@
-import { Children, isValidElement, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { t } from '../../../../i18n.mjs';
-import { agentName } from '../../../../agent-brands.mjs';
-import { brandMark } from '../../../../context-tabs.mjs';
-import { ensureLockTips, joinLockReasons, lockAriaLabel, lockReasonText, spokenLockReason } from '../../../../lock-tip.mjs';
+import { ensureLockTips, joinLockReasons, lockAriaLabel, spokenLockReason } from '../../../../lock-tip.mjs';
 import { useSettingScope } from '../../settings-scope';
 import type { SettingScope } from '../../../patterns/ScopeHeaderBar';
+import { LockGlyph, usePendingToggle } from '../../../patterns/AgentStrip';
 import { SettingResetButton, type SettingReset } from '../../../patterns/SettingRow';
-import { Button } from '../../../components/Button';
 import { RunningMark } from '../../../components/RunningMark';
 import { TriSwitch } from './controls';
 
@@ -148,53 +146,8 @@ export function useBrands(source: PluginsSource) {
   useEffect(() => source.subscribeBrands?.(() => bump(n => n + 1)), [source]);
 }
 
-export function AgentMark({ agent }: { agent: string }) {
-  const host = useRef<HTMLSpanElement>(null);
-  useLayoutEffect(() => {
-    const mark = brandMark(agent) as Node;
-    host.current!.append(mark);
-    return () => (mark as ChildNode).remove();
-  }, [agent]);
-  return <span ref={host} style={{ display: 'contents' }} />;
-}
-
-export function LockGlyph({ tip, pass }: { tip?: string | null; pass?: boolean }) {
-  return <span className="lk" aria-hidden="true" data-tip={tip ?? undefined} data-tip-pass={pass && tip ? '' : undefined}>
-    <svg viewBox="0 0 24 24"><rect x="5.5" y="10.5" width="13" height="9.5" rx="2" /><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" /></svg>
-  </span>;
-}
-
 export type SwitchState = 'true' | 'mixed' | 'false';
 export type SwitchNext = 'off' | 'restore' | 'on';
-
-/**
- * 押した直後から保存と読み直しが終わるまでの「待ち」。プラグインの画面のトグル（行のスイッチ・エージェントの
- * アイコン）はすべてここを通る。待っている間は押した側がすぐ切り替わった見た目（optimistic）で回る印を出し、
- * 押せない。onToggle が返す Promise が終われば、本当の値（読み直した結果）に戻る。失敗しても、
- * 値は変わらないので元の位置に戻る（失敗の知らせは呼び出し側の useStatus().run が出す）。
- * onToggle が Promise を返さないときは待ちを出さない
- */
-export function usePendingToggle<S>(onToggle: (() => unknown) | undefined, flipped: S) {
-  const [pending, setPending] = useState<{ value: S } | null>(null);
-  const busy = useRef(false);
-  const alive = useRef(true);
-  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  const click = useCallback(() => {
-    if (busy.current || !onToggle) return;
-    const result = onToggle();
-    if (!result || typeof (result as Promise<unknown>).then !== 'function') return;
-    busy.current = true;
-    setPending({ value: flipped });
-    const done = () => { busy.current = false; if (alive.current) setPending(null); };
-    (result as Promise<unknown>).then(done, done);
-  }, [onToggle, flipped]);
-  return { pending, click };
-}
-
-/** 待っている間の、トグルの上の回る印（共通の RunningMark） */
-function PendingMark() {
-  return <RunningMark />;
-}
 
 /** 行の全体のスイッチ。一部だけオンなら横棒、押しても残る鍵つきのオンがあれば小さな鍵 */
 export function WholeSwitch({ state, next, name, fixed, fixedReason, disabledReason, onToggle }: {
@@ -214,52 +167,10 @@ export function WholeSwitch({ state, next, name, fixed, fixedReason, disabledRea
   }
   return <TriSwitch state={shown} onClick={click} aria-busy={pending ? true : undefined} data-pending={pending ? '' : undefined}
     aria-label={t('context.rowSwitch.aria', { name, state: stateText, next: t(`context.rowSwitch.next.${next}`) })}>
-    {pending && <PendingMark />}
+    {pending && <RunningMark />}
     {fixed && !pending && <LockGlyph tip={fixedReason} pass />}
     {fixed && fixedReason && <span hidden>{spokenLockReason(fixedReason)}</span>}
   </TriSwitch>;
-}
-
-export interface ChipCell {
-  /** 押せるか。false なら鍵つき */
-  locked?: boolean;
-  on: boolean;
-  /** 鍵の理由（無ければ reason から選ぶ） */
-  tip?: string;
-  reason?: string;
-  mode?: string;
-}
-
-/** エージェントごとのアイコン（押すとそのエージェントで使う・使わない）。cell が null なら空き */
-export function AgentChip({ agent, cell, name, ariaLabelKey = 'context.matrix.agentAria', onToggle, mixed }: {
-  agent: string; cell: ChipCell | null; name: string; ariaLabelKey?: string; onToggle?: () => void | Promise<unknown>; mixed?: boolean;
-}) {
-  const label = agentName(agent);
-  useEffect(() => { if (cell?.locked) ensureLockTips(); }, [cell?.locked]);
-  const { pending, click } = usePendingToggle<boolean>(onToggle, !cell?.on);
-  if (!cell) return <span className="cx-ag none" aria-hidden="true" />;
-  const base = t(ariaLabelKey, { agent: label, name });
-  if (cell.locked) {
-    const reason = lockReasonText(label, { reason: cell.reason, mode: cell.mode ?? 'locked', tip: cell.tip });
-    return <Button className={`cx-ag be-${agent}`} data-agent={agent} aria-pressed={cell.on} aria-disabled="true"
-      data-tip={reason} aria-label={lockAriaLabel(base, reason)}>
-      <AgentMark agent={agent} /><LockGlyph />
-    </Button>;
-  }
-  return <Button className={`cx-ag be-${agent}`} data-agent={agent}
-    aria-pressed={pending ? pending.value : mixed ? 'mixed' : cell.on}
-    aria-busy={pending ? true : undefined} data-pending={pending ? '' : undefined}
-    aria-label={base} title={label} onClick={onToggle ? click : undefined}>
-    <AgentMark agent={agent} />
-    {pending && <PendingMark />}
-  </Button>;
-}
-
-/** 押せるアイコンが 1 つも無い（空きだけ）ときは empty の印を付ける */
-export function AgentStrip({ name, children, solo }: { name: string; children: ReactNode; solo?: boolean }) {
-  const empty = Children.toArray(children).every(child => isValidElement<{ cell?: unknown }>(child) && child.props.cell === null);
-  return <div className={`cx-ags${empty ? ' empty' : ''}${solo ? ' solo' : ''}`} role="group"
-    aria-label={t('context.matrix.agentsAria', { name })}>{children}</div>;
 }
 
 /**
@@ -299,6 +210,7 @@ export function NoFolder() {
 }
 
 export { joinLockReasons };
+export { AgentChip, AgentMark, AgentStrip, LockGlyph, usePendingToggle, type ChipCell } from '../../../patterns/AgentStrip';
 
 /** 読み込み中・失敗の表示 */
 export function LoadState({ error, loading }: { error: Error | null; loading: boolean }) {

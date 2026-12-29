@@ -87,8 +87,6 @@
   "pattern": {
     "settingRow": {
       "default": "Default",
-      "inheritedFrom": "Inherited from {{scope}}",
-      "setIn": "Set in {{scope}}",
       "resetToDefault": "Reset to default",
       "resetToDefaultWithValue": "Reset to default ({{value}})",
       "resetToScope": "Restore the {{scope}} value",
@@ -131,6 +129,9 @@
       "deleteAria": "Remove the {{kind}} filter",
       "chipAria": "{{kind}} filter",
       "chipWithValueAria": "{{kind}} filter: {{value}}"
+    },
+    "help": {
+      "aria": "About {{name}}"
     }
   },
   "todoTabs": {
@@ -4735,7 +4736,6 @@
   "apiKeys": {
     "call": {
       "title": "Key for call replies and dictation",
-      "note": "Bot instructions, recent thread or channel posts, and the call transcript go to OpenRouter, via Pleiad Plus if selected.",
       "missing": "No key is available for bot replies in calls.",
       "limit": "Plus monthly limit reached. The bot can’t reply in calls until {{date}}.",
       "choose": "Choose a key",
@@ -4761,7 +4761,6 @@
     "deferredShort": "Moving the keys is on hold (Settings › Secrets and variables)",
     "status": {
       "registered": "Registered",
-      "registeredPrefix": "Registered ·",
       "checked": "Registered · Checked ✓ {{when}}",
       "checkedBare": "Checked ✓ {{when}}",
       "failed": "⚠ Check failed: {{reason}} ({{when}})",
@@ -4873,25 +4872,18 @@
       "merged": "Merged into one {{name}} key"
     },
     "computer": {
-      "title": "Key for wait_until questions",
-      "note": "When wait_until has a question, the captured screen is sent to OpenRouter (Perplexity). If you choose Pleiad Plus, it goes through Pleiad Plus's server.",
-      "selectLabel": "Key for wait_until questions",
-      "none": "Don't use",
-      "noneSub": "Questions are not used; it waits by screen changes only",
-      "plusChosen": "Using Pleiad Plus for wait_until questions.",
-      "plusLimit": "Pleiad Plus has reached this month's limit, so questions are not used and it waits by screen changes only.",
-      "plusUnusable": "Pleiad Plus is unavailable, so questions are not used and it waits by screen changes only.",
-      "chosen": "Using the OpenRouter key for wait_until questions.",
-      "unchosen": "wait_until questions no longer use a key.",
-      "registered": "Registered the OpenRouter key and using it for wait_until questions."
+      "title": "Let AI decide when the screen is ready",
+      "noneSub": "Waits until the screen stops changing",
+      "plusChosen": "Pleiad Plus now decides when the screen is ready.",
+      "chosen": "The OpenRouter key is now used to decide when the screen is ready.",
+      "unchosen": "AI is no longer used to decide when the screen is ready.",
+      "registered": "Registered the OpenRouter key. It is now used to decide when the screen is ready.",
+      "help": "When not used, it waits until the screen stops changing."
     },
     "delegation": {
-      "title": "Keys for automatic delegate selection",
       "selectKey": "Choose a key",
-      "selectLabel": "Key for {{service}}",
       "plusNotUsing": "Not using Pleiad Plus",
-      "plusLimit": "Monthly limit reached (resets on {{date}})",
-      "note": "Once you choose a key, the delegation request text and the work kind are sent to that service."
+      "plusLimit": "Monthly limit reached (resets on {{date}})"
     },
     "endpoint": {
       "registered": "Registered key",
@@ -4905,6 +4897,22 @@
       "keyRequired": "Enter the other key",
       "registersOpenrouter": "Registered in Secrets and variables, so delegation can choose it too.",
       "registersNamed": "Registered in Secrets and variables under this connection's name."
+    },
+    "choice": {
+      "label": "AI to use",
+      "unset": "Not chosen",
+      "sent": "Sends {{what}} to {{to}}",
+      "sentPlus": "Sends {{what}} to {{to}} through Pleiad Plus",
+      "sentAfter": "Once chosen, sends {{what}} to {{to}}",
+      "manage": "Manage keys",
+      "signIn": "Sign in to Pleiad Plus…",
+      "register": "Register a key…",
+      "toPerplexity": "OpenRouter (Perplexity)",
+      "what": {
+        "call": "bot instructions, recent posts, and the call transcript",
+        "screen": "the captured screen",
+        "delegation": "the request text and the kind of work"
+      }
     }
   },
   "routing": {
@@ -5100,12 +5108,9 @@
       "effective": {
         "noKey": "No OpenRouter key is registered, so difficulty is treated as mid.",
         "noCandidates": "No delegates are available, so automatic delegate selection will fail.",
-        "viewCandidates": "View candidates"
+        "viewCandidates": "View candidates",
+        "noAi": "Difficulty is treated as mid"
       },
-      "service": {
-        "openrouter": "OpenRouter"
-      },
-      "keyInput": "{{service}} key",
       "levelsTitle": "Candidates by level",
       "levelName": "Level {{n}}",
       "levelEmpty": "No levels",

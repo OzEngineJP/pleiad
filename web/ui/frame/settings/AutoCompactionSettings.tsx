@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { createAutoCompactionSettings } from '../../data/auto-compaction-settings.mjs';
-import { SettingRow, type SettingSource } from '../../patterns/SettingRow';
+import { SettingRow } from '../../patterns/SettingRow';
 import { useSettingScope } from '../settings-scope';
 import type { Translate } from '../types';
 
@@ -45,11 +45,6 @@ export function AutoCompactionSettings({ source, t }: {
   if (!scope) return null;
   const host = scope.scope === 'host';
   const scopeName = (layer: string) => t(`pattern.scope.${layer}`);
-  const sourceOf = (item: string): SettingSource => {
-    const layer = read?.items[item];
-    if (!layer || layer === 'default') return { kind: 'default' };
-    return layer === scope.scope ? { kind: 'local', scopeName: scopeName(layer) } : { kind: 'inherited', scopeName: scopeName(layer) };
-  };
   async function run(change: () => Promise<unknown>) {
     setError('');
     try { await change(); setRevision(value => value + 1); } catch (failure) {
@@ -62,15 +57,14 @@ export function AutoCompactionSettings({ source, t }: {
 
   const value = read?.value ?? {};
   const rebuilding = host && rebuild?.value === true;
-  const rebuildSource: SettingSource = rebuild?.source === 'host' ? { kind: 'local', scopeName: scopeName('host') } : { kind: 'default' };
   return <div className="auto-compaction-settings" data-scope={scope.scope}>
-    <SettingRow item="contextRebuild" label={t('contextRebuild.name')} description={t('contextRebuild.description')}
-      locked={!host} sourceNote={host ? undefined : t('contextRebuild.hostOnly')} source={rebuildSource}
+    <SettingRow item="contextRebuild" label={t('contextRebuild.name')}
+      description={<>{t('contextRebuild.description')}{!host && <><br />{t('contextRebuild.hostOnly')}</>}</>} locked={!host}
       reset={host && rebuild?.source === 'host' ? { onReset: () => void run(() => scope.reset('contextRebuild')) } : undefined}
       toggle={{ checked: host ? rebuild?.value === true : prefs.contextRebuild === true, name: t('contextRebuild.name'),
         onChange: () => void run(() => scope.set('contextRebuild', !(rebuild?.value === true))) }} />
     <SettingRow item="compaction.auto" label={t('compaction.autoEnabled')} className={rebuilding ? 'off-part' : undefined}
-      source={sourceOf('enabled')} reset={resetOf('enabled')} locked={rebuilding}
+      reset={resetOf('enabled')} locked={rebuilding}
       toggle={{ checked: enabledOf(value), name: t('compaction.autoEnabled'),
         onChange: () => void run(() => scope.set('compaction.auto', { enabled: !enabledOf(value) })) }} />
     <p className={`mp-note${rebuilding ? ' off-part' : ''}`}>{t('compaction.fixedValues')}</p>
@@ -81,7 +75,7 @@ export function AutoCompactionSettings({ source, t }: {
         if (backend.idleCompaction !== backend.id || !agent || typeof agent !== 'object') return null;
         const params = { agent: backend.label };
         return <SettingRow item="compaction.auto" key={backend.id} label={backend.label}
-          source={sourceOf(backend.id)} reset={resetOf(backend.id)} locked={rebuilding}
+          reset={resetOf(backend.id)} locked={rebuilding}
           toggle={{ checked: enabledOf(agent), name: t('compaction.agentEnabled', params),
             onChange: () => void run(() => scope.set('compaction.auto', { [backend.id]: { enabled: !enabledOf(agent) } })) }} />;
       })}

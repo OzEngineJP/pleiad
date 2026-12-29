@@ -3,7 +3,7 @@ import { Button } from '../../components/Button';
 import { Checkbox } from '../../components/Checkbox';
 import { Input, Radio, Select } from '../../components/Input';
 import { ConfirmDialog } from '../../patterns/ConfirmDialog';
-import { SettingRow, formatSettingResetLabel, formatSettingSourceNote } from '../../patterns/SettingRow';
+import { SettingResetButton, SettingRow } from '../../patterns/SettingRow';
 import { browserAccessOf, browserSitesOf } from '../../../operation-access.mjs';
 import { profileKey, noteOf, browserLabel, validProfileRef, profileLabel, NOTE_MAX } from '../../../chrome-profile-model.mjs';
 import { blockedPreviewOrigins, onBlockedPreviewOrigins } from '../../../preview-confirm.mjs';
@@ -78,9 +78,6 @@ function idleCloseLabel(minutes: number, t: Translate) {
 }
 
 const has = (prefs: Prefs, key: keyof Prefs) => Object.prototype.hasOwnProperty.call(prefs, key);
-const hostSource = (custom: boolean, t: Translate) => custom
-  ? { kind: 'local' as const, scopeName: t('pattern.scope.host') }
-  : { kind: 'default' as const };
 
 function normalizeSiteOrigin(raw: string): string | null {
   const trimmed = raw.trim();
@@ -92,13 +89,6 @@ function normalizeSiteOrigin(raw: string): string | null {
     if (url.pathname !== '/' || url.search || url.hash) return null;
     return url.origin;
   } catch { return null; }
-}
-
-function ResetIcon() {
-  return <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M4 12a8 8 0 1 0 2.4-5.7" />
-    <path d="M4 4v4.5h4.5" />
-  </svg>;
 }
 
 function ChevronRightIcon() {
@@ -236,16 +226,13 @@ function ChromeProfiles({ prefs, profiles, save, reset, t }: {
     void save('chromeProfileNotes', note ? [...rows, { browser: p.browser, dir: p.dir, note }] : rows);
   };
 
-  const sourceNote = formatSettingSourceNote(hostSource(custom, t));
-  const resetLabel = formatSettingResetLabel({ targetValue: t('settings.browser.profiles.lastUsed') });
 
   if (!open) {
-    return <div className={custom ? 'oa-chrome-summary-wrap' : 'oa-chrome-summary-wrap oa-chrome-inherited'}>
+    return <div className="oa-chrome-summary-wrap">
       <Button ref={summaryRef} className="prow oa-chrome-summary" aria-expanded={false} aria-controls="oaChromeProfiles"
         onClick={() => setOpen(true)}>
         <span className="oa-chrome-label">
           <span className="setting-row-label">{t('settings.browser.profiles.title')}</span>
-          <span className="setting-row-note">{sourceNote}</span>
         </span>
         <span className="oa-chrome-val">
           <span className="oa-chrome-name">{summary}</span>
@@ -253,8 +240,7 @@ function ChromeProfiles({ prefs, profiles, save, reset, t }: {
         </span>
         <span className="end" aria-hidden="true"><ChevronRightIcon /></span>
       </Button>
-      {custom && <Button className="btn btn-icon setting-row-reset" aria-label={resetLabel} title={resetLabel}
-        onClick={() => void resetAll()}><ResetIcon /></Button>}
+      {custom && <SettingResetButton reset={{ onReset: () => void resetAll(), targetValue: t('settings.browser.profiles.lastUsed') }} />}
     </div>;
   }
 
@@ -418,7 +404,6 @@ export function BrowserSettings({ available, source, computer, focusConfirmation
   return <>
     <div className="oa-rows">
       <SettingRow item="browserAccess" label={t('settings.browser.access')}
-        source={hostSource(accessCustom, t)}
         reset={accessCustom ? { onReset: () => void reset('browserAccess'), targetValue: t('settings.accessLevel.always') } : undefined}>
         <AccessSelect id="oaBrowserAccess" label={t('settings.browser.access')} value={access} t={t}
           onChange={value => void save('browserAccess', value)} />
@@ -452,7 +437,6 @@ export function BrowserSettings({ available, source, computer, focusConfirmation
       </div>}
       {access !== 'off' && <SettingRow item="chromeIdleCloseMinutes" label={t('settings.browser.agentBrowser.idleClose.label')}
         description={t('settings.browser.agentBrowser.idleClose.note')}
-        source={hostSource(idleCustom, t)}
         reset={idleCustom ? { onReset: () => void reset('chromeIdleCloseMinutes'), targetValue: idleCloseLabel(DEFAULT_IDLE_MINUTES, t) } : undefined}>
         <Select className="oa-idle" aria-label={t('settings.browser.agentBrowser.idleClose.label')} value={idleMinutes}
           onChange={event => void save('chromeIdleCloseMinutes', Number(event.currentTarget.value))}>
@@ -461,7 +445,6 @@ export function BrowserSettings({ available, source, computer, focusConfirmation
       </SettingRow>}
       {access !== 'off' && <SettingRow item="chromeWindowReuse" label={t('settings.browser.agentBrowser.windowReuse.label')}
         description={t('settings.browser.agentBrowser.windowReuse.note')}
-        source={hostSource(reuseCustom, t)}
         reset={reuseCustom ? { onReset: () => void reset('chromeWindowReuse'), targetValue: t(WINDOW_REUSE_LABEL[DEFAULT_WINDOW_REUSE]) } : undefined}>
         <Select aria-label={t('settings.browser.agentBrowser.windowReuse.label')} value={windowReuse}
           onChange={event => void save('chromeWindowReuse', normalizeWindowReuse(event.currentTarget.value))}>
@@ -470,7 +453,6 @@ export function BrowserSettings({ available, source, computer, focusConfirmation
       </SettingRow>}
       {access !== 'off' && <SettingRow item="chromeWindowBackground" label={t('settings.browser.agentBrowser.windowBackground.label')}
         description={t('settings.browser.agentBrowser.windowBackground.note')}
-        source={hostSource(backgroundCustom, t)}
         reset={backgroundCustom ? { onReset: () => void reset('chromeWindowBackground') } : undefined}
         toggle={{ checked: windowBackground, onChange: () => void save('chromeWindowBackground', !windowBackground) }} />}
       {showConnection && chrome && <ChromeConnection chrome={chrome} waiting={chromeWaiting} command={source.command} t={t} />}

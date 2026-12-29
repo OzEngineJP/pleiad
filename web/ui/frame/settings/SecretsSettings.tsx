@@ -367,7 +367,7 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
       ? rows.find(other => other.id === row.overrides![0]) : undefined;
     return <SettingRow item="secrets.list" key={`${row.layer}:${row.id}`} className="secrets-row" label={<span className="secrets-name">{name}</span>}
       description={<>{subLine(item)}{row.kind === 'apiKey' && usesList(row)}</>}
-      inherited={dim} locked={!editable}
+      locked={!editable}
       reset={release ? { onReset: () => setDialog({ type: 'release', row, under: release }), targetScope: t('secrets.layer.account') } : undefined}>
       {row.kind === 'var'
         ? <span className="secrets-value secrets-mono">{row.value}</span>

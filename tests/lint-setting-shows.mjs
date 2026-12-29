@@ -6,7 +6,7 @@
      node tests/lint-setting-shows.mjs
 
    検査すること:
-   1. 設定の画面（web/ui/frame/settings・web/ui/data-location）の <SettingRow> は item を持ち、その名前に欄がある
+   1. 設定の画面（web/ui/frame/settings・web/ui/data-location）の <SettingRow>・<AiChoiceRow> は item を持ち、その名前に欄がある
    2. shows('名前')・item="名前" の名前に欄がある（打ち間違いは、実行時に画面が落ちる）
    3. ITEM_SHOWS の項目はどこかで使われ、設定のキーと名前が重ならない。欄の形が正しい
    4. web/ が読む写し（web/setting-shows.generated.mjs）が、各設定の shows と同じ（古ければ node scripts/generate-setting-shows.mjs）
@@ -23,6 +23,8 @@ import { settingsPages } from '../web/frame-settings.mjs';
 import { generateSettingShows } from '../scripts/generate-setting-shows.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+/** 設定の 1 行になる部品。item を必ず書く */
+const ROWS = new Set(['SettingRow', 'AiChoiceRow']);
 const SCREEN_DIRS = ['web/ui/frame/settings/', 'web/ui/data-location/'];
 
 /** 式が取りうる文字列（三項の両側も）。読めない式は null */
@@ -49,11 +51,16 @@ export function scanSource(file, source, screen) {
     }
   };
   const visit = node => {
-    if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.tagName.getText() === 'SettingRow') {
+    if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && ROWS.has(node.tagName.getText())) {
       const item = node.attributes.properties.find(property => ts.isJsxAttribute(property) && property.name.getText() === 'item');
       const values = item ? literals(item.initializer) : null;
       if (values) names(node, values);
       else if (screen) problems.push({ rule: 'setting-shows-row', file, line: at(node), message: '設定の行が欄を指していない。item="設定のキーか項目の名前" を文字列で書く' });
+    }
+    // 節の item は任意（中の行がそれぞれ持つ）。書いてあれば名前を確かめる
+    if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.tagName.getText() === 'SettingSection') {
+      const item = node.attributes.properties.find(property => ts.isJsxAttribute(property) && property.name.getText() === 'item');
+      if (item) names(node, literals(item.initializer) ?? []);
     }
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'shows') {
       const values = literals(node.arguments[0]);
@@ -100,6 +107,7 @@ export function selftest(log = console.log) {
   const found = source => scanSource('planted.tsx', source, true).problems.map(problem => problem.rule);
   const cases = [
     ['item の無い行は落ちる', () => found('const a = <SettingRow label="x" />;').includes('setting-shows-row')],
+    ['item の無い「使う AI」の行は落ちる', () => found('const a = <AiChoiceRow label="x" />;').includes('setting-shows-row')],
     ['読めない式の item は落ちる', () => found('const a = <SettingRow item={name} label="x" />;').includes('setting-shows-row')],
     ['欄の無い名前は落ちる', () => found('const a = <SettingRow item="planted.name" label="x" />;').includes('setting-shows-name')],
     ['欄の無い shows() は落ちる', () => found("const a = shows('planted.name');").includes('setting-shows-name')],

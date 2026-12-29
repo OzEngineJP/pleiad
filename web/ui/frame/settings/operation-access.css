@@ -35,9 +35,6 @@
 .oa-chrome-count{font-size:var(--fs-meta);color:var(--ink-weak);white-space:nowrap}
 .oa-chrome-summary .end{flex:none;display:inline-grid;place-items:center;color:var(--ink-weak)}
 .oa-chrome-summary .end .i{width:16px;height:16px}
-.oa-chrome-inherited .oa-chrome-label .setting-row-label,
-.oa-chrome-inherited .oa-chrome-name{color:var(--ink-weak)}
-.oa-chrome-inherited:is(:hover,:focus-within) .oa-chrome-name{color:var(--ink)}
 .oa-chrome-panel{padding:4px 0}
 .oa-chrome-panel .oa-chrome-back-label{width:auto;color:var(--ink);font-weight:600;font-size:var(--fs-ui)}
 .oa-profile-grid{margin-top:4px}

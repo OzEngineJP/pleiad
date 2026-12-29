@@ -51,7 +51,6 @@ export function ShellToolSettings({ source, t }: { source: ShellToolSource; t: T
       const pleiadOnly = (own ?? agent.shellDefault ?? 'native') === 'ply';
       return <SettingRow item="shellTool" key={agent.id} label={t('settings.shell.plyOnly', { agent: agent.label })}
         description={t('settings.shell.description')}
-        source={own ? { kind: 'local', scopeName: t('pattern.scope.host') } : { kind: 'default' }}
         toggle={{ checked: pleiadOnly, name: t('settings.shell.plyOnly', { agent: agent.label }), disabled: !stored,
           onChange: () => void choose(agent, !pleiadOnly) }} />;
     })}

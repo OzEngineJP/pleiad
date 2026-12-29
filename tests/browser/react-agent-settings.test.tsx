@@ -98,14 +98,13 @@ async function pickEffort(menu: ReturnType<typeof vi.fn>, label: string) {
 
 const writes = (calls: { op: string; args: any }[]) => calls.filter(call => call.op !== 'settings.get');
 
-test('chat defaults: the host band shows the account value faintly, writes only the host layer, and ↺ drops only that item', async () => {
+test('chat defaults: the host band shows the account value without ↺, writes only the host layer, and ↺ drops only that item', async () => {
   const fake = fakeSettings({ account: { model: 'opus', effort: 'high' } });
   const { source, menu } = chatSource();
   render(<Page scopes={['account', 'host', 'folder']} source={{ invoke: fake.invoke }}><ChatDefaultsSettings source={source} t={t} /></Page>);
   await screen.findByRole('button', { name: /settings\.chatDefaults\.model: Opus/ });
   expect(pressedScope()).toBe('host');
   const modelRow = rowOf(screen.getByRole('button', { name: /settings\.chatDefaults\.model:/ }));
-  expect(modelRow.dataset.inherited).toBe('true');
   expect(resetOf(modelRow)).toBeNull();
 
   // この PC でモデルだけ変える
@@ -117,7 +116,6 @@ test('chat defaults: the host band shows the account value faintly, writes only 
   expect(fake.layers.account).toEqual({ model: 'opus', effort: 'high' });
   // 変えた項目だけが local になり ↺ が付く。ほかの項目（推論の深さ）は上の層のまま
   await waitFor(() => expect(resetOf(rowOf(screen.getByRole('button', { name: /settings\.chatDefaults\.model:/ })))).not.toBeNull());
-  expect(rowOf(effortButton()).dataset.inherited).toBe('true');
   expect(resetOf(rowOf(effortButton()))).toBeNull();
 
   fireEvent.click(resetOf(rowOf(screen.getByRole('button', { name: /settings\.chatDefaults\.model:/ })))!);
@@ -191,8 +189,7 @@ test('auto compaction: a switch changed in the host band is the only item in the
   const claude = await screen.findByRole('switch', { name: 'compaction.agentEnabled:Claude Code' });
   await waitFor(() => expect(claude.getAttribute('aria-checked')).toBe('false'));
   expect(pressedScope()).toBe('host');
-  // アカウントで切った項目は、この PC では上の層の値として薄く出る。↺ は無い
-  expect(rowOf(claude).dataset.inherited).toBe('true');
+  // アカウントで切った項目は、この PC では上の層の値が出るだけで、↺ は無い
   expect(resetOf(rowOf(claude))).toBeNull();
 
   const codex = screen.getByRole('switch', { name: 'compaction.agentEnabled:Codex' });
@@ -226,9 +223,9 @@ test('auto compaction: the account band writes the account layer, and rebuilding
   expect(fake.layers.host).toEqual({});
   expect(writes(fake.calls).every(call => call.args.scope === 'account')).toBe(true);
   expect(main).toBeTruthy();
-  // この PC の帯へ戻ると、アカウントの切れた値が薄く出る
+  // この PC の帯へ戻ると、アカウントの切れた値が出る。この PC では変えていないので ↺ は無い
   fireEvent.click(bandButtons()[1]);
-  await waitFor(() => expect(rowOf(screen.getByRole('switch', { name: 'compaction.autoEnabled' })).dataset.inherited).toBe('true'));
+  await waitFor(() => expect(resetOf(rowOf(screen.getByRole('switch', { name: 'compaction.autoEnabled' })))).toBeNull());
   expect(screen.getByRole('switch', { name: 'compaction.autoEnabled' }).getAttribute('aria-checked')).toBe('false');
 });
 

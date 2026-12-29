@@ -62,9 +62,6 @@ export function ComputerSettings({ source, t }: { source: ReturnType<typeof crea
 
   const access = computerAccessOf(computer);
   const accessCustom = access !== DEFAULT_COMPUTER_ACCESS;
-  const hostSource = accessCustom
-    ? { kind: 'local' as const, scopeName: t('pattern.scope.host') }
-    : { kind: 'default' as const };
   const forbiddenTitle = t('settings.computer.forbiddenTitle');
 
   const closeAddApp = () => {
@@ -93,7 +90,6 @@ export function ComputerSettings({ source, t }: { source: ReturnType<typeof crea
   return <>
     <div className="oa-rows oa-computer">
       <SettingRow item="computerUse" label={t('settings.computer.access')}
-        source={hostSource}
         locked={!supported}
         reset={accessCustom && supported ? {
           onReset: () => saveAccess(DEFAULT_COMPUTER_ACCESS),
