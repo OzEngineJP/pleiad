@@ -437,7 +437,7 @@ export function mountSessionSidebar(ports) {
   });
   const syncStores = () => { void otherRows.sync(); void screenItems()?.sync(); void carryNotice(); };
   const channelActions = createChannelActions(requestHost, {
-    pageSize: ports.listWindow?.pageSize,
+    pageSize: () => sessionPageSize(ports.$),
   });
   const overlays = createClientOverlays({ closeSidebarPops: () => side.closePops() });
 
