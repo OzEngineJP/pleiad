@@ -37,7 +37,7 @@ export function createApprovalPresentation(dependencies) {
   function sendBrowserWaiting() {
     const waiting = [...state.waitingCards.values()].filter(p => p.browserHandoff && !p.remote);
     dependencies.browserSettings.receiveWaiting(waiting
-      .map(p => state.sessions.find(s => s.id === p.sessionId)?.title || t('session.untitled')));
+      .map(p => dependencies.conversationRows.find(p.sessionId)?.title || t('session.untitled')));
     const ids = waiting.map(p => p.sessionId);
     if (ids.length) void dependencies.ensureListRows?.(ids)?.then(added => { if (added) sendBrowserWaiting(); });
   }

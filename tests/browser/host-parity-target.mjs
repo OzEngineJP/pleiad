@@ -34,14 +34,14 @@ async function until(read, label, { timeout = 20_000 } = {}) {
 
 const desktopDir = await mkdtemp(path.join(os.tmpdir(), 'pleiad-host-parity-'));
 const desktop = await startDesktopHosts(desktopDir);
-// B のホームは別の git の作業場所にする（新しいチャットの送り先を B にすると、作業場所はここになる）
+// B のホームと、最近使った作業場所を分ける。
 const remoteHome = path.join(desktopDir, 'b-home').replaceAll('\\', '/');
 await mkdir(remoteHome, { recursive: true });
-execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: remoteHome, stdio: 'ignore' });
 
 const fixture = await startMultiHostScreenFixture({ localOptions: { join: desktop.keep },
   remoteOptions: [{ prefs: { rowsNoticeShown: ['relay'] }, join: desktop.join, env: { HOME: remoteHome, USERPROFILE: remoteHome } }] });
 const A = fixture.local, B = fixture.remote;
+execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: B.cwd, stdio: 'ignore' });
 
 /** 作業場所に、そのホストだけのファイル・フォルダー・スキル・指示を置く */
 async function seedFolder(host, key) {
@@ -132,7 +132,7 @@ try {
     const mark = fixture.proxy.mark();
     await newChatOn(bName);
     const names = ['gitStatus', 'worktreeCheck'];
-    const at = call => String(call.args?.cwd ?? '').replaceAll('\\', '/') === remoteHome;
+    const at = call => String(call.args?.cwd ?? '').replaceAll('\\', '/') === B.cwd.replaceAll('\\', '/');
     for (const name of names) await until(() => fixture.proxy.since(mark).remote.some(call => call.command === name && at(call)), `${name} が B に届く`);
     assert.deepEqual(commands(fixture.proxy.since(mark).local, names).filter(at), [], 'B の作業場所の照会が A に届いた');
     await page.locator('#cwdChip').click();
@@ -185,7 +185,8 @@ try {
   });
 
   await scenario('9 「/」の候補はその会話のホストから', async () => {
-    for (const [open, key, mine, other] of [[openA, 'a', 'local', 'remote'], [openB, 'b', 'remote', 'local']]) {
+    // 新しいチャットも B の直近の作業場所を使う。直前は A にして、B の候補を再取得させる。
+    for (const [open, key, mine, other] of [[openB, 'b', 'remote', 'local'], [openA, 'a', 'local', 'remote']]) {
       await open();
       const mark = fixture.proxy.mark();
       await page.locator('#prompt').click();
@@ -203,6 +204,7 @@ try {
     await page.locator('#prompt').click();
     await page.keyboard.type('/');
     await until(() => commands(fixture.proxy.since(mark).remote, ['slashSkills']).length, '新しいチャットの slashSkills が B に届く');
+    await page.locator('#skillList').getByText('b-only-skill').first().waitFor(WAIT);
     assert.deepEqual(commands(fixture.proxy.since(mark).local, ['slashSkills']), [], '新しいチャットの「/」が A に届いた');
   });
 

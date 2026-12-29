@@ -1,6 +1,7 @@
 // 見出しの題（web/history/title.mjs の syncTitle）: ほかのホスト（止まったクラウドを含む）の会話は、手元の一覧に無い。
 // 脇の一覧が持つ行の題を読み、無ければ空のまま（「新しいセッション」の仮の文言）。読めないからといって起こしには行かない。
 import { createHistoryTitle } from '../../web/history/title.mjs';
+import { testRows } from '../lib/conversation-rows.mjs';
 
 export const name = 'header-title-remote';
 export const title = '見出しの題: 手元の一覧に無い会話（止まったクラウド）は、脇の一覧の行の題を使う。同じ番号では開いているホストの行を使う';
@@ -13,7 +14,7 @@ export default async function (t) {
     const history = createHistoryTitle({
       activeBackendId: () => 'claude', capsOf: () => ({}), state, uiStore: store,
       transport: { request: async (...args) => { calls.push(args); return {}; } },
-      remoteRow, currentHostId,
+      remoteRow, currentHostId, conversationRows: testRows(state),
       sessionTodo: { load }, paintHeaderEntries() {},
     });
     return { state, store, history };

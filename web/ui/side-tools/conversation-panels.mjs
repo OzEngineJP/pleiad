@@ -69,7 +69,7 @@ export function createConversationPanels(dependencies) {
     createRoot, mountLinkStatus, request: requestHost,
     currentSession: () => state.current,
     visibleSession,
-    workingDirectory: id => (id && id !== state.current ? state.sessions.find(session => session.id === id)?.cwd : null) ?? state.cwd,
+    workingDirectory: id => (id && id !== state.current ? dependencies.conversationRows.find(id)?.cwd : null) ?? state.cwd,
     getContext: anchor => dependencies.channelsUi.contextForPanel(anchor) ?? workContext(anchor ?? (inWorkModal() ? $('workBody') : null))
       ?? { sessionId: state.current, at: anchor?.closest('.m')?.dataset.at },
     useFile: (file, id, element, origin = { sessionId: id }) => {
@@ -107,8 +107,7 @@ export function createConversationPanels(dependencies) {
     },
     contextOptions: {
       mountChanges: mountContextChanges, mountAmount: mountContextAmount, mountPlace: mountContextPlace, mountInstructions: mountContextInstructions,
-      // ほかのホストの会話の行は手元の一覧に無い。入力欄がそのホストから読んだ行を使う（担当のエージェントが分からないと、指示と Hooks を聞けない）
-      session: () => state.sessions.find(s => s.id === state.current) ?? dependencies.remoteSession?.(state.current) ?? null,
+      session: () => dependencies.conversationRows.current(),
       info: () => state.contextInfoId === state.current ? state.contextInfo : null,
       refreshInfo: force => refreshContextInfo({ force }), openSettings: openContextPage, labelOf,
       isRunning: () => Boolean(state.current && dependencies.isRunningHere()),
@@ -321,7 +320,9 @@ export function createConversationPanels(dependencies) {
     // ToDo の未確認の変更（AI が変えた項目）も、狭い画面では ⋮ の点で知らせる（web/session-todo.mjs）
     const changed = narrowView.matches && !!state.current && (!!state.contextInfo?.changed?.differs || (repository.git?.dirty ?? 0) > 0 || dependencies.sessionTodo.hasUnseen());
     // 「…」は一覧に載っている会話だけ（脇の行の「…」と同じメニュー）。700px 以下は新しい会話でも出す。通話の入口が ⋮ だけのため（2026-12-09）
-    const listed = state.sessions.some(x => x.id === state.current);
+    // ほかのホストの会話は、700px を超える幅では脇の同じ行のメニューを開く（web/history/title.mjs）ので、脇の行があるかで決める
+    const host = dependencies.conversationRows.hostOf(state.current);
+    const listed = Boolean(host ? dependencies.otherRows?.find(host, state.current) : dependencies.conversationRows.current());
     updateHeaderEntry('more', { hidden: !listed && !narrowView.matches, changed });
   }
 
@@ -394,7 +395,9 @@ export function createConversationPanels(dependencies) {
           saving = true; failure = ''; paint();
           try {
             const saved = await historyActions.setAutoCompactionOff(sessionId, off);
-            info.session.autoCompactionOff = saved.off; renderSessions();
+            // 行がまだ読めていなくても、保存は済んでいる（失敗と言わない）
+            if (info.session) info.session.autoCompactionOff = saved.off;
+            renderSessions();
           } catch (e) { failure = t('compaction.settingFailed', { error: e.message }); }
           finally {
             saving = false;
@@ -596,7 +599,7 @@ export function createConversationPanels(dependencies) {
       ask: async (row, at) => {
         if (!row.mergeSessionId) return null;
         const hostId = hostIdOf(at, 'worktree');
-        const title = isOwnHost(hostId) ? state.sessions.find((s) => s.id === row.mergeSessionId)?.title ?? '' : '';
+        const title = dependencies.conversationRows.find(row.mergeSessionId, hostId)?.title ?? '';
         const messageId = randomId();
         await sideTools.worktrees.ask(hostId, row.mergeSessionId, messageId, askText(row));
         return { title: title === '(no title)' ? '' : title, messageId, sessionId: row.mergeSessionId, hostId };

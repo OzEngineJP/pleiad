@@ -157,6 +157,7 @@ export function wireWork() {
   ({
     historyPresent: app.historyPresent, readonlyThread: app.readonlyThread,
   } = createReadonlyHistory({
+    get conversationRows() { return app.conversationRows; },
     activeBackendId: app.activeBackendId, backFromWorktree: app.backFromWorktree, capsOf: app.capsOf, get clockIcon() { return app.clockIcon; }, historyBodies: app.historyBodies,
     historyRow: app.historyRow, itemAccount: app.itemAccount, labelOf: app.labelOf, openOnHost: app.openOnHost, startWorktree: app.startWorktree, state: app.state, userMsg: app.userMsg, worktreeLineMode: app.worktreeLineMode, wrap: app.wrap,
   }));

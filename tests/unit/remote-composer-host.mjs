@@ -12,6 +12,7 @@ import { createClientRuntime } from '../../web/client-runtime.mjs';
 import { createSessionSettings } from '../../web/ui/data/session-settings.mjs';
 import { endpointOf } from '../../web/agent-connections.mjs';
 import { setOwnHostSource } from '../../web/host-ref.mjs';
+import { portRows } from '../lib/conversation-rows.mjs';
 
 export const name = 'remote-composer-host';
 export const title = '別の PC から使うホストの入力欄: エージェント・モデル・既定・フォルダーを、手元ではなく会話のホストから取る';
@@ -360,6 +361,7 @@ async function openRemoteConversation(t) {
     });
     const localRow = { id: 'local-1', backend: 'claude', model: 'opus-local', mode: 'default', cwd: 'C:/work', nextSettings: null };
     const ports = {
+      get conversationRows() { return portRows(ports); },
       sessions: [localRow], current: null, backendId: 'claude', listLoaded: { sessions: true },
       backends: [{ id: 'claude', label: 'Claude' }, { id: 'gemini', label: 'Gemini' }],
       prefs: { backends: { claude: { model: 'opus-local' } } },
@@ -485,6 +487,7 @@ async function mainControlsOnRemoteHost(t) {
     const effortsLoader = createEffortsLoader({ cmd: effortCmd });
     let paints = 0, mounted = null;
     const ports = {
+      get conversationRows() { return portRows(ports); },
       sessions: [], current: null, backendId: 'claude', listLoaded: { sessions: true },
       backends: [{ id: 'claude', label: 'Claude' }, { id: 'gemini', label: 'Gemini' }],
       prefs: { backends: { claude: { model: 'opus-local' } } },

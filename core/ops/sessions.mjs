@@ -121,6 +121,8 @@ export function sidebarPage(rows, { size, cursor, keep, recentOnly = false, list
   const selected = new Set(page);
   // listed の一覧は bot の題も検索する。開いている家族はページの件数に含めない。
   if (withBots) {
+    // ほかのホストの画面の中断の帯は件数が要るので、更新で中断した会話はページの外でも返す（帯は委譲の子を数えない）
+    for (const r of listed) if (r.interrupted?.reason === 'update' && !r.delegation) selected.add(r);
     const shown = windowRows(rows, { page: selected, keep });
     return { rows: shown, next, loaded: page.length, unread: 0 };
   }

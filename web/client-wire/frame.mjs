@@ -108,7 +108,7 @@ export function wireFrame() {
     invokeOn: (hostId, op, args) => app.conversationSupport.invoke(op, args, undefined, hostId),
     navigate: (address) => app.nativeNavigation?.open(address),
     local: (target) => isOwnHost((target?.sessionId ? app.hostRouter?.currentHostId : app.nativeAddress?.hostId) ?? ownHostIdOrNull()),
-    sessionTitle: (id) => app.state?.sessions?.find((s) => s.id === id)?.title ?? null,
+    sessionTitle: (id) => app.conversationRows?.find(id)?.title ?? null,
     agentName: (backend) => app.state?.backends?.find((b) => b.id === backend)?.label ?? null,
     selfUid: () => getSelfPerson().uid ?? null,
     readPage: (at) => (isOwnHost(at.hostId) ? readLinkedPage(at.pageId, at.place)

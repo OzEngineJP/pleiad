@@ -353,7 +353,8 @@ export default async function (t) {
       openChannel: async target => { channels.push(target); return true; },
       openSettings: () => {},
       closeDrawer: () => {},
-      resolveSession: () => ({ bot: true }),
+      // 手元の一覧で引いた行を、ほかのホストの会話に使わない（ほかのホストは、そのホストの行で引く）
+      resolveSession: (_id, hostId) => (hostId ? null : { bot: true }),
     });
     await nav.open({ sessionId: 'sess-remote', hostId: HOST_A });
     t.ok('通知からのリンク解決はリモート hostId をそのまま openSession へ渡す',

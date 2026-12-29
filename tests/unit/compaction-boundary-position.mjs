@@ -7,6 +7,7 @@ import { withReactHistory } from '../lib/history-react.mjs';
 import { conversationView } from '../lib/conversation-page.mjs';
 import { el } from '../../web/dom.mjs';
 import { mergeCompactionHistory, attachCompactSummaries } from '../../core/compaction-history.mjs';
+import { testRows } from '../lib/conversation-rows.mjs';
 
 export const name = 'compaction-boundary-position';
 export const title = '圧縮の区切りは発言を送っても動かない・放置中の圧縮の区切りは次の発言の前に置く';
@@ -36,7 +37,7 @@ export default withReactHistory(async function (t) {
     paintCompactions: () => paintCompactions(),
   });
   const { paintCompactions, acceptCompaction } = createHistoryBoundaries({
-    thread, state, historyBodies: view.historyBodies, paintContextStrip: noop,
+    thread, state, conversationRows: testRows(state), historyBodies: view.historyBodies, paintContextStrip: noop,
     paintedFloor: () => floor, append: view.append,
   });
   const send = (id, text, when) => view.apply({ type: 'userMessage', messageId: id, text, at: when });

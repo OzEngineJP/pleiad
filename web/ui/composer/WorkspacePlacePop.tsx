@@ -244,7 +244,8 @@ function FolderSection({ state }: { state: PlaceState }) {
           <Button className="btn link" onClick={() => setBrowseFrom({ dir: check.nearest as string, n: (browseFrom?.n ?? 0) + 1 })}>{t('composer.cwd.chooseFrom')}</Button></p>}
       </>}
     </div>
-    {mainIsLocal && <>
+    {/* ほかのホストの欄に渡る候補はそのホストの会話の場所だけ（手元のパスは混ぜない）。読めていないうちは、無いとは言わない */}
+    {(mainIsLocal || recents.length > 0) && <>
       <div className="chead">{recentLabel}</div>
       {recents.length
         ? <div className="clistbox" role="listbox" aria-label={recentLabel}>

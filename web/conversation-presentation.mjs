@@ -321,7 +321,7 @@ export function createReadonlyHistory(dependencies) {
         return projection.timeline(event, deferred);
       case 'chromeClosed':
         return projection.timeline(event, deferred, {
-          agent: labelOf(state.sessions.find(s => s.id === sessionId)?.backend ?? activeBackendId()),
+          agent: labelOf(dependencies.conversationRows.find(sessionId, hostId)?.backend ?? activeBackendId()),
           hostId, screenshotUrl: closedChromeShot(event.path, sessionId),
         });
       case 'settingsChange': {

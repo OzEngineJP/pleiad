@@ -71,6 +71,7 @@ import { presentResendBand } from '../../web/ui/history/ResendBand';
 import { DelegateRouting } from '../../web/ui/history/DelegateCard';
 import { registerFoldControls } from '../../web/ui/history/FoldControls';
 import { revealFold } from '../../web/fold.mjs';
+import { testRows } from '../lib/conversation-rows.mjs';
 
 vi.mock('../../web/md-mermaid-browser.mjs', () => ({ installMarkdownMermaid: vi.fn() }));
 
@@ -748,7 +749,7 @@ test('an interruption updates the last stored row and keeps limit details togeth
   const row = systemHistoryNode({ kind: 'interrupt', at: new Date().toISOString() }, true);
   thread.append(row);
   const interrupt = createClientInterrupt({
-    thread, historyBodies: history, state: { current: null, sessions: [] },
+    thread, historyBodies: history, state: { current: null, sessions: [] }, conversationRows: testRows({ current: null, sessions: [] }),
     capsOf: () => ({ accounts: true }), accountLabel: () => 'Account A',
     append: (node: HTMLElement) => thread.append(node),
   });

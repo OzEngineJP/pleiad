@@ -76,6 +76,8 @@ export function createMainControls(ports) {
   const capsOn = (host, id) => (host ? ports.hostAgents.capsOn(host, id) : ports.capsOf(id));
   const prefsOn = (host) => (host ? ports.hostAgents.prefsOn(host) : ports.prefs);
   const prefsOfBackend = (prefs, bid) => (prefs.backends ? prefs.backends[bid] : prefs) ?? {};
+  // 最近の作業場所は、そのホストの会話から（ほかのホストは web/rows/other-rows.mjs の hostRows の行。手元のパスを混ぜない）
+  const recentOn = (hostId) => ports.cwdOptions(ports.hostAgents?.isRemote(hostId) ? ports.hostRows?.rows(hostId) ?? [] : undefined);
 
   /**
    * 開いている会話の行。手元の一覧に無いほかのホストの会話は、開いている 1 つだけをそのホストから読んだ行
@@ -86,7 +88,7 @@ export function createMainControls(ports) {
     if (host) return ports.openRemote?.rowOf(ports.current, host) ?? undefined;
     // 手元の会話・新しい会話の欄に移ったら、持っていた行を捨てる（ホストを空で渡す）。開き直したら読み直す
     ports.openRemote?.rowOf(ports.current, '');
-    return ports.sessions.find(s => s.id === ports.current);
+    return ports.conversationRows.find(ports.current, '') ?? undefined;
   }
 
   function composerSelection() {
@@ -241,7 +243,7 @@ export function createMainControls(ports) {
   }
 
   async function syncTopbar({ list = true } = {}) {
-    const listed = ports.sessions.find((x) => x.id === ports.current);
+    const listed = ports.conversationRows.current();
     ports.setRemoteOrigin(listed?.delegation?.remote, ports.modes?.[listed?.mode]?.label);
     if (listed?.title && listed.title !== "(no title)") ports.rememberTitle(listed.id, listed.title);
     const id = ports.current;
@@ -466,7 +468,7 @@ export function createMainControls(ports) {
     // 最初の実行まではメインのホストを選べ、会話ができたら固定する（その会話のホストは変えられない）。
     // 会話がどのホストにあっても固定する（別のホストの会話は手元の一覧に無いので、ルーターが知っている会話も数える）
     mainFixed: () => Boolean(ports.creatingSession) || Boolean(ports.current) && !savedDraft()
-      && (ports.sessions.some(s => s.id === ports.current) || ports.sessionHost?.(ports.current) != null),
+      && (ports.conversationRows.find(ports.current, '') || ports.sessionHost?.(ports.current) != null),
     // 既にある会話のメインは、その会話を持つホストから毎回求める（別のホストの会話を開いても手元へ戻らない）
     sessionHost: (id) => ports.sessionHost?.(id) ?? null,
     remoteHosts: () => ports.remoteHosts,
@@ -490,7 +492,7 @@ export function createMainControls(ports) {
         resetHostSettings();
       }
     },
-    recent: () => ports.cwdOptions(),
+    recent: (hostId) => recentOn(hostId),
     sessionId: () => ports.current ?? '',
     getDraftChildHosts: () => ports.draft?.childHosts ?? [],
     setDraftChildHosts: (hosts) => { if (ports.draft) ports.draft.childHosts = hosts; },
@@ -538,7 +540,7 @@ export function createMainControls(ports) {
             if (place.mainHostId !== host || hostConn.state !== 'cloud-stopped') return;
             if (await hostConn.wake('notice').catch(() => false) === false) ports.notify?.(t('app.noReply'));
           } } : {}),
-          cwd: ports.cwd, recent: placeView.mainHostId === placeView.localHostId ? ports.cwdOptions() : [],
+          cwd: ports.cwd, recent: recentOn(placeView.mainHostId),
           // ホストの口を持つ欄（チップは「ホスト名 / フォルダー名」、ポップの先頭にホストの一覧）
           place: placeView,
           backends, backend: bid,
@@ -579,7 +581,7 @@ export function createMainControls(ports) {
           },
           git: waitingForFolder ? null : ports.repository.git,
           worktree: waitingForFolder ? null : ports.repository.worktree,
-          worktreePending: Boolean(ports.sessions.find(s => s.id === ports.current)?.worktreePending),
+          worktreePending: Boolean(ports.conversationRows.current()?.worktreePending),
           // 別の会話が同じリポジトリに書き込み中なら { who }。チップと面に知らせる
           worktreeBusy: ports.worktreeBusyPlan(),
           // 書き込み中の確認の状態（'checking' / 'failed' / 'confirmed'）。確認中・失敗を「書き込みなし」の顔で出さない

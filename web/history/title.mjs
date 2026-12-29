@@ -22,7 +22,7 @@ export function createHistoryTitle(dependencies) {
     const id = state.current;
     const remote = id ? remoteRow(id) : undefined;
     if (remote !== undefined) return remote;
-    return state.sessions.find((x) => x.id === id);
+    return dependencies.conversationRows.find(id, '') ?? undefined;
   }
 
   function syncTitle(s = currentRow()) {
@@ -54,7 +54,7 @@ export function createHistoryTitle(dependencies) {
   }
 
   async function commitTitle(sessionId, title, reason = 'manual') {
-    const session = sessionId === state.current ? currentRow() : state.sessions.find(row => row.id === sessionId);
+    const session = sessionId === state.current ? currentRow() : dependencies.conversationRows.find(sessionId);
     if (!session || reason === 'manual' && state.current !== sessionId) return;
     try {
       await titleSaves.save(sessionId, title, session.title ?? '', reason);
@@ -67,17 +67,24 @@ export function createHistoryTitle(dependencies) {
 
   function openMainConversationMenu(button) {
     if (contextMenu.isOpenFor(button)) return contextMenu.close(true);
-    const s = state.sessions.find((x) => x.id === state.current);
+    const s = dependencies.conversationRows.current() ?? undefined;
     const r = button.getBoundingClientRect();
     // 700px 以下は一覧に載る前の新しい会話でも開く（通話などの会話に依らない項目だけ）
-    if (narrowView.matches) openConversationMenu(s, r);
-    else if (s) rowMenu(s, r.right, r.bottom + 4);
+    if (narrowView.matches) return void openConversationMenu(s, r);
+    const host = dependencies.conversationRows.hostOf(state.current);
+    if (!host) { if (s) rowMenu(s, r.right, r.bottom + 4); return; }
+    const side = dependencies.otherRows?.find(host, state.current);
+    if (side) dependencies.otherRowMenu?.(side, r.right, r.bottom + 4);
   }
 
   function conversationContext() {
-    const session = state.sessions.find(s => s.id === state.current);
+    const session = dependencies.conversationRows.current() ?? undefined;
     const backend = selectedBackend();
-    return contextInfoOf({ usage: state.contextWindow, auto: state.prefs.autoCompaction, backend: state.backends.find(b => b.id === backend), session,
+    // 自動圧縮の設定とエージェントの一覧は、会話のホストのもの（読めるまでは出さず、手元の値で代わりをしない）
+    const host = dependencies.conversationRows.hostOf(state.current);
+    const prefs = host ? dependencies.hostAgents.prefsOn(host) : state.prefs;
+    const backends = host ? dependencies.hostAgents.listOn(host) ?? [] : state.backends;
+    return contextInfoOf({ usage: state.contextWindow, auto: prefs.autoCompaction, backend: backends.find(b => b.id === backend), session,
       compact: canCompactHere(), agent: labelOf(backend),
       scheduled: state.compactionAt ? compactTime(state.compactionAt) : null });
   }

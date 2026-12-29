@@ -198,9 +198,11 @@ export function createNotificationNavigation({ openSession, jumpToMessage, openS
     const hostId = target.hostId ?? options.hostId;
     if (!target.channelId && target.sessionId) target = channelNoticeAddress(target.sessionId) ?? target;
     if (hostId && !target.hostId && !target.settings) target = { ...target, hostId };
-    if (!target.settings && !target.channelId && target.sessionId && !isOtherHost(target.hostId)) {
-      const place = resolveSession(target.sessionId);
-      const asking = !place && !listed ? ensureSession(target.sessionId) : null;
+    if (!target.settings && !target.channelId && target.sessionId) {
+      // ほかのホストの会話も、そのホストの行で bot のスレッドかを見る（hostId を添える）
+      const at = isOtherHost(target.hostId) ? target.hostId : null;
+      const place = resolveSession(target.sessionId, at);
+      const asking = !place && !listed ? ensureSession(target.sessionId, at) : null;
       if (asking) return Promise.resolve(asking).then(() => open(value, { ...options, listed: true }));
       if (place?.channelId) target = { ...target, ...place };
       else if (place?.bot) {
@@ -361,12 +363,16 @@ export function mountNotificationNavigation(ports) {
     openSessionMessage: target => nativeNavigation.open(target),
     openChannel: target => nativeNavigation.open(target),
     closeDrawer: () => { if (narrowView.matches) setDrawer(false); },
-    resolveSession: id => {
-      const bot = ports.state.sessions.find(session => session.id === id)?.bot;
+    resolveSession: (id, hostId) => {
+      const bot = ports.conversationRows.find(id, hostId ?? '')?.bot;
       if (!bot) return null;
       return bot.channelId ? { channelId: bot.channelId, ...(bot.threadId ? { threadId: bot.threadId } : {}) } : { bot: true };
     },
-    ensureSession: id => !ports.ensureListRows || ports.state.sessions.some(session => session.id === id) ? null : ports.ensureListRows([id]),
+    ensureSession: (id, hostId) => {
+      if (ports.conversationRows.find(id, hostId ?? '')) return null;
+      if (hostId) return ports.hostRows?.ensure(hostId, [id]) ?? null;
+      return ports.ensureListRows?.([id]) ?? null;
+    },
     openFailed: () => notify(t('notify.openFailed')),
     // 通知元でチャンネルの持ち主を確かめる。照会できないときは従来どおり開き、書き込みの可否は送信先が判定する。
     enterWorkspaceOf: async target => {
