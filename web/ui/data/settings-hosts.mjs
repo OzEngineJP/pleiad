@@ -25,10 +25,17 @@ const pages = new Map([
   ['connections', 'heading'], ['access', 'heading'], ['remote', 'heading'],
   ['general', 'section'], ['notify', 'section'], ['voice', 'heading'], ['chat', 'scope'], ['delegation', 'scope'],
 ]);
-/** @param {string} [tab] */
+// いつも手元から見た一覧のタブ。PC を選ぶ欄ごと出さない。
+const ownTabs = new Set(['remote/hosts']);
+/**
+ * 設定が扱う PC。見出しに出す PC・名前・本文が操作する PC は、どれもこの id から決める。
+ * 選ぶ欄を出したまま、id だけを手元に替えない（見出しと違う PC が変わる）。
+ * @param {string} [tab]
+ */
 export function settingsDestination(page, scope, selected, own, tab = undefined) {
-  const position = page === 'plugins' && tab === 'outside' && !scope ? 'heading' : pages.get(page);
-  return { position, id: position && !(page === 'remote' && tab && tab !== 'allow') && scope !== 'account' && selected ? selected : own };
+  const position = ownTabs.has(page + '/' + tab) ? undefined
+    : page === 'plugins' && tab === 'outside' && !scope ? 'heading' : pages.get(page);
+  return { position, id: position && scope !== 'account' && selected ? selected : own };
 }
 
 export function settingsHosts({ connection, dependencies, own, cloud, admit, createDeviceSettings, createNotificationSettings,

@@ -52,9 +52,15 @@ function HostButton({ watch, rows, row, remote, choose, scope, onScope }: {
   </>;
 }
 
-type View = { name?: string; button?: ReactNode; status?: ReactNode; blocked?: boolean; frozen?: boolean; sources?: Sources; remote?: boolean; away?: boolean };
+type View = { name?: string; button?: ReactNode; status?: ReactNode; blocked?: boolean; frozen?: boolean; sources?: Sources; remote?: boolean };
 export const HostView = createContext<View>({});
 export const useHostView = () => useContext(HostView);
+
+/** 本文が読み書きする口。見出しに出している PC のものだけを渡す。別の PC の口が無い・まだ読めないときに、手元（own）の口では補わない */
+export function useShownSources(own: DesktopSettingsSources): DesktopSettingsSources {
+  const host = useHostView();
+  return host.remote ? host.sources ?? {} : own;
+}
 
 function date(at?: number) {
   return at ? new Date(at).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
@@ -75,10 +81,11 @@ export function useSettingsHost(hosts: SettingsHosts | undefined, page: string, 
       row.state === 'offline' && row.last ? t('settingsHost.last', { date: date(row.last) }) : '',
       counts[row.id] ? t('settingsHost.count', { n: counts[row.id], saving: t('chat.secretRequest.saving').replace(/…$/, '') }) : ''].filter(Boolean).join(' · '),
     ownerName: undefined }));
-  const found = rows.find(row => row.id === selected);
-  const row: Row = found ?? { id: selected ?? '', name: t('settingsHost.missing'), status: '' };
+  const rowOf = (id?: string): Row => rows.find(row => row.id === id)
+    ?? { id: id ?? '', name: t(id === own ? 'pattern.scope.host' : 'settingsHost.missing'), status: '' };
+  const row = rowOf(id);
   const remote = id !== own;
-  const target = remote && found ? hosts?.target(id) : undefined;
+  const target = remote && rows.some(row => row.id === id) ? hosts?.target(id) : undefined;
   const state = target?.pending.waiting() ? 'cloud-stopped' : target?.state ?? 'no-access';
   const ready = state === 'ready' || state === 'cloud-stopped';
   const current = opened?.page === page && opened.id === id ? opened : undefined;
@@ -100,10 +107,12 @@ export function useSettingsHost(hosts: SettingsHosts | undefined, page: string, 
   }, [hosts, target, page, id, ready, attempt]);
   const select = (hostId: string, path = tab ? [page, tab] : [page]) => navigate({ area: 'settings', path, hostId });
   const watch = useCallback(() => hosts?.watchList?.(redraw), [hosts]);
-  const button = position && (rows.length > 1 || selected !== own) ?
-    <HostButton watch={watch} key="host" rows={rows} row={row} remote={selected !== own} choose={id => select(id)} scope={scope} onScope={onScope} /> : null;
+  // 範囲の帯では「PC」の区切りの名前。「共通」を選んでいる間も、戻ると出る PC を示す。ほかの所では id と同じ PC
+  const picked = rows.length > 1 || selected !== own ? rowOf(selected) : undefined;
+  const button = position && picked ?
+    <HostButton watch={watch} key="host" rows={rows} row={picked} remote={selected !== own} choose={id => select(id)} scope={scope} onScope={onScope} /> : null;
   const blocked = remote && !frozen && (!ready || !current?.sources);
-  const name = scope === 'account' ? rows.find(item => item.id === own)?.name ?? t('pattern.scope.host') : row.name;
+  const name = row.name;
   const denied = !!target && state === 'no-access' || state === 'approval-required';
   const stopped = state === 'cloud-stopped';
   const snapshot = target?.pending.getSnapshot();
@@ -135,8 +144,7 @@ export function useSettingsHost(hosts: SettingsHosts | undefined, page: string, 
     </div>;
   });
   const sources = remote ? current?.sources : undefined;
-  // away: 見出しで別の PC を選んでいる。remote は読む宛先で、手元に固定するタブでは away でも false
-  return { id, name, position, button, pending, status, blocked, frozen, sources, remote, away: selected !== own, kind: (target?.kind ?? (remote ? 'pc' : undefined)) as 'cloud' | 'pc' | undefined };
+  return { id, name, picked: picked?.name, position, button, pending, status, blocked, frozen, sources, remote, kind: (target?.kind ?? (remote ? 'pc' : undefined)) as 'cloud' | 'pc' | undefined };
 }
 
 /** 権限を広げる操作は、確認を出した時点の宛先と変更を一緒に保持する。 */

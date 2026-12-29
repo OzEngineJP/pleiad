@@ -137,6 +137,7 @@ function HostRemote({ source, t, tab, focusWorkspace }: { source: RemoteSettings
     return t('settings.remote.plus.connecting');
   }
 
+  const approver = (by?: string, byName?: string) => approverName(by, byName, host.remote ? host.name : undefined);
   const method = (via?: string) => via === 'plus' ? t('settings.remote.groups.plus') : t('settings.remote.groups.own');
   const foldOf = (key: string) => ({ open: detail === key, onToggle: () => setDetail(detail === key ? '' : key), title: t('settings.remote.relays.detail') });
 
@@ -156,7 +157,7 @@ function HostRemote({ source, t, tab, focusWorkspace }: { source: RemoteSettings
       {detail === key && <Details pairs={[
         [t('settings.remote.detail.method'), method(device.via)],
         [t('settings.remote.detail.relay'), device.via === 'plus' ? '' : relayHost(status?.relayUrl)],
-        [t('settings.remote.detail.approvedBy'), device.reapprove ? '' : approverName(device.approvedBy, device.approvedByName)],
+        [t('settings.remote.detail.approvedBy'), device.reapprove ? '' : approver(device.approvedBy, device.approvedByName)],
         [t('settings.remote.detail.added'), device.createdAt ? dateText(device.createdAt) : ''],
         [t('settings.remote.detail.lastSeen'), device.lastSeenAt ? fmt.relative(device.lastSeenAt) : t('settings.remote.detail.never')],
       ]} />}
@@ -264,9 +265,9 @@ function HostRemote({ source, t, tab, focusWorkspace }: { source: RemoteSettings
           </SettingRow>
           {detail === key && <Details pairs={[
             [t('settings.remote.detail.method'), method(k.via)],
-            [t('settings.remote.detail.approvedBy'), approverName(k.approvedBy, k.approvedByName)],
+            [t('settings.remote.detail.approvedBy'), approver(k.approvedBy, k.approvedByName)],
             [t('settings.remote.detail.revokedAt'), k.revokedAt ? dateText(k.revokedAt) : ''],
-            [t('settings.remote.detail.revokedBy'), approverName(k.by, k.byName)],
+            [t('settings.remote.detail.revokedBy'), approver(k.by, k.byName)],
           ]} />}
         </Fragment>;
       })}
