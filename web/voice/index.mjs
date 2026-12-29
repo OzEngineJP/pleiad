@@ -57,7 +57,7 @@ export function setupVoice({ token, invoke, openSettings, openChatVoiceSocket, c
   let active = null;            // 通話中の rec
   let deniedRec = null;         // マイクを使えなかった rec（理由は deniedReason）
   let deniedReason = null;
-  let startedSignal;
+  let origin;
   let startSequence = 0;
   let startedKey = '';
   let startedTarget = null;     // 通話が見ている先（始めたとき・新しい会話の id が決まったときに更新）。終えたとき、まとめ待ちの残りをここへ送る
@@ -95,8 +95,7 @@ export function setupVoice({ token, invoke, openSettings, openChatVoiceSocket, c
 
   const supported = () => Boolean(navigator.mediaDevices?.getUserMedia && globalThis.AudioWorkletNode && globalThis.AudioContext);
   const usable = (voice) => (voice ? Boolean(voice()) : available()) && supported();
-  let startedHost;
-  const sameHost = rec => startedHost === rec.slot.voice?.()?.hostId;
+  const sameHost = rec => origin.hostId === rec.slot.voice?.()?.hostId;
   const canStart = (rec) => rec.slot.canStart?.() !== false;
 
   // ---- 状態の表示
@@ -201,8 +200,7 @@ export function setupVoice({ token, invoke, openSettings, openChatVoiceSocket, c
     active = rec;
     deniedRec = null; deniedReason = null;
     for (const r of recs) { r.board.callStarted(); r.controls.hideNote(); }   // 次の通話を始めたら、通話の状態の一行・聞き取れなかった行は消える
-    startedHost = voice?.hostId;
-    startedSignal = chatSignal();
+    origin = { hostId: voice?.hostId, signal: voice ? voice.signal : chatSignal() };
     startedTarget = rec.slot.target();
     startedKey = keyOf(startedTarget);
     paintAll();
@@ -259,11 +257,12 @@ export function setupVoice({ token, invoke, openSettings, openChatVoiceSocket, c
   /** 見ている会話が別のものに変わったら通話を終える。新しい会話の id が決まっただけなら、読み上げる会話の対象を更新する */
   function watchTarget() {
     if (!active || !engine.active) return;
-    if (!canStart(active) || !sameHost(active)) { engine.cancelTurn(); engine.end('readonly'); return; }
+    if (!sameHost(active)) { engine.end('moved'); return; }
+    if (!canStart(active) && keyOf(active.slot.target()) === startedKey) { engine.cancelTurn(); engine.end('readonly'); return; }
     const key = keyOf(active.slot.target());
     if (key === startedKey) return;
     const was = startedKey;
-    if (was === 'chat:' && key.startsWith('chat:') && key !== 'chat:') { startedKey = key; startedTarget = active.slot.target(); engine.setTarget(startedTarget); return; }
+    if (was === 'chat:' && key.startsWith('chat:') && key !== 'chat:') { startedKey = key; startedTarget = active.slot.target(); origin.fresh = startedTarget; engine.setTarget(startedTarget); return; }
     engine.end('moved');
   }
 
@@ -311,10 +310,12 @@ export function setupVoice({ token, invoke, openSettings, openChatVoiceSocket, c
 
   /** まとめ待ちを終えた 1 通。吹き出しは確定の字にして、会話へは直列のキューで送る（本物の行が現れたら吹き出しは消える） */
   function onTurn(rec, text, ended = false) {
-    if (!canStart(rec)) return;
-    // 音声だけ切れた場合は残りを送る。画面が切れたら次の接続に持ち越さない。
-    if (!sameHost(rec) || (openChatVoiceSocket && (!startedSignal || startedSignal.aborted || startedSignal !== chatSignal()))) return;
-    if (ended) { onLeaveTurn(rec, text); return; }
+    const from = origin;
+    const { signal } = from;
+    if (signal?.aborted) return;
+    const here = sameHost(rec) && startedKey === keyOf(rec.slot.target());
+    if (here && !canStart(rec)) return;
+    if (ended || !here) { onLeaveTurn(rec, text, from, here); return; }
     rec.cut = false;
     rec.board.turnSent();   // 次の発言を送った: 読み上げの失敗の一行は消える
     rec.live.commit(text);
@@ -322,15 +323,10 @@ export function setupVoice({ token, invoke, openSettings, openChatVoiceSocket, c
     engine.noteSent(true);
     say(t('voice.live.sent'));
     // 送り先は確定した今の会話（キューの順番を待つ間に画面が別の会話へ移っても、話していた会話へ送る）
-    const target = rec.slot.target();
-    const signal = chatSignal();
-    const host = startedHost;
+    const target = startedTarget;
     sendQueue.push(() => {
-      if (signal?.aborted || host !== rec.slot.voice?.()?.hostId) return;
-      if (!canStart(rec)) throw new Error(t('ui:deletedBotReadOnly'));
-      // 新しい会話の欄で話し、その会話の id が順番を待つ間に決まった（watchTarget が startedTarget を更新した）なら、その会話へ
-      const fresh = target?.kind === 'chat' && !target.sessionId && startedTarget?.kind === 'chat' && startedTarget.sessionId;
-      return rec.slot.send(text, fresh ? startedTarget : target);
+      if (signal?.aborted) return;
+      return rec.slot.send(text, from.fresh ?? target, from);
     }).then(
       (result) => {
         if (signal?.aborted) return;
@@ -352,22 +348,22 @@ export function setupVoice({ token, invoke, openSettings, openChatVoiceSocket, c
    * まだその会話を見ているなら普通の送り方（会話の行に配送の一行が出る）。別の会話へ移っていたら送り先を指定して送る（その会話には行を出せないので、読み上げの通知で知らせる）
    * 通話は終わっているので、吹き出し・考え中・受け取りの一言の起点（渡った合図）には触れない
    */
-  function onLeaveTurn(rec, text) {
+  function onLeaveTurn(rec, text, from, here) {
     const target = startedTarget;
-    const here = !target || keyOf(target) === keyOf(rec.slot.target());
-    say(t('voice.live.sent'));
-    const signal = chatSignal();
-    const host = startedHost;
-    sendQueue.push(() => signal?.aborted || host !== rec.slot.voice?.()?.hostId ? undefined : (here ? rec.slot.send(text, target ?? rec.slot.target()) : sendTo(rec, target, text))).then(
-      () => { if (!signal?.aborted && !here) say(t('voice.note.sentOnLeave')); },
+    const { signal } = from;
+    sendQueue.push(() => {
+      if (signal?.aborted) return;
+      return here ? rec.slot.send(text, from.fresh ?? target, from) : sendTo(rec, target, text, from);
+    }).then(
+      () => { if (!signal?.aborted) say(t(here ? 'voice.live.sent' : 'voice.note.sentOnLeave')); },
       (e) => {
         if (signal?.aborted) return;
         rec.controls.showNote({ text: t('voice.note.sendFailed', { error: e?.message ?? String(e) }), settings: false });
       },
     );
   }
-  function sendTo(rec, target, text) {
-    if (rec.slot.sendTo) return rec.slot.sendTo(target, text);
+  function sendTo(rec, target, text, from) {
+    if (rec.slot.sendTo) return rec.slot.sendTo(target, text, from);
     return Promise.reject(new Error(t('voice.note.notSent')));
   }
 

@@ -71,8 +71,8 @@ export function createChatVoice(ports) {
       },
       target: () => ({ kind: 'chat', sessionId: ports.current && ports.current !== ports.freshSessionId ? ports.current : null }),
       // 送り先は発言を確定した時の会話（target）。新しい会話の欄（sessionId: null）なら、そのとき会話を作る
-      send: (text, target) => submitVoiceText(text, target ? { sessionId: target.sessionId ?? null, fresh: !target.sessionId } : null),
-      sendTo: (target, text) => submitVoiceText(text, { sessionId: target.sessionId ?? null }),
+      send: (text, target, from) => submitVoiceText(text, { sessionId: target.sessionId, fresh: !target.sessionId && ports.mainHostId() === from.hostId, from }),
+      sendTo: (target, text, from) => submitVoiceText(text, { sessionId: target.sessionId, from }),
       follow: () => { const log = ports.$('log'); if (log.scrollHeight - log.scrollTop - log.clientHeight < 160) log.scrollTop = log.scrollHeight; },
     });
   }
@@ -83,7 +83,8 @@ export function createChatVoice(ports) {
      * （状態は声の 3 つの言い方。web/voice/chat-send.mjs・delivery.mjs）。入力欄の書きかけには触れない
      */
     submitVoiceText = createChatVoiceSender({
-      canSend: id => !!voice() && sameHost(id), signal: chatSignal,
+      canSend: (id, to) => !!to.from?.hostId && ports.sessionHost(id) === to.from.hostId,
+      signal: to => to.from?.signal,
       operations: ports.conversationRequests, randomId, freshId: () => ports.freshSessionId, delivery: voiceDelivery,
       currentId: () => ports.current,
       isDeletedBot: id => ports.sessions.find(s => s.id === id)?.deletedBot,
