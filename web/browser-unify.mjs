@@ -733,7 +733,8 @@ export function createBrowserUnify(deps = {}) {
     };
   }
   /** 窓のタブの見出し（右パネルの札と同じ決まり。paintControl）。state は窓が見ている映像の状態 */
-  function describeHeld(sessionId, live, view) {
+  function describeHeld(sessionId, live, view, current) {
+    if (current) view.name = deps.agentName?.(sessionId) || view.name;
     const agentTab = live?.agentTabId ?? null, videoTab = live?.tabId ?? null;
     const viewOnly = agentTab != null && videoTab === agentTab && view.holders.holderOf(sessionId, agentTab).holder !== 'human';
     const row = view.tabs.get(videoTab);
@@ -822,6 +823,7 @@ export function createBrowserUnify(deps = {}) {
     chrome()?.refreshInput?.();   // 見るだけの間は確認・ファイル選び・選択の窓を出さず、引き継いだら開いたままのものを出す
   }
   function paint() {
+    relay?.syncWindows();
     const tab = current(), shown = session(), live = chrome()?.screencastState;
     if (loadTicket?.sessionId && loadTicket.sessionId !== shown) clearLoading();   // 別の会話へ映し替えたら、前の待ちは下ろす
     const running = shown ? windowsTbl?.operating?.(shown) === true : false;
@@ -1285,7 +1287,7 @@ export function createBrowserUnify(deps = {}) {
       paint();
     },
     /** 会話の一覧（上の列の題・子の窓）が変わった。描き直す */
-    conversationsChanged() { if (enabled) paint(); },
+    conversationsChanged() { if (enabled) paint(); else relay?.syncWindows(); },
     reissueSession,
     /** タブの列のタブを一瞬光らせる（もう開いていたファイル） */
     flashTab(tab, sessionId) {

@@ -50,6 +50,8 @@ export function mountConversationSideTools({
   let connected = true;
   let environment;
   const early = new Map();
+  // 読み直し時、別窓の宣言への返事は中継の準備より先に届く。同じ会話番号のほかのホストも送信元ごと残す。
+  let restoringWindows = null;
   const PANEL_MEMORY_SESSIONS = 8;   // 右パネルをメモリに持つ直近の会話の数（読み直しはまたがない）
   const panelMemory = new Map();     // placeKey(hostId, sessionId) -> 開いていたパネルの印
   const panelKey = id => id ? panelHostKey(hostOfSession(id), id) : null;
@@ -222,6 +224,8 @@ export function mountConversationSideTools({
       paintControl();
       unify.capsChanged(getCapabilities(currentSession()));
       if (environment) unify.envChanged(environment);
+      for (const [event, source] of restoringWindows ?? []) windowBrowserEvent(event, source);
+      restoringWindows = null;
       for (const event of early.values()) deliver(event);
       early.clear();
       preview.configureBrowserUnify({
@@ -350,7 +354,10 @@ export function mountConversationSideTools({
   function windowBrowserEvent(event, sourceHost) {
     if (!sourceHost || signal.aborted) return;
     if (event.type === 'chromeWindow') windowRelay(sourceHost)?.windowEvent(event);
-    else if (['tab:info', 'tab:holder', 'chromeControl'].includes(event.type)) windowRelay(sourceHost)?.update(event);
+    else if (['tab:info', 'tab:holder', 'chromeControl'].includes(event.type)) {
+      if (!browser) restoringWindows?.push([event, sourceHost]);
+      else windowRelay(sourceHost)?.update(event);
+    }
   }
   function onEvent(event, sourceHost) {
     if (signal.aborted) return;
@@ -514,10 +521,11 @@ export function mountConversationSideTools({
   {
     const bridge = desktopBridge(globalThis)?.previewWindows;
     if (typeof bridge?.chromeHeld === 'function') {
+      restoringWindows = [];
       void Promise.resolve(bridge.chromeHeld()).then(ids => {
         if (!signal.aborted && Array.isArray(ids) && ids.length) return loadBrowserUnify();
         return null;
-      }).catch(fail);
+      }).finally(() => { restoringWindows = null; }).catch(fail);
     }
   }
 

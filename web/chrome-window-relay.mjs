@@ -17,7 +17,7 @@ const failure = error => ({ ok: false, error: String(error?.message ?? error ?? 
  * @param {object} o.bridge  画面の preload の previewWindows（onChromeRequest・chromeSend・chromeDrop・chromeSync・chromeHeld。主の窓とつなぎ先の窓）
  * @param {object} [o.operations]  映像の操作（startScreencast・acknowledgeScreencast・inputScreencast・navigate・pinWindow・takeOver・resume）
  * @param {(sessionId:string, current:boolean) => object} [o.createView]
- * @param {(sessionId: string, state: object | null, view?:object) => { viewOnly: boolean, badge: object, url: string, title: string }} o.describe
+ * @param {(sessionId: string, state: object | null, view?:object, current?:boolean) => { viewOnly: boolean, badge: object, url: string, title: string }} o.describe
  *   見出しに出すもの（右パネルの札と同じ決まり。web/browser-unify.mjs）
  * @param {(sessionId: string, tabId: string | null) => void} [o.refused]  サーバーが「見るだけ」と断った（持ち手が古かった）
  * @param {(sessionId: string) => void} [o.onHold]  窓が持った（右パネルはその会話の映像を外す）
@@ -46,11 +46,14 @@ export function createChromeWindowRelay(o) {
     else if (ref?.hostId) forHost(ref.hostId).hold(ref.sessionId);
   }
   o.bridge.chromeSync?.();
-  return Object.assign(local, { forHost, dispose() {
-    off?.();
-    for (const host of hosts.values()) host.clear();
-    hosts.clear();
-  } });
+  return Object.assign(local, { forHost,
+    syncWindows() { for (const host of hosts.values()) host.syncAll(); },
+    dispose() {
+      off?.();
+      for (const host of hosts.values()) host.clear();
+      hosts.clear();
+    },
+  });
 }
 
 function relay({ bridge, operations, describe, refused = () => {}, onHold = () => {}, onChange = () => {}, openPanel = () => {}, hostId, otherHostOf, createView }) {
@@ -77,8 +80,9 @@ function relay({ bridge, operations, describe, refused = () => {}, onHold = () =
   /** 見出し（URL・題・操作中の札）を窓へ。変わったときだけ */
   function sync(sessionId) {
     const entry = held.get(sessionId);
-    if (!entry) return;
-    const shown = entry.view || matches(sessionId) ? describe(sessionId, entry.state, entry.view) ?? {} : { viewOnly: true };
+    if (!entry || offline || (entry.stale && !entry.state)) return;
+    const current = matches(sessionId);
+    const shown = entry.view || current ? describe(sessionId, entry.state, entry.view, current) ?? {} : { viewOnly: true };
     const message = { type: 'control', viewOnly: shown.viewOnly === true, badge: shown.badge ?? { visible: false, mode: 'human' }, url: String(shown.url ?? ''), title: String(shown.title ?? ''),
       suspended: entry.state?.suspended === true };
     const key = JSON.stringify(message);
@@ -100,8 +104,17 @@ function relay({ bridge, operations, describe, refused = () => {}, onHold = () =
     entry.paused = false;
     entry.size = { width: size(args.width, 160, 7680, 880), height: size(args.height, 120, 4320, 640), scale: Number.isFinite(args.scale) && args.scale > 0 && args.scale <= 4 ? args.scale : 1 };
     if (offline) return null;
-    const result = await operations.startScreencast({ sessionId, source: SOURCE, ...entry.size, device: 'pc' });
-    if (held.get(sessionId) !== entry || entry.paused || offline) return null;
+    const requested = entry.size;
+    const active = () => held.get(sessionId) === entry && !entry.paused && !offline && entry.size === requested;
+    let result;
+    try { result = await operations.startScreencast({ sessionId, source: SOURCE, ...requested, device: 'pc' }); }
+    catch (error) {
+      if (!active()) return null;
+      if (!entry.stale) throw error;
+      send(sessionId, { type: 'ended' });
+      return null;
+    }
+    if (!active()) return null;
     acceptState(entry, result?.state);
     if (entry.frame) {
       // 窓のタブが描き直された（別の窓へ移した・読み直した）か、タブが聞き始める前に 1 枚届いていた。サーバーは同じ 1 枚を送り直さないので
@@ -198,9 +211,14 @@ function relay({ bridge, operations, describe, refused = () => {}, onHold = () =
         if (event.interaction && (!tabId || tabId === entry.state?.tabId)) send(event.sessionId, { type: 'interaction', interaction: event.interaction });
       }
       else if (event.type === 'frame') {
+        if (entry.stale) {
+          entry.stale = false;
+          send(event.sessionId, { type: 'video', stale: false });
+        }
         entry.frame = { type: 'frame', data: event.data, seq: event.seq, metadata: event.metadata ?? null, tabId: event.tabId ?? null };
         send(event.sessionId, entry.frame);
       }
+      else if (event.type === 'video' && entry.stale) return true;
       else if (FORWARD.has(event.type)) send(event.sessionId, event);
       return true;
     },
@@ -237,16 +255,15 @@ function relay({ bridge, operations, describe, refused = () => {}, onHold = () =
       const entry = held.get(event.sessionId);
       if (!entry?.size || entry.paused || offline) return false;
       entry.state = null; entry.last = ''; entry.frame = null;
-      void operations.startScreencast({ sessionId: event.sessionId, source: SOURCE, ...entry.size, device: 'pc' })
-        .then(result => { if (held.get(event.sessionId) === entry) { acceptState(entry, result?.state); sync(event.sessionId); } })
-        .catch(() => {});
+      void start(event.sessionId, entry.size).catch(() => {});
       return true;
     },
     disconnected() {
       offline = true;
       for (const [sessionId, entry] of held) {
         entry.frame = null;
-        send(sessionId, { type: 'ended' });
+        entry.stale = true;
+        send(sessionId, { type: 'video', stale: true });
       }
     },
     /** つなぎ直した: サーバーは切れた接続を外しているので、窓のタブの大きさで映し直す */
@@ -254,8 +271,7 @@ function relay({ bridge, operations, describe, refused = () => {}, onHold = () =
       offline = false;
       for (const [sessionId, entry] of held) {
         entry.state = null; entry.last = ''; entry.frame = null;
-        if (entry.size && !entry.paused) void operations.startScreencast({ sessionId, source: SOURCE, ...entry.size, device: 'pc' })
-          .then(result => { if (held.get(sessionId) === entry) { acceptState(entry, result?.state); sync(sessionId); } }).catch(() => {});
+        if (entry.size && !entry.paused) void start(sessionId, entry.size).catch(() => {});
       }
     },
     clear() { held.clear(); },

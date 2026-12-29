@@ -32,9 +32,13 @@ try {
     const host = hosts[key] = { send, event };
     server.onMessage(raw => {
       const m = JSON.parse(String(raw));
+      // 会話を選び直したときの一覧にも、試験用の Chrome のタブを載せる。
+      const reset = host.tab && m.event?.type === 'tab:info' && m.event.reset && m.event.sessionId === id;
+      if (reset) m.event.tabs = [host.tab];
       if (m.event?.type === 'waitingCards') host.waiting = m.event;
       if (m.result && typeof m.result === 'object' && 'chromeWindow' in m.result) m.result.chromeWindow = localChrome || key === 'B';
       send(m);
+      if (reset && host.human) event({ type: 'tab:holder', sessionId: id, targetId: 'T', holder: 'human', by: 'pc' });
     });
     socket.onMessage(raw => {
       const { command, args, id: requestId } = JSON.parse(String(raw));
@@ -44,6 +48,7 @@ try {
       send({ kind: 'response', id: requestId, ok: true, result: command === 'browserScreencast' ? { tabId: 'T', state } : {} });
       if (command === 'chromeTakeOver' || command === 'chromeResume') {
         const human = command === 'chromeTakeOver';
+        host.human = human;
         event({ type: 'tab:holder', sessionId: args.sessionId, targetId: 'T', holder: human ? 'human' : 'ai', by: 'pc' });
         event({ type: 'chromeControl', sessionId: args.sessionId, state: human ? 'paused' : 'running', by: args.by });
       }
@@ -97,7 +102,8 @@ try {
     const called = command => calls.some(c => c.command === command && c.key === key && c.args.sessionId === id);
     const announce = () => {
       hosts[key].event({ type: 'chromeWindow', sessionId: id, windows: 1, operating: true });
-      hosts[key].event({ type: 'tab:info', sessionId: id, reset: true, tabs: [{ sessionId: id, targetId: 'T', windowId: 1, title: key, url: 'https://example.test/' + key }] });
+      hosts[key].tab = { sessionId: id, targetId: 'T', windowId: 1, title: key, url: 'https://example.test/' + key };
+      hosts[key].event({ type: 'tab:info', sessionId: id, reset: true, tabs: [hosts[key].tab] });
     };
     announce();
     const card = { id: 'card-' + key, sessionId: id, kind: 'tool', browserHandoff: { reason: 'login', state: 'waiting', message: '確認 ' + key } };
@@ -199,15 +205,21 @@ try {
       if (key === 'B') {
         await page.locator(row).first().click();
         await page.locator('#thread').getByText('remote-1 shared conversation').first().waitFor();
+        assert.equal(await win.locator('.pw-chrome-address').inputValue(), 'https://example.test/B');
         const watching = count('browserScreencast');
         await fixture.proxy.whileDisconnected(fixture.remote.hostId, async () => {
-          await win.locator('.pw-chrome-screen[data-ended]').waitFor();
+          await screen.locator('.pw-chrome-veil.stale').waitFor();
+          assert.equal(await screen.getAttribute('data-ended'), null);
+          await win.locator('.b2-control[data-mode="human"]').waitFor({ state: 'attached' });
+          assert.ok((await screen.locator('img').first().getAttribute('src')).endsWith(data));
+          assert.equal(await win.locator('.pw-chrome-address').inputValue(), 'https://example.test/B');
           if (shots) await win.screenshot({ path: shots + '/B-disconnected.png' });
         });
         await waitUntil(() => count('browserScreencast') > watching, 'B 再接続', 15000);
         announce();
         hosts.B.send(frame);
-        await win.locator('.pw-chrome-screen[data-ended]').waitFor({ state: 'hidden' });
+        await screen.locator('.pw-chrome-veil.stale').waitFor({ state: 'hidden' });
+        assert.equal(await screen.getAttribute('data-ended'), null);
       }
       const moved = count('browserScreencast');
       await win.evaluate(() => window.previewWindow.toPanel('video'));

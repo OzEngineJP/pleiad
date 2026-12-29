@@ -59,7 +59,7 @@ export default async function(t) {
     assert.deepEqual(local.calls, []);
     assert.equal(bridge.sent.some(r => r.hostId && r.message.title === 'local'), false);
     far.disconnected();
-    assert.equal(bridge.sent.at(-1).message.type, 'ended');
+    assert.deepEqual(bridge.sent.at(-1).message, { type: 'video', stale: true });
     assert.equal(bridge.sent.at(-1).hostId, hostId);
     bridge.request({ ...ref, method: 'input' });
     bridge.request({ sessionId, method: 'input' });
@@ -75,6 +75,13 @@ export default async function(t) {
     bridge.request({ ...ref, method: 'start' });
     await tick();
     assert.equal(remote.calls.at(-1)[0], 'start');
+    far.onMessage(frame);
+    assert.ok(bridge.sent.some(r => r.hostId === hostId && r.message.type === 'video' && r.message.stale === false));
+    far.disconnected();
+    remote.startScreencast = async () => { throw new Error('closed'); };
+    far.reconnected();
+    await tick();
+    assert.equal(bridge.sent.at(-1).message.type, 'ended');
     far.release(sessionId);
     assert.equal(remote.calls.at(-1)[0], 'stop');
     assert.deepEqual(opened, []);
