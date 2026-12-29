@@ -61,6 +61,32 @@ export const HOST_ONLY_COMMANDS = new Set([
   'plusBillingRefresh', 'plusSettingsLink', 'plusLogin', 'plusLoginCancel', 'plusLogout', 'remotePlusRequestsResume', 'remotePcWorkspaces',
   'sharedHostPolicy', 'sharedHostPolicySet',
 ]);
+/**
+ * 画面が、どの PC あての操作かを hostId で名乗る命令と操作（op）。別の PC を見ている間に、この PC の共有や許可を変えないための最後の守り。
+ *   widening   使える相手・端末・同期の範囲を広げる。hostId が無い・この PC でないなら断る
+ *   narrowing  止める・取り消す。急いで止められるように、hostId が無ければ通し、別の PC の id のときだけ断る
+ * 画面の表（web/host-destinations.mjs）と同じ中身かを tests/unit/host-destinations.mjs が確かめる
+ */
+export const HOST_TARGET = Object.freeze({
+  widening: {
+    commands: ['sharedHostPolicySet', 'setRemoteSettings', 'remotePairingStart', 'remotePairingApprove', 'remotePcWorkspaces', 'remotePlusRequestsResume', 'plusHostRebind'],
+    ops: ['plus.syncSetEnabled', 'plus.syncApprove', 'plus.syncAcceptRestart', 'plus.syncRecoveryStop', 'plus.hostReregister'],
+  },
+  narrowing: { commands: ['remoteRevoke', 'remotePairingCancel', 'remotePairingDeny'], ops: ['plus.syncDeny'] },
+});
+/**
+ * 画面から来た命令が、この PC あてではないか。
+ * @param {string} command
+ * @param {any} args       命令の引数。宛先は外側の hostId（invoke の内側の args.hostId は、操作の相手の PC で別の物）
+ * @param {(string|null|undefined)[]} ownIds  この PC の id として認める物
+ */
+export function isForAnotherHost(command, args, ownIds) {
+  const [list, name] = command === 'invoke' ? ['ops', args?.op] : ['commands', command];
+  const hostId = args?.hostId || null;
+  const own = hostId !== null && ownIds.includes(hostId);
+  if (HOST_TARGET.widening[list].includes(name)) return !own;
+  return HOST_TARGET.narrowing[list].includes(name) && hostId !== null && !own;
+}
 export const HUMAN_ONLY_COMMANDS = new Set(Object.values(HUMAN_ONLY).flatMap((x) => x.commands));
 export const HUMAN_ONLY_SETTINGS = new Set(Object.values(HUMAN_ONLY).flatMap((x) => x.settings));
 export const HUMAN_ONLY_OPS = new Set(Object.values(HUMAN_ONLY).flatMap((x) => x.ops ?? []));

@@ -3,7 +3,8 @@
 import { COMMANDS } from '../../core/protocol.mjs';
 import { registry } from '../../core/ops/index.mjs';
 import { probeOps } from '../../core/ops/probe.mjs';
-import { destinationNames } from '../../web/host-destinations.mjs';
+import { HOST_TARGET } from '../../core/ops/policy.mjs';
+import { destinationNames, destinationOf } from '../../web/host-destinations.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
 import { NO_HOST } from '../../web/host-ref.mjs';
 import { pendingNames } from '../lib/pending-destinations.mjs';
@@ -28,6 +29,12 @@ export default async function run(t) {
     t.ok(`${type}: 表に、もう無い名前が残っていない`, unknown.length === 0, unknown.join(' '));
     const twice = listed.filter((name, i) => listed.indexOf(name) !== i);
     t.ok(`${type}: どの名前も 1 つの組だけに載る`, twice.length === 0, twice.join(' '));
+    // 食い違うと、画面が宛先を落としてサーバーに断られるか、サーバーが確かめないまま受ける。画面の REQUIRED・NARROWING と HOST_TARGET の両方を直す
+    const addressed = expected.filter((name) => destinationOf(type, name).addressed);
+    const same = (names, target) => names.toSorted().join(' ') === target[`${type}s`].toSorted().join(' ');
+    t.ok(`${type}: 受けた PC が宛先を確かめる共有・許可の操作は、画面とサーバーの表で同じ`,
+      same(addressed.filter((name) => destinationOf(type, name).required), HOST_TARGET.widening)
+        && same(addressed.filter((name) => !destinationOf(type, name).required), HOST_TARGET.narrowing), addressed.join(' '));
   }
   const stale = pendingNames.filter(key => !destinationNames('command').host.includes(key) && !destinationNames('op').host.includes(key));
   t.ok('未対応の一覧はホストごとに扱う操作だけ', !stale.length, stale.join(' '));

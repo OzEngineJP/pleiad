@@ -1404,6 +1404,7 @@
       "badFormat": "{{file}} has an unexpected format"
     },
     "hostOnly": "This can only be done on the host's own screen",
+    "wrongHost": "Nothing was changed because Pleiad couldn't confirm this was meant for this PC. Reopen Settings and choose the PC again",
     "pcWorkspacesInvalid": "Invalid PC workspace selection",
     "workspaceHostRequired": "This host is not connected to the organization workspace.",
     "hostConsentRequired": "This PC can't start new team threads yet. In Settings › Remote access › Share with organization, turn on \"Let members use this PC\" and register the working folders to use.",

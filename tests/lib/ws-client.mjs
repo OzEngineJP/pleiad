@@ -4,7 +4,15 @@
 // イベントの溜め込み・承認の自動許可・turnEnd 待ち —— をここ1か所に集める。
 // 依存は既存の ws だけ（グローバル WebSocket に頼らないので Node 20 でも動く）。
 import WebSocket from "ws";
+import { HOST_TARGET } from "../../core/ops/policy.mjs";
 import { restartMode } from "./restart.mjs";
+
+const TARGETS = Object.values(HOST_TARGET);
+/** 画面と同じく、共有・許可の操作には ready で受けた hostId を宛先に付ける。試験が hostId を渡していればそのまま */
+function addressed(command, args, hostId) {
+  const target = TARGETS.some((x) => (command === "invoke" ? x.ops.includes(args?.op) : x.commands.includes(command)));
+  return target && hostId && !Object.hasOwn(args, "hostId") ? { ...args, hostId } : args;
+}
 
 /** cmd の返事を待つ既定の上限（ミリ秒） */
 export const CMD_TIMEOUT_MS = 60_000;
@@ -46,6 +54,7 @@ async function rawOpen({ port, token, host = "127.0.0.1", onEvent, autoAllow = f
   // 返事が来ない cmd（接続が閉じた後に送った分・サーバーが答えない分）で、試験が黙って止まらない。上限を過ぎたら、コマンド名を入れて拒否する。
   // 長く待つ cmd だけ `cmd(name, args, { ms })` で延ばす（0 は上限なし）
   // onReply は返事を受けた同期点で呼ぶ（出来事の境界を取る用途）。
+  // 宛先の無い要求を試すときは `cmd(name, { hostId: undefined })`（送る JSON から欄が消える）
   const cmd = (command, args = {}, { ms = CMD_TIMEOUT_MS, onReply } = {}) =>
     new Promise((res, rej) => {
       // ws は、開いていない接続への送信を黙って捨てる（close で拒否されるのは、その時点で待っていた分だけ）。送れないものは待たせない
@@ -56,7 +65,7 @@ async function rawOpen({ port, token, host = "127.0.0.1", onEvent, autoAllow = f
       }, ms) : null;
       timer?.unref?.();
       pending.set(id, { res: (v) => { clearTimeout(timer); onReply?.(); res(v); }, rej: (e) => { clearTimeout(timer); rej(e); } });
-      try { ws.send(JSON.stringify({ kind: "command", command, id, args })); }
+      try { ws.send(JSON.stringify({ kind: "command", command, id, args: addressed(command, args, api.ready?.hostId) })); }
       catch (e) { pending.delete(id); clearTimeout(timer); rej(e); }
     });
 
