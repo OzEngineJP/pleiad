@@ -2,7 +2,7 @@ import { expect, test, vi } from 'vitest';
 import { openPageKeep, pageRecords } from '../../web/page-keep.mjs';
 import { createPagesStore } from '../../web/ui/workspace-pages/pages-store';
 import type { PageKeep, PageDraft } from '../../web/ui/workspace-pages/keep';
-import { recoverRow } from '../../web/ui/workspace-pages/database/queries';
+import { draftCell, recoverRow, writeDatabase } from '../../web/ui/workspace-pages/database/queries';
 
 const pc = { kind: 'this-pc', id: 'pc' };
 const server = { kind: 'server', id: 'server:one' };
@@ -68,7 +68,7 @@ test('the in-memory queue can still save a title with no disk space', async () =
 test('recovery advances the revision only for its own acknowledged edits, in input order', async () => {
   const keep: PageKeep = storage().bind('a', 'b', pc);
   const target = { blockId: 'line', path: [], segment: 0 };
-  keep.draft(draft);
+  keep.draft({ ...draft });
   keep.draft({ ...draft, field: 'body', target, requestId: 'write', original: 'line', value: 'line two' });
   const page = { id: 'page', title: 'before', revision: 3, blocks: [
     { type: 'paragraph', attrs: { blockId: 'line' }, content: [{ type: 'text', text: 'line' }] },
@@ -89,15 +89,144 @@ test('recovery advances the revision only for its own acknowledged edits, in inp
 
 test('restore the exact row request once, and never write over a changed row', async () => {
   const keep: PageKeep = storage().bind('a', 'b', pc);
-  const cell = { kind: 'row' as const, id: 'r', field: 'row:r', ifVersion: 4, requestId: 'original', patch: { cells: { c: 'new' } } };
+  const cell = { kind: 'row' as const, id: 'r', field: 'row:r', ifVersion: 4, requestId: 'original', original: { cells: { c: 'before' } }, patch: { cells: { c: 'new' } } };
   keep.draft(cell);
   const request = vi.fn().mockResolvedValueOnce({ version: 5, values: { c: { value: 'other' } } });
   const client = { request, pageHost: { id: 'b', name: 'B', keep, saveFailed: vi.fn() } };
   await expect(recoverRow(client, cell)).rejects.toMatchObject({ code: 'CONFLICT' });
   expect(keep.restored).toEqual([cell]);
   expect(request).toHaveBeenCalledTimes(1);
-  request.mockResolvedValueOnce({ version: 4 });
+  request.mockResolvedValueOnce({ version: 4, values: { c: { value: 'before' } } });
   await recoverRow(client, cell);
   expect(request).toHaveBeenLastCalledWith('updateRow', { id: 'r', ifVersion: 4, requestId: 'original', cells: { c: 'new' } });
   expect(keep.restored).toEqual([]);
+});
+
+const segment = { blockId: 'line', path: [], segment: 0 };
+const body = { ...draft, field: 'page:' + JSON.stringify(['line', [], 0]), target: segment };
+const table = { ...draft, field: 'table:page:line', table: 'line', value: JSON.stringify({ header: ['column'], rows: [['after']] }) };
+
+function recovery() {
+  const keep: PageKeep = storage().bind('a', 'b', pc);
+  const page = { id: 'page', title: 'before', revision: 7, blocks: [
+    { type: 'paragraph', attrs: { blockId: 'other' }, content: [{ type: 'text', text: 'other' }] },
+  ] };
+  const row = { id: page.id, title: 'before', version: 4, position: 0, values: { c: { value: 'before' } } };
+  const saveFailed = vi.fn();
+  const writes: { op: string; input: Record<string, unknown> }[] = [];
+  const request = vi.fn(async (op: string, input: Record<string, unknown>) => {
+    if (op === 'getPage') return structuredClone(page);
+    if (op === 'getRow') return structuredClone(row);
+    if (op === 'listComments') return [];
+    writes.push({ op, input });
+    if (op === 'updateRow') return { ...row, version: ++row.version };
+    page.revision++;
+    if (op === 'updatePage') { page.title = String(input.title); return structuredClone(page); }
+    return { page: structuredClone(page) };
+  });
+  const start = () => createPagesStore({ pageHost: { id: 'b', name: 'B', keep, saveFailed }, request });
+  return { keep, page, row, request, start, writes, saveFailed };
+}
+
+test.each([body, table])('retry restores deleted $field at the end, then saves the following edit', async record => {
+  const { keep, page, start, writes } = recovery();
+  keep.draft({ ...record });
+  const store = start();
+  await vi.waitFor(() => expect(store.getState().errors.page).toBeTruthy());
+  expect(writes).toEqual([]);
+  expect(keep.restored).toHaveLength(1);
+  void store.rename('page', 'later');
+  page.revision++;
+  store.retry('page');
+  await vi.waitFor(() => expect(keep.restored).toEqual([]));
+  const block = record === table ? { type: 'markdownTable', attrs: JSON.parse(table.value) }
+    : { type: 'paragraph', content: [{ type: 'text', text: 'after' }] };
+  expect(writes).toMatchObject([
+    { op: 'editBlocks', input: { ifRevision: 8, edits: [{ type: 'insert', at: 1, block }] } },
+    { op: 'updatePage', input: { title: 'later', ifRevision: 9 } },
+  ]);
+});
+
+test.each(['title', 'body'])('a newer revision alone does not conflict with the same $0 value', async field => {
+  const { keep, page, start, writes } = recovery();
+  page.blocks.push({ type: 'paragraph', attrs: { blockId: 'line' }, content: [{ type: 'text', text: 'before' }] });
+  keep.draft({ ...(field === 'title' ? draft : body) });
+  start();
+  await vi.waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].input.ifRevision).toBe(7);
+});
+
+test.each([false, true])('an embedded table preserves changes to other cells, conflicting cell: %s', async conflict => {
+  const { keep, page, request, start, writes } = recovery();
+  const attrs = { blockId: 'line', header: ['edited', 'other'], rows: [[conflict ? 'changed' : 'before', 'other change']] };
+  request.mockResolvedValueOnce({ ...page, blocks: [{ type: 'markdownTable', attrs }] });
+  const cells = (text: string) => JSON.stringify({ header: attrs.header, rows: [[text, 'original']] });
+  keep.draft({ ...table, original: cells('before'), value: cells('after') });
+  const store = start();
+  if (conflict) {
+    await vi.waitFor(() => expect(store.getState().errors.page).toBeTruthy());
+    expect(writes).toEqual([]);
+    request.mockResolvedValueOnce({ ...page, blocks: [{ type: 'markdownTable', attrs }] });
+    store.retry(page.id);
+  }
+  await vi.waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].input.edits).toMatchObject([{ type: 'attributes', attributes: { rows: [['after', 'other change']] } }]);
+});
+
+test.each(['cell', 'title'])('a changed row with an untouched $0 uses the current version', async field => {
+  const { keep, row, start, writes } = recovery();
+  const patch = field === 'cell' ? { cells: { c: 'after' } } : { title: 'after' };
+  draftCell({ pageHost: { keep, id: 'b', name: 'B', saveFailed: vi.fn() }, request: vi.fn() }, row, patch, field === 'cell' ? 'c' : undefined);
+  row.version++;
+  if (field === 'cell') row.title = 'someone else';
+  else row.values.c.value = 'someone else';
+  start();
+  await vi.waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].input).toEqual({ ...patch, id: row.id, ifVersion: 5, requestId: expect.any(String) });
+});
+
+test.each(['retry', 'replace'])('a conflicting cell releases subsequent row body edits on %s', async action => {
+  const { keep, row, start, writes, request, saveFailed } = recovery();
+  draftCell({ pageHost: { keep, id: 'b', name: 'B', saveFailed }, request }, row, { cells: { c: 'after' } }, 'c');
+  row.version++;
+  row.values.c.value = 'another';
+  const store = start();
+  await vi.waitFor(() => expect(store.getState().errors.page).toBeTruthy());
+  expect(writes).toEqual([]);
+  await store.openPage('page');
+  void store.writeText('page', { ...segment, blockId: 'other' }, 'later');
+  row.version++;
+  if (action === 'retry') store.retry('page');
+  else await writeDatabase(store.screenClient(), 'updateRow', { id: row.id, ifVersion: row.version,
+    cells: { c: 'replacement' } }, { idempotent: true });
+  await vi.waitFor(() => expect(keep.restored).toEqual([]));
+  expect(writes.map(item => item.op)).toEqual(['updateRow', 'editBlocks']);
+  expect(writes[0].input).toEqual({ id: row.id, ifVersion: 6, requestId: expect.any(String),
+    cells: { c: action === 'retry' ? 'after' : 'replacement' } });
+});
+
+test('retyping a title supersedes its paused recovery without writing the old title', async () => {
+  const { keep, page, start, writes } = recovery();
+  page.title = 'another';
+  keep.draft({ ...draft });
+  const store = start();
+  await vi.waitFor(() => expect(store.getState().errors.page).toBeTruthy());
+  void store.rename(page.id, 'new');
+  await vi.waitFor(() => expect(keep.restored).toEqual([]));
+  expect(writes.map(item => item.input.title)).toEqual(['new']);
+});
+
+test.each(['page', 'row'])('a missing %s leaves no stuck job or notice and recovers on next startup', async kind => {
+  const { keep, row, start, request, saveFailed, writes } = recovery();
+  if (kind === 'page') keep.draft({ ...draft });
+  else draftCell({ pageHost: { keep, id: 'b', name: 'B', saveFailed }, request }, row, { title: 'after' });
+  request.mockRejectedValueOnce(Object.assign(new Error('deleted'), { code: 'NOT_FOUND' }));
+  const store = start();
+  await vi.waitFor(() => expect(store.getState().pending.page).toBe(0));
+  expect(keep.restored).toHaveLength(1);
+  expect(saveFailed).not.toHaveBeenCalled();
+  expect(writes).toEqual([]);
+  start();
+  await vi.waitFor(() => expect(keep.restored).toEqual([]));
+  expect(writes).toHaveLength(1);
 });

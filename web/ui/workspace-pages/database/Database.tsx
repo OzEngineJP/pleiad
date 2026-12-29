@@ -69,6 +69,8 @@ const editorNames = {
   property: t('workspacePages.properties.settings'), cell: t('workspacePages.properties.cellValue'), deleteView: t('workspacePages.views.delete'),
 };
 const mobileQuery = '(max-width: 700px)';
+const noSubscription = () => () => {};
+
 function subscribeMobile(listener: () => void) {
   const media = matchMedia(mobileQuery);
   media.addEventListener('change', listener);
@@ -165,6 +167,9 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
     if (!loaded) return loaded;
     return withFileNames(client.pageHost ? { ...loaded, rows: withRowDrafts(client, loaded.rows) } : loaded);
   }, [client, loaded, frozen]);
+  const recovery = client.pageHost?.recovery;
+  const rowError = useSyncExternalStore(recovery?.subscribe ?? noSubscription,
+    () => recovery && data?.rows.find(row => recovery.error(row.id)));
   // A view has the title and cells already. Start opening the body while refreshing the row.
   const rowData = useMemo(() => {
     if (row.data) return withFileNames(row.data);
@@ -412,7 +417,7 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
     await saveView({ ...data.view, settings: { ...data.view.settings, columns } });
   }
   async function updateRow(target: ViewRow, patch: RowPatch) {
-    return writeDatabase<RowData>(client, 'updateRow', { id: target.id, ifVersion: target.version, ...patch }, { idempotent: true });
+    return writeDatabase<RowData>(client, 'updateRow', { id: target.id, ifVersion: target.version, ...patch }, { idempotent: true, original: target });
   }
   function saveDatabaseTitle(title: string) {
     if (heading) return heading.rename(title);
@@ -688,6 +693,8 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
           </div>}
           <div role="status" className="workspace-db-visually-hidden">{notice}</div>
           {failure && <p role="alert">{failure}</p>}
+          {rowError && recovery && <p role="alert" className="wp-error">{rowTitle(rowError.title)} {recovery.error(rowError.id)}{' '}
+            {!client.readOnly && <Button type="button" onClick={() => recovery.retry(rowError.id)}>{t('workspacePages.actions.retry')}</Button>}</p>}
           {active && <TabPanel id={`${id}-view`} aria-labelledby={`${id}-tab-${active}`}>
             {data ? <ViewLayout key={data.view.id} onOrder={reportOrder} data={data} selected={rowId} readOnly={client.readOnly && !frozen} rowMenu={rowMenuOf} titleEdit={titleEdit} finishTitle={finishTitle}
               openRow={(target, event) => openRow(target.id, event.currentTarget)} openCell={beginCell} createRow={(...input) => void addRow(...input)}

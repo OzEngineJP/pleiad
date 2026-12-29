@@ -86,6 +86,8 @@ export function hasRowDrafts(client: DatabaseClient) {
   return Boolean(states.get(client)?.drafts.size);
 }
 
+// The table displays pending values, but comparisons need the unmodified row from the host.
+const sourceRows = new WeakMap<ViewRow, ViewRow>();
 export function withRowDrafts(client: DatabaseClient, rows: ViewRow[]) {
   const drafts = states.get(client)?.drafts;
   const waiting = client.pageHost?.keep?.restored.filter((draft): draft is RowDraft => draft.kind === 'row');
@@ -101,11 +103,26 @@ export function withRowDrafts(client: DatabaseClient, rows: ViewRow[]) {
       title = patch.title ?? title;
       for (const [id, value] of Object.entries(patch.cells ?? {})) values[id] = { value };
     }
-    return { ...row, title, values };
+    const result = { ...row, title, values };
+    sourceRows.set(result, row);
+    return result;
   });
 }
 
 const rowField = (id: string, columns: string[]) => JSON.stringify(['row', id, ...columns]);
+
+function originalValues(row: ViewRow, patch: RowPatch): RowPatch {
+  const source = sourceRows.get(row) ?? row;
+  return {
+    ...(patch.title !== undefined && { title: source.title }),
+    ...(patch.cells && { cells: Object.fromEntries(Object.keys(patch.cells).map(key => [key, source.values[key]?.value ?? null])) }),
+  };
+}
+
+function matches(row: ViewRow, patch: RowPatch) {
+  return (patch.title === undefined || row.title === patch.title) && Object.entries(patch.cells ?? {})
+    .every(([key, value]) => JSON.stringify(row.values[key]?.value ?? null) === JSON.stringify(value));
+}
 
 export function draftCell(client: DatabaseClient | undefined, row: ViewRow, patch: RowPatch | null, column?: string) {
   const keep = client?.pageHost?.keep;
@@ -116,38 +133,43 @@ export function draftCell(client: DatabaseClient | undefined, row: ViewRow, patc
     if (old) keep.finish(old);
     return;
   }
-  keep.draft({ kind: 'row', id: row.id, field, requestId: crypto.randomUUID(), ifVersion: row.version, patch });
+  keep.draft({ kind: 'row', id: row.id, field, requestId: crypto.randomUUID(), ifVersion: row.version, patch, original: originalValues(row, patch) });
 }
 
-export async function recoverRow(client: DatabaseClient, draft: RowDraft) {
-  const { id, ifVersion, requestId, patch } = draft;
+export async function recoverRow(client: DatabaseClient, draft: RowDraft, retry = false) {
+  const { id, patch, original } = draft;
+  const keep = client.pageHost?.keep;
   const current = await client.request('getRow', { id, includeValues: true }) as ViewRow;
-  if (current.version === ifVersion) {
-    const result = await client.request('updateRow', { id, ifVersion, ...patch, requestId }) as ViewRow;
-    for (const next of client.pageHost?.keep?.restored ?? []) {
-      if (next.kind !== 'row' || next.id !== id || next === draft || next.ifVersion !== ifVersion) continue;
-      next.ifVersion = result.version;
-      client.pageHost?.keep?.draft(next);
+  if (!keep?.restored.includes(draft)) return;
+  if (!matches(current, patch)) {
+    if (!retry && current.version !== draft.ifVersion && !matches(current, original)) {
+      throw Object.assign(new Error('Row changed'), { code: 'CONFLICT' });
     }
-  } else if ((patch.title !== undefined && current.title !== patch.title) ||
-      Object.entries(patch.cells ?? {}).some(([key, value]) => JSON.stringify(current.values[key]?.value) !== JSON.stringify(value))) {
-    throw Object.assign(new Error('Row changed'), { code: 'CONFLICT' });
+    if (draft.ifVersion !== current.version) {
+      // A changed version is a different request. Persist its identity before sending it.
+      draft.ifVersion = current.version;
+      draft.original = originalValues(current, patch);
+      draft.requestId = crypto.randomUUID();
+      keep.draft(draft);
+    }
+    await client.request('updateRow', { id, ifVersion: current.version, ...patch, requestId: draft.requestId });
   }
-  client.pageHost?.keep?.finish(draft);
+  keep.finish(draft);
 }
 
 export async function writeDatabase<T>(client: DatabaseClient, operation: string, input: Record<string, unknown>,
-  { idempotent = false }: { idempotent?: boolean } = {}): Promise<T> {
+  { idempotent = false, original }: { idempotent?: boolean; original?: ViewRow } = {}): Promise<T> {
   const state = stateFor(client);
   const key = JSON.stringify([client.scope?.getSnapshot(), operation, input]);
   const row = client.pageHost && operation === 'updateRow' && typeof input.id === 'string' ? input.id : undefined;
   if (row) state.drafts.set(row, input);
   const requestId = idempotent ? state.uncertain.get(key) ?? crypto.randomUUID() : undefined;
   const keep = client.pageHost?.keep;
+  const patch = { title: input.title as string | undefined, cells: input.cells as RowPatch['cells'] };
   const draft: RowDraft | undefined = row && keep && requestId && typeof input.ifVersion === 'number' &&
     (input.cells || input.title !== undefined) ? {
       kind: 'row', field: rowField(row, Object.keys(input.cells ?? {})), id: row, ifVersion: input.ifVersion, requestId,
-      patch: { title: input.title as string | undefined, cells: input.cells as RowPatch['cells'] },
+      patch, original: original ? originalValues(original, patch) : {},
     } : undefined;
   if (draft) keep?.draft(draft);
   try {
@@ -166,5 +188,7 @@ export async function writeDatabase<T>(client: DatabaseClient, operation: string
     else state.uncertain.delete(key);
     if (rejected && ['CONFLICT', 'FORBIDDEN', 'NOT_FOUND', 'UNAUTHORIZED'].includes(String(error.code))) state.invalidate();
     throw error;
+  } finally {
+    if (draft) client.pageHost?.recovery?.replaced(draft.id);
   }
 }

@@ -240,6 +240,28 @@ try {
   });
   await page.getByRole('button', { name: '閉じる前の行を開く' }).waitFor();
   await until(() => updates() === beforeReload + 1);
+
+  // Restore a conflicting row in the table itself. Retry must use the version at click time.
+  const rowId = (await list(remote)).find(item => item.title === '閉じる前の行').id;
+  const readRow = () => request(remote, 'getRow', { id: rowId });
+  const changeRow = async title => request(remote, 'updateRow', { id: rowId, title, ifVersion: (await readRow()).version });
+  await rowTitle.fill('持ち物の確認');
+  await proxy.whileDisconnected(remote.hostId, async () => {
+    await page.locator('.workspace-db-main[inert]').waitFor();
+    await changeRow('相手の変更');
+    await page.reload();
+    await page.locator('.workspace-db-main[inert]').waitFor();
+  });
+  const conflict = page.locator('.workspace-db-main [role=alert]').filter({ hasText: 'ほかの変更' });
+  await conflict.waitFor();
+  assert.equal((await readRow()).title, '相手の変更');
+  assert.equal(await rowTitle.inputValue(), '持ち物の確認');
+  const changed = await changeRow('再試行の直前');
+  await conflict.getByRole('button', { name: '再試行' }).click();
+  await until(async () => (await readRow()).title === '持ち物の確認');
+  assert.equal((await readRow()).version, changed.version + 1);
+  await conflict.waitFor({ state: 'detached' });
+  await until(async () => await records('drafts') === 0);
   const route = hash => page.evaluate(hash => { location.hash = hash; }, '#pleiad/' + hash);
   await route('pages/' + id);
   await titleIs('今週の予定');
