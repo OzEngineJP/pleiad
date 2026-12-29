@@ -188,6 +188,14 @@ CREATE INDEX IF NOT EXISTS channel_thread_reads_by_channel ON channel_thread_rea
 -- to open. Existing data stores get it the next time they are opened (the format number is not bumped).
 CREATE INDEX IF NOT EXISTS session_fields_bot ON session_fields (session_id, value) WHERE field = 'bot';
 `;
+// ToDo の external から引く値。式の索引（TODOS_SQL）は、問い合わせが同じ式を書いたときだけ使われる。json_valid を挟むのは、
+// 壊れた行が 1 つあると索引が作れず ToDo の表が開けなくなる（作った後は、その行を書けなくなる）から
+const todoField = field => `CASE WHEN json_valid(external) THEN json_extract(external, '${field}') END`;
+const TODO_TASK_ID = todoField('$.taskId');
+const TODO_HUMAN_WAITING = todoField('$.humanWaiting');
+const TODO_HUMAN_WAITING_AT = todoField('$.humanWaitingAt');
+const TODO_FOLLOW_UP_TYPE = todoField('$.followUp.type');
+const TODO_FOLLOW_UP_BOT = todoField('$.followUp.botId');
 /**
  * 会話の ToDo。持ち主は scope_kind・scope_id（今は 'session' と会話の ID だけ。後でプロジェクト・外のツールの
  * 課題にも広げられるように、会話の列にはしない）。after は先に終える項目の ID の配列、links は成果物のリンクの配列（どちらも JSON）。
@@ -211,6 +219,11 @@ CREATE TABLE IF NOT EXISTS todos (
   updated_at REAL
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS todos_scope ON todos (scope_kind, scope_id, ord);
+-- Partial expression indexes, so that the lookups made while tasks run never read every item (there is no cap on the number of items).
+-- Existing data stores get them the next time they are opened (the format number is not bumped; older versions keep them up to date on write).
+CREATE INDEX IF NOT EXISTS todos_task ON todos (${TODO_TASK_ID}) WHERE ${TODO_TASK_ID} IS NOT NULL;
+CREATE INDEX IF NOT EXISTS todos_human_waiting ON todos (scope_kind, scope_id, ord, created_at) WHERE ${TODO_HUMAN_WAITING} = 1 AND status != 'done';
+CREATE INDEX IF NOT EXISTS todos_follow_up ON todos (${TODO_FOLLOW_UP_TYPE}, ${TODO_FOLLOW_UP_BOT}) WHERE ${TODO_FOLLOW_UP_TYPE} IS NOT NULL;
 CREATE TABLE IF NOT EXISTS todo_scopes (
   scope_kind TEXT NOT NULL,
   scope_id TEXT NOT NULL,
@@ -732,21 +745,25 @@ const parseJson = (text, fallback) => { try { return JSON.parse(text) ?? fallbac
 const todoRow = r => ({ id: r.id, text: r.text, status: r.status, order: r.ord, after: parseJson(r.after, []), links: parseJson(r.links, []),
   external: r.external ? parseJson(r.external, null) : null, by: r.created_by ? parseJson(r.created_by, null) : null,
   updatedBy: r.updated_by ? parseJson(r.updated_by, null) : null, createdAt: r.created_at, updatedAt: r.updated_at });
+// 接続ごとの、項目に書いた taskId を受け取る Set（watchTaskWrites）。同じ接続の別の todoTable の書き込みも届く
+const taskWriteWatchers = new WeakMap();
 export function todoTable(db) {
   ensureLateTables(db);
+  if (!taskWriteWatchers.has(db)) taskWriteWatchers.set(db, new Set());
+  const watchers = taskWriteWatchers.get(db);
   return {
     lists() { return prepared(db, 'SELECT id, name FROM todo_lists ORDER BY name COLLATE NOCASE, id').all(); },
     listName(id) { return prepared(db, 'SELECT name FROM todo_lists WHERE id = ?').get(id)?.name; },
     createList(id, name) { prepared(db, 'INSERT INTO todo_lists (id, name) VALUES (?, ?)').run(id, name); },
     followUps(type, botId = null) {
       const rows = botId == null
-        ? prepared(db, "SELECT * FROM todos WHERE json_extract(external, '$.followUp.type') = ?").all(type)
-        : prepared(db, "SELECT * FROM todos WHERE json_extract(external, '$.followUp.type') = ? AND json_extract(external, '$.followUp.botId') = ?").all(type, botId);
+        ? prepared(db, `SELECT * FROM todos WHERE ${TODO_FOLLOW_UP_TYPE} = ?`).all(type)
+        : prepared(db, `SELECT * FROM todos WHERE ${TODO_FOLLOW_UP_TYPE} = ? AND ${TODO_FOLLOW_UP_BOT} = ?`).all(type, botId);
       return rows.map(r => ({ ...todoRow(r), scope: { kind: r.scope_kind, id: r.scope_id } }));
     },
     /** 人の返事待ち（external.humanWaiting。委譲の承認待ちは含まない）で、返事待ちにした時刻（humanWaitingAt）を持ち、まだ終わっていない項目を、持ち主をまたいで */
     humanWaiting() {
-      return prepared(db, "SELECT * FROM todos WHERE json_extract(external, '$.humanWaiting') = 1 AND json_extract(external, '$.humanWaitingAt') IS NOT NULL AND status != 'done' ORDER BY scope_kind, scope_id, ord, created_at")
+      return prepared(db, `SELECT * FROM todos WHERE ${TODO_HUMAN_WAITING} = 1 AND ${TODO_HUMAN_WAITING_AT} IS NOT NULL AND status != 'done' ORDER BY scope_kind, scope_id, ord, created_at`)
         .all().map(r => ({ ...todoRow(r), scope: { kind: r.scope_kind, id: r.scope_id } }));
     },
     /** 持ち主の 1 項目（無ければ null） */
@@ -788,11 +805,20 @@ export function todoTable(db) {
     },
     /**
      * 委譲（taskId）を結んだ項目の持ち主と external（[{ scope: { kind, id }, external }]）。thread の一覧も含む（会話ごとではない）。
-     * 委譲が動くたびに読むので、項目の全部の列や持ち主ごとの並びは読まない（core/todos.mjs の syncTasks が、写しが古い持ち主だけ読み直す）
+     * taskIds を渡すと、その委譲を結んだ項目だけ。委譲が動くたびに読むので、項目の全部の列や持ち主ごとの並びは読まない
+     * （core/todos.mjs の syncTasks が、写しが古い持ち主だけ読み直す）
      */
-    linkedItems() {
-      return prepared(db, "SELECT scope_kind, scope_id, external FROM todos WHERE json_extract(external, '$.taskId') IS NOT NULL").all()
-        .map(r => ({ scope: { kind: r.scope_kind, id: r.scope_id }, external: parseJson(r.external, null) }));
+    linkedItems(taskIds = null) {
+      const rows = taskIds === null
+        ? prepared(db, `SELECT scope_kind, scope_id, external FROM todos WHERE ${TODO_TASK_ID} IS NOT NULL`).all()
+        : prepared(db, `SELECT scope_kind, scope_id, external FROM todos WHERE ${TODO_TASK_ID} IN (SELECT value FROM json_each(?))`).all(jsonOf(taskIds));
+      return rows.map(r => ({ scope: { kind: r.scope_kind, id: r.scope_id }, external: parseJson(r.external, null) }));
+    },
+    /** この後 replace が項目に書く taskId を written に貯める（core/todos.mjs の syncTasks が、覚えた状態を捨てる分）。要らなくなったら stop */
+    watchTaskWrites() {
+      const written = new Set();
+      watchers.add(written);
+      return { written, stop: () => { watchers.delete(written); } };
     },
     /** fn の中の書き込みを 1 つのトランザクションで確定する（持ち主をまたぐ移し替え） */
     atomic: (fn) => transaction(db, fn),
@@ -802,6 +828,7 @@ export function todoTable(db) {
       return transaction(db, () => {
         for (const gone of removed) prepared(db, 'DELETE FROM todos WHERE id = ? AND scope_kind = ? AND scope_id = ?').run(gone, kind, id);
         for (const t of items) {
+          if (t.external?.taskId) for (const written of watchers) written.add(t.external.taskId);
           prepared(db, `INSERT INTO todos (id, scope_kind, scope_id, text, status, ord, after, links, external, created_by, created_at, updated_by, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET text = excluded.text, status = excluded.status, ord = excluded.ord,
             after = excluded.after, links = excluded.links, external = excluded.external, updated_by = excluded.updated_by, updated_at = excluded.updated_at`)
