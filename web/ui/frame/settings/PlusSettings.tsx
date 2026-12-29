@@ -10,7 +10,7 @@ import { SettingRow } from '../../patterns/SettingRow';
 import { SettingSection } from '../../patterns/SettingSection';
 import { Button } from '../../components/Button';
 import { CloseIcon } from '../icons';
-import { ExternalMark, PlusAccountRow, PlusOperatorRow, PlusPageContext, PlusRemoteLink, PlusWorkspacePage } from './plus-page';
+import { ExternalMark, OpenButton, PlusAccountRow, PlusOperatorRow, PlusPageContext, PlusRemoteLink, PlusWorkspacePage } from './plus-page';
 export { PlusPageContext };
 import type { createPlusSettings } from '../../../plus-settings-source.mjs';
 import type { Translate } from '../types';
@@ -78,8 +78,8 @@ function AccountSettings({ source, t, openExternal, state }: PlusSettingsOptions
       {!mobile && account?.plan?.name && <SettingRow item="plus.relays" wide label={t('settings.plus.plan')} description={account.plan.name}>
         {billingButtons({ status, billing: account.billing, source, t })}
       </SettingRow>}
-      {manageUrl && <SettingRow item="plus.relays" label={t('settings.plus.account')}>
-        <ExternalButton className="btn btn-quiet" focusKey="manage" onClick={() => openExternal(manageUrl)}>{t('settings.plus.manage')}</ExternalButton>
+      {manageUrl && <SettingRow item="plus.relays" pressable label={t('settings.plus.manage')}>
+        <OpenButton name={t('settings.plus.manage')} data-fk="manage" onClick={() => openExternal(manageUrl)} />
       </SettingRow>}
       <PlusRemoteLink t={t} />
     </section>
@@ -146,16 +146,19 @@ function Plan({ state, retry, t, billing }: { state: ReturnType<Source['getSnaps
 
 function HostState({ host, confirming, source, t }: { host: Status['host']; confirming: boolean; source: Source; t: Translate }) {
   switch (host?.state) {
-    case 'taken': return <SettingRow item="plus.relays" strong wide label={t('settings.plus.sectionPc')} description={t('settings.plus.hostTaken')}>
-      {confirming ? <div className="rm-confirm"><p>{t('settings.plus.rebindConfirm')}</p><div className="rm-acts">
+    case 'taken': return <>
+      <SettingRow item="plus.relays" strong label={t('settings.plus.sectionPc')} description={t('settings.plus.hostTaken')}>
+        {!confirming && <Button className="btn btn-quiet" data-fk="rebind" onClick={source.askRebind}>{t('settings.plus.rebind')}</Button>}
+      </SettingRow>
+      {confirming && <div className="rm-confirm"><p>{t('settings.plus.rebindConfirm')}</p><div className="rm-acts">
         <Button className="btn btn-quiet" data-fk="rebindNo" onClick={source.cancelRebind}>{t('settings.plus.cancel')}</Button>
         <Button className="btn btn-primary" data-fk="rebindYes" onClick={() => source.send('plusHostRebind')}>{t('settings.plus.rebindYes')}</Button>
-      </div></div> : <div className="rm-acts"><Button className="btn btn-quiet" data-fk="rebind" onClick={source.askRebind}>{t('settings.plus.rebind')}</Button></div>}
-    </SettingRow>;
+      </div></div>}
+    </>;
     case 'limit': return <p className="rm-warn">{t('settings.plus.hostLimit')}</p>;
     case 'update': return <p className="rm-warn">{t('settings.plus.needsUpdate')}</p>;
-    case 'removed': return <SettingRow item="plus.relays" strong wide label={t('settings.plus.sectionPc')} description={t('settings.plus.hostRemoved')}>
-      <Button className="btn" data-fk="hostReregister" onClick={source.hostReregister}>{t('settings.plus.hostReregister')}</Button>
+    case 'removed': return <SettingRow item="plus.relays" strong label={t('settings.plus.sectionPc')} description={t('settings.plus.hostRemoved')}>
+      <Button className="btn btn-quiet" data-fk="hostReregister" onClick={source.hostReregister}>{t('settings.plus.hostReregister')}</Button>
     </SettingRow>;
     default: return host?.notice === 'reregistered' && <p className="rm-weak">{t('settings.plus.hostReregistered')}</p>;
   }
@@ -172,7 +175,7 @@ export function PlusSettings({ source, openExternal, t }: PlusSettingsOptions & 
     lastFocus.current = request;
     focusRemoteControl(root.current, request);
   }, [state.focusRequest]);
-  return <div ref={root} style={{ display: 'contents' }}>
+  return <div ref={root} className="plus-page">
     {state.autoNotice && <div className="mp-card"><div className="mp-row">
       <div className="mp-card-info"><small>{t('settings.plus.autoNotice')}</small></div>
       <div className="mp-card-actions"><Button className="btn btn-icon" aria-label={t('voice.note.close')} onClick={source.dismissAutoNotice}><CloseIcon /></Button></div>
@@ -224,7 +227,7 @@ export function PlusWorkspaceSettings({ source, t }: PlusSettingsOptions & { t: 
     {usage}
     {billingActions.length > 0 && <div className="rm-acts">{billingActions}</div>}
   </>;
-  return <div ref={root} style={{ display: 'contents' }}>
+  return <div ref={root} className="plus-page">
     <PlusWorkspacePage t={t} showRemoteLink usageLead={usageLead} />
     {state.message && <p className="rm-err" role="alert">{state.message}</p>}
   </div>;

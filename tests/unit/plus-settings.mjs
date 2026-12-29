@@ -303,7 +303,7 @@ export default async function (t) {
         t.ok('組織のワークスペース › 使用量: 組織の使用状況と請求の入口だけを出し、組織の設定を開く',
           orgUsageText.includes('組織の使用状況と請求'), orgUsageText);
         opened.length = 0;
-        const orgBilling = [...orgUsage.querySelectorAll('button')].find(button => button.textContent.includes('組織の使用状況と請求'));
+        const orgBilling = orgUsage.querySelector('button[aria-label="組織の使用状況と請求"]');
         orgBilling?.click();
         t.ok('組織の使用状況と請求の入口は、個人の請求ではなく組織の設定を開く',
           opened.length === 1 && opened[0].endsWith('/settings/organization'), JSON.stringify(opened));

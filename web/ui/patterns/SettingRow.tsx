@@ -28,6 +28,13 @@ export type SettingToggle = {
   name?: string;
 };
 
+export type SettingFold = {
+  open: boolean;
+  onToggle: () => void;
+  /** 開くと何が出るかの補足（ツールチップ） */
+  title?: string;
+};
+
 export type SettingRowProps = {
   /** 設定の画面の行が指す設定のキーか項目の名前（web/setting-shows.mjs）。出ない画面・ホストでは行を描かない */
   item?: string;
@@ -53,6 +60,10 @@ export type SettingRowProps = {
   reset?: SettingReset;
   /** 行全体をクリックして切り替えられるスイッチ行として使う（旧 SwitchRow の統合）。 */
   toggle?: SettingToggle;
+  /** 行のどこを押しても、右の最初のボタン・スイッチを押したのと同じにする（ほかの画面へ移る行・自分でスイッチを置く行） */
+  pressable?: boolean;
+  /** 名前の左に › を出し、行の下の段を開閉する。下の段は呼び出し側が行の後に置く */
+  fold?: SettingFold;
   className?: string;
   children?: ReactNode;
 };
@@ -107,6 +118,11 @@ function ResetIcon() {
   </svg>;
 }
 
+/** 開閉の ›。開いた時の向きは aria-expanded を見て CSS が変える（.setting-row-fold） */
+export function FoldMark() {
+  return <svg className="i" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5" /></svg>;
+}
+
 export function SettingRow({
   item,
   label,
@@ -121,17 +137,21 @@ export function SettingRow({
   sub = false,
   reset,
   toggle,
+  pressable = false,
+  fold,
   className,
   children,
 }: SettingRowProps) {
   const switchRef = useRef<HTMLButtonElement>(null);
+  const actionsRef = useRef<HTMLDivElement>(null);
   const shows = useShows();
   const text = typeof label === 'string' ? label : undefined;
   const switchDisabled = Boolean(toggle?.disabled || locked);
+  const clickable = Boolean(toggle || pressable || fold);
 
   const rowClasses = [
     'setting-row',
-    toggle ? 'setting-row-clickable' : '',
+    clickable ? 'setting-row-clickable' : '',
     wide ? 'setting-row-wide' : '',
     sub ? 'setting-row-sub' : '',
     locked ? 'setting-row-locked' : '',
@@ -139,24 +159,28 @@ export function SettingRow({
   ].filter(Boolean).join(' ');
 
   function handleRowClick(event: MouseEvent<HTMLDivElement>) {
-    if (!toggle || !switchRef.current || switchRef.current.disabled) return;
     if (event.target instanceof Element && event.target.closest(INTERACTIVE)) return;
-    switchRef.current.click();
+    if (fold) return fold.onToggle();
+    const control = toggle ? switchRef.current : actionsRef.current?.firstElementChild;
+    if (control instanceof HTMLButtonElement && !control.disabled) control.click();
   }
 
   if (item && !shows(item)) return null;
 
+  const name = <span className="setting-row-label nf-label">{label}</span>;
   return <div className={rowClasses} data-setting-label={text} data-locked={locked ? 'true' : undefined}
-    onClick={toggle ? handleRowClick : undefined}>
+    onClick={clickable ? handleRowClick : undefined}>
     {icon && <span className="setting-row-icon" aria-hidden="true">{icon}</span>}
     <div className="setting-row-info nf-info">
       <div className="setting-row-name">
-        <span className="setting-row-label nf-label">{label}</span>
+        {fold ? <Button className="setting-row-fold" aria-expanded={fold.open} title={fold.title} onClick={fold.onToggle}>
+          <FoldMark />{name}
+        </Button> : name}
         {help && <HelpTip name={text ?? helpName ?? ''} text={help} />}
       </div>
       {description && <small className={strong ? 'setting-row-desc setting-row-strong' : 'setting-row-desc'}>{description}</small>}
     </div>
-    <div className="setting-row-actions">
+    <div ref={actionsRef} className="setting-row-actions">
       {reset && <SettingResetButton reset={reset} />}
       {status}
       {toggle ? (

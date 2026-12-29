@@ -8,7 +8,7 @@ import { PersonFace } from '../../parts/PersonFace';
 import { AvatarControls } from '../AvatarFlow';
 import { NameControl } from '../NameControl';
 import { personName, validDisplayName } from '../../../plus-profile.mjs';
-import { SettingRow } from '../../patterns/SettingRow';
+import { FoldMark, SettingRow } from '../../patterns/SettingRow';
 import type { WorkspaceItem } from '../../workspace-pages/workspaces';
 import type { AvatarActions, FrameState, ProfileActions, Translate } from '../types';
 import { isPersonalKind } from '../../../workspace-key.mjs';
@@ -39,10 +39,6 @@ export function ExternalMark() {
   return <svg className="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M7 3.5H4.5c-.6 0-1 .4-1 1v7c0 .6.4 1 1 1h7c.6 0 1-.4 1-1V9M9.5 3h3.5v3.5M13 3 8 8" /></svg>;
 }
 
-function ChevronMark() {
-  return <svg className="i" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5" /></svg>;
-}
-
 /** アカウントの行。名前（personName: 表示名、無ければメールの @ より前）を先頭に出し、メールとログイン方法を添える。 */
 /** avatar: プロフィール画像の口と今の版・uid（Plus が画像を持つときだけ。無ければ名前の 1 字のまま、操作も出さない） */
 export interface PlusAvatar { actions: AvatarActions; uid: string; version: number | null; googlePhoto: boolean }
@@ -59,7 +55,7 @@ export function PlusAccountRow({ displayName, email, provider, avatar, profile, 
     <PersonFace name={shown} className={avatar ? 'rm-av avatar-lg' : 'rm-av'}
       src={avatar && avatar.version !== null ? avatar.actions.url(avatar.uid, avatar.version) : undefined} />
     <span className="rm-rt">
-      <span className="rm-nm rm-strong">{shown}</span>
+      <span className="rm-nm">{shown}</span>
       {(showEmailBelow || provider === 'google.com' || provider === 'apple.com') && <span className="rm-sub">
         {[showEmailBelow && mail, provider === 'google.com' && t('settings.plus.providerGoogle'),
           provider === 'apple.com' && t('settings.plus.providerApple')].filter(Boolean).join(' · ')}
@@ -72,22 +68,26 @@ export function PlusAccountRow({ displayName, email, provider, avatar, profile, 
   </div>;
 }
 
+/** ほかの画面へ移る行（pressable の SettingRow）の右の印。外へ出る矢印はブラウザー、› は設定の中 */
+export function OpenButton({ name, inside = false, ...button }: {
+  name: string; inside?: boolean; disabled?: boolean; onClick: () => void; 'data-fk'?: string; 'data-plus-entry'?: string;
+}) {
+  return <Button className="btn btn-icon" aria-label={name} {...button}>{inside ? <FoldMark /> : <ExternalMark />}</Button>;
+}
+
 interface Entry { id: string; label: string; sub?: string; open: () => unknown }
 
 function EntryRow({ entry, t }: { entry: Entry; t: Translate }) {
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   return <>
-    <Button className="rm-row" data-plus-entry={entry.id} disabled={pending} onClick={() => {
-      setPending(true);
-      setFailed(false);
-      void (async () => entry.open())().catch(() => setFailed(true)).finally(() => setPending(false));
-    }}>
-      <span className="rm-rt"><span className="rm-nm rm-strong">{entry.label}</span>
-        {entry.sub && <span className="rm-sub">{entry.sub}</span>}
-      </span>
-      <ExternalMark />
-    </Button>
+    <SettingRow item="plus.relays" unlisted pressable label={entry.label} description={entry.sub}>
+      <OpenButton name={entry.label} data-plus-entry={entry.id} disabled={pending} onClick={() => {
+        setPending(true);
+        setFailed(false);
+        void (async () => entry.open())().catch(() => setFailed(true)).finally(() => setPending(false));
+      }} />
+    </SettingRow>
     {failed && <p className="rm-err" role="alert">{t('app.frame.plusSettingUnavailable')}</p>}
   </>;
 }
@@ -105,10 +105,9 @@ export function PlusOperatorRow({ t }: { t: Translate }) {
 export function PlusRemoteLink({ t }: { t: Translate }) {
   const page = useContext(PlusPageContext);
   if (!page) return null;
-  return <Button className="rm-row" data-plus-entry="remote" onClick={() => page.openSettings('remote')}>
-    <span className="rm-rt"><span className="rm-nm rm-strong">{t('settings.nav.remote')}</span></span>
-    <ChevronMark />
-  </Button>;
+  return <SettingRow item="plus.relays" unlisted pressable label={t('settings.nav.remote')}>
+    <OpenButton name={t('settings.nav.remote')} inside data-plus-entry="remote" onClick={() => page.openSettings('remote')} />
+  </SettingRow>;
 }
 
 export type WorkspaceGroupId = 'overview' | 'members' | 'hosts' | 'policy' | 'usage' | 'storage' | 'admin';

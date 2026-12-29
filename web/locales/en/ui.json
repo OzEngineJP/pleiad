@@ -532,7 +532,6 @@
       }
     },
       "plus": {
-        "account": "Account",
         "sectionPc": "This PC's connection",
         "organizationBilling": "Organization usage and billing",
         "signedOut": "Not signed in",

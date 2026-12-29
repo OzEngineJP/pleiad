@@ -222,6 +222,11 @@ button.rm-row:hover { background:var(--surface-hover); }
 #plusAccountRow { padding:4px 0; }
 #plusAccountRow .rm-sub { line-height:1.5; overflow-wrap:anywhere; }
 #plusThisPc + .setting-section { margin-top:28px; }
+/* 設定 › プロフィール・ワークスペースの文・表・ボタンを、行と同じ左の端にそろえる */
+.plus-page { display:contents; }
+.plus-page :is(.rm-gh, .rm-warn) { padding-inline:0; }
+.plus-page :is(.rm-kv, .rm-acts, .rm-weak, .rm-err, .rm-confirm) { margin-inline:0; }
+.plus-page #plusThisPc .rm-confirm { margin:4px 0 12px; }
 /* データの保存先で同期の許可を待つ間、照合する番号を案内の下に置く */
 .sync-live:has(.sync-code) { padding:12px 14px; border-radius:var(--r-l); background:var(--surface-1); text-align:center; }
 .sync-live:has(.sync-code) > .rm-sub { margin:0; }

@@ -529,7 +529,6 @@
       }
     },
       "plus": {
-        "account": "アカウント",
         "sectionPc": "この PC の接続",
         "organizationBilling": "組織の使用状況と請求",
         "signedOut": "ログインしていません",

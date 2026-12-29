@@ -35,7 +35,7 @@ export const SETTINGS_INDEX = [
   { at: 'profile', label: 'settings.remote.groups.plus', item: 'plus.relays' },
   { at: 'profile', label: 'settings.plus.sectionPc', item: 'plus.relays' },
   { at: 'profile', label: 'settings.plus.plan', item: 'plus.relays' },
-  { at: 'profile', label: 'settings.plus.account', item: 'plus.relays' },
+  { at: 'profile', label: 'settings.plus.manage', item: 'plus.relays' },
   { at: 'profile', label: 'settings.plus.signOut', item: 'plus.relays' },
   { at: 'remote/allow', label: 'settings.remote.allow', item: 'remote.connection' },
   { at: 'remote/allow', label: 'settings.remote.relays.title' },
