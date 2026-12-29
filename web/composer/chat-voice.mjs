@@ -47,7 +47,14 @@ export function createChatVoice(ports) {
   }
 
   function mountVoice() {
-    voiceUi.dictation.mount(ports.chatComposer, () => JSON.stringify([ports.mainHostId(), ports.current]), () => sameHost(ports.current) && !ports.retiredHere(),
+    // 作成先の PC で会話を開くまでは下書きを使い、開いた後も同じ下書きを使う。
+    const dictationTarget = () => {
+      const { current, draft } = ports;
+      const hostId = ports.mainHostId();
+      if (!current || (current === draft?.sessionId && hostId === draft.creationHost)) return draft;
+      return JSON.stringify([hostId, current]);
+    };
+    voiceUi.dictation.mount(ports.chatComposer, dictationTarget, () => sameHost(ports.current) && !ports.retiredHere(),
       () => ({ place: ports.current ? { sessionId: ports.current } : null }), voice);
     chatCall = voiceUi.mount({
       id: 'chat',
