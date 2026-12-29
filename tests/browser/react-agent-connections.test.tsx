@@ -143,7 +143,7 @@ test('a counted row says how many connections need attention', () => {
   mount(source);
   const state = row('antigravity').querySelector('.agent-row-line.agent-strong')!;
   expect(state.textContent).toBe('conn.needFix {"n":1}');
-  expect(state.querySelector('.warn-mark')).toBeTruthy();
+  expect(state.querySelector('.setting-warn-mark')).toBeTruthy();
 });
 
 test('a login in progress shows the cancel step, the login links and a code box that only submits real input', async () => {

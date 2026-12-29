@@ -9,6 +9,7 @@ import { HelpTip } from '../../patterns/HelpTip';
 import { SettingResetButton, SettingRow } from '../../patterns/SettingRow';
 import { SettingSection } from '../../patterns/SettingSection';
 import { useShows } from '../../patterns/useShows';
+import { WarnMark } from '../../patterns/WarnMark';
 import type { createSettingsConnection } from '../../data/settings-connection.mjs';
 import type { createSecretStorageWatch } from '../../data/secret-storage-watch.mjs';
 import { providerName } from '../../../api-keys-model.mjs';
@@ -472,7 +473,7 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
         <p>{checks.done ? checks.summary : t('apiKeys.result.running')}</p>
         {checks.rows.length > 0 && <ul>
           {checks.rows.map((row, index) => <li key={index} className={row.state}>
-            <span aria-hidden="true">{row.state === 'ok' ? '✓' : row.state === 'ng' ? '⚠' : '…'}</span>
+            <span aria-hidden="true">{row.state === 'ok' ? '✓' : row.state === 'ng' ? <WarnMark /> : '…'}</span>
             <span>{`${useLabel(row.use, t)} — ${row.text}`}</span>
             {row.state === 'ng' && <Button className="secrets-link" onClick={() => openUse(row.use)}>
               {row.use.kind === 'endpoint' ? t('apiKeys.result.openEndpoint') : t('apiKeys.result.openSettings')}</Button>}

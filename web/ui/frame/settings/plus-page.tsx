@@ -7,6 +7,7 @@ import { Dialog, DialogClose } from '../../components/Dialog';
 import { PersonFace } from '../../parts/PersonFace';
 import { AvatarControls } from '../AvatarFlow';
 import { NameControl } from '../NameControl';
+import { PlusIcon } from '../icons';
 import { personName, validDisplayName } from '../../../plus-profile.mjs';
 import { FoldMark, SettingRow } from '../../patterns/SettingRow';
 import type { WorkspaceItem } from '../../workspace-pages/workspaces';
@@ -181,7 +182,7 @@ export function PlusWorkspacePage({ t, usageLead, showRemoteLink = false }: {
       <div className="rm-gh">{t('settings.workspace.hosts')}</div>
       {personal && <p className="rm-weak">{t('settings.workspace.personalHosts')}</p>}
       {typeof mobilePair === 'function' && (
-        <Button className="btn" data-fk="addHost" onClick={() => setAddOpen(true)}>+ {t('settings.workspace.addHost')}</Button>
+        <Button className="btn hs-add" data-fk="addHost" onClick={() => setAddOpen(true)}><PlusIcon />{t('settings.workspace.addHost')}</Button>
       )}
       {showRemoteLink && <PlusRemoteLink t={t} />}
       {!personal && manages && plusSectionVisible('organization', plus) && <EntryRow entry={{

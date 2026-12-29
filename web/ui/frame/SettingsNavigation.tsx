@@ -3,6 +3,7 @@ import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import { ShownButton } from '../components/Shown';
 import { useShows } from '../patterns/useShows';
+import { WarnMark } from '../patterns/WarnMark';
 import { settingsGroups } from '../../frame-settings.mjs';
 import { settingsHits } from '../../settings-search.mjs';
 import { CloseIcon, SearchIcon, SettingsIcon } from './icons';
@@ -92,7 +93,7 @@ export function SettingsNavigation({ pages, current, translate: t, onOpen, narro
             onClick={() => onOpen(page.id.split('/'))}>
             <SettingsIcon name={page.icon} />
             {page.sub ? <span className="settings-entry-text">{page.label}<small>{page.sub}</small></span> : <span>{page.label}</span>}
-            {page.warning && <span className="settings-warn" aria-hidden="true">⚠</span>}
+            {page.warning && <WarnMark />}
           </ShownButton>)}
         </section>;
       })}

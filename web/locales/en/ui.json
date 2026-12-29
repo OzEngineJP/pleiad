@@ -708,7 +708,7 @@
       "accessNotice": "Connected devices can do everything you can do on this PC.",
       "relays": {
         "title": "Relays",
-        "add": "+ Add",
+        "add": "Add",
         "help": "These servers connect remote devices to this PC.",
         "devices": "Devices",
         "addTitle": "Add a relay",
@@ -4816,7 +4816,7 @@
       "registered": "Registered",
       "checked": "Registered · Checked ✓ {{when}}",
       "checkedBare": "Checked ✓ {{when}}",
-      "failed": "⚠ Check failed: {{reason}} ({{when}})",
+      "failed": "Check failed: {{reason}} ({{when}})",
       "reason": {
         "invalid": "the key was not accepted",
         "unreachable": "couldn't reach the provider"
@@ -4825,7 +4825,7 @@
     "select": {
       "none": "Don't use",
       "register": "＋ Register a {{provider}} key…",
-      "failedHint": "⚠ Check failed",
+      "failedHint": "Check failed",
       "checkedHint": "Checked ✓ {{when}}"
     },
     "register": {

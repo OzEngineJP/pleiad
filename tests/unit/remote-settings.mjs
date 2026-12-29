@@ -121,12 +121,12 @@ export default async function (t) {
   }
 
   // ---- 取り消された Pleiad Plus の PC（web/remote-hosts.mjs）: 行を押すと詳しい画面へ。「もう一度許可を依頼する」を押したときだけ
-  //      相手の PC の承認を頼む（承認を省かない）。許可が要る行・つながる行の押し方は変えない
+  //      相手の PC の承認を頼む（承認を省かない）。許可が要る行も同じで、行の右の「許可を依頼」からは 1 回で頼める
   {
     const savedWindow = globalThis.window, savedBody = document.body, savedCreate = document.createElement;
     const calls = [];
     const mk = (hostId, state) => ({ hostId, name: `desk-${hostId}`, via: 'plus', state, pairedAt: '2026-01-01T00:00:00.000Z', relay: 'relay.example.com' });
-    const all = [mk('h-revoked', 'revoked'), mk('h-reapprove', 'reapprove'), mk('h-connected', 'closed')];
+    const all = [mk('h-revoked', 'revoked'), mk('h-reapprove', 'reapprove'), { ...mk('h-unpaired', 'unpaired'), pairedAt: null }, mk('h-connected', 'closed')];
     const plusState = { status: 'plus', use: true, available: true, state: 'on', hosts: all };
     globalThis.window = { plyDesktop: { hosts: {
       onChange: () => {}, onCode: () => {},
@@ -163,9 +163,31 @@ export default async function (t) {
       find(panel.build(), n => n?.dataset?.fk === 'back').onclick();
       await settle();
       calls.length = 0;
+      const at = fk => find(panel.build(), n => n?.dataset?.fk === fk);
       row('h-reapprove').onclick();
       await settle();
-      t.ok('もう一度の許可が要る Plus の行は承認のみを頼み、別窓は開かない', calls.join(',') === 'admit:h-reapprove', calls.join(','));
+      t.ok('もう一度の許可が要る Plus の行を押すと詳しい画面が出て、主のボタンは「許可を依頼」（開く・承認は呼ばれない）',
+        calls.length === 0 && Boolean(at('ask')) && Boolean(at('rename')) && !at('open'), calls.join(','));
+      at('ask').onclick();
+      await settle();
+      t.ok('詳しい画面の「許可を依頼」は承認のみを頼み、別窓は開かない', calls.join(',') === 'admit:h-reapprove', calls.join(','));
+      at('back')?.onclick();
+      await settle();
+      calls.length = 0;
+      row('h-unpaired').onclick();
+      await settle();
+      t.ok('まだ許可されていない Plus の行も詳しい画面が出る。この PC に記録が無いので、名前の変更は出さない',
+        calls.length === 0 && Boolean(at('ask')) && !at('rename') && !at('open'), calls.join(','));
+      at('back').onclick();
+      await settle();
+      for (const id of ['h-reapprove', 'h-unpaired']) {
+        calls.length = 0;
+        at(`ask-${id}`).onclick();
+        await settle();
+        t.ok(`一覧の「許可を依頼」からは 1 回で頼める（${id}）`, calls.join(',') === `admit:${id}`, calls.join(','));
+        at('back')?.onclick();
+        await settle();
+      }
       calls.length = 0;
       const direct = find(panel.build(), n => n?.dataset?.fk === 'open-h-connected');
       t.ok('一覧から開けるのは許可済みの PC だけ', Boolean(direct)

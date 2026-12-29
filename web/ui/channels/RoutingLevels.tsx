@@ -194,7 +194,7 @@ function LevelEffortSelect({ lv, name, list, data, saveEfforts, portalContainer,
         <span>{t('routing.effort.tierDefault')}</span>
         <span className="ef-v">{shown}</span>
       </>}
-      <SmallChev />
+      {stacked ? <span className="ak-chev" aria-hidden="true" /> : <SmallChev />}
     </Button>
     {open && !readOnly && <Popover className="pop ef-pop" role="listbox" label={head}
       anchor={anchor} opener={() => buttonRef.current} container={portalContainer} onClose={() => setOpen(false)}>
@@ -1185,7 +1185,7 @@ export function RoutingLevels({
         })), t('routing.settings.levelDelToTitle'));
       }}>
       <span className="ef-v">{levelName(resolvedDeleteTo)}</span>
-      <SmallChev />
+      {stacked ? <span className="ak-chev" aria-hidden="true" /> : <SmallChev />}
     </Button>;
     return <div className={stacked ? 'rt-ask' : 'mp-confirm'} role="group" aria-label={t('routing.settings.levelDeleteAria')}>
       {stacked ? <>

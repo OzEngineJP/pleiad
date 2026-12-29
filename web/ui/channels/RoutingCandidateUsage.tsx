@@ -1,6 +1,7 @@
 import { flushSync } from 'react-dom';
 import type { MountRoot } from '../entry';
 import { Button } from '../components/Button';
+import { WarnMark } from '../patterns/WarnMark';
 
 export type RoutingUsageAction = {
   label: string;
@@ -48,7 +49,7 @@ export function RoutingCandidateUsageLines({ lines, separator }: { lines: Routin
     ? <small className="rt-pending" key={index}>{lead && <>{lead}{separator}</>}<span className="rm-skel" role="img" aria-label={text} /></small>
     : <small className={[strong && 'rt-strong', off && 'rt-off'].filter(Boolean).join(' ') || undefined}
       title={off ? text : undefined} key={index}>
-      {off && <OffMark />}{text}{warn && <>{separator}<b className="rt-strong">⚠ {warn}</b></>}{login && <>{separator}<RoutingAction action={login} /></>}
+      {off && <OffMark />}{text}{warn && <>{separator}<b className="rt-strong"><WarnMark />{warn}</b></>}{login && <>{separator}<RoutingAction action={login} /></>}
       {check && <>{separator}<RoutingAction action={check} recheck /></>}
     </small>,
   )}</>;

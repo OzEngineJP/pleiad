@@ -137,8 +137,6 @@
 .rm-switch-label { font-weight:600; cursor:pointer; }
 .settings-content .rm-state { margin:6px 0 0; color:var(--ink-weak); font-size:var(--fs-s); overflow-wrap:anywhere; }
 .settings-content .rm-state.rm-strong { color:var(--ink-strong); font-weight:600; }
-.rm-mrow { display:flex; align-items:center; gap:16px; min-height:44px; padding:0 8px; }
-.rm-lbl { flex:1; min-width:0; font-weight:600; color:var(--ink-strong); }
 .rm-group { margin-top:24px; }
 .rm-gh { display:flex; align-items:center; gap:8px; min-height:32px; padding:0 8px; font-size:var(--fs-s); font-weight:600; color:var(--ink-weak); letter-spacing:.04em; }
 .rm-gt { margin-left:auto; display:flex; align-items:center; gap:12px; font-weight:400; letter-spacing:0; }
@@ -151,8 +149,6 @@ button.rm-row:hover { background:var(--surface-hover); }
 /* アカウントの行の丸（設定 › Pleiad Plus。メールの頭の 1 文字） */
 .rm-av { display:grid; place-items:center; flex:none; width:36px; height:36px; border-radius:50%;
   background:var(--surface-2); color:var(--ink-strong); font-weight:700; }
-/* rm-lbl と同じ置き方だが、注意ではなく状態の文（太字にしない） */
-.rm-plain { font-weight:400; color:var(--ink); }
 .rm-nm { color:var(--ink); overflow-wrap:anywhere; }
 .rm-sub { font-size:var(--fs-s); color:var(--ink-weak); line-height:1.4; }
 /* 名前の左の ›（設定の行の .setting-row-fold と同じ形）。行を押すと詳しい画面が開く */
@@ -180,7 +176,6 @@ button.rm-row:hover { background:var(--surface-hover); }
 .rm-confirm .rm-acts, .rm-wiz .rm-acts { margin:0; }
 .settings-content .rm-weak { margin:16px 8px 0; color:var(--ink-weak); font-size:var(--fs-s); line-height:var(--lh); }
 .settings-content .rm-agent { margin:12px 8px 0; }
-.rm-kv + .rm-mrow { margin-top:12px; }
 .rm-wiz .rm-weak { margin:0; color:var(--ink-weak); }
 .rm-ext { display:inline-flex; align-items:center; gap:4px; color:var(--ink-blue); text-decoration:none; }
 .rm-ext:hover { text-decoration:underline; }
@@ -191,7 +186,12 @@ button.rm-row:hover { background:var(--surface-hover); }
 /* 設定 › プロフィール・ワークスペースの文・表・ボタンを、行と同じ左の端にそろえる */
 .plus-page { display:contents; }
 #plusAccount > .setting-error { margin-bottom:var(--sp-2); }
-.plus-page .rm-gh { padding-inline:0; }
+.plus-page .rm-gh { min-height:30px; padding-inline:0; color:var(--ink-strong); letter-spacing:normal; }
+.plus-page .rm-group { margin-top:28px; }
+.plus-page > .rm-group:first-child { margin-top:18px; }
+/* 知らせの × も、行の右端のアイコンとそろえる */
+.plus-page > .mp-card > .mp-row { align-items:center; }
+.plus-page > .mp-card .mp-card-actions > .btn-icon { margin-right:-7px; }
 .plus-page :is(.rm-kv, .rm-acts, .rm-weak, .rm-confirm) { margin-inline:0; }
 .plus-page #plusThisPc .rm-confirm { margin:4px 0 12px; }
 /* データの保存先で同期の許可を待つ間、照合する番号を案内の下に置く */
@@ -202,7 +202,7 @@ button.rm-row:hover { background:var(--surface-hover); }
 .sync-st:is(.is-wait, .is-fail) { color:var(--ink-strong); font-weight:600; }
 /* 印は 1 行目の字の高さに。折り返しても動かさない */
 .sync-st > .rm-dot { margin-top:5px; }
-.sync-st > :is(.rm-spin, .warn-mark) { flex:none; margin:2px 0 0; }
+.sync-st > :is(.rm-spin, .setting-warn-mark) { flex:none; margin:2px 0 0; }
 /* 許可を待つ PC の確認コード（ほかの PC の許可の窓と同じ数字） */
 .sync-live .sync-code { margin:12px 0 0; font-size:24px; }
 /* 状態の行の下の補足（失敗の詳細・更新の案内・渡した PC など）: ほかの行と同じ左の端にそろえる */

@@ -3,6 +3,7 @@
 // - 一覧: クラウドのホスト（Pleiad Agent。Plus にログインしていて見える人だけ。一番上）、Pleiad Plus のホスト、ペアリングしたホスト（自分の中継サーバー）。
 //   - Plus の「開く」を押すとその PC の窓を開く。同じ hostId の窓は 1 枚で前面化。まだ許可されていない（もう一度の許可が要る）PC は、
 //     確認コードを出して相手の PC の画面の承認を待つ（QR のときと同じ待ちの画面。やめるで中断）
+//   - まだ許可されていない PC の行を押すと詳しい画面（主のボタンは「許可を依頼」）。行の右の「許可を依頼」からは 1 回で始まる
 //   - 取り消された PC の行を押すと詳しい画面（「もう一度許可を依頼する」・削除）。許可は相手の PC の画面の確認で、ここでは省かない
 //   - 自分の中継の行を押すと詳しい画面（つなぎ方・中継サーバー・最後の接続・開く・名前を変える・削除）
 // - ＋ の流れ（PC を追加）: アプリを入れる › つなぎ方（Plus / 自分の中継）› つなぐ（待つ/コード貼り付け）› 完了
@@ -181,7 +182,7 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
       icon: deviceIcon(host), name: line.name, key, detail: true, off: line.revoked,
       sub: line.sub || (line.needsApproval ? t('settings.remote.hosts.unpaired')
         : host.state === 'connected' ? t('settings.remote.relays.online') : ''),
-      onclick: () => line.needsApproval ? startPlusPair(host) : openDetail(host.hostId),
+      onclick: () => openDetail(host.hostId),
     });
     const box = el('div', 'hs-host');
     box.append(row);
@@ -318,7 +319,9 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
       [t('settings.remote.detail.lastSeen'), host.lastConnectedAt ? fmt.relative(host.lastConnectedAt) : t('settings.remote.detail.never')],
     ]));
     const plusRevoked = line.revoked && host.via === 'plus';
-    if (line.revoked) out.push(el('p', 'rm-weak', plusRevoked ? t('settings.remote.hosts.revokedPlusHint') : t('settings.remote.hosts.revokedHint')));
+    const hint = line.needsApproval ? line.sub || t('settings.remote.hosts.unpaired')
+      : plusRevoked ? t('settings.remote.hosts.revokedPlusHint') : line.revoked ? t('settings.remote.hosts.revokedHint') : '';
+    if (hint) out.push(el('p', 'rm-weak', hint));
     else {
       const text = agentLine(host);
       if (text) { const note = el('p', 'rm-weak rm-agent', text); note.setAttribute('role', 'status'); out.push(note); }
@@ -327,7 +330,11 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
     else if (removing) out.push(removeLine(host, line.name));
     else {
       const acts = el('div', 'rm-acts');
-      if (line.canOpen) {
+      if (line.needsApproval) {
+        const ask = button(t('settings.remote.hosts.ask'), () => startPlusPair(host), 'btn btn-primary');
+        ask.dataset.fk = 'ask';
+        acts.append(ask);
+      } else if (line.canOpen) {
         acts.append(openButton(host, 'open', 'btn btn-primary'));
       } else if (plusRevoked) {
         const ask = button(t('settings.remote.hosts.requestApproval'), () => startPlusPair(host), 'btn btn-primary');
@@ -338,7 +345,8 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
       rename.dataset.fk = 'rename';
       const remove = button(t('settings.remote.hosts.remove'), () => { removing = true; message = ''; onChange(); }, 'btn btn-quiet');
       remove.dataset.fk = 'remove';
-      acts.append(rename, remove);
+      // まだ許可されていない PC は、この PC に記録が無い（名前の変更も削除も効かない）
+      if (host.state !== 'unpaired' || host.cloud === true) acts.append(rename, remove);
       out.push(acts);
     }
     if (message) out.push(errorLine(message));
