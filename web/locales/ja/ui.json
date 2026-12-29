@@ -9,6 +9,7 @@
     "fileError": "ファイルを読めませんでした",
     "connect": "{{name}} につなぐ",
     "relay": "接続の許可と中継先は、{{name}} の前で変えます",
+    "sharing": "メンバーに使ってもらう設定は、{{name}} の前で変えます",
     "self": "この PC",
     "detach": "{{host}} から {{device}} を外します。{{device}} で、{{host}} を使えなくなります。",
     "auth": "ログインとログアウトは、{{name}} の前で行います",

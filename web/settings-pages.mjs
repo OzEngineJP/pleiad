@@ -1,7 +1,7 @@
 /* ==================== 設定のページの一覧と、道筋が指す場所 ====================
    左の列・本文・URL・検索・案内の行き先は、全部ここが返す一覧（1 行 = 1 ページ）を見る。別々に数えない。
    固定のページの表は web/frame-settings.mjs。Plus の設定の契約（web/plus-settings-contract.mjs）と、あとから登録された項目は、
-   表の後ろに足す。出す・出さないの判定は web/setting-shows.mjs の shows() と、登録された項目の visible・requiresPlus・tabVisible。 */
+   アカウントの契約はプロフィールの位置、ほかは表の後ろに足す。表示は shows() と visible・requiresPlus・tabVisible で決まる。 */
 import { settingsGroups } from './frame-settings.mjs';
 import { settingContext, shows } from './setting-shows.mjs';
 import { SETTINGS_LAYOUT, currentSectionPath, plusEntryCategory } from './plus-settings-contract.mjs';
@@ -60,7 +60,32 @@ export function settingsPageList(source, only) {
   /** @type {SettingsPage[]} */
   const pages = [];
   for (const [group, , rows] of settingsGroups) {
+    /** Plus の設定の契約が返した節を、固定の行の代わりに入れる。アカウントはプロフィール・連携の場所（データの保存先の前） */
+    const pushRegistered = (contractAccount) => {
+      for (const entry of settings) {
+        if (fixedIds.has(entry.id) || registeredCategory(entry) !== group || (only !== undefined && entry.id !== only)) continue;
+        const replaceable = group === 'account' && entry.contract === true;
+        if (replaceable !== contractAccount) continue;
+        const common = { entryId: entry.id, group, panel: 'frameSettingBody', entry, hidden: registeredHidden(entry, plus), scopes: entry.scopes };
+        if (!entry.sections?.length) {
+          pages.push({ ...common, id: entry.id, button: `frame-setting-${entry.id}`, label: entry.label, title: entry.label, icon: entry.id,
+            tabs: [], tabIds: [], ...(entry.sub && { sub: entry.sub }) });
+          continue;
+        }
+        const paged = entry.layout === SETTINGS_LAYOUT;
+        for (const section of entry.sections) {
+          const tabs = paged ? section.tabs ?? [] : [];
+          pages.push({
+            ...common, id: `${entry.id}/${section.id}`, sectionId: section.id, button: `frame-setting-${entry.id}-${section.id}`,
+            label: section.label, icon: section.id, tabs, tabIds: tabs.map(tab => tab.id),
+            // 1 節 = 1 ページでない Plus（古い版）は、本文に全部の節が並ぶ。見出しは節でなく項目の名前
+            title: paged ? section.label : entry.label, stacked: !paged,
+          });
+        }
+      }
+    };
     for (const [id, button, panel, key, , tabRows = []] of rows) {
+      if (id === 'profile') pushRegistered(true);
       if (only !== undefined && id !== only) continue;
       const entry = settings.find(item => item.id === id);
       const { hosts, hostId } = source;
@@ -76,25 +101,7 @@ export function settingsPageList(source, only) {
         ...(entry?.warning === true && { warning: entry.warningLabel ?? label }),
       });
     }
-    for (const entry of settings) {
-      if (fixedIds.has(entry.id) || registeredCategory(entry) !== group || (only !== undefined && entry.id !== only)) continue;
-      const common = { entryId: entry.id, group, panel: 'frameSettingBody', entry, hidden: registeredHidden(entry, plus), scopes: entry.scopes };
-      if (!entry.sections?.length) {
-        pages.push({ ...common, id: entry.id, button: `frame-setting-${entry.id}`, label: entry.label, title: entry.label, icon: entry.id,
-          tabs: [], tabIds: [], ...(entry.sub && { sub: entry.sub }) });
-        continue;
-      }
-      const paged = entry.layout === SETTINGS_LAYOUT;
-      for (const section of entry.sections) {
-        const tabs = paged ? section.tabs ?? [] : [];
-        pages.push({
-          ...common, id: `${entry.id}/${section.id}`, sectionId: section.id, button: `frame-setting-${entry.id}-${section.id}`,
-          label: section.label, icon: section.id, tabs, tabIds: tabs.map(tab => tab.id),
-          // 1 節 = 1 ページでない Plus（古い版）は、本文に全部の節が並ぶ。見出しは節でなく項目の名前
-          title: paged ? section.label : entry.label, stacked: !paged,
-        });
-      }
-    }
+    pushRegistered(false);
   }
   return pages;
 }

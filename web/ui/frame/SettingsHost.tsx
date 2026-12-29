@@ -52,7 +52,7 @@ function HostButton({ watch, rows, row, remote, choose, scope, onScope }: {
   </>;
 }
 
-type View = { name?: string; button?: ReactNode; status?: ReactNode; blocked?: boolean; frozen?: boolean; sources?: Sources; remote?: boolean };
+type View = { name?: string; button?: ReactNode; status?: ReactNode; blocked?: boolean; frozen?: boolean; sources?: Sources; remote?: boolean; away?: boolean };
 export const HostView = createContext<View>({});
 export const useHostView = () => useContext(HostView);
 
@@ -135,7 +135,8 @@ export function useSettingsHost(hosts: SettingsHosts | undefined, page: string, 
     </div>;
   });
   const sources = remote ? current?.sources : undefined;
-  return { id, name, position, button, pending, status, blocked, frozen, sources, remote, kind: (target?.kind ?? (remote ? 'pc' : undefined)) as 'cloud' | 'pc' | undefined };
+  // away: 見出しで別の PC を選んでいる。remote は読む宛先で、手元に固定するタブでは away でも false
+  return { id, name, position, button, pending, status, blocked, frozen, sources, remote, away: selected !== own, kind: (target?.kind ?? (remote ? 'pc' : undefined)) as 'cloud' | 'pc' | undefined };
 }
 
 /** 権限を広げる操作は、確認を出した時点の宛先と変更を一緒に保持する。 */
