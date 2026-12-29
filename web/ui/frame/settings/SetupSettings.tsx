@@ -12,10 +12,15 @@ export interface SetupSettingsOptions {
   shell?: ShellToolSource;
 }
 
+/** 使用量。エージェントの一覧は後から届くので、接続先の変わり目で読み直す。使用量を出さない画面では見張らない */
+function Usage({ connections, usage, t }: { connections: AgentConnectionsSource; usage: UsageSettingsOptions; t: Translate }) {
+  const backends = useSyncExternalStore(connections.subscribe, () => usage.backends);
+  return <UsageSettings {...usage} backends={backends} t={t} />;
+}
+
 export function SetupSettings({ options, usage, agent, toUpdate, t }: {
   options: SetupSettingsOptions; usage?: UsageSettingsOptions; agent?: string; toUpdate?: boolean; t: Translate;
 }) {
-  const backends = useSyncExternalStore(options.connections.subscribe, () => usage?.backends);
   const usageRef = useRef<HTMLDivElement>(null);
   // 「使用量」へ飛んできたとき（path の 2 つ目が usage）は、接続先の一覧を飛ばして使用量の先頭に合わせる
   const toUsage = agent === 'usage';
@@ -73,7 +78,7 @@ export function SetupSettings({ options, usage, agent, toUpdate, t }: {
       </Button>
       <p id="setupError" role="status" aria-live="polite">{error}</p>
     </div>
-    {usage && <div id="agentUsage" ref={usageRef}><UsageSettings {...usage} backends={backends ?? usage.backends} t={t} /></div>}
+    {usage && <div id="agentUsage" ref={usageRef}><Usage connections={options.connections} usage={usage} t={t} /></div>}
     {options.shell && <ShellToolSettings source={options.shell} t={t} />}
   </div>;
 }
