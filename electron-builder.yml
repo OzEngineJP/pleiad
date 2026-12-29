@@ -62,6 +62,7 @@ files:
   - web/ui/data/connections/compat-endpoints-store.mjs
   - web/ui/data/connections/connection-controller.mjs
   - web/ui/data/connections/store-kit.mjs
+  - web/ui/data/connections/away-login.mjs
   - "!web/generated/.vite/**"
   - skills/visualize/**
   - package.json

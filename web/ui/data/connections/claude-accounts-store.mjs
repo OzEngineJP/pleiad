@@ -1,5 +1,6 @@
 // Claude のアカウントの管理の面の状態（DOM に触らない。旧 web/claude-accounts.mjs の setupClaudeAccounts と同じ動き）。表示は web/ui/agents/ClaudeAccountsPanel.tsx。
-// createClaudeAccountsStore({ cmd | request, requests?, openSettings?, onChange?, isDefault?, makeDefault?, onAddEnd? })
+// createClaudeAccountsStore({ cmd | request, requests?, openSettings?, onChange?, isDefault?, makeDefault?, onAddEnd?, away?, openUrl? })
+//   away: 命令の送り先が、この画面の PC と別のホスト（設定の見出しで選んだ別の PC）。そのホストでは何も開かせず、PC 版は openUrl(url) でこの PC のブラウザーに開く。
 //   request(name, args): claudeAccounts / saveClaudeAccount / deleteClaudeAccount / claudeLoginStart / claudeLoginCode / claudeLoginCancel を送る。requests は一覧の取得の共有。
 //   onChange(): 名前の保存・ログイン済み・削除の後（一覧が変わった）にだけ呼ぶ。isDefault(id) / makeDefault(id): 新しい会話の既定（無ければ［既定にする］を出さない）。
 //   openSettings(): open が設定の画面を開く。onAddEnd(): 追加のカードを閉じた（焦点を一覧の［＋ 接続先を追加］へ戻す）。
@@ -15,7 +16,7 @@ const AGENT = CLAUDE_ACCOUNTS_KEY;   // この面は Claude のアカウント�
 const MAX_NAME = 60;
 const live = f => !['done', 'error'].includes(f.phase);
 
-export function createClaudeAccountsStore({ cmd, request = cmd, requests = createAccountRequestCache({ read: () => request('claudeAccounts') }), openSettings = () => {}, onChange = () => {}, isDefault = () => false, makeDefault = null, onAddEnd = () => {} } = {}) {
+export function createClaudeAccountsStore({ cmd, request = cmd, requests = createAccountRequestCache({ read: () => request('claudeAccounts') }), openSettings = () => {}, onChange = () => {}, isDefault = () => false, makeDefault = null, onAddEnd = () => {}, away = false, openUrl = () => {} } = {}) {
   const events = emitter();
   const state = {
     openAgent: '', accounts: [], envKey: false,
@@ -118,12 +119,12 @@ export function createClaudeAccountsStore({ cmd, request = cmd, requests = creat
   async function startLogin({ id, accountId, name }) {
     if (state.flow?.loginId && live(state.flow)) await request('claudeLoginCancel', { loginId: state.flow.loginId }).catch(() => {});
     closePopup(state.flow);
-    // ブラウザー版: クリックの中で窓を開けておく（デスクトップ版はサーバーが既定のブラウザーで開く）
+    // ブラウザー版: クリックの中で窓を開けておく（デスクトップ版はサーバーが既定のブラウザーで開く。away は URL が届いてから openUrl）
     const popup = openPopup();
     const mine = { id, kind: 'lg', loginId: null, accountId: accountId ?? null, name, phase: 'starting', url: null, message: '', popup };
     state.flow = mine; state.confirmId = ''; focusOn('slot', id); notify();
     try {
-      const { loginId } = await request('claudeLoginStart', { kind: 'usage-login', ...(accountId ? { accountId } : { name }), open: desktop() });
+      const { loginId } = await request('claudeLoginStart', { kind: 'usage-login', ...(accountId ? { accountId } : { name }), open: !away && desktop() });
       if (state.flow === mine) {
         mine.loginId = loginId;
         // イベントが応答より先に届いていたら、そちらを当てる
@@ -159,9 +160,12 @@ export function createClaudeAccountsStore({ cmd, request = cmd, requests = creat
     const f = state.flow;
     if (ev.accountId) f.accountId = ev.accountId;
     if (ev.phase === 'url') {
+      const first = !f.url;
       f.url = ev.url;
       if (f.phase === 'starting') { f.phase = 'url'; focusIfLost(f); }
-      if (f.popup && /^https:\/\//.test(ev.url ?? '')) { try { f.popup.location.href = ev.url; } catch {} f.popup = null; }
+      const web = /^https:\/\//.test(ev.url ?? '');
+      if (f.popup && web) { try { f.popup.location.href = ev.url; } catch {} f.popup = null; }
+      else if (away && first && web && desktop()) openUrl(ev.url);
     } else if (ev.phase === 'code') { f.phase = 'code'; f.message = ev.message ?? ''; focusIfLost(f); }
     else if (ev.phase === 'verifying') f.phase = 'verifying';
     else if (ev.phase === 'done') { f.phase = 'done'; notify(); void finishFlow(f); return; }   // 一覧を取り直す間も入力できない姿で見せる

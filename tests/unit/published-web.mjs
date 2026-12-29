@@ -15,6 +15,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const WEB = path.join(ROOT, 'web');
 
 export const name = 'published-web';
+// 配る表への足し忘れは画面が起動しない形で出るので、shard に関わらず PR で必ず流す（tests/lib/runner-plan.mjs の lint）
+export const traits = ['lint'];
 export const title = '配る web/ の範囲: client.mjs が直接読む web/ui の .mjs は配り、開発用のソースは配らない（ホスト・vite・配布物が揃う）';
 
 /** web/ の直下から入れ子まで、生のまま配る .mjs（web/ui と web/generated は除く） */
