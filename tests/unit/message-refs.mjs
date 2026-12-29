@@ -503,10 +503,17 @@ async function pageLinks(t) {
   const remote = parseMessageLink(`${ORIGIN}/#pleiad/pages/pg-1`, ORIGIN);
   t.ok('ほかの PC の会話の中のページのリンクは、その PC のページ（この PC の同じ id と鍵を分ける）',
     remote?.via?.hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt' && remote.via.sessionId === 'sess-b' && remote.key !== pageRef.key, JSON.stringify(remote));
+  const previews = [];
+  configureMessageRefs({ previewPage: (ref, value, from, full) => previews.push([ref.via, value, full]) });
   const remoteCard = await resolveMessageRef(remote).promise;
   t.ok('その PC からその会話を通して読み、見るだけのカードにする（置き場所はその PC の名前）', remoteCard.state === 'ok' && remoteCard.view === true
     && remoteCard.place === '家の PC' && pageReads.at(-1).hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt' && pageReads.at(-1).sessionId === 'sess-b', JSON.stringify(remoteCard));
-  t.ok('ほかの PC のページは押しても開かない', openMessageRef(remote, null) === false && opened.length === 0);
+  const accepted = openMessageRef(remote, null);
+  t.ok('押した時点で読み済みの本文を渡す', previews[0]?.[1] === remoteCard);
+  const full = await previews[0]?.[2];
+  t.ok('同じ id の手元のページを開かず、会話の PC の本文を開く', accepted && opened.length === 0
+    && previews[0]?.[0] === remote.via && full?.name === remoteCard.name);
+  configureMessageRefs({ previewPage: null });
   configureMessageRefs({ viewHost: () => ({ hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt', sessionId: null }) });
   t.ok('その PC の会話の外では読みに行けない（カードを出さない）', (await resolveMessageRef(parseMessageLink(`${ORIGIN}/#pleiad/pages/pg-1`, ORIGIN)).promise).state === 'none');
 

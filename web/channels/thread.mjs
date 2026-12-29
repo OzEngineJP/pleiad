@@ -1081,7 +1081,7 @@ export function createThread(host) {
             continue;
           }
           const backend = S.bots.get(p.turn?.botId)?.backend ?? null;
-          const built = toolNodes(item.calls, { running: running && item === lastCalls,
+          const built = toolNodes(item.calls, { hostId: hostOrOwnOrNull(host.viewHostId?.()), running: running && item === lastCalls,
             projectTool: host.projectTool,
             subagentTools: host.state?.backends?.find((b) => b.id === backend)?.subagentTools,
             // hostId: 見ているチャンネルのホスト（カードのやり直しをそのホストへ送る。web/history/delegate-cards.mjs）
@@ -1150,7 +1150,7 @@ export function createThread(host) {
     else if (p.presents?.length) {
       const box = el('div', 'post-presents');
       for (const ev of p.presents) {
-        try { box.append(host.renderPresent(savedEvent(ev), p.turn?.sessionId)); } catch { /* 描けない提示は飛ばす */ }
+        try { box.append(host.renderPresent(savedEvent(ev), p.turn?.sessionId, hostOrOwnOrNull(host.viewHostId?.()))); } catch { /* 描けない提示は飛ばす */ }
       }
       if (box.childElementCount) { box.dataset.presentsKey = presentsKey(p); bodyEl.after(box); below = box; }
     }

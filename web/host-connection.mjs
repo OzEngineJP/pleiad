@@ -326,6 +326,8 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
       },
       /** 通話の声の口（デスクトップのプロキシ越しの口だけ持つ。無ければ undefined で、声は開かない） */
       get createVoiceLink() { return kind === 'desktop' ? peer?.createVoiceLink : undefined; },
+      get openChatVoiceSocket() { return state === HOST_READY ? source()?.openChatVoiceSocket : undefined; },
+      get chatVoiceSignal() { return source()?.chatVoiceSignal; },
       subscribe(listener) {
         const link = source();
         if (!link?.subscribe) return () => {};

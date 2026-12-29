@@ -894,7 +894,7 @@ export function mountClientChannels(ports) {
     showChannelMenu,
     showMessageSource,
     showSidebarMenu: (x, y, items, title, opts) => ports.showSidebarMenu(x, y, items, title, opts?.opener, opts?.onClose),
-    renderAssistantMarkdown, renderPresent: (event, sessionId) => historyPresent(event, false, sessionId, channelProjection), projectTool: channelProjection,
+    renderAssistantMarkdown, renderPresent: (event, sessionId, hostId) => historyPresent(event, false, sessionId, channelProjection, hostId), projectTool: channelProjection,
   }, { legacyEvents: false });
   mediaHost = channelsUi.currentHostId;
   void items.sync();

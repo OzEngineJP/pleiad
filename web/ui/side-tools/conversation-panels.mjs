@@ -595,7 +595,6 @@ export function createConversationPanels(dependencies) {
     panels.reconnected();
     paintBrowserEntries();
     // OS の操作（エクスプローラー・ブラウザーで開く）を出してよいか。接続元を見てサーバーが答える（遠隔なら false）
-    // 同じ答えで、添付の札に出どころを付けるか（ホストの画面でない接続）も決める（composer-layout.mjs の attachSources）
     hostStartup.hostCapabilities((c) => {
       runtime.receiveCapabilities(c);
       dependencies.remoteSettings.setReviewMode(c?.reviewMode === true);

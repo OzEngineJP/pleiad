@@ -7,6 +7,7 @@ import { isOwnHost } from './host-ref.mjs';
 // 手元（ホスト 1 つ・手元の会話）はこれまでどおり、URL を変えずに描く。
 
 const HOST_MEDIA = /^\/(?:local-file|present-body)\?/;
+export const COMPUTER_SHOT = /^\/computer-shot\/[0-9a-f]{32}\.jpg$/;
 // 覚えておく blob の数。追い出した blob の URL は放す（描いた <img> は読み終えているので消えない）
 const KEEP = 120;
 
@@ -20,7 +21,7 @@ export function installHostMedia(next) {
   resetHostMedia();
 }
 
-export const isHostMediaUrl = (url) => typeof url === 'string' && HOST_MEDIA.test(url);
+export const isHostMediaUrl = (url) => typeof url === 'string' && (HOST_MEDIA.test(url) || COMPUTER_SHOT.test(url));
 
 const queryOf = (url) => new URLSearchParams(url.slice(url.indexOf('?') + 1));
 
@@ -48,6 +49,8 @@ export function hostOfMedia({ hostId, sessionId }) {
 
 /** ほかのホストへ送る URL。会話だけの接続（Plus のブラウザー）は会話の添付しか読ませないので、会話が分かれば sessionId を付ける */
 function hostPath(url, host, scope) {
+  // 操作画像は会話限定の接続には配らない。ホストが元のパスで閲覧可否を判定する。
+  if (COMPUTER_SHOT.test(url)) return url;
   const query = queryOf(url);
   if (query.get('sessionId')) return url;
   const sessionId = scope?.sessionId || (router.currentHostId === host ? router.currentSessionId : null);

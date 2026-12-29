@@ -1,14 +1,14 @@
 import { remoteBridge } from '../shell-bridge.mjs';
 import { canSendFolders, createFolderUpload, entriesFromDirectory, summarize, askDroppedFolder } from '../folder-upload.mjs';
 import { t, lang as uiLang } from '../i18n.mjs';
-import { attachSources } from '../composer-layout.mjs';
 import { normalizeAttachmentPath } from '../timeline.mjs';
 import { setupAttachMenu } from '../attach-menu.mjs';
 import { wireImageZoom } from '../image-zoom.mjs';
-import { hostOrOwn } from '../host-ref.mjs';
+import { hostOrOwn, isOtherHost } from '../host-ref.mjs';
+import { createAttachmentOperations } from '../attachment-operations.mjs';
 
 export function createChatAttachments(ports) {
-  let folderUpload, currentAttachSources;
+  let folderUpload;
 
   /** 作業ディレクトリを変える（入力欄のチップ・フォルダーを送り終えたとき）。送信済みの会話は次のターンから */
   function applyCwd(v) {
@@ -99,9 +99,10 @@ export function createChatAttachments(ports) {
 
   function wireDropZone() {
     // + → 「この端末から / ホストから」のメニュー（web/attach-menu.mjs）。ホストの PC の画面でも同じ面を出す。
-    // 「ファイル…」は隠した file input。選んだものはドロップ・貼り付けと同じ列に入る。フォルダーを送るのはリモートの窓だけ
+    // 「ファイル…」は隠した file input。選んだものはドロップ・貼り付けと同じ列に入る。
     ports.attachMenu = setupAttachMenu({
-      button: ports.$("attach"), sources: () => currentAttachSources() ?? { folder: false }, upload: folderUpload, pickFiles: () => ports.$("fileIn").click(), recent: ports.cwdOptions, listFiles: ports.conversationRequests.attachments.listFiles,
+      button: ports.$("attach"), sources: () => ({ folder: !!folderTarget() }), upload: folderUpload, pickFiles: () => ports.$("fileIn").click(),
+      recent: () => isOtherHost(ports.mainHostId()) ? [] : ports.cwdOptions(), listFiles: ports.conversationRequests.attachments.listFiles,
       // 「ホストから」は、書いている会話（新しい会話なら作成先）のホスト
       hostId: () => ports.mainHostId?.(),
       hostName: (hostId) => ports.hostNameOf?.(hostId),
@@ -142,7 +143,7 @@ export function createChatAttachments(ports) {
       depth = 0; show(false);
       // リモートの窓にフォルダーを落としたら、添付するか作業フォルダーとして送るかを聞く。
       // webkitGetAsEntry はイベントの中でしか読めないので、先に取っておく
-      if (folderUpload) {
+      if (folderTarget()) {
         const entries = [...e.dataTransfer.items].map((i) => (i.kind === "file" ? i.webkitGetAsEntry?.() : null)).filter(Boolean);
         if (entries.some((x) => x.isDirectory)) { dropFolder(entries); return; }
       }
@@ -154,6 +155,7 @@ export function createChatAttachments(ports) {
 
   /** リモートの窓に落としたフォルダー（最初のフォルダーを送る。添付はフォルダーの中のファイルと、一緒に落としたファイル） */
   async function dropFolder(entries) {
+    const target = folderTarget();
     const dir = entries.find((x) => x.isDirectory);
     let picked;
     try { picked = await entriesFromDirectory(dir); }
@@ -161,13 +163,14 @@ export function createChatAttachments(ports) {
     const excludes = folderUpload.state.excludes;
     const sum = summarize(picked.entries, excludes);
     const choice = await askDroppedFolder({ name: picked.name, files: sum.files, bytes: sum.bytes, excludes });
+    if (!target?.current()) return;
     if (choice === "send") {
       if (folderUpload.busy) { ports.composerError(t("upload.busy")); ports.attachMenu?.openUpload(); return; }
       folderUpload.choose(picked, { makeCwd: true });
       ports.attachMenu?.openUpload();
     } else if (choice === "attach") {
       const loose = await Promise.all(entries.filter((x) => x.isFile).map((x) => new Promise((res) => x.file(res, () => res(null)))));
-      attachFiles([...sum.included.map((x) => x.file), ...loose.filter(Boolean)]);
+      if (target.current()) attachFiles([...sum.included.map((x) => x.file), ...loose.filter(Boolean)]);
     }
   }
 
@@ -180,33 +183,49 @@ export function createChatAttachments(ports) {
     if (!ports.narrowView.matches) field.focus();
   }
 
+  // 手元の PC では直接選べる。会話だけのブラウザー接続にはホストのファイルを書かせない。
+  function folderTarget() {
+    const hostId = ports.mainHostId();
+    if (!hostId || (!canSendFolders() && (!isOtherHost(hostId) || remoteBridge(window)?.shell === 'mobile'))) return null;
+    const connection = ports.hostConnections.hostConnection(hostId);
+    if (connection.state !== 'ready' || (ports.plusHost && connection.ready?.browserAccess !== 'remote')) return null;
+    const id = ports.current;
+    return { hostId, connection, current: () => hostId === ports.mainHostId() && id === ports.current,
+      operations: createAttachmentOperations((cmd, args) => ports.requestHost(cmd, { ...args, hostId })) };
+  }
+
   function initFolderUpload() {
-    // 手元のフォルダーをホストへ送る（リモートの窓だけ。入口は添付のボタンのメニュー。web/folder-upload.mjs・web/attach-menu.mjs、
-    // docs/specs/remote-relay.md）。送り終えたら、「作業フォルダーにする」が入なら送り先を送り始めたときの会話の作業フォルダーにする。
-    // 切ってあれば作業フォルダーは変えず、送り先を会話に一行で知らせる
-    folderUpload = canSendFolders() ? createFolderUpload({
-      operations: ports.conversationRequests.attachments,
-      connected: () => ports.transport.connected,
+    let unsubscribe;
+    folderUpload = createFolderUpload({
+      target: folderTarget,
+      connected: () => folderUpload.destination?.connection.state === 'ready',
       session: () => ports.current ?? null,
       onDone: async (dest, sessionId, { makeCwd = true } = {}) => {
         if (!makeCwd) return "other";   // 送り先は送る面の「applied.other」が知らせる
-        if (sessionId === (ports.current ?? null)) {
+        const destination = folderUpload.destination;
+        if (destination.current()) {
           const unsent = !sessionId || ports.sessions.find((s) => s.id === sessionId)?.unsent;
           await applyCwd(dest);
           return unsent ? "now" : "next";
         }
-        if (!sessionId) return "other";
+        if (!sessionId || ports.sessionHost(sessionId) !== destination.hostId) return "other";
         await ports.reserveSettings({ cwd: dest }, sessionId);
         return "next";
       },
-      onChange: () => ports.attachMenu?.refresh(),
-    }) : null;
+      onChange: () => {
+        if (folderUpload.state.phase === 'paused' && !unsubscribe) {
+          unsubscribe = folderUpload.destination.connection.onState(state => { if (state === 'ready') folderUpload.online(); });
+        } else if (folderUpload.state.phase !== 'paused' && unsubscribe) {
+          unsubscribe();
+          unsubscribe = null;
+        }
+        ports.attachMenu?.refresh();
+      },
+    });
     return { folderUpload };
   }
 
   function initAttachmentLookups() {
-    /** 添付の札に出どころを付けるか（null ならホストの画面で、付けない）。composer-layout.mjs の attachSources */
-    currentAttachSources = () => attachSources({ remote: remoteBridge(window), osActions: ports.runtime.hostCaps?.osActions });
     const attachedKey = (path) => `p:${normalizeAttachmentPath(path)}`;
     const attachedByPath = (path) => ports.chatAttach.byPath(path);
     /** 添付の印の言語（会話の言語。まだ決まっていない会話は画面の言語） */
