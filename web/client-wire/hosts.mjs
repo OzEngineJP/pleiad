@@ -1,6 +1,8 @@
 // 入口（web/client.mjs）が呼ぶ複数ホストの配線: ホストごとの口（hostConnections）・ルーター（hostRouter）・
 // 手元以外のホストからのイベント受信（onRemoteHostMessage）・会話の鍵の解決（resolveConversationTarget）。
 import { desktopBridge } from '../shell-bridge.mjs';
+import { collectWindowDrafts } from '../window-drafts.mjs';
+import { takeChannelDrafts } from '../channels/ch-drafts.mjs';
 import { createTransport } from '../transport.mjs';
 import { createHostConnections, resolveConversation } from '../host-connection.mjs';
 import { createDesktopHostConnection } from '../desktop-host-transport.mjs';
@@ -166,6 +168,11 @@ export function wireHosts({ protocolVersion }) {
           connection.command('running').then(work => {
             if (scope === workspace && epoch === opened && runningTicket === running) onRemoteHostMessage(hostId, { kind: 'event', event: { ...work, type: 'running' } });
           }).catch(() => {});
+          void collectWindowDrafts({
+            bridge: desktopBridge(window)?.hostConnections, hostId, ready: connection.ready,
+            current: () => scope === workspace && epoch === opened && connection.state === 'ready',
+            chats: app.mainConversationDrafts, channels: takeChannelDrafts,
+          });
           const instance = connection.ready?.hostInstance;
           if (instance) app.approvals?.connectHost?.(hostId, instance);
           app.hostStartup?.hostCapabilities?.(caps => {

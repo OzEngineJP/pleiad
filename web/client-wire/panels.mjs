@@ -43,6 +43,7 @@ export function wirePanels() {
     // 下書きを、その会話のホストへ送る。会話のホスト（知らなければ null）と、手元以外のホストの口が今使えるか
     // （開いていない口は張らない・止まったクラウドは起こさない。更新の前の保存がそれを待たないため）
     hostOfSession: id => app.hostRouter?.knownHostOfSession(id) ?? null,
+    mainHostId: () => app.mainHostId?.(),
     hostReady: hostId => {
       const id = hostOrOwn(hostId);
       return isOwnHost(id) || (app.hostConnections.openHosts().includes(id) && app.hostConnections.hostConnection(id).state === 'ready');

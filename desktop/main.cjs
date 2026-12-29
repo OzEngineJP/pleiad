@@ -809,7 +809,7 @@ async function boot() {
   require('./call-window.cjs').attachCallWindows({ ipcMain, BrowserWindow, screen, session, trust,
     file: path.join(app.getPath('userData'), 'call-window.json') });
   const callShare = createCallShare({ ipcMain, desktopCapturer });
-  remoteWindows = createRemoteWindows({ app, BrowserWindow, session, ipcMain, nativeImage, nativeTheme, Notification, Menu, safeStorage: secretStorage, trust,
+  remoteWindows = createRemoteWindows({ app, BrowserWindow, WebContentsView, session, ipcMain, nativeImage, nativeTheme, Notification, Menu, safeStorage: secretStorage, trust,
     icon: path.join(__dirname, 'icon.png'), external, workerRequest, foreground: foregroundWindow,
     desktopLog, onLoopPrompt, onRestart: restartFromCrashLoop, isQuitting: isWindowQuitting, startedAt: processStartedAt, onCrashDumped: scheduleDumpPrune,
     pageTabs: { shows: hostId => previewWindows?.showsHost(hostId) ?? false, drop: hostId => previewWindows?.dropHost(hostId) } });

@@ -302,6 +302,8 @@ export function createMainConversationSelection(ports) {
       ports.renderAttached();
       ports.fitPrompt();
     }
+    if (source) ports.drafts.selectBlank?.(null);
+    if (!keepInput && ports.drafts.selectBlank?.(creationHost)) ports.loadDraft();
     ports.saveDraft().catch(() => {});
     clearThread();
     ports.syncTopbar({ list: false });
@@ -427,7 +429,6 @@ export function createMainConversationSelection(ports) {
       }
       stoppedCloud = resolved?.state === 'cloud-stopped';
     }
-    ports.setCurrentHost?.(targetHost, id);
     // 利用者・他の入口が別の会話を選んだ。開く途中の openConversation（子のモーダルを開くはずの呼び出し）は、後から重ねずに終わる
     if (!viaOpen && keepUpTo === undefined && !reload && !retry) openGate.interrupt();
     const quiet = reload && !retry && sameTarget && keepUpTo === undefined && !state.loadingSession;
@@ -438,6 +439,8 @@ export function createMainConversationSelection(ports) {
       chatRecall.release();
       const editedBeforeRetry = retry && ports.openingDraft?.id === id && ports.openingDraft.revision !== ports.draftRevision;
       if (!fresh) ports.saveDraft().catch(() => {});
+      // 同じ ID の別の PC へ前の欄を書き込まないよう、保存後に宛先を替える。
+      ports.setCurrentHost?.(targetHost, id);
       // 新しい会話の欄で始めた添付: できた会話へ付け替える。作っていないのに別の会話へ移るなら、その欄の持ち物として "" に切り離す
       // （後で作る別の会話に紛れ込まない。届いたら "" の下書きに積む）
       if (state.current === null && !fresh && !ports.creatingSession) chatAttach.adoptOwner(null, "");
@@ -460,7 +463,8 @@ export function createMainConversationSelection(ports) {
       ports.syncRunState();
       ports.syncTopbar().catch(() => {});
       clearThread();
-      if (!fresh) ports.loadDraft();
+      // 履歴が届く前に編集元の発言を「消えた」と判定しない。編集の復元は beforeFirstPaint で行う。
+      if (!fresh) ports.loadDraft({ waitForHistory: true });
       const row = ports.conversationRows.find(id, targetHost);
       const editable = fresh || canEditDraft(row);
       const localDraft = ports.drafts.get(id);
@@ -473,7 +477,7 @@ export function createMainConversationSelection(ports) {
       } else composerWait.busy('access');
       chatRecall.reset();
       chatSuggestion.set(suggestions.get(id) ?? null);
-    }
+    } else ports.setCurrentHost?.(targetHost, id);
     try {
       await loadAndPaint(id, { retry, latest, jump, keepUpTo, quiet, fresh, from: viaOpen ? 'other' : 'list', stopped: stoppedCloud });
     } finally { if (ports.freshSessionId === id) ports.freshSessionId = null; }

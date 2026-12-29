@@ -4,7 +4,8 @@ import { currentWorkspaceId, currentWorkspaceReady, onCurrentWorkspace } from '.
 import { t as translate } from '../../i18n.mjs';
 import { createSaveOperation } from './save-operation.mjs';
 import { setShownOnChange } from '../shown-state.mjs';
-import { isHostId } from '../../host-ref.mjs';
+import { isHostId, parsePlaceKey, placeKey } from '../../host-ref.mjs';
+import { blankKey, hasInput, keepWindowDrafts } from '../../window-drafts.mjs';
 
 const storageKey = 'pleiad-drafts-v1';
 const delay = 400;
@@ -70,7 +71,24 @@ export function createConversationDrafts({ request, storage, randomId, changed, 
     return ![...drafts.values()].some(value => value.dirty) || store();
   }
 
+  // 同じ会話 ID が複数の PC にあるときも、保存待ち・書き込み中を含めて分ける。
+  let blank = '';
+  function knownHost(id) {
+    try { return hostOf(id); } catch { return null; }
+  }
+
+  function keyFor(id) {
+    if (!id) return blank;
+    const hostId = knownHost(id);
+    if (!isHostId(hostId)) return id;
+    const key = placeKey(hostId, id);
+    // 窓から戻した分は常にホスト付き。通常の ID でも、別の接続中の PC の書きかけなら分ける。
+    const other = drafts.get(id)?.hostId;
+    return drafts.has(key) || other && other !== hostId && hostReady(other) ? key : id;
+  }
+
   function save(id) {
+    const sessionId = parsePlaceKey(id)?.id ?? id;
     clearTimeout(pending.get(id));
     pending.delete(id);
     const value = drafts.get(id);
@@ -79,11 +97,11 @@ export function createConversationDrafts({ request, storage, randomId, changed, 
     if (!value?.dirty) return Promise.resolve();
     const kept = store();
     lastSaved.set(id, Date.now());
-    if (!id || !value.hostId) return Promise.resolve();
+    if (!sessionId || sessionId.startsWith('\0') || !value.hostId) return Promise.resolve();
     // 止まっているだけのクラウドへは送らない（起こさない）。保存前の印のまま端末に持ち、口がつながれば flush が送る。
     // 端末に書けなければ文はどこにも残らないので、失敗にする
     if (hostStopped(value.hostId)) {
-      changed(id, kept ? 'held' : 'failed', value);
+      changed(sessionId, kept ? 'held' : 'failed', value);
       return kept ? Promise.resolve() : Promise.reject(Object.assign(new Error(notConnected()), { state: 'cloud-stopped' }));
     }
     const operation = saves.get(id) ?? createSaveOperation(null, (_old, patch) => patch);
@@ -93,7 +111,7 @@ export function createConversationDrafts({ request, storage, randomId, changed, 
     const write = { value };
     write.promise = operation.save(value.revision, value, async () => {
       if (opened !== generation()) throw Object.assign(new Error(notConnected()), { commandRejected: true });
-      await request({ sessionId: id, ...value });
+      await request({ ...value, sessionId });
       for (const entry of operation.store.getState().operations) {
         if (entry.id === value.revision || entry.status === 'unknown') operation.settle(entry.id);
       }
@@ -101,17 +119,17 @@ export function createConversationDrafts({ request, storage, randomId, changed, 
       if (drafts.get(id) !== value) return;
       drafts.set(id, { ...value, dirty: false });
       store();
-      changed(id, 'saved', drafts.get(id));
+      changed(sessionId, 'saved', drafts.get(id));
     }, error => {
       const held = (error?.state === 'cloud-stopped' || hostStopped(value.hostId)) && kept; // 送る間に止まった
-      if (drafts.get(id) === value) changed(id, held ? 'held' : 'failed', value, error);
+      if (drafts.get(id) === value) changed(sessionId, held ? 'held' : 'failed', value, error);
       if (!held) throw error;
     }).finally(() => {
       if (writes.get(id) === write) writes.delete(id);
       if (!operation.store.getState().operations.length && saves.get(id) === operation) saves.delete(id);
     });
     writes.set(id, write);
-    changed(id, 'saving', value);
+    changed(sessionId, 'saving', value);
     return write.promise;
   }
 
@@ -119,16 +137,15 @@ export function createConversationDrafts({ request, storage, randomId, changed, 
   function withHost(id, fields, current) {
     if (!id) return fields;
     // 複数のホストが同じ id を名乗っていて決められないときは投げる。そのときは持たせず、前に持たせた分を残す
-    let known = null;
-    try { known = hostOf(id); } catch { /* 決められない */ }
-    const hostId = known ?? fields.hostId ?? current?.hostId;
+    const hostId = knownHost(id) ?? fields.hostId ?? current?.hostId;
     return hostId ? { ...fields, hostId } : fields;
   }
 
   function edit(id, { revision, dirty, version, ...edited }, { debounce = true } = {}) {
-    id ??= '';
+    const sessionId = id ?? '';
+    id = keyFor(sessionId);
     const current = drafts.get(id);
-    const fields = withHost(id, edited, current);
+    const fields = withHost(sessionId, edited, current);
     const value = { ...fields, version: 2, revision: revision ?? randomId(), dirty: true };
     if (current) {
       const { revision: oldRevision, dirty: oldDirty, version: oldVersion, ...old } = current;
@@ -136,7 +153,7 @@ export function createConversationDrafts({ request, storage, randomId, changed, 
       if (current.revision === value.revision) value.revision = randomId();
     }
     drafts.set(id, value);
-    changed(id, 'edited', value);
+    changed(sessionId, 'edited', value);
     if (!debounce) return save(id);
     const wait = (lastSaved.get(id) ?? 0) + delay - Date.now();
     if (wait <= 0) save(id).catch(() => {});
@@ -145,7 +162,13 @@ export function createConversationDrafts({ request, storage, randomId, changed, 
   }
 
   function replace(id, value) {
-    drafts.set(id, value);
+    const key = keyFor(id);
+    drafts.set(key, withHost(id, value, drafts.get(key)));
+  }
+
+  function discardCurrent(id) {
+    discard(keyFor(id));
+    if (!id) blank = '';
   }
 
   function discard(id) {
@@ -168,7 +191,7 @@ export function createConversationDrafts({ request, storage, randomId, changed, 
     const hostId = value?.hostId;
     if (!hostId) return true;
     let exists;
-    try { exists = await sessionExists(id, hostId); }
+    try { exists = await sessionExists(parsePlaceKey(id)?.id ?? id, hostId); }
     catch (asked) { return draftHostAway(asked); }
     if (exists) return false;
     if (drafts.get(id) === value) discard(id);
@@ -176,16 +199,27 @@ export function createConversationDrafts({ request, storage, randomId, changed, 
   }
 
   return {
-    settleFailure,
-    get: id => drafts.get(id ?? ''),
+    settleFailure: (id, error) => settleFailure(keyFor(id), error),
+    get: id => drafts.get(keyFor(id)),
     edit,
     replace,
-    discard,
+    discard: discardCurrent,
     write(id, value) {
-      replace(id, withHost(id, value, drafts.get(id)));
-      return save(id);
+      replace(id, value);
+      return save(keyFor(id));
     },
-    save,
+    save: id => save(keyFor(id)),
+    // 新しいチャットには会話 ID が無い。空の ID とワークスペースを区切り、会話の鍵と区別する。
+    selectBlank(hostId, workspace = currentWorkspaceId() ?? '') {
+      const key = isHostId(hostId) ? blankKey(hostId, workspace) : '';
+      const next = key && hasInput(drafts.get(key)) && !hasInput(drafts.get('')) ? key : '';
+      if (blank === next) return false;
+      blank = next;
+      return true;
+    },
+    takeWindowDrafts(hostId, values) {
+      return keepWindowDrafts({ drafts, storage, hostId, values, store });
+    },
     keep,
     /**
      * 端末に残した下書きを、そのホストへ送る。更新の前と、再起動・つなぎ直しの後に呼ぶ。失敗は投げない
@@ -197,26 +231,26 @@ export function createConversationDrafts({ request, storage, randomId, changed, 
       await Promise.all([...sessions].map(async id => {
         const value = drafts.get(id);
         // 使えないホストの会話の下書きは、起こさず・待たずに端末に残す
-        if (value?.dirty && value.hostId && !hostReady(value.hostId)) return;
+        if (parsePlaceKey(id)?.id.startsWith('\0') || value?.dirty && value.hostId && !hostReady(value.hostId)) return;
         try { await save(id); }
         catch (error) { await settleFailure(id, error, value).catch(() => {}); }
       }));
     },
     restore(id, draft, atOpen) {
-      const local = drafts.get(id);
+      const local = drafts.get(keyFor(id));
       if (local?.dirty || local !== atOpen) return false;
       const attached = (draft?.attached ?? []).map(item => ({
         ...item, dataUri: local?.attached?.find(old => old.path === item.path)?.dataUri,
       }));
       const value = { ...draft, text: draft?.text ?? '', attached, revision: draft?.revision ?? randomId(), dirty: false };
-      drafts.set(id, value);
+      replace(id, value);
       changed(id, 'restored', value);
       return true;
     },
     transfer(id, blank) {
-      const current = drafts.get('');
+      const current = drafts.get(keyFor(''));
       if (!blank || current !== blank) return;
-      discard('');
+      discardCurrent('');
       const { creationRequest, ...value } = blank;
       if (value.text || value.attached?.length || value.editing || value.edit) return edit(id, value, { debounce: false });
     },
@@ -333,6 +367,7 @@ export function mountMainConversationDrafts(ports) {
     const book = readBlankBook();
     if (book.owner === next) return;
     if (state.current === null) saveDraft().catch(() => {});
+    drafts.selectBlank(null);
     const parked = { ...book.parked };
     if (book.owner !== null) {
       const blank = drafts.get("");
@@ -345,6 +380,7 @@ export function mountMainConversationDrafts(ports) {
     drafts.discard("");
     if (restored) persistDraft("", { ...restored, dirty: true }).catch(() => {});
     writeBlankBook({ owner: next, parked });
+    drafts.selectBlank(ports.mainHostId?.(), next);
     if (state.current === null) loadDraft();
   }
   if (currentWorkspaceReady()) claimBlankDraft(currentWorkspaceId());
@@ -368,7 +404,7 @@ export function mountMainConversationDrafts(ports) {
     void setShownOnChange(b, failed, { kind: "fast" }).then(settle);
     void setShownOnChange(fail, failed, { kind: "fast" });
   }
-  function loadDraft() {
+  function loadDraft({ waitForHistory = false } = {}) {
     const d = drafts.get(draftKey());
     chatEdit.reset();
     ports.shellComposer.reset();
@@ -383,14 +419,31 @@ export function mountMainConversationDrafts(ports) {
     ports.attachMenu?.reset();
     setDraftNote("restored");
     // 編集中だった会話は、元の発言がまだあれば「編集中」に戻す（無ければ脇の書きかけを足して編集をやめる）
-    if (d?.edit && state.current) chatEdit.restore(d.edit, id => { const f = editTarget(id); return f ? { tail: f.tail } : null; });
+    if (!waitForHistory && d?.edit && state.current) chatEdit.restore(d.edit, id => { const f = editTarget(id); return f ? { tail: f.tail } : null; });
   }
+  // 既に開いている欄には、保存待ちの打鍵・添付・編集が無いときだけ反映する。
+  function selectBlankHost(hostId) {
+    if (state.current !== null) return;
+    flushDraft();
+    if (drafts.selectBlank(hostId, readBlankBook().owner ?? '')) loadDraft();
+  }
+
+  function takeWindowDrafts(hostId, values) {
+    flushDraft();
+    const id = draftKey();
+    const before = drafts.get(id);
+    const changes = drafts.takeWindowDrafts(hostId, values);
+    if (!id) selectBlankHost(ports.mainHostId?.());
+    else if (before !== drafts.get(id) && !ports.openingDraft && !$("prompt").value && !state.attached.length && !chatEdit.snapshot()) loadDraft();
+    return changes;
+  }
+
   $("draftSaved").onclick = () => saveDraft().catch(() => {});
   // 狭い幅の「再試行」。押すと一行は「保存中…」で消えるので、フォーカスは入力欄へ（失敗すれば一行が出直す）
   $("draftFailRetry").onclick = () => { $("prompt").focus(); saveDraft().catch(() => {}); };
 
   return {
     drafts, saveDraftSoon, flushDraft, saveDraft, persistDraft,
-    dropBlankDraft, loadDraft, switchBlankDraft,
+    dropBlankDraft, loadDraft, switchBlankDraft, selectBlankHost, takeWindowDrafts,
   };
 }
