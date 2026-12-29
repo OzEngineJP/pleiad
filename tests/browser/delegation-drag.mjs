@@ -91,7 +91,8 @@ try {
   const saved = await admin.cmd('delegationRouting', {}).catch(() => null);
   if (saved?.settings?.tiers?.t1) check(saved.settings.tiers.t1.join() === 'fake:a,fake:b,fake:c,fake:d,fake:e', '保存された順序が画面と同じ', saved.settings.tiers.t1);
 
-  // 「作業の種類」の表。一番長い「クリエイティブ（…）」だけは 2 行まで折れてよい
+  // 「作業の種類」の表。一番長い「クリエイティブ（…）」は折り返してよく、行数は字形（OS）で変わるので、
+  // 1 行あたりの平均の文字数が 4 未満（1 文字ずつに近い縦折れ）でないことを見る。ほかの名前は 1 行
   await page.locator('#delegationPanel-tab-kinds').click();
   await page.locator('#delegationPanel .rt-kinds').waitFor();
   const kindsAt = async width => {
@@ -106,7 +107,7 @@ try {
       const shown = selector => area.querySelector(selector).getClientRects().length > 0;
       return {
         width: area.getBoundingClientRect().width, names,
-        folded: names.filter(n => n.lines > (n.name.startsWith('クリエイティブ') ? 2 : 1)),
+        folded: names.filter(n => n.name.startsWith('クリエイティブ') ? [...n.name].length / n.lines < 4 : n.lines > 1),
         level: shown('.rt-cell-name'), number: shown('.rt-cell-no'),
         overflow: Math.max(area.scrollWidth - area.clientWidth, area.querySelector('.rt-kinds').getBoundingClientRect().right - innerWidth),
       };
