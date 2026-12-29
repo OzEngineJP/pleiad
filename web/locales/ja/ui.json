@@ -87,8 +87,6 @@
   "pattern": {
     "settingRow": {
       "default": "既定値",
-      "inheritedFrom": "{{scope}}から継承",
-      "setIn": "{{scope}}で設定",
       "resetToDefault": "既定値に戻す",
       "resetToDefaultWithValue": "既定値に戻す（{{value}}）",
       "resetToScope": "{{scope}}の値に戻す",
@@ -130,6 +128,9 @@
       "deleteAria": "{{kind}} のフィルターを削除",
       "chipAria": "{{kind}} のフィルター",
       "chipWithValueAria": "{{kind}} のフィルター: {{value}}"
+    },
+    "help": {
+      "aria": "{{name}}の説明"
     }
   },
   "todoTabs": {
@@ -4624,7 +4625,6 @@
   "apiKeys": {
     "call": {
       "title": "通話の返事と音声入力に使うキー",
-      "note": "bot の設定、スレッドやチャンネルの最近の投稿、通話の書き起こしを OpenRouter に送ります。Pleiad Plus を選ぶと Plus のサーバーを経由します。",
       "missing": "通話の返事に使えるキーがないため、bot が通話で返事できません。",
       "limit": "今月の Plus の上限に達したため、{{date}} まで bot が通話で返事できません。",
       "choose": "キーを選ぶ",
@@ -4650,7 +4650,6 @@
     "deferredShort": "移行を保留中です（設定 › 秘密情報と変数）",
     "status": {
       "registered": "登録済み",
-      "registeredPrefix": "登録済み ·",
       "checked": "登録済み · 確認 ✓ {{when}}",
       "checkedBare": "確認 ✓ {{when}}",
       "failed": "⚠ 確認に失敗: {{reason}}（{{when}}）",
@@ -4762,25 +4761,18 @@
       "merged": "{{name}} のキーを 1 つにまとめました"
     },
     "computer": {
-      "title": "wait_until の問いに使うキー",
-      "note": "wait_until に問いを付けたとき、撮った画面が OpenRouter（Perplexity）へ送られます。Pleiad Plus を選んだときは、Pleiad Plus のサーバーを通ります",
-      "selectLabel": "wait_until の問いに使うキー",
-      "none": "使わない",
-      "noneSub": "問いは使わず、画面の差分だけで待ちます",
-      "plusChosen": "Pleiad Plus を wait_until の問いに使います。",
-      "plusLimit": "今月の Pleiad Plus の上限に達したため、問いは使わず画面の差分だけで待ちます。",
-      "plusUnusable": "Pleiad Plus を使えないため、問いは使わず画面の差分だけで待ちます。",
-      "chosen": "OpenRouter のキーを wait_until の問いに使います。",
-      "unchosen": "wait_until の問いにキーを使わないようにしました。",
-      "registered": "OpenRouter のキーを登録し、wait_until の問いに使います。"
+      "title": "画面の待ち方を AI に判断させる",
+      "noneSub": "画面の変化が止まるまで待ちます",
+      "plusChosen": "画面の待ち方の判断に Pleiad Plus を使います。",
+      "chosen": "画面の待ち方の判断に OpenRouter のキーを使います。",
+      "unchosen": "画面の待ち方の判断に AI を使わないようにしました。",
+      "registered": "OpenRouter のキーを登録し、画面の待ち方の判断に使います。",
+      "help": "使わないときは、画面の変化が止まるまで待ちます。"
     },
     "delegation": {
-      "title": "委譲先の自動選択に使うキー",
       "selectKey": "キーを選ぶ",
-      "selectLabel": "{{service}} に使うキー",
       "plusNotUsing": "Pleiad Plus を使っていません",
-      "plusLimit": "今月の上限に達しました（{{date}} に戻ります）",
-      "note": "キーを選ぶと、委譲の依頼文と作業の種類がそのサービスに送られます。"
+      "plusLimit": "今月の上限に達しました（{{date}} に戻ります）"
     },
     "endpoint": {
       "registered": "登録済みのキー",
@@ -4794,6 +4786,22 @@
       "keyRequired": "別のキーを入力してください",
       "registersOpenrouter": "秘密情報と変数に登録され、委譲でも選べます。",
       "registersNamed": "接続先の名前で秘密情報と変数に登録されます。"
+    },
+    "choice": {
+      "label": "使う AI",
+      "unset": "選んでいません",
+      "sent": "{{what}}を {{to}} に送ります",
+      "sentPlus": "{{what}}を Pleiad Plus 経由で {{to}} に送ります",
+      "sentAfter": "選ぶと、{{what}}を {{to}} に送ります",
+      "manage": "キーを管理",
+      "signIn": "Pleiad Plus にログイン…",
+      "register": "キーを登録…",
+      "toPerplexity": "OpenRouter（Perplexity）",
+      "what": {
+        "call": "bot の設定・最近の投稿・通話の書き起こし",
+        "screen": "撮った画面",
+        "delegation": "依頼文と作業の種類"
+      }
     }
   },
   "routing": {
@@ -4988,12 +4996,9 @@
       "effective": {
         "noKey": "OpenRouter のキーが登録されていないため、難しさを「中」として扱います。",
         "noCandidates": "使える委譲先がないため、自動の委譲はすべて失敗します。",
-        "viewCandidates": "候補を見る"
+        "viewCandidates": "候補を見る",
+        "noAi": "難しさは「中」として扱います"
       },
-      "service": {
-        "openrouter": "OpenRouter"
-      },
-      "keyInput": "{{service}} のキー",
       "levelsTitle": "レベルごとの候補",
       "levelName": "レベル {{n}}",
       "levelEmpty": "レベルがありません",

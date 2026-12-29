@@ -7,7 +7,7 @@ import { makeEnv } from '../lib/window-env.mjs';
 import { loadReactView } from '../lib/load-react-view.mjs';
 import { createPlusSettings } from '../../web/plus-settings-source.mjs';
 import { t as translate } from '../../web/i18n.mjs';
-import { plusKeyRow, plusRowVisible } from '../../web/plus-key-row.mjs';
+import { plusRowVisible } from '../../web/plus-key-row.mjs';
 
 export const name = 'plus-settings';
 export const title = '設定 › アカウント・ワークスペース（PlusSettings / PlusWorkspaceSettings）: 状態・操作・振り分け・承認の窓';
@@ -351,16 +351,6 @@ export default async function (t) {
       byFk(panel, 'planRetry').click();
       await new Promise(resolve => setImmediate(resolve));
       t.ok('「再試行」は plusStatus を refresh: true で呼び直す', retried === 1);
-
-      // 鍵の画面の Plus の行
-      const hasClass = (node, cls) => (node.className ?? '').split(' ').includes(cls) || [...(node.children ?? [])].some(c => hasClass(c, cls));
-      const keyRow = info => plusKeyRow({ info: { available: true, state: 'on', ...info }, checked: false, onChoose() {}, onLogin() {} }).row;
-      let row = keyRow({ signedIn: true, status: null, reachable: true });
-      t.ok('鍵の行: 読み込み中は場所取りで「使っていません」を出さない', hasClass(row, 'rm-skel') && !row.textContent.includes('使っていません'));
-      row = keyRow({ signedIn: true, status: null, reachable: false });
-      t.ok('鍵の行: 読めなかったら「読み込めませんでした」', row.textContent.includes('読み込めませんでした'));
-      row = keyRow({ signedIn: true, status: 'free', reachable: true });
-      t.ok('鍵の行: free は「使っていません」のまま', row.textContent.includes('使っていません') && !hasClass(row, 'rm-skel'));
     } finally {
       mounted?.();
       await new Promise(resolve => setImmediate(resolve));

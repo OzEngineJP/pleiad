@@ -3,13 +3,13 @@ import type { MouseEvent, ReactNode } from 'react';
 import { diffFromDefaults } from '../../../routing-patch.mjs';
 import { RoutingLevels as SharedRoutingLevels, type RoutingLevelsProps } from '../../channels/RoutingLevels';
 import { kindText, difficultyText } from '../../../delegation-routing-view.mjs';
-import { keepFocus, keySelect, manageLink, registerForm, statusLine } from '../../../api-key-ui.mjs';
-import { keyRadioGroup, keyRadioRow, plusKeyRow, plusRowVisible } from '../../../plus-key-row.mjs';
+import { keepFocus } from '../../../api-key-ui.mjs';
 import { fmt } from '../../../i18n.mjs';
 import { Button } from '../../components/Button';
 import { Input, Textarea } from '../../components/Input';
 import { DelayedWait } from '../../components/DelayedWait';
-import { SettingRow, scopedReset, type SettingSource } from '../../patterns/SettingRow';
+import { AiChoiceRow } from '../../patterns/AiChoiceRow';
+import { SettingRow, scopedReset } from '../../patterns/SettingRow';
 import { useShows } from '../../patterns/useShows';
 import type { createDelegationPageOperations } from '../../data/delegation-page-settings.mjs';
 import type { Translate } from '../types';
@@ -28,7 +28,7 @@ export interface DelegationSettingsSource extends Pick<LevelOptions, 'labelOf' |
   operations: Operations;
   /** 古い画面からの保存を断られたときの知らせ（最新の設定に読み直したあと） */
   notify: (text: string) => void;
-  openPage: Parameters<typeof manageLink>[0];
+  openPage: (page: string) => void;
   showMenu: (x: number, y: number, items: MenuItem[], title: string, options?: { onClose: () => void }) => unknown;
   modelsOf: (agent: string, account?: string, options?: { refresh?: boolean }) => Promise<unknown>;
   openAccount: (agent: string, account: string) => void;
@@ -64,82 +64,21 @@ function KeyChoices({ data, keyList, source, changed, failed, selectControl, t }
   selectControl: React.RefObject<HTMLButtonElement | null>;
   t: Translate;
 }) {
-  const host = useRef<HTMLDivElement>(null);
-  const renderedGroup = useRef<HTMLElement | null>(null);
-  const [registering, setRegistering] = useState(false);
-  const [focus, setFocus] = useState('');
-  const registration = useRef<HTMLElement | null>(null);
   const { operations } = source;
   const info = data.key ?? {};
-  useEffect(() => {
-    const node = host.current!;
-    const restoreFocus = restoreFieldFocus(node);
-    const rows: HTMLElement[] = [];
-    let selectButton: HTMLButtonElement | undefined;
-    const choose = async (id: string | null) => {
-      setRegistering(false);
-      try { await operations.chooseKey(id); await changed(); }
-      catch (error) { failed(error); }
-      setFocus(id === 'plus' ? 'plus' : 'sel:openrouter');
-    };
-    if (plusRowVisible(info.plus)) {
-      rows.push(plusKeyRow({ info: info.plus, checked: info.via === 'plus',
-        onChoose: () => void choose('plus'), onLogin: () => void operations.login().catch(() => {}) }).row);
-    }
-    const name = t('routing.settings.service.openrouter');
-    const choices = (keyList?.keys ?? []).filter((key: { provider: string }) => key.provider === 'openrouter');
-    const current = choices.find((key: { id: string }) => key.id === info.keyRef);
-    if (keyList?.migration?.state === 'deferred') {
-      rows.push(keyRadioRow({ name, checked: info.via === 'key', disabled: true,
-        sub: info.hasKey ? t('apiKeys.deferredInUse') : t('apiKeys.deferredShort'), onChoose: undefined }));
-    } else {
-      const select = keySelect({ keys: choices, current: current?.id ?? null,
-        noneLabel: choices.length ? undefined : t('apiKeys.delegation.selectKey'),
-        label: t('apiKeys.delegation.selectLabel', { service: name }), focusKey: 'sel:openrouter', provider: 'openrouter',
-        choose, register: () => { setRegistering(true); setFocus('regin:openrouter'); } });
-      selectButton = select.button;
-      const status = info.via === 'key' && current ? statusLine(current) : null;
-      status?.append(' · ', manageLink(source.openPage));
-      select.element.addEventListener('click', (event: Event) => event.stopPropagation());
-      rows.push(keyRadioRow({ name, checked: info.via === 'key', disabled: !keyList,
-        sub: status ?? (current ? null : t('apiKeys.delegation.selectKey')), end: select.element,
-        onChoose: select.open, focusKey: 'row:openrouter' }));
-      if (registering && keyList) registration.current ??= registerForm({
-        provider: 'openrouter', label: t('routing.settings.keyInput', { service: name }),
-        storage: keyList.storage ?? data.storage, openPage: source.openPage, focusKey: 'regin:openrouter',
-        onCancel: () => { setRegistering(false); setFocus('sel:openrouter'); },
-        onSubmit: async (value: string) => {
-          try {
-            await operations.registerKey(value);
-            setRegistering(false);
-            await changed();
-            setFocus('sel:openrouter');
-          } catch (error) { failed(error); }
-        },
-      });
-      if (registering && registration.current) rows.push(registration.current);
-    }
-    if (!registering || keyList?.migration?.state === 'deferred') registration.current = null;
-    const group = keyRadioGroup(t('apiKeys.delegation.title'), rows);
-    renderedGroup.current?.remove();
-    renderedGroup.current = group;
-    node.append(group);
-    selectControl.current = selectButton ?? null;
-    restoreFocus();
-    return () => {
-      if (selectButton?.getAttribute('aria-expanded') === 'true') selectButton.click();
-      selectControl.current = null;
-    };
-  }, [data.key, data.storage, keyList, source, changed, failed, registering, selectControl, t]);
-  useEffect(() => {
-    if (focus && host.current) restoreFieldFocus(host.current, focus)();
-    setFocus('');
-  }, [focus]);
-  return <>
-    <div className="rm-gh">{t('apiKeys.delegation.title')}</div>
-    <div ref={host} />
-    <p className="mp-note">{t('apiKeys.delegation.note')}</p>
-  </>;
+  const deferred = keyList?.migration?.state === 'deferred';
+  const change = async (run: () => Promise<unknown>) => {
+    try { await run(); await changed(); return true; }
+    catch (error) { failed(error); return false; }
+  };
+  return <AiChoiceRow item="delegationRouting" label={t('apiKeys.choice.label')} what={t('apiKeys.choice.what.delegation')}
+    value={info.via === 'plus' ? 'plus' : info.via === 'key' ? info.keyRef ?? null : null}
+    keys={keyList && (keyList.keys ?? []).filter((key: { provider: string }) => key.provider === 'openrouter')}
+    plus={info.plus} storage={keyList?.storage ?? data.storage}
+    deferred={deferred ? { inUse: info.via === 'key' && Boolean(info.hasKey) } : null}
+    none={{ note: t('routing.settings.effective.noAi') }}
+    onChoose={id => change(() => operations.chooseKey(id))} onRegister={key => change(() => operations.registerKey(key))}
+    onLogin={() => void operations.login().catch(() => {})} openKeys={() => source.openPage('apiKeys')} buttonRef={selectControl} />;
 }
 
 function RoutingLevels({ source, data, root, save, refresh, modelsRevision, levelReset }: {
@@ -351,17 +290,10 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
   const scope = settingScope?.scope ?? 'host';
   const folderScope = scope === 'folder';
   const hostScope = scope === 'host';
-  // 出どころの注記。値が今の範囲の層にあれば「この範囲で設定」、上の層から来ていれば「上の範囲から」、どこにも無ければ「既定値」
-  const scopeName = (name: string) => t(`pattern.scope.${name}`);
-  // 項目ごとに重ねる設定なので、有効の行は「その項目をどの層が持つか」で出どころを見せる（項目の出どころが読めないときは設定全体の出どころ）
+  // 項目ごとに重ねる設定なので、「その項目をどの層が持つか」で見る（項目の出どころが読めないときは設定全体の出どころ）
   const items = data?.scopeItems as Record<string, string> | null | undefined;
-  const origin = (items?.enabled ?? data?.scopeSource) as string | undefined;
-  const rowSource: SettingSource | undefined = !origin ? undefined
-    : origin === 'default' ? { kind: 'default' }
-      : origin === scope ? { kind: 'local', scopeName: scopeName(scope) }
-        : { kind: 'inherited', scopeName: scopeName(origin) };
   // ↺ は今の範囲の層がその項目を持つときだけ（scopedReset の決まり: 下の範囲は親の値に戻す、一番上だけ既定に戻す）
-  const ownsItem = (...names: string[]) => items ? names.some(name => items[name] === scope) : rowSource?.kind === 'local';
+  const ownsItem = (...names: string[]) => items ? names.some(name => items[name] === scope) : data?.scopeSource === scope;
   const scopes = settingScope?.scopes ?? (['host', 'folder'] as const);
   // 戻り先: 親の範囲があれば親で効く値（フォルダーならこの PC の値）、一番上なら既定
   const parent = folderScope && data?.parentSettings ? data.parentSettings : null;
@@ -407,7 +339,7 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
   const timeStyle = { hour: '2-digit', minute: '2-digit', second: '2-digit' };
   if (folderMissing) return <div ref={root}><p className="rm-state" role="status">{t('routing.settings.folderPick')}</p></div>;
   return <div ref={root} aria-busy={!settings && !error}>
-    <SettingRow item="delegationRouting" className="nf-row" label={t('routing.settings.enable')} source={rowSource} reset={enableReset}
+    <SettingRow item="delegationRouting" className="nf-row" label={t('routing.settings.enable')} reset={enableReset}
       toggle={settings ? { checked: settings.enabled, onChange: () => save({ enabled: !settings.enabled }), name: t('routing.settings.enable') } : undefined}
       status={!settings && !error ? <DelayedWait as="span" label={t('routing.settings.loading')}><span className="rm-skel" /></DelayedWait> : undefined} />
     {error && <p className="rm-state rm-strong" role="status">{error}{!settings && <> <Button className="btn btn-quiet rt-load-retry"

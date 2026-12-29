@@ -167,7 +167,9 @@ export function VoiceSettings({ source, t, focusReply }: { focusReply?: boolean;
         <div id="call-reply-key" tabIndex={-1} ref={reply} aria-label={t('apiKeys.call.title')} role="group"
           onFocus={() => setReplyFocused(true)} onBlur={() => setReplyFocused(false)}
           style={focusReply || replyFocused ? { outline: 'var(--ring-width) solid var(--line-focus)', outlineOffset: 'var(--ring-inset)', borderRadius: 'var(--r-m)' } : undefined}>
-          <OpenRouterSettings call source={source.keys} keys={keys} refresh={keyPage.refresh} t={t} />
+          <section className="nf-section"><div className="nf-card">
+            <OpenRouterSettings call source={source.keys} keys={keys} refresh={keyPage.refresh} t={t} />
+          </div></section>
         </div>
       </>}
       {/* 終わったチャンネルの通話を「この PC › 通話の記録」のページに残すか（web/call/pages.mjs・core/call/pages.mjs） */}

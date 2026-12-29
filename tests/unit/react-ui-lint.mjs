@@ -82,6 +82,8 @@ function webSources(directory) {
     .filter(authored).sort();
 }
 
+/** 設定の 1 行になる部品。item を必ず書く */
+const ROWS = new Set(['SettingRow', 'AiChoiceRow']);
 const SCREEN_DIRS = ['web/ui/frame/settings/', 'web/ui/data-location/'];
 
 /** 式が取りうる文字列（三項の両側も）。読めない式は null */
@@ -107,11 +109,16 @@ function settingVisitor(file, tree, used, problems) {
     }
   };
   return node => {
-    if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.tagName.getText() === 'SettingRow') {
+    if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && ROWS.has(node.tagName.getText())) {
       const item = node.attributes.properties.find(property => ts.isJsxAttribute(property) && property.name.getText() === 'item');
       const values = item ? literals(item.initializer) : null;
       if (values) names(node, values);
       else if (screen) problems.push({ rule: 'setting-shows-row', file, line: at(node), message: '設定の行が欄を指していない。item="設定のキーか項目の名前" を文字列で書く' });
+    }
+    // 節の item は任意（中の行がそれぞれ持つ）。書いてあれば名前を確かめる
+    if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.tagName.getText() === 'SettingSection') {
+      const item = node.attributes.properties.find(property => ts.isJsxAttribute(property) && property.name.getText() === 'item');
+      if (item) names(node, literals(item.initializer) ?? []);
     }
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'shows') {
       const values = literals(node.arguments[0]);
@@ -127,6 +134,7 @@ function checkSettingDetector(t) {
   };
   const cases = [
     ['item の無い行は落ちる', () => found('const a = <SettingRow label="x" />;').includes('setting-shows-row')],
+    ['item の無い「使う AI」の行は落ちる', () => found('const a = <AiChoiceRow label="x" />;').includes('setting-shows-row')],
     ['読めない式の item は落ちる', () => found('const a = <SettingRow item={name} label="x" />;').includes('setting-shows-row')],
     ['欄の無い名前は落ちる', () => found('const a = <SettingRow item="planted.name" label="x" />;').includes('setting-shows-name')],
     ['欄の無い shows() は落ちる', () => found("const a = shows('planted.name');").includes('setting-shows-name')],

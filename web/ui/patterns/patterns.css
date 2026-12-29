@@ -34,45 +34,42 @@
   min-width: 0;
 }
 
-.setting-row-label {
-  display: block;
-  color: var(--ink);
-  overflow-wrap: anywhere;
+.setting-row-name {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
 }
 
-.setting-row-note {
-  display: block;
-  font-size: var(--fs-meta);
-  color: var(--ink-weak);
+.setting-row-label {
+  min-width: 0;
+  color: var(--ink);
   overflow-wrap: anywhere;
 }
 
 .setting-row-desc {
   display: block;
-  font-size: var(--fs-meta);
+  font-size: var(--fs-s);
+  line-height: 1.5;
   color: var(--ink-weak);
   overflow-wrap: anywhere;
+}
+
+.setting-row-desc.setting-row-strong {
+  color: var(--ink-strong);
+  font-weight: 600;
+}
+
+.setting-row.setting-row-sub {
+  padding-left: 20px;
 }
 
 .setting-row-actions {
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: var(--sp-3);
+  gap: var(--sp-2);
   max-width: 100%;
-}
-
-.setting-row.setting-row-inherited .setting-row-label {
-  color: var(--ink-weak);
-}
-
-.setting-row.setting-row-inherited .setting-row-actions > :not(.setting-row-reset) {
-  opacity: .55;
-  transition: opacity var(--dur-fast) var(--ease-out);
-}
-
-.setting-row.setting-row-inherited:is(:hover, :focus-within) .setting-row-actions > * {
-  opacity: 1;
 }
 
 .setting-row.setting-row-locked .setting-row-actions > * {
@@ -96,6 +93,157 @@
   stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+@media (max-width: 700px) {
+  .setting-row {
+    min-height: 56px;
+  }
+
+  .setting-row-label {
+    font-size: var(--fs-target);
+  }
+
+  .setting-row-desc {
+    font-size: var(--fs-meta);
+  }
+
+  .setting-row.setting-row-wide {
+    flex-wrap: wrap;
+    gap: 0 var(--sp-3);
+    padding-block: var(--sp-2);
+  }
+
+  .setting-row-wide > .setting-row-info {
+    flex: 1 1 100%;
+  }
+
+  .setting-row-wide > .setting-row-actions {
+    flex: 1 1 100%;
+    justify-content: space-between;
+  }
+
+  .setting-row-wide > .setting-row-actions > :is(select, .ak-selbtn, .seg) {
+    flex: 1;
+    width: auto;
+    max-width: none;
+  }
+
+  .setting-row-wide > .setting-row-actions > .seg > * {
+    flex: 1;
+    padding-inline: 4px;
+  }
+
+  .setting-row-reset.btn-icon {
+    width: 40px;
+    height: 40px;
+  }
+}
+
+/* ---- HelpTip ---- */
+.help-tip {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--ink-weak);
+  cursor: help;
+  opacity: .75;
+  transition: opacity var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+
+.help-tip:is(:hover, :focus-visible) {
+  background: var(--surface-2);
+  color: var(--ink);
+  opacity: 1;
+}
+
+.help-tip .i {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+@media (max-width: 700px), (pointer: coarse) {
+  .help-tip {
+    width: 40px;
+    height: 40px;
+    margin-block: -8px;
+    margin-left: -6px;
+  }
+
+  .help-tip .i {
+    width: 16px;
+    height: 16px;
+  }
+}
+
+/* ---- SettingSection ---- */
+.setting-section {
+  margin-top: 18px;
+}
+
+.setting-section + .setting-section {
+  margin-top: 28px;
+}
+
+.setting-section-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  min-width: 0;
+}
+
+.setting-section-head > h4 {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--fs-s);
+  font-weight: 600;
+  color: var(--ink-strong);
+  overflow-wrap: anywhere;
+}
+
+.setting-section-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+@media (max-width: 700px) {
+  .setting-section-head > h4 {
+    font-size: var(--fs-meta);
+  }
+}
+
+/* ---- AiChoiceRow ---- */
+.ai-choice-btn {
+  justify-content: space-between;
+  min-width: 176px;
+  max-width: 300px;
+}
+
+.ai-choice-btn:disabled {
+  cursor: default;
+}
+
+.ai-choice-btn > .ak-seltxt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-choice-form {
+  padding-bottom: var(--sp-3);
 }
 
 /* ---- ScopeHeaderBar ---- */

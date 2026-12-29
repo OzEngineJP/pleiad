@@ -75,14 +75,14 @@ test('device settings read on entry and preserve resident, appearance, computer 
   const list = await screen.findByRole('list', { name: 'settings.computer.allowedTitle' }, { timeout: 5000 });
   within(list).getAllByRole('button').forEach(button => fireEvent.click(button));
   await waitFor(() => expect(within(list).queryAllByRole('listitem')).toHaveLength(0));
-  expect(await screen.findByRole('radio', { name: /OpenRouter/ })).toBeDefined();
+  expect(await screen.findByRole('button', { name: /^apiKeys\.computer\.title:/ })).toBeDefined();
   route('voice');
   const language = await screen.findByRole('combobox', { name: 'voice.settings.models.language' });
   const voices = screen.getByRole('combobox', { name: 'voice.settings.models.voice' });
   expect(within(voices).getAllByRole('option')).toHaveLength(10);
   expect(screen.getByRole('link', { name: 'voice.settings.models.restrictions' }).getAttribute('href')).toContain('LICENSE#L174');
   const reply = await screen.findByRole('group', { name: 'apiKeys.call.title' });
-  expect(within(reply).getByRole('radio', { name: /OpenRouter/ })).toBeDefined();
+  expect(within(reply).getByRole('button', { name: /^apiKeys\.choice\.label:/ })).toBeDefined();
   const notice = reply.previousElementSibling!;
   expect(notice.textContent).toContain('⚠');
   expect(notice.textContent).toContain('apiKeys.call.missing');

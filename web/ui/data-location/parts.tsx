@@ -5,7 +5,7 @@ import { Button } from '../components/Button';
 import { Glyph } from '../components/Glyph';
 import { DeviceIcon } from '../frame/settings/DeviceIcon';
 import { GearIcon, PagesIcon, SettingsIcon } from '../frame/icons';
-import { formatJaSpacing } from '../patterns/SettingRow';
+import { formatJaSpacing } from '../patterns/jaSpacing';
 import type { DataLocation } from './location';
 import type { Contents, DataLocationState, Place } from './model';
 
