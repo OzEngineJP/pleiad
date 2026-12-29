@@ -126,7 +126,11 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
       if (at.details.has(id) || at.removed.has(id)) continue;
       const connection = connectionOf(id);
       if (!connection) continue;
-      const entry = { connection, list: createList?.({ window: { active: () => false, keep: () => keep(id) } }), rows: new Map(), bots: [] };
+      const entry = { connection, rows: new Map(), bots: [] };
+      entry.list = createList?.({ window: {
+        active: () => false, pageSize: () => 500,
+        keep: () => entry.target ? [...keep(id), entry.target] : keep(id),
+      } });
       at.details.set(id, entry);
       if (!entry.list) continue;
       const active = () => at === now && at.details.get(id) === entry && connection.state === 'ready';
@@ -136,7 +140,9 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
         try {
           prepare?.(id);
           const args = entry.list.args();
-          const reply = await connection.command('listSessions', { ...args, workspaceId: at.workspace }, { bulk: true });
+          const reply = await connection.command('listSessions', {
+            ...args, window: args.window, listed: true, workspaceId: at.workspace,
+          }, { bulk: true });
           if (!active()) return;
           const rows = entry.list.apply(reply, args);
           entry.failed = false;
@@ -145,7 +151,7 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
           shapes = new WeakMap();
           seen = {};
           changed();
-        } catch { entry.failed = true; }
+        } catch { entry.failed = true; entry.list.holdExternal(); }
       };
       const schedule = () => {
         clearTimeout(entry.timer);
@@ -186,8 +192,14 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
     : [...at.details].filter(([, entry]) => entry.connection.state === 'ready' && !entry.done);
   async function more() {
     const at = now;
-    if (!at || at.loading) return;
+    if (!at || at.loading || !visible()) return;
     at.loading = true;
+    for (const entry of at.details.values()) {
+      if (entry.pending) await entry.pending;
+      if (!entry.list?.moreRows() || at !== now) continue;
+      entry.list.widenExternal();
+      await entry.load();
+    }
     await Promise.all(remaining(at).map(async ([id, entry]) => {
       try {
         const cursor = entry.cursor ?? [at.boundary + 1, id, '0'];
@@ -331,7 +343,8 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
 
   return {
     sync, more,
-    hasOlder: () => Boolean(remaining(now).length),
+    hasOlder: () => Boolean(now && now.workspace === workspaceId() &&
+      (remaining(now).length || [...now.details.values()].some(e => e.list?.moreRows()))),
     loadingOlder: () => Boolean(now?.loading),
     botSessions: hostId => now?.workspace === workspaceId() ? now?.details.get(hostId)?.bots ?? [] : [],
     show() {
@@ -340,7 +353,15 @@ export function createOtherRows({ stores, hosts, connectionOf, workspaceId, work
         if (entry.dirty || entry.kept !== keep(id)[0]) entry.load?.();
       }
     },
-    retry: hostId => now?.details.get(hostId)?.load?.(),
+    async retry(hostId, id) {
+      const entry = now?.details.get(hostId);
+      if (!entry?.load) return;
+      if (entry.pending) await entry.pending;
+      if (!entry.failed && entry.rows.has(id)) return;
+      // 検索などでまだ読んでいないページの行を押したときは、その会話も指定する。
+      entry.target = id;
+      try { await entry.load(); } finally { entry.target = null; }
+    },
     detail: (hostId, id) => now?.workspace === workspaceId() && !now?.details.get(hostId)?.failed ? now?.details.get(hostId)?.rows.get(id) : null,
     /** 脇に出す行と、つながっていないホスト・版が古くて読めないホスト。変わらなければ同じ物を返す */
     view: current,
