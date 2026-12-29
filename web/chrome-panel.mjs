@@ -44,8 +44,11 @@ export { createWindowTable };
  * @param menuItems (会話の id) → ⋮ の先頭に足す行（リモートの端末の「PC で操作する」など）
  * @param openConversation (会話の id) → ⋮「会話を開く」（子の会話を映しているとき）
  */
-export function setupChromePanel({ operations, mountSurface, mountPhoneInputSheet, preview, session = () => null, windows = createWindowTable(),
+export function setupChromePanel({ operations, hostOfSession = () => null, mountSurface, mountPhoneInputSheet, preview, session = () => null, windows = createWindowTable(),
   canOperateHere = () => false, operateHere = null, menuItems = () => [], openConversation = null } = {}) {
+  // 停止の時点では同じ番号の別ホストへ移っていることがある。開いた接続を最後まで使う。
+  let hostId = null;
+  const destination = () => hostId ? { hostId } : {};
   let unifiedHeader = null; const tabListeners = new Set();
   let unifiedInput = null, inputOptions = null;   // 映像からの入力（useInput。web/screencast-frame.mjs の createScreencastInput）
   let root = null, parts = null, sessionId = null, owner = null, state = null, frameMeta = null, video = { lag: false, stale: false }, ended = false, connecting = false, observer = null, lastBox = null, resizeTimer = 0;
@@ -68,8 +71,8 @@ export function setupChromePanel({ operations, mountSurface, mountPhoneInputShee
     const screen = part('screen'), img = part('frame');
     if (unifiedHeader) { node.classList.add('bu-panel'); node.prepend(unifiedHeader); }
     const sink = createFrameSink({ img,
-      onAck: seq => { if (sessionId) operations.acknowledgeScreencast({ sessionId, source: 'chrome', seq }).catch(() => {}); },
-      onMark: seq => { if (sessionId) operations.acknowledgeScreencast({ sessionId, source: 'chrome', seq, mark: true }).catch(() => {}); } });
+      onAck: seq => { if (sessionId) operations.acknowledgeScreencast({ ...destination(), sessionId, source: 'chrome', seq }).catch(() => {}); },
+      onMark: seq => { if (sessionId) operations.acknowledgeScreencast({ ...destination(), sessionId, source: 'chrome', seq, mark: true }).catch(() => {}); } });
     const fit = metadata => {
       // 映像の箱を窓の縦横比に合わせる（余白のない映像にする）。最初のフレームと、窓の形が変わったときだけ
       const w = Number(metadata?.deviceWidth), h = Number(metadata?.deviceHeight);
@@ -96,14 +99,14 @@ export function setupChromePanel({ operations, mountSurface, mountPhoneInputShee
       viewOnly: () => inputOptions.viewOnly?.() === true, onBlocked: () => inputOptions.onBlocked?.(),
       send: input => {
         const id = sessionId;
-        if (!id || ended) return Promise.reject(new Error(t('browser.chromeWindow.inputFailed')));
+        if (!id || ended || pagePaused || hostId !== hostOfSession(id) || !parts.sink.frame) return Promise.reject(new Error(t('browser.chromeWindow.inputFailed')));
         // サーバーが「見るだけ」と断った（引き継ぎ・AI への返しが入れ違った）ときは、エラーにせず [引き継ぐ] を強調するだけ
-        return operations.inputScreencast({ sessionId: id, source: 'chrome', tabId: state?.tabId ?? undefined, input })
+        return operations.inputScreencast({ ...destination(), sessionId: id, source: 'chrome', tabId: state?.tabId ?? undefined, input })
           .catch(error => { if (error?.code === 'view-only') { if (inputOptions.onRefused) inputOptions.onRefused(state?.tabId ?? null); else inputOptions.onBlocked?.(); return null; } throw error; });
       },
       openLink: url => {
         const id = sessionId;
-        if (id) return operations.navigate({ sessionId: id, targetId: state?.tabId ?? undefined, action: 'navigate', input: url }).catch(() => {});
+        if (id) return operations.navigate({ ...destination(), sessionId: id, targetId: state?.tabId ?? undefined, action: 'navigate', input: url }).catch(() => {});
         return Promise.resolve();
       },
       onError: error => notify(error?.message || t('browser.chromeWindow.inputFailed')) });
@@ -125,11 +128,12 @@ export function setupChromePanel({ operations, mountSurface, mountPhoneInputShee
     if (!parts || !isOpen() || !id || id === sessionId) return;
     watchGeneration++; pinGeneration++; pendingTab = null; pinRequest = null;
     const old = sessionId;
-    if (old && !pagePaused) operations.stopScreencast({ sessionId: old, source: 'chrome' }).catch(() => {});
+    if (old && !pagePaused) operations.stopScreencast({ ...destination(), sessionId: old, source: 'chrome' }).catch(() => {});
     pagePaused = false;   // 新しい会話の映像は受ける（端末内のページを置くなら browser-unify がまた mountPage する）
-    startFade();   // 前の絵を重ね、新しい会話の絵が来たら溶かす
+    endFade();   // 別の会話に前の映像を重ねない
     clearTimeout(holdTimer);
     hold = null; lastShown = undefined; endFrameWait();
+    hostId = hostOfSession(id);
     sessionId = id; state = null; frameMeta = null; ended = false;
     parts.sink.reset(); unifiedInput?.reset();
     connecting = !pagePaused && windows.has(id);
@@ -220,7 +224,7 @@ export function setupChromePanel({ operations, mountSurface, mountPhoneInputShee
     connecting = true;
     // 映像の高さは窓の形で決まる（箱は映像の縦横比に合わせる）ので、高さで縛らないよう、画面の高さまで許す
     let result;
-    try { result = await operations.startScreencast({
+    try { result = await operations.startScreencast({ ...destination(),
       sessionId:id, source: 'chrome',
       width: Math.round(box.width) || 480, height: Math.max(Math.round(box.height), Math.round(window.innerHeight * 0.9)) || 320,
       scale: window.devicePixelRatio || 1,
@@ -246,7 +250,7 @@ export function setupChromePanel({ operations, mountSurface, mountPhoneInputShee
     const pin = { request, generation, sessionId:id, tabId };
     pinRequest = pin;
     inFlightPins.add(pin);
-    return operations.pinWindow({ sessionId: id, windowId, tabId }).then(result => {
+    return operations.pinWindow({ ...destination(), sessionId: id, windowId, tabId }).then(result => {
       if (!livePin(pin)) return;
       // 前の要求の応答も、より新しいサーバー状態なら保存する。表示の選択とは別に持つ。
       const changed = acceptState(result?.state);
@@ -305,8 +309,8 @@ export function setupChromePanel({ operations, mountSurface, mountPhoneInputShee
     clearTimeout(resizeTimer); clearTimeout(holdTimer);
     hold = null; lastShown = undefined;
     endFade(); endFrameWait(); setSkeleton(false);
-    if (sessionId && !pagePaused) operations.stopScreencast({ sessionId, source: 'chrome' }).catch(() => {});
-    sessionId = null; owner = null; state = null; frameMeta = null; ended = false; connecting = false; lastBox = null; pagePaused = false; pendingTab = null;
+    if (sessionId && !pagePaused) operations.stopScreencast({ ...destination(), sessionId, source: 'chrome' }).catch(() => {});
+    hostId = null; sessionId = null; owner = null; state = null; frameMeta = null; ended = false; connecting = false; lastBox = null; pagePaused = false; pendingTab = null;
     // 映像の最後のコマは消さない（閉じる動きの間もパネルに残す。開くときは show が消す）
     unifiedInput?.reset();
   }
@@ -316,7 +320,7 @@ export function setupChromePanel({ operations, mountSurface, mountPhoneInputShee
     if (!parts) { parts = build(); root = parts.node; }
     if (sessionId && sessionId !== id) stopWatching();
     if (pendingTab?.sessionId !== id) pendingTab = null;   // 開く前にタブの列で選んだタブは残す（start が固定する）
-    owner = session(); sessionId = id; state = null; frameMeta = null; ended = false;
+    owner = session(); hostId = hostOfSession(id); sessionId = id; state = null; frameMeta = null; ended = false;
     hold = null; lastShown = undefined;
     clearTimeout(holdTimer); endFade();
     parts.sink.reset(); ensureInput(); unifiedInput?.reset();
@@ -334,7 +338,8 @@ export function setupChromePanel({ operations, mountSurface, mountPhoneInputShee
     const current = session();
     const id = target ?? current;
     if (!id || (!unifiedHeader && !windows.has(id))) return;
-    if (isOpen() && owner === current) {
+    if (isOpen() && hostId !== hostOfSession(sessionId)) stopWatching();
+    if (isOpen() && owner === current && sessionId) {
       // 同じ会話のパネルが開いていて、別の会話を指したら映す会話だけ替える
       if (target != null && target !== sessionId) { retarget(target); return; }
       // 映像をもう見ているなら（選んでいるタブをもう一度押した）、映像を最初からにしない（子を映していればそのまま）
@@ -365,6 +370,7 @@ export function setupChromePanel({ operations, mountSurface, mountPhoneInputShee
 
   return {
     open, toggle, close, isOpen,
+    get hostId() { return hostId; },
     dispose() {
       if (isOpen()) close();
       else stopWatching();
@@ -479,7 +485,7 @@ export function setupChromePanel({ operations, mountSurface, mountPhoneInputShee
           watchGeneration++; connecting = false;
           pagePaused = true;
           clearTimeout(resizeTimer);
-          operations.stopScreencast({ sessionId, source: 'chrome' }).catch(() => {});
+          operations.stopScreencast({ ...destination(), sessionId, source: 'chrome' }).catch(() => {});
         }
         paintSurface();
         return;
@@ -530,10 +536,10 @@ export function setupChromePanel({ operations, mountSurface, mountPhoneInputShee
     },
     /** WS の screencast メッセージ（source: 'chrome'）。ほかは無視 */
     onMessage(message) {
-      if (message.source !== 'chrome' || !isOpen() || message.sessionId !== sessionId) return;
+      if (message.source !== 'chrome' || pagePaused || !isOpen() || message.sessionId !== sessionId) return;
       if (message.type === 'frame' && typeof message.data === 'string' && hold) {
         // 閉じたウィンドウを薄く残している間は、新しい絵を映さない（届いたことだけ返して、次を止めない）
-        operations.acknowledgeScreencast({ sessionId, source: 'chrome', seq: message.seq }).catch(() => {});
+        operations.acknowledgeScreencast({ ...destination(), sessionId, source: 'chrome', seq: message.seq }).catch(() => {});
       }
       else if (message.type === 'frame' && typeof message.data === 'string') { if (frameWait && frameWait.sessionId === sessionId && (message.tabId == null || message.tabId === frameWait.tabId)) endFrameWait(); fadeOutGhost(); frameMeta = message.metadata ?? null; parts.fit(message.metadata); parts.sink.push(message); ended = false; connecting = false; paint(); for (const listener of tabListeners) listener({ type:'frame', tabId: message.tabId }); }
       else if (message.type === 'mark') parts.sink.push(message);

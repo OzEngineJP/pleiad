@@ -164,7 +164,13 @@ export function wireHosts({ protocolVersion }) {
           }).catch(() => {});
           const instance = connection.ready?.hostInstance;
           if (instance) app.approvals?.connectHost?.(hostId, instance);
-          app.hostStartup?.hostCapabilities?.(null, hostId).catch(() => {});
+          app.hostStartup?.hostCapabilities?.(caps => {
+            if (scope !== workspace || epoch !== opened) return;
+            app.conversationPanels?.browserHostChanged(hostId, null);
+            if (caps?.chromeWindow) connection.command('chromeStatus').then(status => {
+              if (scope === workspace && epoch === opened) app.conversationPanels?.browserHostChanged(hostId, status?.state);
+            }).catch(() => {});
+          }, hostId).catch(() => {});
           // つなぎ直したホストのエージェントの一覧は読み直す（入れた・直したエージェントを入力欄に出す。web/host-agents.mjs）
           app.hostAgents?.forget(hostId);
           app.openRemote?.retry(hostId);
@@ -179,6 +185,7 @@ export function wireHosts({ protocolVersion }) {
           app.channelsUi?.hostReady(hostId);
         } else if (state !== 'ready' && prevState === 'ready') {
           epoch++;
+          app.conversationPanels?.browserHostChanged(hostId, null, true);
           app.approvals?.disconnectHost?.(hostId);
           // 口が切れたホストの稼働状況は残さない（ワークスペースの切り替えでも ready → 接続し直しになる）
           app.hostActivity?.drop(hostId);
@@ -292,6 +299,8 @@ export function handleOtherHostSessionEvent(ev, sourceHost) {
 /** 手元以外のホストの口から届いたフレーム。ready は口の中で処理済みで、手元の画面のリロードや設定の上書きを起こさない */
 export function onRemoteHostMessage(hostId, m) {
   if (!m || m.kind === 'ready') return;
+  // 映像の持ち主は受信した接続で決める。映像自身から会話の所属を登録しない。
+  if (m.kind === 'screencast' && m.source === 'chrome') return app.panels?.onEvent(m, hostId);
   if (m.kind === 'event') {
     const ev = m.event;
     if (!ev) return;
@@ -306,6 +315,7 @@ export function onRemoteHostMessage(hostId, m) {
       if (ev.status?.rowsNotice?.destinations?.length) void app.sessionSidebar?.carryNotice();
       return;
     }
+    if (ev.type === 'chromeBrowser') return app.conversationPanels?.browserHostChanged(hostId, ev.state);
     if (ev.type === 'agentTaskChanged') return app.cards.receiveTaskSettings(ev, hostId);
     if (ev.type === 'title' && ev.sessionId) {
       const current = app.hostRouter?.currentHostId === hostId && app.state?.current === ev.sessionId;

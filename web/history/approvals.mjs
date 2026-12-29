@@ -24,8 +24,8 @@ export function createApprovalPresentation(dependencies) {
     isRunningHere,
     openConversation,
     openTask: id => openWork('t:' + id),
-    openBrowserScreen: (id, tabId) => dependencies.panels.openBrowserScreen(id, { follow: true, tabId }),
-    takeOverOnDevice: (id, tabId) => dependencies.panels.takeOverOnDevice(id, { tabId }),
+    openBrowserScreen: (id, tabId, hostId) => dependencies.panels.openBrowserScreen(id, { follow: true, tabId, hostId }),
+    takeOverOnDevice: (id, tabId, hostId) => dependencies.panels.takeOverOnDevice(id, { tabId, hostId }),
     connectionGeneration: () => transport.generation,
     recordWaiting: entry => { if (!runtime?.conversationOnly) slowClient.recordWaiting(entry); },
   });

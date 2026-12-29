@@ -131,7 +131,8 @@ export function windowTab(tab, label, { chrome = false, sessionId = null, hostOf
   if (!tab) return null;
   if (isVideo(tab)) {
     const target = tab.chromeId ?? tab.targetId, session = tab.sessionId ?? sessionId;
-    if (!chrome || target == null || typeof session !== 'string' || !session) return null;
+    // 映像の別窓の中継はまだ会話番号だけで識別する。別ホストの映像は右パネルに留める。
+    if (!chrome || hostOf(session) || target == null || typeof session !== 'string' || !session) return null;
     return { kind: 'chrome', url: String(tab.url ?? ''), title: label(tab) || '', sessionId: session, target: String(target) };
   }
   // Chrome のタブとつないだ端末内のページ（ページで表示中）は、閉じると Chrome のタブも閉じるので持ち出さない（前と同じ）
