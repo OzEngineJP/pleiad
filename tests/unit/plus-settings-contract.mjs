@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {
-  contractCategories, externalUrl, isSettingsEntryId, loadPlusSettingsContract, plusEntryCategory,
+  contractCategories, currentSectionPath, externalUrl, isSettingsEntryId, loadPlusSettingsContract, plusEntryCategory,
   plusSectionEntryId, settingsBodyUrl, startupSettingsEntry, validSettingsEntries,
   workspaceHostsEntryPath,
 } from '../../web/plus-settings-contract.mjs';
@@ -114,7 +114,7 @@ export default async function (t) {
   assert.equal(normal.value.release, release);
   assert.deepEqual(normal.value.entries.map(item => item.id), ['plus-account', 'plus-billing', 'plus-organization', 'operator-accounts']);
   assert.deepEqual(normal.value.entries.map(item => item.group), ['plus', 'plus', 'plus', 'operator']);
-  assert.deepEqual(calls, [{ session: sessionValue.account, tenant: workspace, locale: 'en', categories: contractCategories }]);
+  assert.deepEqual(calls, [{ session: sessionValue.account, tenant: workspace, locale: 'en', categories: contractCategories, layout: 2 }]);
   assert.deepEqual(contractCategories, ['general', 'agents', 'plugins', 'secrets', 'hosts', 'account', 'workspace']);
   const root = { nodeName: 'DIV' };
   const context = { signal: new AbortController().signal, close() {} };
@@ -128,7 +128,7 @@ export default async function (t) {
   calls.length = 0;
   const noTenant = await load(session(), fake);
   assert.equal(noTenant.value.entries.length, 4);
-  assert.deepEqual(calls, [{ session: session().account, tenant: null, locale: 'ja', categories: contractCategories }]);
+  assert.deepEqual(calls, [{ session: session().account, tenant: null, locale: 'ja', categories: contractCategories, layout: 2 }]);
   t.ok('ワークスペースが無いとき tenant は null、locale の既定は ja', true);
 
   // 読み込めない・形が合わない
@@ -288,6 +288,67 @@ export default async function (t) {
     sections: Array.from({ length: 30 }, (_, index) => ({ id: `sec-${index}`, label: `S${index}` })),
   }])[0].sections.length, 16);
   t.ok('category（account/workspace、group: plus のみ）と sections（{id,label}・重複と不正を除外・最大 16）を検査して残す', true);
+
+  // layout: 2（1 節 = 1 ページ）: 節のタブと、検索に載せる欄は、この出し方の項目だけが持つ
+  const pagedSections = [
+    { id: 'overview', label: '概要' },
+    { id: 'billing', label: '料金', tabs: [{ id: 'usage', label: ' 使用量 ' }, { id: 'pay', label: '支払い' }, { id: 'pay', label: '重複' }, { id: 'Bad!', label: '不正' }, { id: 'storage', label: 'ストレージ' }] },
+    { id: 'members', label: 'メンバー', tabs: 'invalid' },
+  ];
+  const fields = [
+    { label: ' 名前 ', section: 'overview' }, { label: '請求先のメール', section: 'billing', tab: 'pay', words: ' 領収書 ' },
+    { label: '無い節', section: 'none' }, { label: '無いタブ', section: 'billing', tab: 'none' }, { label: 'タブの無い節のタブ', section: 'overview', tab: 'pay' },
+    { label: ' ', section: 'overview' }, null, { section: 'overview' },
+  ];
+  const [paged] = validSettingsEntries([{ id: 'plus-workspace', group: 'plus', label: 'W', category: 'workspace', layout: 2, sections: pagedSections, fields }]);
+  assert.deepEqual(paged, {
+    id: 'plus-workspace', group: 'plus', label: 'W', category: 'workspace', layout: 2,
+    sections: [{ id: 'overview', label: '概要' },
+      { id: 'billing', label: '料金', tabs: [{ id: 'usage', label: '使用量' }, { id: 'pay', label: '支払い' }, { id: 'storage', label: 'ストレージ' }] },
+      { id: 'members', label: 'メンバー' }],
+    fields: [{ label: '名前', section: 'overview' }, { label: '請求先のメール', section: 'billing', tab: 'pay', words: '領収書' }],
+  });
+  assert.deepEqual(validSettingsEntries([
+    { id: 'plus-workspace', group: 'plus', label: 'W', sections: pagedSections, fields },
+    { id: 'plus-account', group: 'plus', label: 'A', layout: 3, sections: [{ id: 'profile', label: 'P' }] },
+    { id: 'plus-other', group: 'plus', label: 'O', layout: 2, fields },
+  ]), [
+    { id: 'plus-workspace', group: 'plus', label: 'W', sections: [{ id: 'overview', label: '概要' }, { id: 'billing', label: '料金' }, { id: 'members', label: 'メンバー' }] },
+    { id: 'plus-account', group: 'plus', label: 'A', sections: [{ id: 'profile', label: 'P' }] },
+    { id: 'plus-other', group: 'plus', label: 'O' },
+  ]);
+  t.ok('layout: 2 の項目は節のタブ・検索の欄を検査して残し、無い場所を指す欄は捨てる。layout の無い・知らない版の項目は今までの形のまま', true);
+
+  assert.deepEqual(currentSectionPath(['usage'], paged), ['billing', 'usage']);
+  assert.deepEqual(currentSectionPath(['storage', 'files'], paged), ['billing', 'storage', 'files']);
+  assert.deepEqual(currentSectionPath(['admin'], paged), ['overview']);
+  for (const path of [[], ['overview'], ['billing', 'pay'], ['none']]) assert.deepEqual(currentSectionPath(path, paged), path);
+  assert.deepEqual(currentSectionPath(['usage'], { sections: [{ id: 'billing' }] }), ['usage']);
+  t.ok('前の節の道筋（使用量・ストレージ・管理）は layout: 2 のときだけ今の節・タブへ読み替える', true);
+
+  const openPaged = (section, kind = 'organization', entry = paged) => plusSectionEntryId([entry], section, kind);
+  const tabsOnly = (...names) => ({ ...paged, sections: [{ id: 'billing', label: '料金', ...(names.length && { tabs: names.map(id => ({ id, label: id })) }) }] });
+  assert.equal(openPaged('organization'), 'plus-workspace/overview');
+  assert.equal(openPaged('billing'), 'plus-workspace/billing/usage');
+  assert.equal(openPaged('payment'), 'plus-workspace/billing/pay');
+  assert.equal(openPaged('storage'), 'plus-workspace/billing/storage');
+  assert.equal(openPaged('payment', 'personal', tabsOnly('usage')), 'plus-workspace/billing/usage');
+  assert.equal(openPaged('billing', 'personal', tabsOnly()), 'plus-workspace/billing');
+  assert.equal(openPaged('storage', 'personal', tabsOnly('usage')), null);
+  assert.equal(openPaged('storage', 'personal', tabsOnly()), null);
+  assert.equal(openPaged('payment', null), null);
+  assert.equal(openPaged('billing', 'personal', { ...paged, sections: [{ id: 'overview', label: '概要' }] }), null);
+  t.ok('layout: 2 では、請求は使用量・支払いは支払い・ストレージはストレージのタブを開く。見られないストレージは開かない', true);
+  assert.equal(plusSectionEntryId(['plus-billing'], 'payment', 'personal'), 'plus-billing');
+  assert.equal(plusSectionEntryId(['plus-organization-billing'], 'payment', 'organization'), 'plus-organization-billing');
+  assert.equal(plusSectionEntryId([{ id: 'plus-workspace', sections: [{ id: 'usage' }] }], 'payment', 'personal'), 'plus-workspace/usage');
+  t.ok('支払いは、分かれていない Plus では請求と同じ所を開く', true);
+  const pagedAt = search => startupSettingsEntry([paged], { pathname: '/settings/billing', search }, tenants)?.id;
+  assert.equal(pagedAt('?tenant=tenant-org&tab=pay'), 'plus-workspace/billing/pay');
+  assert.equal(pagedAt('?tenant=tenant-org&tab=other'), 'plus-workspace/billing/usage');
+  assert.equal(pagedAt('?tenant=tenant-org'), 'plus-workspace/billing/usage');
+  assert.equal(at('/settings/billing', '?tenant=tenant-org&tab=pay').id, 'plus-organization-billing');
+  t.ok('/settings/billing の tab=pay は支払いのタブを開き、知らない tab は使用量を開く', true);
 
   // group: 'plus' の振り分け: 新しいバンドルは category、古いバンドルは ID からアカウント／ワークスペースへ振り分ける
   assert.equal(plusEntryCategory({ id: 'plus-account', group: 'plus', category: 'account' }), 'account');

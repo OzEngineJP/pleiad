@@ -3,6 +3,7 @@ import { t } from '../../../../i18n.mjs';
 import { Button } from '../../../components/Button';
 import { scopedReset } from '../../../patterns/SettingRow';
 import { SettingSection } from '../../../patterns/SettingSection';
+import { shortPath } from './DocPeek';
 // i18n-dynamic: hooks.matrix.runAria
 import { agentName, rememberAgentNames } from '../../../../agent-brands.mjs';
 import { freshAgents } from '../../../../context-matrix.mjs';
@@ -101,9 +102,6 @@ function PleiadHookDetails({ hook, source, run, onChanged }: {
 type ScanEntry = Record<string, any> & { id: string; path: string; agent: string };
 type ScanFile = { path: string; agent: string; status?: string; partial?: boolean; error?: string; allOff?: boolean; revision?: string };
 type HookScan = { entries?: ScanEntry[]; files?: ScanFile[]; order?: string[] } | null;
-
-/** 設定ファイルの場所を短く見せる（ホームは ~） */
-const shortPath = (p: string) => String(p ?? '').replace(/^[A-Za-z]:[\\/]Users[\\/][^\\/]+/, '~').replace(/^\/(?:Users|home)\/[^/]+/, '~');
 
 /** エージェントの設定にある Hook の中身（出どころ・定義・編集・削除）。旧画面と同じ部品を 1 つの場所に置く */
 function OwnPeek({ entry, onEdit, onDelete, onToggle }: {

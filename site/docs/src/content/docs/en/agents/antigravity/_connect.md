@@ -5,7 +5,7 @@
 
 1. Install the Antigravity CLI (`agy`) ([install guide](https://antigravity.google/docs/cli/install/)).
    - Pleiad runs `agy acp`, so `agy` must be version 1.5.15 or later. If yours is older, run `agy update` in a terminal.
-2. In Pleiad, open Settings › "Agents" and press "Recheck status" on the Antigravity row.
+2. In Pleiad, open Settings › "Connections" and press "Recheck status" on the Antigravity row.
    - On Windows, the installer places `agy` under `%LOCALAPPDATA%\agy\bin`, then `agy install` updates PATH. If Pleiad does not find it, press "Recheck status" or restart Pleiad.
 3. Open "Connections" and press "Sign in" on "CLI sign-in". Sign in to your Google account in the browser that opens.
 4. "CLI sign-in" switches back to "Signed in" automatically when it finishes.

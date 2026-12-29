@@ -13,6 +13,7 @@ import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 import { startFakeOpenRouter } from '../lib/fake-openrouter.mjs';
 import { startFakeCompatApi } from '../lib/fake-compat-api.mjs';
+import { openSettingsPage } from '../lib/settings-page.mjs';
 import { createSecretStore, plainCipher } from '../../core/secret-store.mjs';
 
 const require = createRequire(import.meta.url);
@@ -103,19 +104,9 @@ try {
     await settings.click();
     await page.locator('#settingsView').waitFor({ state: 'visible' });
   }
-  const tab = async (page, id) => {
-    const target = page.locator('#settingsNav #' + id);
-    const opener = page.locator('#settingsOpener');
-    if (await opener.isVisible() && await opener.getAttribute('aria-expanded') === 'false') await opener.click();
-    const panel = await target.getAttribute('aria-controls');
-    const category = target.locator('xpath=ancestor::div[contains(@class,"settings-category")]').locator('button.settings-category-button').first();
-    if (await category.count() && await category.getAttribute('aria-expanded') === 'false') await category.click();
-    await target.click();
-    await page.locator('#' + panel).waitFor({ state: 'visible' });
-  };
   const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${name}${process.env.API_KEYS_SHOTS_SUFFIX || ''}.png`) }); };
   const text = (page, sel) => page.locator(sel).innerText();
-  const panel = '#apiKeysPanel';
+  const panel = '#secretsPanel';
   const dialog = page => page.locator('dialog[open]');
   const band = (page, name) => page.locator('#settingsView .scope-header-bar-seg').getByRole('button', { name, exact: true });
   // 節の見出しの右の操作（追加は節ごとにある）
@@ -128,7 +119,7 @@ try {
   };
 
   const { ctx, page } = await session();
-  await tab(page, 'apiKeysTab');
+  await openSettingsPage(page, 'secrets');
   await page.waitForFunction(selector => document.querySelectorAll(selector).length >= 6, `${panel} .secrets-row`);
 
   // ---- この PC の範囲（最初）
@@ -147,7 +138,7 @@ try {
   check(await noSecretInDom(page), 'DOM にキー・秘密の値が無い');
   const storageWarn = page.locator(`${panel} .secrets-storage`);
   check((await storageWarn.count()) === 1 && (await storageWarn.innerText()).includes('暗号化せずに保存しています'), '未暗号: ページの先頭に警告が 1 つ出る（この試験は Electron ではない）');
-  check((await page.locator('#settingsNav #apiKeysTab').getAttribute('aria-label')) === '秘密情報と変数（暗号化せずに保存しています）', '未暗号: 設定の一覧の名前にも状態が入る');
+  check((await page.locator('#settingsNav #secretsTab').getAttribute('aria-label')) === '秘密情報と変数（暗号化せずに保存しています）', '未暗号: 設定の一覧の名前にも状態が入る');
   check(await noOverflow(page), '1280・ライト: 横にはみ出さない');
   await shot(page, 'secrets-1280-light-host');
 
@@ -285,7 +276,7 @@ try {
   await shot(page, 'secrets-1280-light-merged');
   await page.reload({ waitUntil: 'load' });
   await openSettings(page);
-  await tab(page, 'apiKeysTab');
+  await openSettingsPage(page, 'secrets');
   await page.waitForFunction(selector => document.querySelectorAll(selector + ' .secrets-row').length >= 6, panel);
   check(!(await text(page, panel)).includes('キーが 2 つあります'), '案内は二度と出ない（再読み込みしても）');
 
@@ -319,15 +310,13 @@ try {
   await page.waitForFunction(() => !document.querySelector('dialog[open]'));
 
   // ---- 委譲・接続先（使うキーの選択）
-  await tab(page, 'delegationTab');
-  await page.locator('#delegationPanel .rt-keys .ai-choice-btn').click();
-  const keyChoices = page.locator('[role="menuitemradio"]');
-  await keyChoices.first().waitFor();
-  check((await keyChoices.filter({ hasText: 'OpenRouter' }).count()) === 1 && !(await keyChoices.allInnerTexts()).join().includes('Cerebras') && !(await text(page, '#delegationPanel')).includes('Cerebras'),
-    '委譲: 自動選択の「使うキー」は OpenRouter の 1 つだけで、Cerebras は出ない', await keyChoices.allInnerTexts());
+  await openSettingsPage(page, 'delegation', 'detail');
+  await page.locator('#delegationPanel').getByRole('button', { name: /^使う AI:/ }).click();
+  const choices = await page.getByRole('menu', { name: '使う AI' }).getByRole('menuitemradio').allInnerTexts();
+  check(choices.filter(choice => choice.includes('OpenRouter ·')).length === 1 && !choices.join().includes('Cerebras'), '委譲: 「使う AI」に並ぶキーは OpenRouter の 1 つだけで、Cerebras は出ない', choices);
   await page.keyboard.press('Escape');
-  await tab(page, 'setupTab');
-  const codex = page.locator('#setupPanel .agent-card[data-agent="codex"]');
+  await openSettingsPage(page, 'connections', 'agents');
+  const codex = page.locator('#connectionsPanel .agent-card[data-agent="codex"]');
   await codex.locator('.connect').click();
   await codex.locator('[data-add]').click();
   await codex.locator('[data-kind="openrouter"]').click();
@@ -339,7 +328,7 @@ try {
   // ---- 360・ダーク・1280: 横にはみ出さない・撮る
   for (const [width, scheme] of [[360, 'light'], [360, 'dark'], [1280, 'dark']]) {
     const s = await session({ width, scheme });
-    await tab(s.page, 'apiKeysTab');
+    await openSettingsPage(s.page, 'secrets');
     // 狭い幅では、項目を選んだあとも一覧の面が開いたまま。閉じて本文を出す
     const closer = s.page.locator('#closeSidebar');
     if (await closer.isVisible()) await closer.dispatchEvent('click');

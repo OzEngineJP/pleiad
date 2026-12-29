@@ -2773,7 +2773,7 @@ export default async function (t) {
             w.threads['c_1/p_root'].sessions.b_1 === 's1' && w.started.filter(({ args }) => args.sessionId === 's2').length === 0
             && authCall?.limited === true && authCall?.loginExpired?.account === 'acct_a', JSON.stringify({ routeCalls, posts: w.posts }));
           t.ok('bot: 候補が無いときの失敗の文に、切れた接続先の表示名と、設定のどこからログインし直せるかを書く',
-            failed?.text?.includes('接続先「private」のログインが切れているため') && failed.text.includes('設定 › エージェント設定の接続先でログインし直してください')
+            failed?.text?.includes('接続先「private」のログインが切れているため') && failed.text.includes('設定 › 接続先でログインし直してください')
             && failed.failure?.includes('private') && failed.failure?.includes('ログインし直してください'), JSON.stringify(failed));
           t.ok('bot: 失敗の記録に機械が読める種類（kind: loginExpired）と切れた接続先の id・表示名を載せる',
             failed?.notice?.kind === 'loginExpired'

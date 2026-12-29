@@ -372,10 +372,10 @@ export function mountNotificationNavigation(ports) {
     openSettings: openNotificationSettings,
   });
   function openNotificationSettings(page) {
-    // 同期の通知（鍵を待つ PC の承認など）は 設定 › Pleiad Plusの面を開く（前の版が残した 'plus' の行も同じ面へ）
+    // 同期の通知（鍵を待つ PC の承認など）は 設定 › プロフィールを開く（前の版が残した 'plus' の行も同じページへ）
     if (page === 'sync' || page === 'plus') {
       if ($('onboardingDialog').open) $('onboardingDialog').close();
-      void ports.settingsConnection.openSettings('plus', []);
+      void ports.settingsConnection.openSettings('profile');
       return;
     }
     // 接続先のログイン切れの通知（target.settings が 'conn:<backend>:<account>'）: 設定 › 接続先 のその接続先のカードを開く
@@ -384,7 +384,7 @@ export function mountNotificationNavigation(ports) {
       ports.openConnection?.(backend, rest.join(':'));
       return;
     }
-    // 端末の承認待ちは 設定 › リモート
+    // 端末の承認待ち（'remote'）は 設定 › リモート接続、整理が止まった知らせ（'memory'）は 設定 › 一般
     ports.onboarding.open(page);
   }
   // 会話の「未確認」から操作の権限を開く（ToolLog.tsx）

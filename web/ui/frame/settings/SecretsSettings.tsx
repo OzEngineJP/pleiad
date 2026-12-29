@@ -16,12 +16,13 @@ import { whenText } from '../../../client-format.mjs';
 import { fmt } from '../../../i18n.mjs';
 import { useSettingScope } from '../settings-scope';
 import type { Translate } from '../types';
+import { shortPath } from './plugins/DocPeek';
 import { AskBox, CloseButton, RowGlyph, useStatus } from './plugins/shared';
 import { ImportDialog, ItemDialog } from './SecretsDialogs';
 import './secrets-settings.css';
 import {
   FOLD_AT, FOLD_SHOWN, MASK, PROVIDER_CHOICES, arrangeRows, draftOf, emptyDraft, labelOf, layerOf, nothingToSave, rowTitle, saveArgs,
-  scopeText, useEffectText, useLabel, useNav,
+  scopeText, useEffectText, useLabel, usePage,
   type ApiKeyInfo, type ApiUse, type Draft, type Kind, type Layer, type Row, type Scope, type ShownRow,
 } from './secrets-view';
 
@@ -302,7 +303,7 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
 
   const openUse = (use: ApiUse) => {
     if (use.kind === 'endpoint') openEndpoints?.(use.agent ?? '');
-    else openPage?.(use.kind === 'call' ? 'voice' : use.kind === 'computer' ? 'browser' : 'delegation');
+    else openPage?.(usePage(use, t).path);
   };
 
   // ---- 行
@@ -316,8 +317,7 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
       {t('secrets.row.usedBy')}
       <span className="secrets-uses" role="list" aria-label={t('apiKeys.uses.aria', { name: titleOf(row) })}>
         {list.map((use, index) => <span role="listitem" key={`${use.kind}:${use.id ?? index}`}>
-          {/* i18n-dynamic: settings.nav. */}
-          <Button className="secrets-link" title={t('apiKeys.uses.open', { page: t(`settings.nav.${useNav(use)}`) })}
+          <Button className="secrets-link" title={t('apiKeys.uses.open', { page: usePage(use, t).name })}
             onClick={() => openUse(use)}>{useLabel(use, t)}</Button>
         </span>)}
         {fold && <span role="listitem"><Button className="secrets-link" aria-expanded={open}
@@ -361,7 +361,7 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
     else if (row.env && row.kind !== 'apiKey' && row.label !== row.env.name) parts.push(t('secrets.row.label', { name: row.label }));
     // API キーは、自分で付けた名前（提供元の名前のままでない）が環境変数の名前と違うときだけ足す
     else if (row.env && row.kind === 'apiKey' && row.label && row.label !== row.provider && row.label !== row.env.name) parts.push(t('secrets.row.label', { name: row.label }));
-    if (row.env) parts.push(scopeText(row.env.scope, t));
+    if (row.env) parts.push(shortPath(scopeText(row.env.scope, t)));
     else if (row.kind === 'secret' || row.kind === 'var') parts.push(t('secrets.row.noEnv'));
     if (row.lastUse?.at) {
       const when = new Date(row.lastUse.at).getFullYear() === new Date().getFullYear() ? whenText(row.lastUse.at)

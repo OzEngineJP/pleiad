@@ -253,5 +253,10 @@ export function useEffectText(use: ApiUse, t: Translate): string {
   return t(`apiKeys.effect.${['endpoint', 'computer', 'call'].includes(use.kind) ? use.kind : 'judge'}`);
 }
 
-/** 使っている所の設定のページ（settings.nav.<名前>） */
-export const useNav = (use: ApiUse) => (use.kind === 'call' ? 'voice' : use.kind === 'judge' ? 'delegation' : use.kind === 'computer' ? 'operationAccess' : 'agents');
+/** 使っている所の設定のページ。path は道筋（ページ/タブ）、name は吹き出しに出す名前 */
+export function usePage(use: ApiUse, t: Translate) {
+  if (use.kind === 'endpoint') return { path: 'connections/agents', name: t('settings.nav.connections') };
+  if (use.kind === 'call') return { path: 'voice', name: t('settings.nav.voice') };
+  if (use.kind === 'computer') return { path: 'access/computer', name: `${t('settings.nav.access')} › ${t('settings.tab.computer')}` };
+  return { path: 'delegation', name: t('settings.nav.delegation') };
+}

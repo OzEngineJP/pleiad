@@ -146,10 +146,10 @@ export function createClientSettings(dependencies) {
     // 読み直しが 1 巡した回数の印（見た目には使わない。実画面の試験が、始まっていた確かめの終わりを待つ）
     check: () => refreshAuth({ unsettled: true }).finally(() => { const d = document.documentElement.dataset; d.agentRechecks = String((Number(d.agentRechecks) || 0) + 1); }),
   });
-  // 設定 › bot（web/memory-settings.mjs。毎晩の整理の入切・時刻・引き継ぎと、状態・明示操作・bot ごとの記憶への入口。［ログイン］はエージェント設定へ移す）
+  // bot の入切（設定 › 一般。web/ui/frame/settings/MemorySettings.tsx）
 
   function openMemorySettings() {
-    return settingsConnection.openSettings('memory');
+    return settingsConnection.openSettings('general');
   }
 
   // bot のページの記憶の整理の［ログイン］（元の MemorySettings と同じ動き: ログインを始め、設定の案内を開く）。
@@ -157,7 +157,7 @@ export function createClientSettings(dependencies) {
   function loginMemory(backend) {
     if (!backend) return;
     authLogin(backend);
-    onboarding.open('setup');
+    onboarding.open('connections/agents');
   }
 
   // 狭い画面の引き出しから開いたなら閉じておく。
@@ -223,8 +223,8 @@ export function createClientSettings(dependencies) {
     refreshRowsNotice();
     if (!plusBrowser) remoteSettings.refresh();
     if (!plusBrowser) void sharingSettings?.refresh();
-    // 設定 › Pleiad Plus の項目の出し入れと開いているページ。WS が開くまでは取れないので、つなぐたびに取り直す
-    void plusSettings.reconnected({ refreshSync: onboarding.isOpen() && frame.ownsSettingBody('plus') && $('plusTab').getAttribute('aria-pressed') === 'true' }).then(status => {
+    // Pleiad Plus の状態。WS が開くまでは取れないので、つなぐたびに取り直す（同期の状態は、プロフィールのページを開いているときだけ）
+    void plusSettings.reconnected({ refreshSync: onboarding.isOpen() && frame.settingsPageOpen('profile') }).then(status => {
       if (status) sessionTodo.onEvent({ type: 'plusStatus', status });
       paintSideFoot();
     });
@@ -250,7 +250,7 @@ export function createClientSettings(dependencies) {
       releaseInfoUrl: new URL(releaseInfoPath, import.meta.url), fullReleaseInfoUrl: new URL(fullReleaseInfoPath, import.meta.url),
       open: () => {
         if ($('onboardingDialog').open) $('onboardingDialog').close();
-        onboarding.open('updates');
+        onboarding.open('about');
       },
       lock: onboarding.lock,
       hasUpdate(available) {
@@ -341,7 +341,7 @@ export function createClientSettings(dependencies) {
           if (link === 'billing') {
             const due = billingContracts(status?.account?.billing).find(contract => contract.state === 'past_due');
             const manage = due && managementLink(status, due);
-            return manage ? plusSettings.openBilling(manage) : settingsConnection.openSettings('plus');
+            return manage ? plusSettings.openBilling(manage) : settingsConnection.openSettings('profile');
           }
           const url = status && (link === 'resume' || link === 'subscribe') && plansLink(status);
           if (url) return plusSettings.openBilling(url);
@@ -423,10 +423,10 @@ export function createClientSettings(dependencies) {
     browserSettings = createBrowserSettings(settingsTransport, { prefs: state.prefs, chromeCapability: null, chromeWaiting: [] });
     inputSettings = createInputSettings(settingsConnection, { prefs: state.prefs, backends: state.backends });
     notifySettings = createNotificationSettings(settingsConnection, pc => { dependencies.notifyPc = pc; });
-    // 設定 › API キー。使っている所のリンクは、接続先は設定 › エージェント設定の接続先の面、通話・委譲はそのページへ
+    // 設定 › 秘密情報と変数。使っている所のリンクは、接続先は設定 › 接続先のそのエージェント、ほかはそのページ・タブへ
     apiKeysSettings = { request: requestHost, subscribe: settingsConnection.subscribe,
       storage: createSecretStorageWatch({ request: requestHost, subscribe: transport.subscribe }),
-      openEndpoints: openAgentConns, openPage: (name) => settingsConnection.openSettings(name),
+      openEndpoints: openAgentConns, openPage: (path) => settingsConnection.openSettings(path),
       recentFolders: () => cwdOptions().map((o) => o.value),
       // デスクトップ版のフォルダー選択。ブラウザー版には無く、パスを打つ（結果は文字列・{path}・[パス] のどれでも受ける）
       chooseFolder: desktopBridge(window)?.chooseFolder ? async () => {
@@ -434,7 +434,7 @@ export function createClientSettings(dependencies) {
         const chosen = typeof picked === 'string' ? picked : picked?.path ?? picked?.[0];
         return typeof chosen === 'string' && chosen ? chosen : null;
       } : undefined };
-    // 設定 › ホストと端末 › 共有（PC だけ出る。組織のクラウドには出ない）。フォルダーの候補と選び方は API キーの画面と同じ
+    // 設定 › リモート接続 › 組織と共有（PC だけ出る。組織のクラウドには出ない）。フォルダーの候補と選び方は秘密情報と変数の画面と同じ
     sharingSettings = createSharingSettings({ request: requestHost,
       recentFolders: apiKeysSettings.recentFolders, chooseFolder: apiKeysSettings.chooseFolder });
     contextSettings = {
@@ -453,7 +453,7 @@ export function createClientSettings(dependencies) {
       ...channelActions.routing, createCandidateUsage: createRoutingCandidateUsage, showMenu, labelOf: routingNames.backend,
       modelsOf: createRoutingModelsOf({ backends: () => state.backends.map((b) => b.id), cwd: () => state.cwd || '', loadVocab, refreshVocab: (...args) => sessionStore.refreshVocab(...args) }),
       modelName: (backend, model, account = '') => routingNames.model(backend, model, account),
-      openPage: name => settingsConnection.openSettings(name),
+      openPage: path => settingsConnection.openSettings(path),
       workingDirectory: () => state.cwd || '',
       // 使えないアカウントの候補の「ログインし直す」: エージェント設定のそのエージェントのアカウントを開き、その行へフォーカス
       openAccount: (backend, account) => capsOf(backend).accounts === 'token' ? claudeAccounts.open({ focus: account })

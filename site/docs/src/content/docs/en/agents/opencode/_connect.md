@@ -4,7 +4,7 @@
 ## Connecting
 
 1. Install OpenCode ([setup guide](https://opencode.ai/docs/)).
-2. In Pleiad, open Settings › "Agents" and press "Recheck status" on the OpenCode row.
+2. In Pleiad, open Settings › "Connections" and press "Recheck status" on the OpenCode row.
 
 OpenCode's free models (OpenCode Zen) work without signing in. To connect other providers, sign in as follows.
 

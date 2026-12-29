@@ -39,8 +39,9 @@ export function createSettingsConnection({ transport, accounts, navigate }) {
 
   return {
     operations,
-    openSettings(page = 'setup', path = []) {
-      return navigate({ area: 'settings', path: [page, ...path] });
+    /** 設定のページを開く。page は 'ページ' か 'ページ/タブ'、path はその後ろの道筋（エージェントの ID など） */
+    openSettings(page = 'connections', path = []) {
+      return navigate({ area: 'settings', path: [...page.split('/'), ...path] });
     },
     listClaudeAccounts: (options = {}) => accounts.claude.get(CLAUDE_ACCOUNTS_KEY, options),
     listAgentAccounts: (backend, options = {}) => accounts.accounts.get(backend, options),
@@ -56,7 +57,7 @@ export function createSettingsConnection({ transport, accounts, navigate }) {
     },
     blockedPreviewOrigins,
     onBlockedPreviewOrigins,
-    openPreviewSettings: () => navigate({ area: 'settings', path: ['browser', 'confirmation'] }),
+    openPreviewSettings: () => navigate({ area: 'settings', path: ['access', 'browser', 'confirmation'] }),
     /** @param {(event: any, generation: number) => void} listener */
     subscribe(listener) {
       listeners.add(listener);

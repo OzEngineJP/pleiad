@@ -299,12 +299,11 @@ try {
       await linked.getByRole('button', { name: 'ヘルプの更新を開く', exact: true }).waitFor();
       if (width === 360) await page.locator('#appAreaOpener').click();
       await page.locator('#settings').click();
-      await page.locator('#setupPanel').waitFor();
+      await page.locator('#connectionsPanel').waitFor();
       if (width === 360) await page.locator('#settingsOpener').click();
       await shot('settings', 'settings-agents');
-      await page.locator('#settings-category-general').click();
-      await page.locator('#inputTab').click();
-      await page.locator('#inputPanel:not([hidden]) .nf-section').waitFor();
+      await page.locator('#generalTab').click();
+      await page.locator('#generalPanel .nf-section').first().waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
       assert.deepEqual(errors, []);
       console.log('OK workspace frame, editor, shared Markdown, database views, row, settings', width, theme);

@@ -160,7 +160,7 @@ export function DocList({ source, kind, place, empty, run, onGrid }: {
   const needle = query.trim().toLowerCase();
   const hit = (row: DocRow) => !needle || `${row.name}\n${row.path ?? ''}`.toLowerCase().includes(needle);
   const rows = data.rows.filter(hit);
-  return <div className="cx-list" role="group" aria-label={t(kind === 'skill' ? 'settings.nav.skills' : 'settings.nav.instructions')}>
+  return <div className="cx-list" role="group" aria-label={t(kind === 'skill' ? 'settings.tab.skills' : 'settings.tab.instructions')}>
     {kind === 'skill' && data.rows.length > 0 && <label className="cx-find">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.2-4.2" /></svg>
       <Input type="search" value={query} autoComplete="off" placeholder={t('context.find.placeholder')} aria-label={t('context.find.aria')}

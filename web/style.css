@@ -468,23 +468,6 @@ body:is(.settings,.frame-custom-area,.frame-hosted-area) > #sidebar > :is(.searc
   background:transparent;border-radius:var(--r-m);cursor:pointer}
 .back-chat:hover{background:var(--surface-hover);color:var(--ink)}
 .back-chat svg{width:14px;height:14px}
-body.settings .settings-menu{display:flex;flex-direction:column;gap:12px;flex:1;min-height:0;overflow-y:auto;
-  overscroll-behavior:contain;padding:var(--sp-1) var(--sp-1) var(--sp-4)}
-.settings-search{display:flex;align-items:center;gap:var(--sp-2);min-height:var(--hit);padding:0 var(--sp-3);
-  border-radius:var(--r-pill);background:var(--surface-paper);color:var(--ink-weak)}
-.settings-search input{width:100%;min-width:0;padding:0;border:0;background:transparent;color:var(--ink);font:inherit}
-.settings-search:focus-within{outline:var(--hair) solid var(--line-focus);outline-offset:calc(-1 * var(--hair));}
-/* 検索欄は列の右の端から --sp-1、行は --sp-2（チャットの一覧と同じ。.search・.groups と同じ値） */
-.settings-menu .setting-mismatch{display:none}
-.settings-menu button{display:flex;align-items:center;gap:var(--sp-2);padding:var(--sp-1) var(--sp-2);min-height:max(32px,var(--hit));text-align:left;
-  border-radius:var(--r-m);background:transparent;color:var(--ink);font-size:var(--fs-target);line-height:1.4;
-  cursor:pointer;transition:background-color var(--dur-fast) var(--ease-out)}
-.settings-menu button :is(.i,.side-face-ico){flex:none;width:16px;height:16px}
-.settings-menu button .side-face-ico{fill:currentColor}
-.settings-menu button:hover{background:var(--surface-hover)}
-.settings-warn{margin-left:auto;color:var(--ink-strong);font-size:var(--fs-s);font-weight:400}
-.settings-entry-text{display:flex;flex-direction:column;min-width:0}
-.settings-entry-text small{font-size:var(--fs-xs);font-weight:400;color:var(--ink-weak);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 body.settings .settings-view,body.app-area-open:not(.settings) #appAreaView{display:flex;flex-direction:column;
   position:absolute;inset:0;z-index:1;background:var(--surface-paper);border-radius:inherit}
 body:not(.settings):is(.frame-custom-area,.frame-list-replaced) #appFrameListMount{display:flex;flex:1;min-height:0;flex-direction:column}
@@ -495,7 +478,7 @@ body.frame-list-replaced > #sidebar > .groups{display:none}
 #appFrameBodyMount{border-radius:inherit}
 #appAreaBodies{flex:1;min-height:0;overflow:auto}
 /* スクロールは右の端で受け、本文の列（.settings-lane。web/ui/frame/settings-frame.css）を中央に置く */
-.settings-content{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:14px 0 24px;scrollbar-gutter:stable both-edges}
+.settings-content{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0 0 48px;scrollbar-gutter:stable both-edges}
 .settings-content h3{margin:20px 0 8px;font-size:var(--fs-l)}
 .settings-content p{line-height:1.8}
 /* 外観 › 言語の「今は 日本語 で表示しています」。選択肢の下に補足として小さく */
@@ -2322,8 +2305,6 @@ main.dropping #log{background:var(--surface-1)}
      チップの行の上の一行（:is(#draftFail,#thDraftFail,#wkDraftFail)）に出す */
   .crow .draft-saved{display:none}
   .draft-fail:not([hidden]){display:flex}
-  /* 設定の左列は脇と同じに畳まれる（body の列幅）。ページ側の余白も会話に合わせる */
-  .settings-content{padding-left:10px;padding-right:10px}
 
   .next-settings{flex-wrap:wrap;padding:10px}
   .conn-note[data-kind=lost]:not([hidden]){display:flex}
@@ -2470,7 +2451,6 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   .row{padding-top:9px;padding-bottom:9px}
   .pop .li{min-height:40px}
   .pop.menu{min-width:min(240px,calc(100vw - 16px))}
-  .settings-menu button{min-height:36px}
   /* タイトル行と入力欄の行: 見た目は 36px のまま、押せる範囲を上下に 4px ずつ広げて 44px にする。
      左右は隣と重ならない範囲（隙間の半分）まで。タイトル行は隙間を 8px にして 44×44（::after は設定の更新の点が使う） */
   .top{gap:8px}

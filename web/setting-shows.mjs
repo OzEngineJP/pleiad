@@ -4,7 +4,8 @@
 
    名前は 3 種類:
      設定のキー（'computerUse'・'account'）  欄は core/ops の defineSetting の shows
-     'page.<ページの ID>'                    欄は web/frame-settings.mjs の settingsGroups の行
+     'page.<ページの ID>'・'page.<ページの ID>/<タブの ID>'
+                                             欄は web/frame-settings.mjs の settingsGroups の行とタブ
      それ以外（'voice.localModels'）         値を持たない行と、1 つの設定の中の欄。下の ITEM_SHOWS
 
    行は <SettingRow item="名前">（web/ui/patterns/SettingRow.tsx）で指すと、出ない行は部品が消す。指していない行は
@@ -29,8 +30,6 @@ export const ITEM_SHOWS = Object.freeze({
   'hooks.agentOwn': PC_HOST,
   // 外部 MCP の「ブラウザでログイン」。戻り先が 127.0.0.1 なのでクラウドに届かない
   'mcp.browserLogin': PC_HOST,
-  // 外の AI から使う設定。この PC の実行ファイルを指すので、クラウドでは使えない
-  'plugins.outside': PC_HOST,
   // クラウドには自動入力する Chrome のウィンドウが無い
   'secrets.autofill': PC_HOST,
   // 暗号化していない警告の「デスクトップで開くと暗号化される」。クラウドではできない
@@ -47,7 +46,7 @@ export const ITEM_SHOWS = Object.freeze({
 const RULES = new Map([
   ...Object.entries(SETTING_SHOWS),
   ...Object.entries(ITEM_SHOWS),
-  ...settingsPages.map(([id, , , , rule]) => [`page.${id}`, rule]),
+  ...settingsPages.flatMap(([id, , , , rule, tabs]) => [[`page.${id}`, rule], ...(tabs ?? []).map(([tab, , own]) => [`page.${id}/${tab}`, own])]),
 ]);
 
 /** 名前の欄。無ければ undefined */

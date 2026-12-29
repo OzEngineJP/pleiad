@@ -42,9 +42,9 @@ async function runTest(page, { isDirect = false } = {}) {
   }));
   console.log('Page Diagnostics:', diag);
 
-  // 初回案内ダイアログがあれば確実に閉じてから、設定 › ホストと端末の「ほかの PC へ」の区画を開く
+  // 初回案内ダイアログがあれば確実に閉じてから、設定 › リモート接続 › ほかの PC を開く
   await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
-  await page.evaluate(() => { location.hash = '#pleiad/settings/remote'; });
+  await page.evaluate(() => { location.hash = '#pleiad/settings/remote/hosts'; });
   await page.waitForSelector('#hs-other-pcs', { state: 'attached', timeout: 10_000 });
   await page.locator('#hs-other-pcs').scrollIntoViewIfNeeded();
   await page.waitForTimeout(300);

@@ -34,15 +34,16 @@ export function useDeviceSettingsPage<T>(source: Pick<Source, 'onChange'>, load:
   return { value, refresh };
 }
 
-/** 音声（通話の返事・音声入力）とコンピューター（画面の待ち方）の「使う AI」の行。保存と知らせはここで持つ */
-export function OpenRouterSettings({ source, t, keys, refresh, call = false }: {
+type AiRowProps = {
   source: Pick<Source, 'choose' | 'register' | 'loginPlus' | 'openKeys'>;
-  call?: boolean;
   t: Translate;
   keys: Keys | null;
   refresh: () => Promise<void>;
-}) {
-  const use = call ? 'call:reply' : 'computer:decider';
+};
+
+/** 「使う AI」の行の値・保存・保存の知らせ */
+function useAiRow({ source, t, keys, refresh }: AiRowProps, use: 'call:reply' | 'computer:decider') {
+  const call = use === 'call:reply';
   const [message, setMessage] = useState('');
   async function change(run: () => Promise<unknown>, done: string) {
     try { await run(); setMessage(done); return true; }
@@ -54,18 +55,33 @@ export function OpenRouterSettings({ source, t, keys, refresh, call = false }: {
   const choose = (id: string | null) => change(() => source.choose(use, id), call ? t('voice.settings.saved')
     : id === 'plus' ? t('apiKeys.computer.plusChosen') : id ? t('apiKeys.computer.chosen') : t('apiKeys.computer.unchosen'));
   const register = (key: string) => change(() => source.register(use, key), call ? t('voice.settings.saved') : t('apiKeys.computer.registered'));
-  const common = {
+  const row = {
     keys: keys && keys.keys.filter((key: Keys['keys'][number]) => key.provider === 'openrouter'),
     value: keys?.uses?.[use] ?? null, plus: keys?.plus, storage: keys?.storage,
     deferred: keys?.migration?.state === 'deferred' ? {} : null,
     onChoose: choose, onRegister: register, onLogin: () => { void source.loginPlus().catch(() => {}); }, openKeys: source.openKeys,
   };
+  return { row, message };
+}
+
+/** 音声（通話の返事・音声入力）の「使う AI」の行 */
+export function CallAiSettings(props: AiRowProps) {
+  const { t } = props;
+  const { row, message } = useAiRow(props, 'call:reply');
   return <>
-    {call
-      ? <AiChoiceRow item="voice" label={t('apiKeys.choice.label')} what={t('apiKeys.choice.what.call')} {...common} />
-      : <AiChoiceRow item="computerUse" label={t('apiKeys.computer.title')} help={t('apiKeys.computer.help')}
-          what={t('apiKeys.choice.what.screen')} to={t('apiKeys.choice.toPerplexity')} none={{ note: t('apiKeys.computer.noneSub') }}
-          whenUnusable={t('apiKeys.computer.noneSub')} {...common} />}
+    <AiChoiceRow item="voice" label={t('apiKeys.choice.label')} what={t('apiKeys.choice.what.call')} {...row} />
+    <p className="rm-state" role="status">{message}</p>
+  </>;
+}
+
+/** コンピューター（画面の待ち方）の「使う AI」の行 */
+export function ScreenAiSettings(props: AiRowProps) {
+  const { t } = props;
+  const { row, message } = useAiRow(props, 'computer:decider');
+  return <>
+    <AiChoiceRow item="computerUse" label={t('apiKeys.computer.title')} help={t('apiKeys.computer.help')}
+      what={t('apiKeys.choice.what.screen')} to={t('apiKeys.choice.toPerplexity')} none={{ note: t('apiKeys.computer.noneSub') }}
+      whenUnusable={t('apiKeys.computer.noneSub')} {...row} />
     <p className="rm-state" role="status">{message}</p>
   </>;
 }

@@ -367,7 +367,7 @@ export function McpSettings({ source }: { source: PluginsSource }) {
   return <>
     <SettingSection title={t('settings.plugins.mcpTitle')} help={t('settings.plugins.help.mcp')}>
       {host ? null : <p className="cx-sub">{t('settings.plugins.mcpPcWide')}</p>}
-      <div className="cx-list" role="group" aria-label={t('settings.nav.mcp')}>
+      <div className="cx-list" role="group" aria-label={t('settings.tab.mcp')}>
         {rows.map(renderRow)}
         {!rows.length && !draft && <p className="cx-empty">{t('settings.plugins.mcpEmpty')}</p>}
         {host && (draft

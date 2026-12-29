@@ -22,7 +22,7 @@ export function NotificationSettings({ source, t }: {
       <h4>{t('settings.notify.pc.title')}</h4>
       <div className="nf-card">{pcKeys.map(key => {
         const label = t(`settings.notify.pc.${key}`);
-        return <SettingRow item="notify.events" key={key} className="nf-row" label={label}
+        return <SettingRow /* settings-label: settings.notify.pc.done, settings.notify.pc.reply, settings.notify.pc.failed */ item="notify.events" key={key} className="nf-row" label={label}
           toggle={{ name: t('settings.notify.pc.switch', { label }), checked: pc?.[key] !== false, disabled: saving || !pc,
             onChange: () => { void source.changePc(key, pc?.[key] === false); } }} />;
       })}</div>
@@ -34,7 +34,7 @@ export function NotificationSettings({ source, t }: {
         const state = phoneState(device);
         const name = device.name || t('settings.remote.devices.unnamed');
         const description = [lastSentText(device.notify?.lastSentAt), state.hint].filter(Boolean).join(' · ');
-        return <SettingRow item="notify.phones" key={device.id} className="nf-row" label={name}
+        return <SettingRow item="notify.phones" unlisted key={device.id} className="nf-row" label={name}
           description={description}
           toggle={{ name: t('settings.notify.phone.switch', { name }), checked: state.on, disabled: saving || !state.switchable,
             onChange: () => { void source.changeDevice(device.id, state.on); } }}

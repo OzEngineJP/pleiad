@@ -54,7 +54,7 @@ export function ContentIcon({ name }: { name: keyof Contents | 'cloud' | 'settin
   switch (name) {
     case 'sessions': return <Glyph markup={replyIcon} />;
     case 'channels': return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d={HASH_PATH} /></svg>;
-    case 'bots': return <SettingsIcon name="setup" />;
+    case 'bots': return <SettingsIcon name="connections" />;
     case 'pages': return <PagesIcon />;
     case 'cloud': return <Glyph markup={cloudIcon} />;
     case 'settings': return <GearIcon />;
