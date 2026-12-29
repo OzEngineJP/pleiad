@@ -662,15 +662,23 @@ export function inspectCliSelection(id, { env = process.env, platform = process.
 // 更新中の一時的な欠落を、別の版に切り替える理由にしない。更新処理自身の inspect は実物を見る。
 const updatingFiles = new Map();
 
+// npm は .cmd を残して先に本体を外すことも、仮の本体を置くこともある。
+// 版のキャッシュと同じく、入口と起動先（Node 自体を除く）の両方を比べる。
+function updateIdentity(id, file) {
+  const argv = executableCommand(id, file, []);
+  return argv && probeIdentity(file, argv, process.platform, process.execPath);
+}
+
 export function trackCliUpdate(id, file, job) {
-  updatingFiles.set(id, { file, job });
+  updatingFiles.set(id, { file, job, identity: updateIdentity(id, file) });
   const clear = () => updatingFiles.delete(id);
   job.then(clear, clear);
 }
 
 export function cliReplacement(id) {
   const update = updatingFiles.get(id);
-  return update && !fs.existsSync(update.file) ? update : null;
+  if (!update) return null;
+  return !update.identity || updateIdentity(id, update.file) !== update.identity ? update : null;
 }
 
 export function cliCommand(id, { env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultVersionProbe, node = process.execPath, log = console.error, storeQuery = undefined, forceProbe = false } = {}) {

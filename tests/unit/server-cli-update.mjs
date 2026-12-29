@@ -120,6 +120,33 @@ export default async function (t) {
     await a.cmd('cliUpdate', { backend: 'claude' });
     t.ok('古くないとき: 押されても走らせない', updateRuns(claudeDir).length === before + 1);
 
+    // Windows の npm は claude.cmd を残したまま、先に本体を外し、仮のファイルを置く。
+    if (process.platform === 'win32') {
+      const body = path.join(claudeDir, 'node_modules', '@anthropic-ai', 'claude-code', 'cli.mjs');
+      const original = await fs.readFile(body);
+      for (const phase of ['消失', '仮ファイル']) {
+        writeUpdatableCli(claudeDir, 'claude', OLD, NEW, fakeClaude);
+        await fs.unlink(path.join(claudeDir, 'go'));
+        const count = updateRuns(claudeDir).length;
+        const updating = a.cmd('cliUpdate', { backend: 'claude' });
+        const from = b.mark();
+        try {
+          await waitFor(() => updateRuns(claudeDir).length > count);
+          if (phase === '消失') await fs.unlink(body);
+          else await fs.writeFile(body, 'process.exit(1)');
+          await b.cmd('runTurn', { prompt: 'during replacement', sessionId: null, cwd: ROOT, backend: 'claude', mode: 'auto' });
+          await b.waitFor(e => e.type === 'turnEnd', { from, ms: 800 }).catch(() => {});
+          t.ok(`本体の${phase}: 入口が残っていても待つ`, !b.since(from).some(e => e.type === 'turnEnd'));
+        } finally {
+          await fs.writeFile(body, original);
+          await fs.writeFile(path.join(claudeDir, 'go'), '');
+        }
+        await updating;
+        await b.waitFor(e => e.type === 'turnEnd', { from, ms: WAIT });
+        t.ok(`本体の${phase}: 更新後に届く`, b.turnResult(from).outcome === 'ok', JSON.stringify(b.since(from).find(e => e.type === 'turnResult')));
+      }
+    }
+
     // ---- 画面から渡したコマンド・パス・引数は使わない
     writeUpdatableCli(claudeDir, 'claude', OLD, NEW);
     await a.cmd('cliUpdate', { backend: 'claude', path: 'other', args: ['install'], command: 'other' });
