@@ -26,7 +26,7 @@ type State = {
   errors: Record<string, string | undefined>; pending: Record<string, number>;
   creatingUnder: Record<string, string | undefined>;
   /** Text still in this PC's save queue, also shown if the editor reopens before the save succeeds. */
-  pendingText: Record<string, Record<string, { value: string }> | undefined>;
+  pendingText: Record<string, Record<string, { value: string; target: Segment }> | undefined>;
   titles: Record<string, string | undefined>; sync: Record<string, SyncState>;
   focusTitle?: string;
   /**
@@ -201,6 +201,12 @@ export function createPagesStore(base: WorkspaceClient, location?: PageLocation)
       // A live copy is the newer body: the operation's answer only refreshes the page's details
       const page = liveOf(id);
       if (page) doc = { ...doc, blocks: page.blocks() as Block[] };
+      // If another editor removed the block, keep the old body under the pending text.
+      // The next write must still meet its original revision check.
+      const drafts = store.getState().pendingText[id];
+      if (drafts && Object.values(drafts).some(draft => fieldText(doc, draft.target) === undefined)) {
+        throw Object.assign(new Error('Page changed'), { code: 'CONFLICT' });
+      }
       set(state => ({ docs: { ...state.docs, [id]: doc } }));
       receivePage(doc);
       return doc;
@@ -259,6 +265,8 @@ export function createPagesStore(base: WorkspaceClient, location?: PageLocation)
       clearTimeout(entry.closeTimer);
       entry.closeTimer = undefined;
     }
+    // Reopening a waiting draft must not advance its revision past a concurrent edit.
+    if (base.pageHost && (queues.has(id) || base.pageHost.blocked) && store.getState().docs[id]) return Promise.resolve();
     return showPage(id);
   }
 
@@ -398,7 +406,7 @@ export function createPagesStore(base: WorkspaceClient, location?: PageLocation)
         queues.delete(id);
       } catch (error) {
         const code = (error as { code?: string })?.code;
-        if (['UNAUTHORIZED', 'FORBIDDEN', 'NOT_FOUND', 'GENERATION', 'SCOPE'].includes(code ?? '')) {
+        if (!base.pageHost && ['UNAUTHORIZED', 'FORBIDDEN', 'NOT_FOUND', 'GENERATION', 'SCOPE'].includes(code ?? '')) {
           set(state => {
             const docs = { ...state.docs };
             const comments = { ...state.comments };
@@ -451,7 +459,20 @@ export function createPagesStore(base: WorkspaceClient, location?: PageLocation)
       const result = await client.request<{ page: Page }>('editBlocks', { id, ifRevision: current.revision, edits });
       receivePage(result.page);
     } catch (error) {
-      if ((error as { code?: string }).code === 'CONFLICT') await loadPage(id);
+      if (codeOf(error) === 'CONFLICT') {
+        const latest = (error as { latest?: PageDocument }).latest;
+        // The reply may have been lost after the host committed this exact change.
+        const change = edits[0];
+        if (latest && edits.length === 1 && change.type === 'text') {
+          const before = fieldText(current, change);
+          if (before !== undefined && fieldText(latest, change) ===
+              before.slice(0, change.at) + change.insert + before.slice(change.at + change.remove)) {
+            receivePage(latest);
+            return;
+          }
+        }
+        await loadPage(id);
+      }
       throw error;
     }
   }
@@ -476,7 +497,13 @@ export function createPagesStore(base: WorkspaceClient, location?: PageLocation)
         await updateBlocks(id, change);
         committed = true;
       }
-      await loadPage(id);
+      const revision = store.getState().docs[id]?.revision;
+      const latest = await loadPage(id);
+      // A read following a successful write can itself span a disconnect. Do not build the
+      // next queued edit on top of a revision the person never saw.
+      if (base.pageHost && (queues.get(id)?.length ?? 0) > 1 && revision !== latest.revision) {
+        throw Object.assign(new Error('Page changed'), { code: 'CONFLICT' });
+      }
       if (refreshComments && store.getState().comments[id]?.length) await loadComments(id);
     }, key);
   }
@@ -516,19 +543,26 @@ export function createPagesStore(base: WorkspaceClient, location?: PageLocation)
     return merged;
   }
 
+  function fieldText(doc: PageDocument, { blockId, path, segment }: Segment) {
+    let block = doc.blocks.find(candidate => candidate.attrs?.blockId === blockId);
+    for (const index of path) block = block?.content?.[index];
+    return block && (segments(block)[segment]?.map(part => part.text ?? '').join('') ?? '');
+  }
+
   function writeText(id: string, target: Segment, value: string) {
     if (typeText(id, target, value) !== undefined) return Promise.resolve();
     const { blockId, path, segment } = target;
     const key = textFieldKey(target);
     const saved = edit(id, doc => {
-      let block = doc.blocks.find(candidate => candidate.attrs?.blockId === blockId);
-      for (const index of path) block = block?.content?.[index];
-      if (!block) return [];
-      const before = segments(block)[segment]?.map(part => part.text ?? '').join('') ?? '';
+      const before = fieldText(doc, target);
+      if (before === undefined) {
+        if (base.pageHost) throw Object.assign(new Error('Page changed'), { code: 'CONFLICT' });
+        return [];
+      }
       return before === value ? [] : [{ type: 'text', blockId, path, segment, ...textSplice(before, value) }];
     }, key);
     if (!base.pageHost) return saved;
-    const draft = { value };
+    const draft = { value, target: { blockId, path, segment } };
     set(state => ({ pendingText: { ...state.pendingText, [id]: { ...state.pendingText[id], [key]: draft } } }));
     return saved.then(() => set(state => {
       if (state.pendingText[id]?.[key] !== draft) return state;
@@ -540,7 +574,7 @@ export function createPagesStore(base: WorkspaceClient, location?: PageLocation)
 
   function rename(id: string, title: string) {
     const state = store.getState();
-    let revision = creating.has(id) ? undefined : (state.docs[id] ?? state.pages.find(page => page.id === id))?.revision;
+    let revision = creating.has(id) || (base.pageHost && queues.has(id)) ? undefined : (state.docs[id] ?? state.pages.find(page => page.id === id))?.revision;
     const keepDraft = Boolean(base.pageHost);
     set(state => ({ titles: { ...state.titles, [id]: title } }));
     return enqueue(id, async () => {
@@ -685,7 +719,7 @@ export function createPagesStore(base: WorkspaceClient, location?: PageLocation)
     try { result = await request(origin.revision); }
     catch (error) {
       // An edit of this page that was still in flight moved the revision on; the person asked for the deletion, so ask again.
-      if ((error as { code?: string }).code !== 'CONFLICT') throw error;
+      if (base.pageHost || codeOf(error) !== 'CONFLICT') throw error;
       const latest = await client.request<Page>('getPage', { id });
       result = await request(latest.revision);
     }

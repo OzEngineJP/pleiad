@@ -165,6 +165,8 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   // A live page tells whether this person may edit it (a page shared read-only to them receives others' edits only)
   const access = useStore(store, state => state.live[id]);
   const trash = useStore(store, state => state.trashed[id]);
+  const host = client.pageHost;
+  const frozen = host?.offline || host?.blocked;
   const readOnly = client.readOnly || access === 'read' || Boolean(trash);
   const capabilities = usePagesCapabilities(client);
   const pages = useStore(store, state => state.pages);
@@ -1099,7 +1101,9 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   }
 
   const quota = sync?.quota && quotaLabels[sync.quota.kind];
-  const status = readOnlyUntil !== undefined ? readOnlyUntil
+  const status = host?.blocked ? t('workspacePages.pages.saveFailed')
+    : host?.offline && (pending || sync?.dirty) ? t('workspacePages.pages.saveOnReconnect')
+    : readOnlyUntil !== undefined ? readOnlyUntil
     : sync?.status === 'quota-exceeded' ? (quota ? t('workspacePages.editor.namedQuotaExceeded', { quota }) : t('workspacePages.editor.quotaExceeded'))
     : pending || sync?.dirty ? t('workspacePages.actions.pending') : t('workspacePages.editor.saved');
   const LinkPicker = options.DatabaseLinkPicker;
@@ -1115,12 +1119,13 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
               ? <span className="wp-crumb" aria-current="page">{crumb.icon}{crumb.label}</span>
               : crumb.id
                 ? <Button type="button" className="wp-crumb" onClick={() => open([crumb.id])}>{crumb.icon}{crumb.label}</Button>
-                : <span className="wp-crumb wp-crumb-home">{crumb.icon}{store.client.pageHost ? <span>{crumb.label}</span> : crumb.label}</span>}
+                : <span className="wp-crumb wp-crumb-home">{crumb.icon}{store.client.pageHost ? <span>{crumb.label}
+                  {host?.offline && <small className="wp-offline">{t('workspacePages.pages.offline')}</small>}</span> : crumb.label}</span>}
         </Fragment>)}
       </nav>
       <BackToChat />
       {onShare && <Button type="button" className="btn" onClick={onShare}>{t('workspacePages.sharing.title')}</Button>}
-      {(onDelete || onShare) && <Button type="button" className="wp-icon-button" aria-haspopup="menu" aria-expanded={Boolean(pageMenu)}
+      {(onDelete || onShare || frozen) && <Button type="button" className="wp-icon-button" aria-haspopup="menu" aria-expanded={Boolean(pageMenu)}
         aria-label={t('workspacePages.pages.pageActions')}
         onClick={event => setPageMenu({ anchor: below(event.currentTarget), opener: event.currentTarget })}><Icon name="more" /></Button>}
       {canComment && <Button ref={commentsButton} type="button" className="wp-icon-button" aria-label={t('workspacePages.comments.title')} aria-expanded={panel} aria-pressed={panel}
@@ -1132,7 +1137,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       onDelete={onDelete && (() => onDelete(id))} />}
 
     {!row && storage && <StorageBanner client={storage.client} openStorage={storage.open} />}
-    {trash && <TrashBanner store={store} deletion={trash} open={open} notify={options.notify} />}
+    {trash && !frozen && <TrashBanner store={store} deletion={trash} open={open} notify={options.notify} />}
     {withoutContract && <div className="wp-contract-blocked">
       <h2>{t('workspacePages.move.noContractTitle')}</h2>
       <div className="wp-contract-actions">
@@ -1153,11 +1158,11 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
               }
               else addBlock(paragraph());
             }} />
-          {readOnly ? <div className="wp-meta">{t('app.frame.readOnlyPage')}<PeerAvatars peers={peers} /></div> :
+          {readOnly && !frozen ? <div className="wp-meta">{t('app.frame.readOnlyPage')}<PeerAvatars peers={peers} /></div> :
             <div className="wp-meta"><span className="wp-avatar" aria-hidden="true">{[...author].slice(0, 2).join('')}</span>
               <span>{author}</span><span aria-hidden="true">·</span><span role="status">{status}</span><PeerAvatars peers={peers} /></div>}
         </>}
-        {error && <p role="alert" className="wp-error">{error} {canRetry && <Button type="button" onClick={() => store.retry(id)}>{t('workspacePages.actions.retry')}</Button>}</p>}
+        {error && <p role="alert" className="wp-error">{error} {canRetry && !frozen && <Button type="button" onClick={() => store.retry(id)}>{t('workspacePages.actions.retry')}</Button>}</p>}
         <div ref={editor} className="wp-blocks" aria-label={t('workspacePages.editor.pageBody')} onKeyDown={bodyKey}
           onBlur={event => { if (event.target === menu?.field?.element) setMenu(undefined); }}>
           {doc.blocks.map(block => {
@@ -1210,11 +1215,11 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
           </>}
           <PeerCarets root={editor} peers={peers} version={doc.blocks} />
         </div>
-        <Input hidden ref={upload} type="file" onChange={event => {
+        <Input hidden disabled={frozen} ref={upload} type="file" onChange={event => {
           const file = event.target.files?.[0];
           const place = uploadTarget.current;
           event.target.value = '';
-          if (!file || !place) return;
+          if (frozen || !file || !place) return;
           const attachmentId = newId();
           setSendingAttachment(true);
           setFullAttachment(undefined);
@@ -1253,6 +1258,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         post={readOnly ? undefined : body => store.postComment(id, author, body, {}).then(() => undefined)}
         resolve={readOnly ? undefined : (threadId, resolved) => { void store.resolveComment(id, threadId, resolved); }} />
     </RightPanePortal>}
+    {!frozen && <>
     {menu && menu.trigger !== '[[' && menu.trigger !== 'page' && !(menu.trigger === '@' && pages.length > 0) && <BlockMenu key={menu.field ? menu.trigger + (menu.query ?? '') : 'insert'} id={menuId}
       anchor={menu.anchor} query={menu.query ?? ''} choose={choose} close={closeMenu} allowed={capabilities.blocks}
       hidden={[...(structureAllowed(capabilities) ? [] : ['childPage', 'databaseView']), ...(menu.field ? [] : ['pageLink'])]}
@@ -1346,6 +1352,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         {!pages.some(page => page.kind === 'database') && <p>{t('workspacePages.editor.noDatabases')}</p>}
       </>}
     </Popover>}
+    </>}
   </div></PageRightPaneFrame>;
 }
 

@@ -345,7 +345,7 @@ function WidthHandle({ property, width, active, onPreview, onSave }: {
     }}><span aria-hidden="true" /></DatabaseButton>;
 }
 
-function Table({ onOrder, data, selected, readOnly, titleEdit, finishTitle, openRow, openCell, openProperty, createRow, updateRow, resizeColumn, reorderColumn, columnOps, rowOps }: LayoutProps) {
+function Table({ client, onOrder, data, selected, readOnly, titleEdit, finishTitle, openRow, openCell, openProperty, createRow, updateRow, resizeColumn, reorderColumn, columnOps, rowOps }: LayoutProps) {
   const capabilities = useCapabilities();
   const properties = visibleFields(data);
   const hasTitle = properties.some(property => property.id === 'title');
@@ -509,6 +509,7 @@ function Table({ onOrder, data, selected, readOnly, titleEdit, finishTitle, open
       {!readOnly && <tfoot><tr><td colSpan={count} className="workspace-db-footer"><Action icon="plus" label={t('workspacePages.database.appendRow')}
         onClick={() => createRow()}>{t('workspacePages.pages.newPage')}</Action></td></tr></tfoot>}
     </table>
+    {!client.pageHost?.offline && !client.pageHost?.blocked && <>
     {columnMenu && columnOps && <Menu label={columnMenu.property.name} anchor={columnMenu.anchor} opener={columnMenu.opener} onClose={() => setColumnMenu(undefined)}
       className="workspace-db-colmenu" title={<Icon name={propertyIcon(columnMenu.property)} />} items={[
       { input: { placeholder: t('workspacePages.properties.name'), value: columnMenu.property.name,
@@ -557,6 +558,7 @@ function Table({ onOrder, data, selected, readOnly, titleEdit, finishTitle, open
       })()} />}
     {menu && <ReorderMenu menu={menu} index={menuIndex} count={menuCount} endAllowed={menu.dimension === 'column' || endAllowed}
       onMove={(dimension, id, to) => move(dimension, id, to)} onClose={() => setMenu(undefined)} />}
+    </>}
   </div>;
 }
 

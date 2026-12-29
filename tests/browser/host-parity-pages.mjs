@@ -62,6 +62,33 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, locale: 'ja' });
   page.setDefaultTimeout(12000);
   await page.addInitScript(multiHostInitScript(fixture) + '\nwindow.plyDesktop.openExternal = async () => {};');
+  let conversationOnly = false;
+  let changedPlace = false;
+  let pauseCheck = false;
+  let notifyChange, releaseCheck;
+  await page.routeWebSocket(url => url.searchParams.get('token') === remote.server.token, socket => {
+    const server = socket.connectToServer();
+    notifyChange = () => socket.send(JSON.stringify({ kind: 'event', event: { type: 'placeChanged', sessionId: null } }));
+    socket.onMessage(message => {
+      const frame = JSON.parse(String(message));
+      if (pauseCheck && frame.args?.op === 'place.status') {
+        releaseCheck = () => server.send(message);
+        return;
+      }
+      server.send(message);
+    });
+    server.onMessage(message => {
+      if (typeof message === 'string') {
+        const frame = JSON.parse(message);
+        if (conversationOnly && frame.kind === 'ready') return socket.send(JSON.stringify({ ...frame, browserAccess: 'conversation' }));
+        if (changedPlace && frame.result?.current?.kind === 'this-pc') {
+          frame.result.current = { id: 'server:other', kind: 'server', link: 'ok' };
+          return socket.send(JSON.stringify(frame));
+        }
+      }
+      socket.send(message);
+    });
+  });
   await page.goto(fixture.url);
   await page.locator('html[data-agent-gate="off"]').waitFor();
   const later = page.getByRole('button', { name: 'あとで', exact: true });
@@ -147,6 +174,21 @@ try {
   await picker.waitFor();
   await check(local, '今週の予定', remote);
   await check(remote, '旅行の計画', local);
+
+  // A cell still focused at disconnect commits on blur. Keep the table visible but inert.
+  const rowTitle = page.locator('.workspace-db-title-cell input').first();
+  const updates = () => proxy.calls.httpRemote.filter(call => call.path.startsWith('/workspace-data/updateRow?')).length;
+  const previousUpdates = updates();
+  await rowTitle.fill('送信を待つ行');
+  await proxy.whileDisconnected(remote.hostId, async () => {
+    await page.locator('.workspace-db-main[inert]').waitFor();
+    assert.equal(await rowTitle.inputValue(), '送信を待つ行');
+    assert.equal(updates(), previousUpdates);
+    assert.equal(await rowTitle.evaluate(input => { input.focus(); return document.activeElement === input; }), false);
+  });
+  await page.locator('.workspace-db-main:not([inert])').waitFor();
+  await page.getByRole('button', { name: '送信を待つ行を開く' }).waitFor();
+  assert.equal(updates(), previousUpdates + 1);
 
   const route = hash => page.evaluate(hash => { location.hash = hash; }, '#pleiad/' + hash);
   await route('pages/' + id);
@@ -256,6 +298,93 @@ try {
   await page.locator('.wp-editor .wp-error button').click();
   await until(async () => JSON.stringify((await read(remote)).blocks).includes('乗車券'));
   assert.ok(!JSON.stringify(await read(local)).includes('乗車券'));
+  // A place notice does not interrupt typing or permit writes until the check completes.
+  await saved();
+  pauseCheck = true;
+  notifyChange();
+  await until(() => releaseCheck);
+  const startCheck = proxy.calls.httpRemote.length;
+  await field.click();
+  await page.keyboard.press('End');
+  await page.keyboard.insertText('駅の出口');
+  await page.locator('.wp-meta').getByText('送信待ち').waitFor();
+  assert.equal(await field.evaluate(node => node.isContentEditable), true);
+  assert.ok(await tree('旅行の行程').isVisible());
+  assert.equal(await page.locator('.wp-offline, .wp-error').count(), 0);
+  assert.equal(proxy.calls.httpRemote.slice(startCheck).filter(call => call.path.startsWith('/workspace-data/editBlocks?')).length, 0);
+  pauseCheck = false;
+  releaseCheck();
+  await saved();
+  assert.ok(JSON.stringify((await read(remote)).blocks).includes('駅の出口'));
+
+  // Hold a save across a real socket disconnect, both before delivery and after the host committed it.
+  async function interrupted(text, delivered, during) {
+    const before = await read(remote);
+    const start = proxy.calls.httpRemote.length;
+    const mark = proxy.mark();
+    const release = Promise.withResolvers();
+    let held = false;
+    await page.route('**/_multi-host-http/**', async route => {
+      if (!route.request().postDataJSON().path.startsWith('/workspace-data/editBlocks?')) return route.continue();
+      if (delivered) await route.fetch();
+      held = true;
+      await release.promise;
+      await route.abort();
+    });
+    try {
+      await field.click();
+      await page.keyboard.press('End');
+      await page.keyboard.insertText(text);
+      await until(() => held);
+      await proxy.whileDisconnected(remote.hostId, async () => {
+        await page.locator('.wp-host-crumbs .wp-offline').waitFor();
+        release.resolve();
+        await page.unrouteAll({ behavior: 'wait' });
+        await page.locator('.wp-meta').getByText('つながり次第、保存します').waitFor();
+        assert.ok((await field.innerText()).includes(text));
+        assert.equal(await field.evaluate(node => node.isContentEditable), false);
+        assert.equal(await title.count(), 0);
+        assert.equal(await page.locator('.wp-end-add,.wp-block-handle,.wp-tree-add,.wp-tree-row[draggable=true]').count(), 0);
+        for (const selector of ['.wp-search-entry', '.wp-trash-open', '.wp-new-row button']) {
+          assert.ok(await page.locator(selector).first().isDisabled());
+        }
+        if (!delivered && !during) {
+          // Leave the page and select the disconnected PC again, including an attachment already read.
+          await choose(fixture.remotes[1].name);
+          await tree('共同編集のメモ').waitFor();
+          await choose(remote.name + ' · オフライン');
+          await tree('旅行の行程').first().click();
+          await page.locator('.wp-host-crumbs .wp-offline').waitFor();
+          assert.ok((await field.innerText()).includes(text));
+          await page.locator('.wp-blocks img').first().evaluate(image => image.decode());
+        }
+        await during?.(before);
+      });
+      await titleIs('旅行の行程');
+      if (during) await page.locator('.wp-editor .wp-error').waitFor();
+      else await saved();
+      assert.ok((await field.innerText()).includes(text));
+      const after = await read(remote);
+      assert.equal(after.revision, before.revision + 1);
+      assert.equal(JSON.stringify(after.blocks).includes(text), !during);
+      const writes = proxy.calls.httpRemote.slice(start).filter(call => call.path.startsWith('/workspace-data/editBlocks?'));
+      assert.equal(writes.length, during ? 0 : 1);
+      assert.deepEqual(proxy.since(mark).httpLocal.filter(call => call.path.startsWith('/workspace-data/')), []);
+    } finally {
+      release.resolve();
+      await page.unrouteAll({ behavior: 'wait' });
+    }
+  }
+  await saved();
+  await interrupted('集合時刻', false);
+  await interrupted('宿の場所', true);
+  await interrupted('当日の連絡先', false, async before => {
+    const blockId = before.blocks[0].attrs.blockId;
+    await request(remote, 'editBlocks', { id, ifRevision: before.revision,
+      edits: [{ type: 'text', blockId, path: [], segment: 0, at: 0, remove: 0, insert: '現地からの追記' }] });
+  });
+  assert.ok((await page.locator('.wp-editor .wp-error').innerText()).includes('ほかの変更'));
+  assert.ok(JSON.stringify((await read(remote)).blocks).includes('現地からの追記'));
   for (const bad of ['invalid', '', '%', 'z'.repeat(26)]) {
     await route('pages/host/' + bad + '/' + id);
     await page.locator('#appAreaBodies .wp-empty [role=alert]').waitFor();
@@ -284,17 +413,24 @@ try {
   }
   assert.deepEqual(proxy.since(mark).httpLocal.filter(call => call.path.startsWith('/workspace-data/')).map(call => call.path.split('?')[0]), []);
 
-  // Re-open B with a conversation-only connection. The relay's permission checks have separate server tests.
-  await page.routeWebSocket(url => url.searchParams.get('token') === remote.server.token, socket => {
-    const server = socket.connectToServer();
-    server.onMessage(message => {
-      if (typeof message === 'string') {
-        const frame = JSON.parse(message);
-        if (frame.kind === 'ready') return socket.send(JSON.stringify({ ...frame, browserAccess: 'conversation' }));
-      }
-      socket.send(message);
-    });
+  // Reconnect to a different destination while the title is still focused. The new host must not receive it.
+  const moving = await request(remote, 'createPage', { id: randomUUID(), title: '移動前の題' });
+  await route('pages/host/' + remote.hostId + '/' + moving.id);
+  await titleIs('移動前の題');
+  const beforeMove = proxy.calls.httpRemote.length;
+  await title.fill('未送信の題');
+  await proxy.whileDisconnected(remote.hostId, async () => {
+    await page.locator('.wp-host-crumbs .wp-offline').waitFor();
+    await page.locator('.wp-document .wp-title-field').filter({ hasText: '未送信の題' }).waitFor();
+    changedPlace = true;
   });
+  await page.locator('.wp-meta').getByText(/変更を保存できませんでした/).waitFor();
+  assert.ok((await page.locator('.wp-document .wp-title-field').innerText()).includes('未送信の題'));
+  assert.equal(proxy.calls.httpRemote.slice(beforeMove).filter(call => call.path.startsWith('/workspace-data/updatePage?')).length, 0);
+  assert.equal((await request(remote, 'getPage', { id: moving.id })).title, '移動前の題');
+
+  // Re-open B with a conversation-only connection. The relay's permission checks have separate server tests.
+  conversationOnly = true;
   const previous = proxy.calls.httpRemote.length;
   await page.reload();
   await page.locator('html[data-agent-gate="off"]').waitFor();

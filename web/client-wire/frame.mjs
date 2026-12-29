@@ -29,7 +29,7 @@ import { app } from '../client-app.mjs';
 import { currentWorkspaceId, enterWorkspace } from '../current-workspace.mjs';
 import { isOwnHost, ownHostIdOrNull } from '../host-ref.mjs';
 import { makeResponse } from '../host-router.mjs';
-import { createPageHosts } from '../page-hosts.mjs';
+import { createPageHosts, pageRequests } from '../page-hosts.mjs';
 import { pageRoutePath } from '../frame-routes.mjs';
 import { mountPcAppHandoff } from '../pc-app-handoff.mjs';
 
@@ -100,6 +100,7 @@ export function wireFrame() {
   function pageTransport(target) {
     const connection = () => pageHosts.connection(target);
     const fetch = async (path, init = {}) => {
+      while (target.status !== 'ready') await pageHosts.wait(target, init.signal);
       const url = new URL(path, window.location.origin);
       url.searchParams.set('personalPlace', target.place.id);
       return makeResponse(await connection().http(url.pathname + url.search, {
@@ -108,7 +109,8 @@ export function wireFrame() {
         streamOnly: /Events$/.test(url.pathname),
       }));
     };
-    return { ...createWorkspaceDataTransport({ fetch, generation: () => connection().generation }), fetch };
+    const http = createWorkspaceDataTransport({ fetch });
+    return { ...http, fetch, requestWorkspace: pageRequests(pageHosts, target, http) };
   }
   const readOnHost = (at, action) => {
     const target = pageHosts?.canOpen(at.hostId) && pageHosts.getTarget(at.hostId);

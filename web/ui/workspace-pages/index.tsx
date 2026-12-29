@@ -7,6 +7,7 @@ import { SolidRailIcon } from '../frame/icons';
 import type { FrameSectionProps } from '../frame/types';
 import { deleteWithUndo, forgetRowDeletion, hasRowDeletion, undoRowDeletion, type Notice } from './delete-page';
 import { structureAllowed, usePagesCapabilities } from './database/capabilities';
+import { hasRowDrafts } from './database/queries';
 import { RowRoute } from './database/row-route';
 import { PageEditor, type EditorOptions, type RowPage } from './editor/PageEditor';
 import { PageLoading } from './PageLoading';
@@ -29,10 +30,15 @@ import './pages.css';
 
 // Structural contract shared with AppFrame. The fixture uses the same entry points.
 export type PagesSectionProps = FrameSectionProps;
-export type PageHostTarget = { id: string; place: { id: string; kind: import('./pages-store').KeptOn } };
+export type PageHostTarget = {
+  status: 'ready' | 'checking' | 'offline' | 'blocked';
+  freeze?: () => void;
+  dirty?: () => boolean;
+  id: string; place: { id: string; kind: import('./pages-store').KeptOn };
+};
 export type PageHosts = {
   subscribe: (listener: () => void) => () => void;
-  getState: () => { items: { id: string; name: string }[] };
+  getState: () => { items: { id: string; name: string; offline?: boolean }[] };
   getTarget: (id: string) => PageHostTarget | null;
   nameOf: (id: string) => string | undefined;
 };
@@ -92,6 +98,12 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
   const expiredAt = expiredPersonal ? Date.parse(currentWorkspace?.deleteAt ?? '') : Number.NaN;
   const withoutContract = expiredPersonal && Number.isFinite(expiredAt) && expiredAt <= Date.now();
   const readOnlyUntil = expiredPersonal && !withoutContract ? readableUntil(currentWorkspace?.deleteAt ?? '') : undefined;
+  const host = client.pageHost;
+  if (!doc && host?.offline && !row) return <>
+    <header className="wp-top">{listOpener}<strong className="wp-host-location"><Icon name="monitor" />{host.name}
+      <small className="wp-offline">{t('workspacePages.pages.offline')}</small></strong><BackToChat /></header>
+    <div className="wp-empty" role="status">{t('workspacePages.pages.pcOffline', { name: host.name })}</div>
+  </>;
   // The tree already knows which pages are databases. Their views need no body, only the completed creation.
   if (row && !doc && !error) return null;
   if (!page || (creating && page.kind === 'database' && Database)) return error
@@ -112,7 +124,7 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
         onBlur: () => { if (naming) store.setState({ focusTitle: undefined }); }, rename: title => store.rename(id, title) }}
       onBack={() => navigate(page.parentId ? [page.parentId] : [])} renderRowPage={renderRowPage} listOpener={listOpener}
       onCopyLink={() => copyLink(id)} onCopyRowLink={rowId => copyLink(rowId)}
-      banner={<>{trash && <TrashBanner store={store} deletion={trash} open={navigate} notify={options.notify} />}{options.storage && <StorageBanner client={options.storage.client} openStorage={options.storage.open} />}</>}
+      banner={<>{host && error && <p role="alert" className="wp-error">{error}</p>}{trash && !host?.offline && !host?.blocked && <TrashBanner store={store} deletion={trash} open={navigate} notify={options.notify} />}{options.storage && <StorageBanner client={options.storage.client} openStorage={options.storage.open} />}</>}
       onDelete={onDelete && (() => onDelete(id))} onDeleteRow={onDelete} />{dialog}</>;
   }
   if (!doc) return null;
@@ -175,7 +187,8 @@ export function createPagesArea(options: PagesAreaOptions): {
   function useHostRoute(path: readonly string[]) {
     const parsed = readPageRoute(path);
     const id = parsed?.hostId;
-    const target = useSyncExternalStore(directory?.subscribe ?? noSubscription, () => id ? directory?.getTarget(id) ?? null : null);
+    useSyncExternalStore(directory?.subscribe ?? noSubscription, () => id ? directory?.getState() : undefined);
+    const target = id ? directory?.getTarget(id) ?? null : null;
     const [loaded, setLoaded] = useState<{ target: PageHostTarget; client: WorkspaceClient | null }>();
     useEffect(() => {
       if (!target || !options.loadHostClient) return;
@@ -197,11 +210,13 @@ export function createPagesArea(options: PagesAreaOptions): {
       const scoped: WorkspaceClient = {
         scope,
         workspaces: client.workspaces,
-        readOnly: client.readOnly,
+        get readOnly() { return client.readOnly || target?.status === 'offline' || target?.status === 'blocked'; },
         ...(client.places ? { places: true } : {}),
         ...(client.live ? { live: client.live } : {}),
         ...(target && { pageHost: {
           id: target.id,
+          get offline() { return target.status === 'offline'; },
+          get blocked() { return target.status === 'blocked'; },
           get name() { return directory?.nameOf(target.id) ?? target.id; },
           saveFailed: () => options.notify?.(t('workspacePages.pages.saveFailed')),
         } }),
@@ -216,6 +231,18 @@ export function createPagesArea(options: PagesAreaOptions): {
       const location = target ? async () => ({ current: target.place }) : options.location;
       current = { snapshot, store: createPagesStore(scoped, location), version: (current?.version ?? 0) + 1 };
       stores.set(client, current);
+      if (target) {
+        const { store } = current;
+        target.dirty = () => {
+          const { pending, sync } = store.getState();
+          return hasRowDrafts(store.screenClient()) || Object.values(pending).some(Boolean) || Object.values(sync).some(state => state?.dirty);
+        };
+        // Title and table fields commit on blur. Capture them before React replaces the editable controls.
+        target.freeze = () => {
+          const field = document.activeElement;
+          if (route.store === store && field instanceof HTMLElement && field.closest('.wp-editor,.wp-list,.workspace-db')) field.blur();
+        };
+      }
     }
     const { store } = current;
     useEffect(() => {
@@ -278,7 +305,7 @@ export function createPagesArea(options: PagesAreaOptions): {
       if (active === false) return;
       function keys(event: globalThis.KeyboardEvent) {
         // The editor answers Ctrl+K with a selection first (the link window); the search window is for what it left alone.
-        if (event.defaultPrevented || !event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
+        if (target?.status === 'offline' || target?.status === 'blocked' || event.defaultPrevented || !event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
         const key = event.key.toLowerCase();
         if (key !== 'k' && key !== 'p') return;
         const selection = window.getSelection();
@@ -295,7 +322,7 @@ export function createPagesArea(options: PagesAreaOptions): {
       function undoKey(event: KeyboardEvent) {
         if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.key.toLowerCase() !== 'z') return;
         if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable]')) return;
-        if (route.store !== store) return;
+        if (route.store !== store || store.client.readOnly) return;
         const screen = route.path[0] ?? null;
         if (!hasRowDeletion(store, screen)) return;
         event.preventDefault();
@@ -319,11 +346,11 @@ export function createPagesArea(options: PagesAreaOptions): {
     const [id, block] = origin;
     const capabilities = usePagesCapabilities(store.client);
     const structure = structureAllowed(capabilities);
-    const onDelete = client.readOnly ? undefined : remove(store, go, structure);
+    const onDelete = store.client.readOnly ? undefined : remove(store, go, structure);
     // A row's page carries no heading menu of its own, but a database inside it still deletes its rows.
     const renderRowPage: RowPage = ({ pageId }) => <Document key={pageId} id={pageId}
       store={store} options={screenOptions} navigate={go} renderRowPage={renderRowPage} onDelete={onDelete} sharing={!target && capabilities.sharing} row />;
-    const search = palette && <SearchPalette store={store} opener={paletteOpener} onClose={() => setPalette(false)}
+    const search = palette && !store.client.pageHost?.offline && !store.client.pageHost?.blocked && <SearchPalette store={store} opener={paletteOpener} onClose={() => setPalette(false)}
       open={next => { go(next); closeList(); }} />;
     if (id) return <><RowRoute.Provider value={{
       expanded: currentPanel?.side ? undefined : currentPanel?.row,

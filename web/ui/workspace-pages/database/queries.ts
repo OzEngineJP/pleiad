@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { createStore } from 'zustand/vanilla';
 import { useStore } from 'zustand';
+import type { RowPatch, ViewRow } from './model';
 
 export type DatabaseClient = {
   pageHost?: import('../workspace-client').WorkspaceClient['pageHost'];
@@ -16,7 +17,7 @@ function createDatabaseState() {
   const store = createStore(() => ({ revision: 0 }));
   const uncertain = new Map<string, string>();
   const invalidate = () => store.setState(state => ({ revision: state.revision + 1 }));
-  return { store, invalidate, uncertain };
+  return { store, invalidate, uncertain, cached: new Map<string, unknown>(), drafts: new Map<string, RowPatch>() };
 }
 const states = new WeakMap<DatabaseClient, ReturnType<typeof createDatabaseState>>();
 function stateFor(client: DatabaseClient) {
@@ -57,27 +58,50 @@ export function useDatabaseQuery<T>(client: DatabaseClient, operation: string, i
   const serialized = input === null ? null : JSON.stringify(input);
   const key = JSON.stringify([scope, operation, serialized]);
   const [result, setResult] = useState<Query<T>>();
+  const frozen = client.pageHost?.offline || client.pageHost?.blocked;
   useEffect(() => {
-    if (serialized === null) return;
+    if (serialized === null || frozen) return;
     const controller = new AbortController();
     client.request(operation, JSON.parse(serialized), { signal: controller.signal }).then(data => {
-      if (!controller.signal.aborted) setResult({ client, key, data: data as T });
+      if (controller.signal.aborted) return;
+      if (client.pageHost) workspace.cached.set(key, data);
+      setResult({ client, key, data: data as T });
     }, error => {
       if (!controller.signal.aborted) setResult({ client, key, error });
     });
     return () => controller.abort();
-  }, [client, operation, serialized, key, revision]);
+  }, [client, operation, serialized, key, revision, frozen]);
   const selected = result?.client === client && result.key === key ? result : undefined;
-  return { data: selected?.data, error: selected?.error, retry: workspace.invalidate };
+  return { data: frozen ? workspace.cached.get(key) as T | undefined : selected?.data, error: selected?.error, retry: workspace.invalidate };
+}
+
+// A pending cell belongs to this PC even if the table is closed and reopened while disconnected.
+export function hasRowDrafts(client: DatabaseClient) {
+  return Boolean(states.get(client)?.drafts.size);
+}
+
+export function withRowDrafts(client: DatabaseClient, rows: ViewRow[]) {
+  const drafts = states.get(client)?.drafts;
+  if (!drafts?.size) return rows;
+  return rows.map(row => {
+    const patch = drafts.get(row.id);
+    if (!patch) return row;
+    const values = { ...row.values };
+    for (const [id, value] of Object.entries(patch.cells ?? {})) values[id] = { value };
+    return { ...row, title: patch.title ?? row.title, values };
+  });
 }
 
 export async function writeDatabase<T>(client: DatabaseClient, operation: string, input: Record<string, unknown>,
   { idempotent = false }: { idempotent?: boolean } = {}): Promise<T> {
   const state = stateFor(client);
   const key = JSON.stringify([client.scope?.getSnapshot(), operation, input]);
+  const row = client.pageHost && operation === 'updateRow' && typeof input.id === 'string' ? input.id : undefined;
+  if (row) state.drafts.set(row, input);
   const requestId = idempotent ? state.uncertain.get(key) ?? crypto.randomUUID() : undefined;
   try {
     const result = await client.request(operation, requestId ? { ...input, requestId } : input);
+    if (row && state.drafts.get(row) === input) state.drafts.delete(row);
     state.uncertain.delete(key);
     state.invalidate();
     return result as T;

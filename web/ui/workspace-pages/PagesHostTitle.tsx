@@ -14,18 +14,19 @@ export function PagesHostTitle({ label, path, navigate, directory }: Pick<PagesS
   const current = hostId ? directory.nameOf(hostId) : undefined;
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const choices = [{ id: null, name: t('workspacePages.pages.thisPc') }, ...items];
-  if (!items.length) return <h2 id="sideAreaTitle">{current ?? label}</h2>;
+  const choices = [{ id: null, offline: false, name: t('workspacePages.pages.thisPc') }, ...items];
+  if (!items.length && !current) return <h2 id="sideAreaTitle">{current ?? label}</h2>;
   return <h2 id="sideAreaTitle">
     <Button ref={anchor} className="wp-host-current" aria-label={t('workspacePages.pages.choosePc')}
       aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
-      {current && <Icon name="monitor" />}<span>{current ?? label}</span><Icon name="down" />
+      {current && <Icon name="monitor" />}<span>{current ?? label}{items.find(item => item.id === hostId)?.offline &&
+        <small className="wp-offline">{t('workspacePages.pages.offline')}</small>}</span><Icon name="down" />
     </Button>
     {open && anchor.current && <Menu className="wp-host-menu" label={t('workspacePages.pages.choosePc')}
       anchor={{ x: anchor.current.getBoundingClientRect().left, y: anchor.current.getBoundingClientRect().bottom + 4 }}
       opener={anchor.current} onClose={() => setOpen(false)}
       items={choices.map(item => ({
-        key: item.id ?? '', label: item.name, icon: <Icon name="monitor" />, radio: true, checked: item.id === hostId,
+        key: item.id ?? '', label: item.offline ? item.name + ' · ' + t('workspacePages.pages.offline') : item.name, icon: <Icon name="monitor" />, radio: true, checked: item.id === hostId,
         onClick: () => { if (item.id !== hostId) navigate(pageRoutePath(item.id)); },
       }))} />}
   </h2>;
