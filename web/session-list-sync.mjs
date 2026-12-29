@@ -3,6 +3,7 @@ import { threadOfRow, createSidebarThreads } from './sidebar-threads.mjs';
 import { t } from './i18n.mjs';
 import { createThreadIndex } from './channels/thread-index.mjs';
 import { paintSidebar } from './sidebar-rows.mjs';
+import { createHostSidebars } from './rows/host-sidebar.mjs';
 import { createOtherRows } from './rows/other-rows.mjs';
 import { storedHeadingActions, unreachable } from './items/screen.mjs';
 import { createOtherRowActions } from './rows/other-row-actions.mjs';
@@ -486,24 +487,27 @@ export function mountSessionSidebar(ports) {
     }),
     onSetIcon: (status, icon) => sidebarActions.setIcon(status, icon)
       .catch((e) => sideNote(t("session.menu.iconFailed", { error: e.message }))),
-    onContext: (s, x, y) => (isOtherHost(s.hostId) ? otherRowActions.menu(s, x, y) : s.thread ? threadMenu(s, x, y) : ports.rowMenu(s, x, y)),
+    onContext: context,
     onThreadFolderMenu: (...args) => threads.threadFolderMenu(...args),
     onGroupContext: (st, x, y) => ports.groupMenu(st, x, y),
-    onFamilyContext: (...args) => ports.menus.familyMenu(...args),
-    onSetGrouped: (s, ungrouped) => ports.setGrouped(s, ungrouped),
-    onJoinGroup: (s, root) => ports.joinGroup(s, root),
-    onMoveGroup: (root, status) => ports.moveGroup(root, status),
+    onFamilyContext: (s, members, x, y) => context(s, x, y, members),
+    onSetGrouped: (s, ungrouped) => writesOf(s).setGrouped(s, ungrouped),
+    onJoinGroup: (s, root) => writesOf(s).joinGroup(s, root),
+    onMoveGroup: (root, status) => writesOf(root).moveGroup(root, status),
     onListContext: (x, y) => ports.showSidebarMenu(x, y, [ports.newGroupItem()]),
     onSettings: () => ports.openSettings(),
     // 一覧の終わりまで来た（Pleiad の外で作った古い会話を読み足す）
     onMoreThreads: () => threadIndex.more(),
-    onMoreExternal: () => ports.loadMoreExternal?.(),
+    onMoreExternal: () => otherRows.hasOlder() ? otherRows.more() : ports.loadMoreExternal?.(),
     visible: listVisible,
-    onVisible: () => ports.widenList?.(),
+    onVisible: () => { otherRows.show(); ports.widenList?.(); },
   });
 
   // ほかのホストの会話とスレッドの行。自分のホストの行（state.sessions・threadIndex）とは、描く時に合わせる（web/sidebar-rows.mjs）
   const otherRows = createOtherRows({
+    createList: createSessionListSync, visible: () => frame?.active !== false && listVisible(),
+    keep: id => ports.currentHostId?.() === id && state.current ? [state.current] : [],
+    prepare: id => ports.hostAgents?.listOn(id),
     stores: async () => {
       const items = screenItems();
       if (!items?.settled()) return null;
@@ -539,6 +543,36 @@ export function mountSessionSidebar(ports) {
     ownless = !ownless;
     void otherRows.sync();
   });
+  const sidebars = createHostSidebars({
+    mount: ports.mountHostSidebar, otherRows, requestHost, sideNote, t,
+    getAgents: () => ports.hostAgents,
+    currentHostId: ports.currentHostId, currentId: () => state.current, openRemote: () => ports.openRemote,
+    open: (id, hostId) => openRow(id, null, hostId), closeDeleted: () => openRow(null),
+    loadVocab: (...args) => ports.loadVocab(...args), effortsLoader: { load: args => ports.effortsLoader.load(args) },
+    labelOf: id => ports.labelOf(id),
+  });
+  const writesOf = s => isOtherHost(s.hostId) ? sidebars.of(s.hostId).writes : ports.sidebarWrites;
+  function context(s, x, y, members) {
+    if (!isOtherHost(s.hostId)) return members ? ports.menus.familyMenu(s, members, x, y)
+      : s.thread ? threadMenu(s, x, y) : ports.rowMenu(s, x, y);
+    const { hostId, id } = s;
+    if (s.thread || otherRows.offline(hostId)) return otherRowActions.menu(s, x, y);
+    const ready = () => otherRows.detail(hostId, id) && ports.hostAgents.listOn(hostId);
+    const full = update => {
+      const row = otherRows.find(hostId, id);
+      if (!row) return;
+      const { menus } = sidebars.of(hostId);
+      if (members) menus.familyMenu(row, members, x, y, update);
+      else menus.rowMenu(row, x, y, [], update);
+    };
+    if (ready()) return full();
+    // 読み込み中も操作できる項目はすぐ出し、開いているメニューだけを差し替える。
+    const update = otherRowActions.menu(s, x, y);
+    void Promise.all([
+      otherRows.detail(hostId, id) ? null : otherRows.retry(hostId),
+      ports.hostAgents.listOn(hostId) ? null : ports.hostAgents.reloadList(hostId),
+    ]).then(() => { if (update && ready()) full(update); });
+  }
   const otherRowActions = createOtherRowActions({
     carryItems: row => ports.channelsUi?.carryItems(row) ?? [],
     otherRows, side, requestHost, setThreadStatus: channelActions.setThreadStatus, sideNote,
@@ -576,6 +610,7 @@ export function mountSessionSidebar(ports) {
 
   const activityOf = hostId => activityForHost(hostId, state, ports.hostActivity, ownHostIdOrNull());
   function renderSessions() {
+    otherRows.show();
     ports.workComposer?.paintControls();
     const cloud = ports.cloudStatus;
     const freshCloud = cloud?.freshCloud;
@@ -591,9 +626,9 @@ export function mountSessionSidebar(ports) {
       currentId: state.current, currentHostId: ports.currentHostId?.() ?? null, route: surface(), address: surface() === 'channels' ? ports.nativeAddress : null,
       work: state.work, runningIds: state.runningIds, waitingIds: state.waitingIds, bgWaiting: state.bgWaiting,
       chromeWaitIds: state.chromeWaitIds, answerWaitIds: state.answerWaitIds, backendLabels: backendLabels(),
-      pendingRows: ports.pendingRows, pendingStatuses: ports.pendingStatuses, schedules: ports.schedules.sidebar(),
-      activityForHost: activityOf, others: otherRows.view(),
-      external: ports.externalState?.() ?? null,
+      pendingRows: sidebars.pendingRows(ports.pendingRows), pendingStatuses: ports.pendingStatuses, schedules: ports.schedules.sidebar(),
+      activityForHost: activityOf, others: sidebars.view(otherRows.view()),
+      external: otherRows.hasOlder() ? { ...ports.externalState?.(), more: true, loading: otherRows.loadingOlder() } : ports.externalState?.(),
     });
     // チャンネルの画面（投稿の足元・ボード）の印も、脇の行と同じ集合から同時に描き直す（起動の途中は channelsUi がまだ無い）
     try { ports.channelsUi?.workChanged?.(); } catch { /* 起動の途中 */ }
@@ -608,6 +643,7 @@ export function mountSessionSidebar(ports) {
       offWorkspace();
       offAccount?.();
       offOwnless?.();
+      sidebars.dispose();
       otherRows.dispose();
       side.dispose();
       threadIndex.dispose();
