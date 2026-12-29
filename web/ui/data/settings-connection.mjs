@@ -39,7 +39,6 @@ export function createSettingsConnection({ transport, accounts, navigate, hostCo
   }
   const requestFor = section => (...args) => selected(target => target.pending.forSection(section)(...args));
   let activeAccounts;
-  const list = (kind, key, options) => selected(() => activeAccounts[kind].get(key, options));
   const operations = createSettingsOperations(requestFor(''));
   const notifications = createSettingsOperations(requestFor('notify'));
   /** @type {Set<(event: any, generation: number) => void>} */
@@ -120,9 +119,9 @@ export function createSettingsConnection({ transport, accounts, navigate, hostCo
     openSettings(page = 'connections', path = []) {
       return navigate({ area: 'settings', path: [...page.split('/'), ...path] });
     },
-    listClaudeAccounts: (options = {}) => list('claude', CLAUDE_ACCOUNTS_KEY, options),
-    listAgentAccounts: (backend, options = {}) => list('accounts', backend, options),
-    listEndpoints: (options = {}) => list('endpoints', 'endpoints', options),
+    listClaudeAccounts: (options = {}) => selected(() => activeAccounts.claude.get(CLAUDE_ACCOUNTS_KEY, options)),
+    listAgentAccounts: (backend, options = {}) => selected(() => activeAccounts.accounts.get(backend, options)),
+    listEndpoints: (options = {}) => selected(() => activeAccounts.endpoints.get('endpoints', options)),
     async readOnboarding({ auth, capabilities, remote }) {
       const confirmedEndpoints = accounts.endpoints.get('endpoints').then(info => {
         if (!info) return null;
