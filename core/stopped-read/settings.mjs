@@ -125,8 +125,11 @@ export function createStoppedSettings({ dataDir, opRegistry = registry,
         // 消したキーを指す接続先の掃除（書き込み）はしない。使っている接続先を読むだけ
         endpoints: () => ({ keyUsers: () => compatEndpoints.keyUsers() }), plus: null })
       : {
-        list: async () => ({ migration: { state: 'done' }, storage: null, keys: [], uses: {}, guide: null,
-          virtual: [{ id: PLUS_KEY_ID, provider: 'plus', label: 'Pleiad Plus', virtual: true, uses: [] }] }),
+        list: async () => {
+          const { encrypted, backend, reason, cause } = await secretStore('api-key-secrets.json').status();
+          return { migration: { state: 'done' }, storage: { encrypted, backend, ...(reason ? { reason } : {}), ...(cause ? { cause } : {}) },
+            keys: [], uses: {}, guide: null, virtual: [{ id: PLUS_KEY_ID, provider: 'plus', label: 'Pleiad Plus', virtual: true, uses: [] }] };
+        },
         keyValue: async () => null,
       };
     compatEndpoints = createCompatEndpoints({ dataDir, secrets: secretStore('compat-endpoint-secrets.json'), apiKeys,

@@ -95,6 +95,7 @@ function RoutingLevels({ source, data, root, save, refresh, modelsRevision, leve
   levelReset: LevelOptions['levelReset'];
 }) {
   const [status, setStatus] = useState('');
+  const { stopped } = useSettingChanges();
   return <>
     <SharedRoutingLevels
       data={data}
@@ -119,6 +120,7 @@ function RoutingLevels({ source, data, root, save, refresh, modelsRevision, leve
       contextKind="delegation"
       levelReset={levelReset}
       stacked
+      asleep={stopped}
     />
     <div className="visually-hidden" role="status" aria-atomic="true">{status}</div>
   </>;
@@ -415,7 +417,7 @@ export function DelegationSettings({ source, t, tab, openTab }: {
     {settings && <>
       {show('candidates') && <div className="rt-candidates" ref={candidatesArea} tabIndex={-1} data-setting-label={t('routing.settings.levelsTitle')}>
         <div className="rt-usage-at">{usageUnread
-          ? <DelayedWait as="span" label={t('routing.settings.loading')}><span className="rm-skel" /></DelayedWait>
+          ? changes.stopped ? <span>{t('stopped.background')}</span> : <DelayedWait as="span" label={t('routing.settings.loading')}><span className="rm-skel" /></DelayedWait>
           : checkedAt ? <span>{t('routing.settings.usageAt', { time: fmt.time(checkedAt, { hour: 'numeric', minute: '2-digit' }) })}</span> : null}
           <Button className="btn rt-refresh" aria-label={t('routing.settings.refresh')} aria-busy={refreshing || undefined}
             disabled={refreshing || !settings.enabled} onClick={async () => {

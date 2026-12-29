@@ -443,7 +443,13 @@ export function createClientSettings(dependencies) {
     notifySettings = createNotificationSettings(settingsConnection, pc => { dependencies.notifyPc = pc; });
     // 設定 › 秘密情報と変数。使っている所のリンクは、接続先は設定 › 接続先のそのエージェント、ほかはそのページ・タブへ
     apiKeysSettings = { request: settingsConnection.requestFor('apiKeys'), subscribe: settingsConnection.subscribe,
-      storage: createSecretStorageWatch({ request: requestHost, subscribe: transport.subscribe }),
+      storage: createSecretStorageWatch({ request: requestHost, subscribe: listener => {
+        // 止まっているクラウドは ready を流さない。止まっていると分かったところで、起こさずに読む
+        const { stopped } = settingsConnection;
+        const off = stopped?.subscribe(() => { if (stopped.getSnapshot().stopped) listener({ kind: 'ready' }); });
+        const detach = transport.subscribe(listener);
+        return () => { off?.(); detach(); };
+      } }),
       openEndpoints: openAgentConns, openPage: (path) => settingsConnection.openSettings(path),
       recentFolders: () => cwdOptions().map((o) => o.value),
       // デスクトップ版のフォルダー選択。ブラウザー版には無く、パスを打つ（結果は文字列・{path}・[パス] のどれでも受ける）

@@ -156,7 +156,8 @@ export function createStoppedSettings({ current, settle, send, reason = unavaila
     return async (command, args = {}, options) => {
       if (host !== current()) sync();
       const a = command === 'invoke' ? args.args ?? {} : args;
-      const folder = a.folder ?? a.cwd;
+      // 場所を place（フォルダーのパス。共通の範囲は null か 'default'）だけで渡す操作がある
+      const folder = a.folder ?? a.cwd ?? (a.place && a.place !== 'default' ? a.place : undefined);
       const scope = JSON.stringify([a.scope ?? a.place, folder, a.backend ?? (command === 'compatEndpointDefault' ? a.agent : undefined)]);
       if (host && (waiting() || jobs.size) && writes(command, args)) {
         const view = describe(command, args);

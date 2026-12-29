@@ -5,6 +5,8 @@ import { createHostRouter } from '../../web/host-router.mjs';
 import { createStoppedSettings } from '../../web/ui/data/stopped-settings.mjs';
 import { SettingSaves } from '../../web/ui/patterns/SettingSave';
 import { SettingRow } from '../../web/ui/patterns/SettingRow';
+import { AgentChip } from '../../web/ui/patterns/AgentStrip';
+import { ScopeContext, type SettingScopeValue } from '../../web/ui/frame/settings-scope';
 
 afterEach(cleanup);
 
@@ -105,4 +107,55 @@ test('dated and unavailable reads stay asleep until an explicit refresh', async 
   complete('ready');
   await read;
   expect(connection.getSnapshot().reads.size).toBe(0);
+});
+
+test('an agent chip shows its wait, takes a second press and retries after a failed wake', async () => {
+  const { connection, complete, send } = fixture();
+  const request = connection.forSection('skills');
+  render(<SettingSaves connection={connection} id="skills">
+    <AgentChip agent="claude" cell={{ on: true }} name="demo" saveKey="demo/claude"
+      onToggle={(next = false) => request('setDocRow', { key: 'demo', agent: 'claude', on: next, place: 'default' }).catch(() => {})} />
+  </SettingSaves>);
+  const chip = () => screen.getByRole('button');
+  fireEvent.click(chip());
+  expect(chip().getAttribute('aria-pressed')).toBe('false');
+  fireEvent.click(chip());
+  expect(chip().getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(chip());
+  await act(async () => complete('cloud-stopped'));
+  expect(chip().getAttribute('aria-pressed')).toBe('true');
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.click(chip());
+  await act(async () => complete('ready'));
+  expect(send.mock.calls.map(call => call[1].on)).toEqual([false]);
+});
+
+test('a waiting plugin row is shown only in the scope it was changed in', async () => {
+  const { connection } = fixture();
+  const request = connection.forSection('skills');
+  const at = (scope: string, folder?: string) => <ScopeContext.Provider value={{ scope, folder, scopes: ['host', 'folder'] } as unknown as SettingScopeValue}>
+    <SettingSaves connection={connection} id="skills">
+      {['common', 'one'].map(key => <AgentChip key={key} agent={key} cell={{ on: true }} name={key} saveKey={'demo/' + key} />)}
+    </SettingSaves>
+  </ScopeContext.Provider>;
+  void request('setDocRow', { key: 'demo', agent: 'common', on: false, place: 'default' }).catch(() => {});
+  void request('setDocRow', { key: 'demo', agent: 'one', on: false, place: '/work/one' }).catch(() => {});
+  const off = () => screen.getAllByRole('button').filter(chip => chip.getAttribute('aria-pressed') === 'false').map(chip => chip.dataset.agent);
+  const page = render(at('host'));
+  expect(off()).toEqual(['common']);
+  page.rerender(at('folder', '/work/one'));
+  expect(off()).toEqual(['one']);
+  page.rerender(at('folder', '/work/two'));
+  expect(off()).toEqual([]);
+});
+
+test('the default connection waits with its own agent and keeps the endpoint apart from the account', async () => {
+  const { connection, complete, send } = fixture();
+  const request = connection.forSection('chatDefaults');
+  const saves = [request('compatEndpointDefault', { agent: 'claude', id: 'ep-1' }), request('compatEndpointDefault', { agent: 'codex', account: 'a-1' })];
+  expect(connection.getSnapshot().jobs.map((job: any) => [job.row, job.scope, job.backend, job.endpoint, job.value]))
+    .toEqual([['account', 'host', 'claude', 'ep-1', undefined], ['account', 'host', 'codex', undefined, 'a-1']]);
+  complete('ready');
+  await Promise.all(saves);
+  expect(send).toHaveBeenCalledTimes(2);
 });

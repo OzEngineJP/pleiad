@@ -54,6 +54,8 @@ export type RoutingLevelsProps = {
   /** 候補ごとの自動圧縮の既定の種類。省略時は allowDefault（bot の候補では既定のモデルを許す）から決める */
   contextKind?: 'bot' | 'delegation';
   minCandidates?: number;
+  /** ホストが止まっていて使用量を読みに行かない。まだ読んでいない候補を「読み込み中」にしない */
+  asleep?: boolean;
   portalContainer?: HTMLElement | null;
   modelsRevision?: number;
   /** そのレベルの ↺（設定の行と同じ部品）。変えていないレベルは undefined。渡した画面（設定 › 委譲）だけに出る */
@@ -779,7 +781,7 @@ export function RoutingLevels({
   data, save, showMenu, labelOf, modelsOf, modelName,
   agents = () => [], agentOf = () => null, reloadAgents = async () => {}, openConns = null, openAccount = () => {}, recheckEndpoint: checkEndpoint,
   loadEfforts, announceOrder = () => {}, refreshUsage = async () => {}, workingDirectory = () => '',
-  allowDefault = false, contextKind = allowDefault ? 'bot' : 'delegation', minCandidates = 0, portalContainer, levelReset, readOnly = false, addRef, stacked = false,
+  allowDefault = false, contextKind = allowDefault ? 'bot' : 'delegation', minCandidates = 0, asleep = false, portalContainer, levelReset, readOnly = false, addRef, stacked = false,
 }: RoutingLevelsProps) {
   const levels = (data?.settings?.levels ?? []) as { id: string; name?: string }[];
   const kinds = (data?.settings?.kinds ?? []) as { id: string; name?: string }[];
@@ -901,7 +903,8 @@ export function RoutingLevels({
   function candidateUsageLines(candidate: string): { st: Loose | null; lines: RoutingUsageLine[] } {
     // まだ読んでいない間は、使えない・アカウントなしなどの判定を出さず、骨組みの 1 行だけ（読めたら描き直す）
     const st = stateOf(candidate);
-    if (unread && !(st?.reason === 'unavailable' && st.detail === 'host_policy')) return { st: null, lines: [{ pending: true, text: t('routing.settings.loading'), ...(stacked ? { lead: placeText(candidate) } : {}) }] };
+    if (unread && !(st?.reason === 'unavailable' && st.detail === 'host_policy')) return { st: null, lines: asleep ? stacked ? [{ text: placeText(candidate) }] : []
+      : [{ pending: true, text: t('routing.settings.loading'), ...(stacked ? { lead: placeText(candidate) } : {}) }] };
     const parsed = splitCandidate(candidate);
     const join = t('routing.line.join');
     if (parsed.endpoint) {

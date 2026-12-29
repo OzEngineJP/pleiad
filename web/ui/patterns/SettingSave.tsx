@@ -52,8 +52,9 @@ export function SettingSaves({ connection, id, children }: {
   const page = useSettingScope();
   const scope = useMemo(() => page?.forSection?.(id) ?? page, [page, id]);
   if (!connection) return children;
+  // 範囲もフォルダーも持たない行の変更は、共通の範囲のもの。フォルダーの範囲の同じ行には出さない（押し直すと共通の側が変わってしまう）
   const jobs = state.jobs.filter(job => job.section === id && (!scope || ((!job.scope || job.scope === scope.scope)
-    && (!job.folder || job.folder === scope.folder))));
+    && (job.folder ? job.folder === scope.folder : !job.row || job.scope || scope.scope !== 'folder'))));
   const saved = state.reads.get(id);
   const read = scope && ((saved?.scope && saved.scope !== scope.scope) || (saved?.folder && saved.folder !== scope.folder))
     ? undefined : saved;

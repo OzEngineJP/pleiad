@@ -241,6 +241,13 @@ export default async function (t) {
     t.ok(`起きている時の答えと同じ（${Object.keys(reply.entries).length} 件）`, differences.length === 0, `\n${differences.slice(0, 12).join('\n')}\n(${differences.length})`);
     await stop();
 
+    // API キーを 1 つも持たないクラウドでも、暗号化できていないことは分かる（設定の左の列とページの警告が使う）
+    fs.rmSync(path.join(home, 'api-keys.json'));
+    const keyList = stoppedSettingKey('apiKeys.list');
+    const bare = ask(who).entries[keyList].result;
+    t.ok('API キーの台帳が無くても、秘密の保存の状態を返す', bare.keys.length === 0 && bare.storage.encrypted === false
+      && isDeepStrictEqual(bare.storage, reply.entries[keyList].result.storage), JSON.stringify(bare.storage));
+
     // PC のホスト（クラウドの指定が無い）は、同じ op を読んでも覚えない
     const pc = path.join(home, 'pc');
     server = await startServer({ dataDir: pc, env: { HOME: pc, USERPROFILE: pc, PLEIAD_DATA: pc, PLEIAD_BACKENDS: 'pleiad-agent' } });
