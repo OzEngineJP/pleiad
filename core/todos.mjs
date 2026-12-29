@@ -32,6 +32,8 @@ export const TODO_LINK_TITLE_MAX = 200;
  * 起動時に古い項目へ載せた行は、項目の最後の変更から数日・数週間後に載っている
  */
 export const TODO_WAIT_ADOPT_MS = 60_000;
+/** syncTasks が、覚えた状態に頼らず結んだ項目の全件を照合し直す間。覚えと表がずれる道が残っていても、ここで追いつく */
+export const TODO_TASK_FULL_CHECK_MS = 10 * 60_000;
 
 const RAND = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const rand = n => Array.from(crypto.randomBytes(n), b => RAND[b % RAND.length]).join('');
@@ -201,6 +203,10 @@ function touchedOf(before, after) {
 
 export function createTodos({ dataDir, now = Date.now, onChange = () => {}, taskOf = () => null, exists = p => fs.existsSync(p), botTodos = null } = {}) {
   let table = null, handle = null;
+  // syncTasks の覚え。mirrored: 結んだ項目のある taskId → 項目へ写し終えたと確かめたときの委譲の状態（null は、次に項目を読んで確かめる）。
+  // mirrored が null なら全件を照合する（起動直後・失敗の後）。watch: その後にこの接続で項目に書いた taskId（覚えた状態を捨てる）
+  let mirrored = null, watch = null, fullCheckedAt = 0;
+  const stateOf = task => (!task ? '' : task.humanWaiting ? `${task.status} waiting` : task.status);
   const open = () => { if (!table) { handle = openData(dataDir); table = todoTable(handle.db); } return table; };
   const scopeOf = ({ kind = 'session', id }) => {
     if (typeof id !== 'string' || !id) throw invalid('scope id is required');
@@ -306,6 +312,41 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
     return taskMoved(item.external, task) && ownsTask(scope, task) && applyTask(item, task);
   }
 
+  /** taskIds（null は全件）を結んだ項目を読み、写しが古い持ち主だけを読み直して書く。確かめた状態は mirrored に覚える */
+  function reflectTasks(taskIds) {
+    const rows = open().linkedItems(taskIds);
+    const next = taskIds === null ? new Map() : mirrored;
+    // 行が返らない taskId（結びを外した・項目を消した）は忘れる
+    for (const id of taskIds ?? []) next.delete(id);
+    const stale = new Map(), behind = new Set();
+    for (const { scope, external } of rows) {
+      const id = external?.taskId;
+      const task = taskOf(id);
+      next.set(id, stateOf(task));
+      if ((scope.kind === 'session' || scope.kind === 'thread') && taskMoved(external, task)) stale.set(`${scope.kind}\n${scope.id}`, scope);
+    }
+    for (const scope of stale.values()) {
+      const { items } = read(scope);
+      const previous = items.map(t => ({ ...t }));
+      const changed = [];
+      const at = now();
+      for (const item of items) {
+        const before = item.status;
+        if (!syncItem(scope, item)) {
+          // 古いのに写さなかった（今は持ち主でない。会話の bot の記録がまだ無い・消えた）。覚えずに、次の呼び出しでも確かめる
+          const id = item.external?.taskId;
+          if (id && taskMoved(item.external, taskOf(id))) behind.add(id);
+          continue;
+        }
+        item.updatedAt = at;
+        changed.push({ id: item.id, action: before === item.status ? 'updated' : item.status === 'done' ? 'done' : 'started' });
+      }
+      if (changed.length) commit(scope, previous, items, [], changed, null);
+    }
+    for (const id of behind) next.set(id, null);
+    mirrored = next;
+  }
+
   /** changes を並び（写し）に順に当てて、新しい並びと changed を返す（update と、remove のつなぎ直しが共用） */
   function applyChanges(scope, list, changes, by) {
     let next = list;
@@ -407,27 +448,28 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
       open().removeBot(scopeOf({ kind: 'bot', id: botId }).id);
     },
     /**
-     * 結んだ委譲の状態を項目へ写す（委譲が動くたびにサーバーが呼ぶ）。結んだ項目を 1 回の問い合わせで見て、
-     * 写しが古い項目のある持ち主だけを読み直して書く（ほとんどの呼び出しでは、どの持ち主も読み直さない）
+     * 結んだ委譲の状態を項目へ写す（委譲が動くたびにサーバーが呼ぶ）。前に確かめた状態を taskId ごとに覚え、
+     * 状態が変わった委譲と、項目に書いた委譲だけを索引で引く（ほとんどの呼び出しは表を読まない）。全件の照合は、
+     * 起動後の最初・失敗の後・TODO_TASK_FULL_CHECK_MS ごと
      */
     syncTasks() {
-      const stale = new Map();
-      for (const { scope, external } of open().linkedItems()) {
-        if (taskMoved(external, taskOf(external?.taskId))) stale.set(`${scope.kind}\n${scope.id}`, scope);
+      watch ??= open().watchTaskWrites();
+      const at = now();
+      const full = !mirrored || Math.abs(at - fullCheckedAt) >= TODO_TASK_FULL_CHECK_MS;
+      if (!full) for (const id of watch.written) mirrored.set(id, null);
+      watch.written.clear();
+      let taskIds = null;
+      if (!full) {
+        taskIds = [];
+        for (const [id, state] of mirrored) if (state !== stateOf(taskOf(id))) taskIds.push(id);
+        if (!taskIds.length) return;
       }
-      for (const scope of stale.values()) {
-        const { items } = read(scope);
-        const previous = items.map(t => ({ ...t }));
-        const changed = [];
-        const at = now();
-        for (const item of items) {
-          const before = item.status;
-          if (!syncItem(scope, item)) continue;
-          item.updatedAt = at;
-          changed.push({ id: item.id, action: before === item.status ? 'updated' : item.status === 'done' ? 'done' : 'started' });
-        }
-        if (changed.length) commit(scope, previous, items, [], changed, null);
+      try { reflectTasks(taskIds); }
+      catch (error) {
+        mirrored = null;
+        throw error;
       }
+      if (full) fullCheckedAt = at;
     },
 
     /** 全件（filters を渡すと listView の絞り込み。counts・matched・nextOffset が付く） */
@@ -571,6 +613,6 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
     },
 
     /** DB の接続を離す（テストの後片付け） */
-    close() { handle?.release(); handle = null; table = null; },
+    close() { watch?.stop(); watch = null; mirrored = null; handle?.release(); handle = null; table = null; },
   };
 }

@@ -12,8 +12,8 @@ export interface SetupSettingsOptions {
   shell?: ShellToolSource;
 }
 
-export function SetupSettings({ options, usage, agent, t }: {
-  options: SetupSettingsOptions; usage?: UsageSettingsOptions; agent?: string; t: Translate;
+export function SetupSettings({ options, usage, agent, toUpdate, t }: {
+  options: SetupSettingsOptions; usage?: UsageSettingsOptions; agent?: string; toUpdate?: boolean; t: Translate;
 }) {
   const backends = useSyncExternalStore(options.connections.subscribe, () => usage?.backends);
   const usageRef = useRef<HTMLDivElement>(null);
@@ -66,7 +66,7 @@ export function SetupSettings({ options, usage, agent, t }: {
 
   return <div id="settingsAgentSlot">
     <div id="agentControls" ref={controlsRef}>
-      <AgentConnections source={options.connections} agent={toUsage ? undefined : agent} live={setLive} t={t} />
+      <AgentConnections source={options.connections} agent={toUsage ? undefined : agent} toUpdate={toUpdate} live={setLive} t={t} />
       <p id="authLive" className="visually-hidden" role="status" aria-live="polite">{live}</p>
       <Button className="btn" id="refreshAgents" disabled={busy} onClick={() => void recheck()}>
         {t('settings.agents.recheck')}

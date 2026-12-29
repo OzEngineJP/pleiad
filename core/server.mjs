@@ -124,11 +124,13 @@ import { REMEMBERED_OPS, stoppedSettingKey } from '../web/stopped-settings-key.m
 import { CONNECTOR_TTL_MS, connectorList, createConnectorReader, readClaudePlugins } from './context-claude-extras.mjs';
 import { createClaudeConnectorsCache } from './claude-connectors.mjs';
 import { startStorageSweeps } from './storage-sweep.mjs';
+import { externalHtml, sweepExternalHtml } from './external-html.mjs';
 import { claudeLoginPresent,logoutClaudeOwnDir, macKeychainAuthFailure, sweepClaudeOwnDirArchives } from './claude-own-dir.mjs';
 import { connectorListProbe, createClaudeConnectorsWiring } from './claude-connectors-auth.mjs';
 import { shouldMarkUsageExpired } from './backends/claude-usage.mjs';
 import { claudeSdkVersion } from './claude-sdk.mjs';
 import { scanContext, skillList } from './context-scan.mjs';
+import { defaultCommandCwd } from './host-shell.mjs';
 import { createSkillRuns } from './skills-progressive.mjs';
 import { acceptsPleiadContext, attachDocPolicy, followSettings, managed, nativeContextReport, nativeEquivalentTurn, pinChanges, pinnedChanges, resolveRuntime, unstoppedMcp } from './context-runtime.mjs';
 import { AGENTS as INSTRUCTION_AGENTS, changeAccountInstructions, changeHostInstructions, layerInstructions, moveInstruction, normalizeAccountInstructions, normalizePleiadInstructions, migrateRetiredDefaultInstructionsFile, screenState, turnInstructions, widenLegacyAgents, withAdded } from './pleiad-instructions.mjs';
@@ -715,6 +717,7 @@ await contextBases.load();
 
 import { installation, cliCommand, claudeExecutable } from "./cli-installation.mjs";
 import { ensurePublishedCliVersion, readPublishedCliVersion } from './cli-published-versions.mjs';
+import { cliUpdateHelp, cliUpdatePlan, updateCli } from './cli-update.mjs';
 import { createClaudeLogin } from './claude-login.mjs';
 import { createShellRuns, shellMode } from './shell-runs.mjs';
 import { createSessionCommands } from './session-commands.mjs';
@@ -5955,7 +5958,7 @@ function prefsSaved(prefs, { quiet = false } = {}) {
 const cliSelections = new Map();
 function cliSelectionState(backendId) {
   let state = cliSelections.get(backendId);
-  if (!state) { state = { pending: null, switching: null, retryTimer: null, publishedJob: null }; cliSelections.set(backendId, state); }
+  if (!state) { state = { pending: null, switching: null, retryTimer: null, publishedJob: null, updating: null, updateFailure: null }; cliSelections.set(backendId, state); }
   return state;
 }
 
@@ -5985,18 +5988,45 @@ function publicCliExecutable(row) {
   };
 }
 
+/**
+ * 公開中の安定版を裏で取り直す（取ってから 1 日の間は何もしない）。版が変わったら画面へ流す。
+ * 設定もモデルの一覧も開いていない人の「古い」が遅れないように、起動時とターンの終わりにも呼ぶ
+ */
+function refreshPublishedCli(backendId) {
+  const state = cliSelectionState(backendId);
+  const publishedVersion = readPublishedCliVersion(backendId);
+  const publishedJob = ensurePublishedCliVersion(backendId);
+  if (!publishedJob || state.publishedJob === publishedJob) return;
+  state.publishedJob = publishedJob;
+  publishedJob.then(({ version }) => {
+    if (version !== publishedVersion) void emitCliStatus(backendId);
+  }).catch(() => {}).finally(() => { if (state.publishedJob === publishedJob) state.publishedJob = null; });
+}
+
+/**
+ * 版の行の更新の状態。出すものが無ければ null。
+ * ready は［更新］を押せる、running は更新中、denied（権限が無い）・failed は前の回の失敗、manual は Pleiad から更新できない入れ方。
+ * command は人が打つコマンド（案内するものが無ければ null）
+ */
+function cliUpdateView(backendId, info) {
+  const { updating, updateFailure } = cliSelectionState(backendId);
+  if (updating) return { state: 'running', command: null };
+  if (!info.newerVersion || info.mode === 'env') return null;
+  const plan = cliUpdatePlan(backendId, info.effective);
+  if (!plan) return null;
+  if (!plan.runnable) return plan.command ? { state: 'manual', command: plan.command } : null;
+  if (updateFailure && updateFailure.path === info.effective.path && updateFailure.version === info.effective.version) {
+    return { state: updateFailure.reason, command: cliUpdateHelp(backendId, updateFailure.reason, plan) };
+  }
+  return { state: 'ready', command: null };
+}
+
 async function cliSelectionStatus(backendId) {
   const backend = cliSelectionBackend(backendId);
   if (!backend?.cliSelection) return null;
   const state = cliSelectionState(backend.id);
   const publishedVersion = readPublishedCliVersion(backend.id);
-  const publishedJob = ensurePublishedCliVersion(backend.id);
-  if (publishedJob && state.publishedJob !== publishedJob) {
-    state.publishedJob = publishedJob;
-    publishedJob.then(({ version }) => {
-      if (version !== publishedVersion) void emitCliStatus(backend.id);
-    }).catch(() => {}).finally(() => { if (state.publishedJob === publishedJob) state.publishedJob = null; });
-  }
+  refreshPublishedCli(backend.id);
   const info = await backend.cliSelection.inspect({ log: () => {}, publishedVersion });   // 探索は 1 回。下の状態（動いている版との比べ）にも同じ結果を渡す
   const running = runningCliConversations(backend.id).length;
   return fillCliExecutableState(backend, info, {
@@ -6007,6 +6037,7 @@ async function cliSelectionStatus(backendId) {
     missingSelected: info.missingSelected === true,
     unreadableSelected: info.unreadableSelected === true,
     newerVersion: info.newerVersion ?? null,
+    update: cliUpdateView(backend.id, info),
     automatic: publicCliExecutable(info.automatic),
     effective: publicCliExecutable(info.effective),
     runningExecutable: null,
@@ -6027,7 +6058,7 @@ async function fillCliExecutableState(backend, info, status) {
     executableUpdate: state.updateAvailable ? { available: true, unknown: state.unknown === true } : null };
 }
 
-/** ターンの前の確かめ。動いているプロセスより新しい実行ファイルが自動で選ばれていれば、保留を置く（暇ならすぐ切り替える）。busy で残った保留も、実行ファイルが消えたら待つ理由が無くなるので確かめ直す */
+/** ターンの前の確かめ。動いているプロセスより新しい実行ファイルが自動で選ばれていれば、保留を置いて（暇ならすぐ切り替えて）true を返す。busy で残った保留も、実行ファイルが消えたら待つ理由が無くなるので確かめ直す */
 async function maybePlanCliUpdate(backend) {
   if (!backend?.cliSelection?.updateCheck) return;
   const id = backend.id;
@@ -6047,6 +6078,7 @@ async function maybePlanCliUpdate(backend) {
   }
   if (!runningCliConversations(id).length) await applyCliSwitch(id);
   else await emitCliStatus(id).catch(() => {});
+  return true;
 }
 
 /**
@@ -6070,6 +6102,7 @@ async function cliSwitchForRetry(turn, backendId) {
 async function emitCliStatus(backendId) {
   const status = await cliSelectionStatus(backendId).catch(() => null);
   emitGlobal({ type: 'cliSelection', backend: backendId, sessionId: null, status });
+  return status;
 }
 
 /**
@@ -6120,6 +6153,7 @@ function applyCliSwitch(backendId) {
 function cliSelectionTurnFinished() {
   for (const backend of listBackends()) {
     if (!backend?.cliSelection) continue;
+    refreshPublishedCli(backend.id);
     if (runningCliConversations(backend.id).length) continue;
     const state = cliSelectionState(backend.id);
     if (state.pending) {
@@ -6163,6 +6197,47 @@ async function planCliSwitch(backendId, desired) {
   state.pending = { path: value, automatic: !value };
   if (!runningCliConversations(backend.id).length) await applyCliSwitch(backend.id);
   else await emitCliStatus(backend.id).catch(() => {});
+}
+
+/**
+ * 今使っている実行ファイルを更新する（agents.updateCli。設定の版の行の［更新］）。渡せるのはエージェントの id だけ。
+ * 同じエージェントは 1 つだけ走らせ、重なった呼び出しは走っているものの結果を待つ。走っている会話は止めない。
+ * 更新中・失敗の印はメモリーだけに置く（途中で落ちても、次の起動に「更新中」が残らない）
+ */
+async function updateCliNow(backendId) {
+  const backend = cliSelectionBackend(backendId);
+  if (!backend) throw new Error(t('agents.unknown'));
+  const state = cliSelectionState(backend.id);
+  state.updating ??= runCliUpdate(backend, state).finally(() => { state.updating = null; });
+  await state.updating;
+  return emitCliStatus(backend.id);
+}
+
+async function runCliUpdate(backend, state) {
+  const inspect = (options = {}) => backend.cliSelection.inspect({ log: () => {}, publishedVersion: readPublishedCliVersion(backend.id), ...options });
+  // ほかの端末が先に更新し終えた・更新できない入れ方なら、何も走らせない
+  const info = inspect();
+  if (!info.newerVersion || info.mode === 'env' || !cliUpdatePlan(backend.id, info.effective)?.runnable) return;
+  state.updateFailure = null;
+  // 更新中の印（state.updating）が置かれてから流す
+  await Promise.resolve();
+  await emitCliStatus(backend.id);
+  const result = await updateCli(backend.id, { inspect }).catch(() => ({ ok: false, reason: 'failed' }));
+  if (!result.ok) {
+    const { path: file, version } = inspect().effective ?? {};
+    state.updateFailure = { reason: result.reason, path: file, version };
+    return;
+  }
+  await adoptUpdatedCli(backend, state, info);
+}
+
+/** 更新した実行ファイルを使わせ、モデルの一覧を引き直させる。プロセスを共有するエージェント（Codex）は、走っている会話が終わるまで切り替えを待つ */
+async function adoptUpdatedCli(backend, state, { mode, selected }) {
+  if (!backend.cliSelection.deferSwitch) { await backend.restartExecutable?.(); return; }
+  if (await maybePlanCliUpdate(backend) || state.pending) return;
+  // 自動の判定に載らないもの: 手で選んだ実行ファイルで動いている・まだ何も動いていない（覚えたモデルの一覧だけを捨てる）
+  state.pending = { path: mode === 'custom' ? selected : null, automatic: mode !== 'custom', upgrade: true };
+  if (!runningCliConversations(backend.id).length) await applyCliSwitch(backend.id);
 }
 
 async function cliSelectionSwitchNow(backendId) {
@@ -8562,6 +8637,7 @@ const opsConversations = {
 // 選べるもの（agents.*。core/ops/agents.mjs）の本体
 const opsAgents = {
   list: describeBackends,
+  updateCli: updateCliNow,
   models: async (id, cwd, accountId) => {
     let backend = await pickBackend(null, id);
     if (accountId) backend = await backendForAccount(backend, await accountResolve(backend, accountId));
@@ -8848,7 +8924,7 @@ const opsMcp = {
   reconnect: async (name, cwd) => {
     // 接続はターンごとに作り直すので、ここでは今の資格情報でつながるかを確かめる（期限切れならリフレッシュもする）
     const definition = await plyMcp.registration(name);
-    const result = await connectServer({ id: 'manual', name, origins: [{ source: 'ply' }], definition }, { cwd: cwd ?? process.cwd(), plyMcp, oauth: mcpOAuth });
+    const result = await connectServer({ id: 'manual', name, origins: [{ source: 'ply' }], definition }, { cwd: defaultCommandCwd(cwd), plyMcp, oauth: mcpOAuth });
     await result.client?.close().catch(() => {});
     return { name, status: result.status, tools: result.tools?.length ?? 0, reason: result.reason ?? null };
   },
@@ -8885,7 +8961,10 @@ const opsHooks = {
   },
   view: (cwd) => plyHooks.view(cwd),
   readPly: (id) => plyHooks.readHook(id).catch((e) => { throw hookFailure(e); }),
-  saveHook: (value, cwd) => plyHooks.save(value ?? {}, { cwd }),
+  saveHook: (value, cwd) => {
+    const save = () => plyHooks.save(value ?? {}, { cwd });
+    return value?.id ? save() : hooksAgents.addRegistration(save);
+  },
   remove: (id, cwd) => plyHooks.remove(id, { cwd }),
   toggle: (id, enabled, cwd) => plyHooks.toggle(id, enabled, { cwd }),
   setOwner: async (args = {}) => {
@@ -16715,7 +16794,9 @@ wss.on("connection", (ws, req) => {
             if (msg.command === 'openPath' && (directory || !OPENABLE.test(file))) return reply(false, t('files.htmlOnly'));
             if (msg.command === 'openDefault' && (directory || !defaultAppAllowed(file))) return reply(false, t('files.typeNotAllowed'));
             if (!osActionAllowed()) return reply(false, t('files.tooMany'));
-            await openOnHost({ openPath: 'open', openDefault: 'default' }[msg.command] ?? 'reveal', file, { directory });
+            // HTML の断片は、会話の中と同じ包みを付けた写しを開く（core/external-html.mjs）。返すのは元のパス
+            const target = msg.command === 'openPath' ? await externalHtml(file, { dataDir: store.dataDir, log: pagesLog }) : file;
+            await openOnHost({ openPath: 'open', openDefault: 'default' }[msg.command] ?? 'reveal', target, { directory });
             return reply(true, { path: file, cwd: resolved.cwd ?? null });
           } catch (error) {
             const failure = previewFailure(error);
@@ -16735,6 +16816,8 @@ wss.on("connection", (ws, req) => {
           return reply(true, await cliSelectionSelect(msg.args ?? {}));
         case "cliSelectionSwitchNow":
           return reply(true, await cliSelectionSwitchNow(msg.args?.backend));
+        case "cliUpdate":
+          return await viaOp('agents.updateCli');
 
         case "authLogin": {
           const backend = await pickBackend(null, msg.args?.backend);
@@ -17539,7 +17622,8 @@ async function announce() {
   setInterval(() => { void sweepClaudeUsageArchives(); }, 24 * 60 * 60 * 1000).unref();
   // 接続先ごとの記録の整理（sweepStorage を持つ接続先。今は Devin: 古い会話の削除と、空きのファイルからの返却）。
   // 起動直後は会話の開始と重ならないよう 5 分置き、そのあと 1 日ごと
-  startStorageSweeps({ listBackends });
+  // 外のブラウザーで開いた断片の写しも、接続先の記録と同じ間合いで片付ける
+  startStorageSweeps({ listBackends: () => [...listBackends(), { id: 'external-html', sweepStorage: () => sweepExternalHtml({ dataDir: store.dataDir }) }] });
   // Pleiad Plus: ログインの読み込みと中継の接続のあとで、登録とつながりの条件を最初に見直す
   void syncPlusLink();
   if (ROUTING_USAGE_AUTO) routingUsage.start();
@@ -17559,7 +17643,7 @@ async function announce() {
   for (const b of listBackends()) {
     b.cliSelection?.onExecutableStart?.(() => { void maybePlanCliUpdate(b); });
     // 登録より先に共有の app-server が起きていた分（起きていなければ updateCheck はすぐ false）
-    if (b.cliSelection) void maybePlanCliUpdate(b);
+    if (b.cliSelection) { refreshPublishedCli(b.id); void maybePlanCliUpdate(b); }
   }
   // モデルの一覧を裏で引いておく。新しい会話・モデル選択が、CLI を起こす 10 秒ほどを待たない。
   // 作業場所は新しい会話の既定（ホーム）。取れなければ一覧の要求のときにまた引く（テストは ROUTING_USAGE_AUTO=off で起こさない）

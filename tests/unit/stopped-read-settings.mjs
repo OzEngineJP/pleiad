@@ -102,7 +102,9 @@ export default async function (t) {
   const work = path.join(home, 'work');
   fs.mkdirSync(work);
   const env = {
-    HOME: home, USERPROFILE: home, PLEIAD_DATA: home, PLEIAD_BACKENDS: 'pleiad-agent', PLEIAD_LOCALE: 'ja',
+    HOME: home, USERPROFILE: home, PLEIAD_DATA: home, PLEIAD_BACKENDS: 'pleiad-agent',
+    // 言語は環境変数で決めず、下で設定に保存する。OS の言語は、読み手と同じ英語にそろえる（実行機の言語で変わらないように）
+    PLEIAD_LOCALE: '', PLEIAD_SYSTEM_LOCALE: 'en',
     // 試験の土台はサーバーの探索の場所を差し替える。本番のクラウドには無いので外し、HOME（データ置き場）を探す
     PLEIAD_SCAN_HOME: '',
     PLEIAD_KIND: 'cloud', PLEIAD_CLOUD_TENANT_ID: '11111111-1111-4111-8111-111111111111',
@@ -133,7 +135,7 @@ export default async function (t) {
       const run = spawnSync(process.execPath, [fileURLToPath(new URL('../../core/stopped-read/cli.mjs', import.meta.url)),
         '--data-dir', home, '--scratch-dir', scratch],
       // 本番の隔離コンテナと同じく、HOME はデータ置き場ではなく作業用の場所で、ホストの種類は渡さない
-      { encoding: 'utf8', env: { ...inherited, HOME: scratch, USERPROFILE: scratch, TMPDIR: scratch,
+      { encoding: 'utf8', env: { ...inherited, HOME: scratch, USERPROFILE: scratch, TMPDIR: scratch, PLEIAD_SYSTEM_LOCALE: 'en',
         // 試験の土台がサーバーに差す、エージェントの置き場（本番のクラウドには無い指定）を読み手にもそろえる
         DEVIN_CONFIG_HOME: path.join(home, 'devin-config'), DEVIN_SESSIONS_DIR: path.join(home, 'devin-sessions'),
         GROK_HOME: path.join(home, 'grok-home'), COPILOT_HOME: path.join(home, 'copilot-home') }, input: JSON.stringify(request) + '\n', maxBuffer: 8 * 1024 * 1024 });
@@ -144,6 +146,7 @@ export default async function (t) {
 
   try {
     await start();
+    await attempt('locale', () => invoke('settings.set', { key: 'locale', value: 'ja' }));
     await attempt('botEnabled', () => invoke('settings.set', { key: 'botEnabled', value: true }));
     await attempt('delegation', () => invoke('settings.set', { key: 'delegationRouting', value: { enabled: true } }));
     await attempt('secret', () => invoke('secrets.save', { kind: 'secret', label: 'FAKE_SECRET', value: SECRETS[0] }));

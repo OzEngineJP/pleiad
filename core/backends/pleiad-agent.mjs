@@ -315,7 +315,7 @@ async function replyToHook(runner, frame, signal) {
 async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model, mode, effort, endpoint, emit, onPromptDelivered,
   signal: controller, control, askPermission, agentRuntime, contextRuntime, controlRuntime, shellRuntime,
   computerRuntime, browserRuntime, browserInstructions, pendingDecision, addedInstructions, botInstructions, visualizeInstructions,
-  hooksRuntime, scanOptions, trigger, internal, billing, onManagedError, restoredSteers, notes = [] }, adopt = null) {
+  secretsRuntime, hooksRuntime, scanOptions, trigger, internal, billing, onManagedError, restoredSteers, notes = [] }, adopt = null) {
   const signal = controller?.signal;
   const cli = cliPath();
   if (!cli) throw new Error('Configure the Pleiad Agent executable first');
@@ -519,7 +519,8 @@ async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model
         const tools = supportsTools ? { mode: mode ?? 'default', ...hostTools({ pleiad_agents: agentRuntime, pleiad_context: contextRuntime,
           pleiad_control: controlRuntime, pleiad_shell: shellRuntime, pleiad_computer: computerRuntime,
           pleiad_browser: browserRuntime && { ...browserRuntime, instructions: browserInstructions } }) } : {};
-        if (supportsTools) tools.instructions = [tools.instructions, addedInstructions, botInstructions, visualizeInstructions].filter(Boolean).join('\n\n');
+        // 秘密情報は名前の一覧の文だけを渡す。値（secretsRuntime.env）は CLI に渡さず、pleiad_shell の口がコマンドのたびに足す（server.mjs の openShellPort）
+        if (supportsTools) tools.instructions = [tools.instructions, secretsRuntime?.instructions, addedInstructions, botInstructions, visualizeInstructions].filter(Boolean).join('\n\n');
         const settings = frame.capabilities?.includes('settings-sources') ? settingsFor(contextRuntime, hooksRuntime, scanOptions) : {};
         await write({ type: 'open', id: openId, version: VERSION, ...(sessionId ? { sessionId, resume: true } : {}),
           protocol: config.protocol, model: config.model, vision: config.vision, reasoningEffort: effort, ...tools, ...settings, hostHooks: Boolean(hooksRuntime) });
