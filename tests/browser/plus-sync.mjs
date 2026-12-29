@@ -107,7 +107,7 @@ try {
   // 未ログイン: 「同期」のまとまりは無い
   await openSettingsPage(page, 'data');
   ok('未ログイン: 「同期」のまとまりは出さない', !(await page.locator('#plusSyncSection').count()), '');
-  await openSettingsPage(page, 'data');
+  await openPlus();
 
   // ---- ログイン（free）→「同期」は出さない ----
   plus.state.accounts[UID] = { uid: UID, email: 'user@example.com', provider: 'google.com', status: 'free', plan: null, limits: null, usage: null, sync: null };
@@ -148,7 +148,7 @@ try {
       await new Promise(r => setTimeout(r, 50));
     }
   }
-  await openPlus();
+  await openSettingsPage(page, 'data');
   await page.waitForSelector('#plusSyncSection', { timeout: 20_000 });
   ok('plus: 「同期」のまとまりが出る（見出し・スイッチ・同期するもの）', (await syncText(page)).includes('同期') && (await syncText(page)).includes('設定と Skill を同期する'));
   const waitTx = await waitText('#plusSyncSection', 'ほかの PC の許可を待っています', 60_000);
@@ -222,7 +222,7 @@ try {
   plus.state.syncFail.push({ method: 'GET', path: /^\/v1\/sync\/items/, status: 503, code: 'unavailable', count: 200 });
   await touchSkill('skill-b');
   const errTx = await waitText('#plusSyncSection', '一時的に止まっています', 60_000);
-  ok('503: 「Pleiad Plus が一時的に止まっています（再開を待っています）」と「今すぐ同期」、「同期できませんでした」は出さない', errTx.includes('再開したら自動で同期します') && errTx.includes('今すぐ同期') && !errTx.includes('同期できませんでした'), errTx);
+  ok('503: 「Pleiad Plus が一時的に止まっています（再開を待っています）」と「もう一度」、「同期できませんでした」は出さない', errTx.includes('再開したら自動で同期します') && errTx.includes('もう一度') && !errTx.includes('同期できませんでした'), errTx);
   await shots(page, 'error');
   plus.state.syncFail.length = 0;
 
@@ -287,7 +287,7 @@ try {
       throw e;
     }
     const tx2 = await page2.locator('#plusSyncSection').innerText();
-    ok('en: 見出し Sync とスイッチの文言', tx2.includes('Sync') && tx2.includes('Sync settings and Pleiad skills'), tx2.slice(0, 200));
+    ok('en: 同期の行の文言', tx2.includes('Sync settings and skills') && tx2.includes('Synced'), tx2.slice(0, 200));
     await shots(page2, 'en');
     await ctx2.close();
   }
