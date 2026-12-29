@@ -12,6 +12,7 @@ import { scopedReset } from '../../../patterns/SettingRow';
 import { Input } from '../../../components/Input';
 import { ChoiceButton } from './controls';
 import { ConnectorAccounts, type ConnectorAccount } from './ConnectorAccounts';
+import { useShows } from '../../../patterns/useShows';
 import { MASK, McpFormError, buildValue, draftFrom, newDraft, type McpAuth, type McpDraft, type Pair } from './mcpValue';
 
 type Cell = { mode: 'toggle' | 'locked' | 'blocked' | 'none'; state: 'on' | 'off'; tip?: string; reason?: string };
@@ -89,6 +90,8 @@ function OriginMarks({ row }: { row: Row }) {
 
 /** 外部 MCP。Pleiad に登録したものだけを、エージェントごとに渡す・渡さないで切り替える */
 export function McpSettings({ source }: { source: PluginsSource }) {
+  // 「ブラウザでログイン」を出すか。出さない所では、登録済みの行は残してボタンを出さず、編集と追加はトークンから
+  const browserLogin = useShows()('mcp.browserLogin');
   const place = usePluginPlace();
   useBrands(source);
   const status = useStatus();
@@ -221,7 +224,8 @@ export function McpSettings({ source }: { source: PluginsSource }) {
   };
   const edit = (name: string) => void status.run(async () => {
     const read = await source.request('readPlyMcp', { name });
-    setDraft(draftFrom(read?.name ?? name, read?.value ?? {}));
+    const next = draftFrom(read?.name ?? name, read?.value ?? {});
+    setDraft(!browserLogin && next.auth === 'oauth' ? { ...next, auth: 'token' } : next);
   });
   const submit = async (value: McpDraft): Promise<string | null> => {
     let built: Record<string, unknown>;
@@ -326,7 +330,7 @@ export function McpSettings({ source }: { source: PluginsSource }) {
               {Boolean(reg.envKeys?.length) && <><span className="k">{t('mcp.fact.env')}</span><span className="v">{reg.envKeys!.map(k => `${k}=${MASK}`).join('  ')}</span></>}
               {reg.authStatus?.expiresAt ? <><span className="k">{t('mcp.fact.expires')}</span><span className="v">{fmt.dateTime(reg.authStatus.expiresAt)}</span></> : null}
             </div>
-            {reg.auth === 'oauth' && remoteWindow() && <p className="remote-login-note">{t('remote.loginOnHost')}</p>}
+            {browserLogin && reg.auth === 'oauth' && remoteWindow() && <p className="remote-login-note">{t('remote.loginOnHost')}</p>}
             {renaming?.name === row.name && <div className="cx-inline">
               <Input value={renaming.to} aria-label={t('mcp.newName')} autoComplete="off" spellCheck={false} autoFocus
                 onChange={e => setRenaming({ name: row.name, to: e.target.value })}
@@ -337,9 +341,9 @@ export function McpSettings({ source }: { source: PluginsSource }) {
             <div className="acts">
               {host && <Button className="btn" onClick={() => edit(row.name)}>{t('mcp.edit')}</Button>}
               {host && <Button className="btn" onClick={() => setRenaming({ name: row.name, to: row.name })}>{t('mcp.rename')}</Button>}
-              {reg.auth === 'oauth' && !remoteWindow() && <Button className="btn" onClick={() => void login(row.name)}>
+              {browserLogin && reg.auth === 'oauth' && !remoteWindow() && <Button className="btn" onClick={() => void login(row.name)}>
                 {reg.authStatus?.state === 'signed-in' ? t('mcp.loginAgain') : t('mcp.login')}</Button>}
-              {reg.auth === 'oauth' && reg.authStatus?.state === 'signed-in' && <Button className="btn" onClick={() => void logout(row.name)}>{t('mcp.logout')}</Button>}
+              {browserLogin && reg.auth === 'oauth' && reg.authStatus?.state === 'signed-in' && <Button className="btn" onClick={() => void logout(row.name)}>{t('mcp.logout')}</Button>}
               <Button className="btn" onClick={() => void check(row.name)}>{t('mcp.check')}</Button>
               {host && <Button className="btn" onClick={() => askDelete(row.name)}>{armed === row.name ? t('mcp.deleteConfirm') : t('mcp.delete')}</Button>}
             </div>
@@ -365,7 +369,7 @@ export function McpSettings({ source }: { source: PluginsSource }) {
       {!rows.length && !draft && <p className="cx-empty">{t('settings.plugins.mcpEmpty')}</p>}
       {host && (draft
         ? <McpForm draft={draft} encrypted={registry?.storage?.encrypted !== false} onChange={setDraft} onSubmit={submit} />
-        : <Button className="cx-add" onClick={() => setDraft(newDraft())}>
+        : <Button className="cx-add" onClick={() => setDraft(newDraft(browserLogin ? 'oauth' : 'token'))}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>{t('mcp.add')}
         </Button>)}
     </div>
@@ -412,7 +416,9 @@ function McpForm({ draft, encrypted, onChange, onSubmit }: {
   const [busy, setBusy] = useState(false);
   const patch = (next: Partial<McpDraft>) => onChange({ ...draft, ...next });
   const isUrl = draft.kind === 'url';
-  const authChoices: [McpAuth, string][] = [['oauth', t('mcp.auth.oauth')], ['token', t('mcp.auth.token')], ['headers', t('mcp.auth.headers')], ['none', t('mcp.auth.none')]];
+  const shows = useShows();
+  const oauth: [McpAuth, string][] = shows('mcp.browserLogin') ? [['oauth', t('mcp.auth.oauth')]] : [];
+  const authChoices: [McpAuth, string][] = [...oauth, ['token', t('mcp.auth.token')], ['headers', t('mcp.auth.headers')], ['none', t('mcp.auth.none')]];
   const title = draft.existing ? t('mcp.sheet.editTitle', { name: draft.name }) : t('mcp.add');
   const go = async (e: React.FormEvent) => {
     e.preventDefault();

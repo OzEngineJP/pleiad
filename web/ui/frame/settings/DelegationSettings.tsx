@@ -10,6 +10,7 @@ import { Button } from '../../components/Button';
 import { Input, Textarea } from '../../components/Input';
 import { DelayedWait } from '../../components/DelayedWait';
 import { SettingRow, scopedReset, type SettingSource } from '../../patterns/SettingRow';
+import { useShows } from '../../patterns/useShows';
 import type { createDelegationPageOperations } from '../../data/delegation-page-settings.mjs';
 import type { Translate } from '../types';
 import { useSettingScope } from '../settings-scope';
@@ -291,6 +292,7 @@ function KindTable({ data, source, save, t }: {
 // i18n-dynamic: routing.settings.avoidValue
 // i18n-dynamic: routing.settings.paceValue
 export function DelegationSettings({ source, t }: { source: DelegationSettingsSource; t: Translate }) {
+  const shows = useShows();
   const { operations } = source;
   const settingScope = useSettingScope();
   // フォルダーを 1 つも選んでいないとき（フォルダーの行が 1 つも無い）は読まない（読むと「フォルダーが要る」で本文が消える）
@@ -405,7 +407,7 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
   const timeStyle = { hour: '2-digit', minute: '2-digit', second: '2-digit' };
   if (folderMissing) return <div ref={root}><p className="rm-state" role="status">{t('routing.settings.folderPick')}</p></div>;
   return <div ref={root} aria-busy={!settings && !error}>
-    <SettingRow className="nf-row" label={t('routing.settings.enable')} source={rowSource} reset={enableReset}
+    <SettingRow item="delegationRouting" className="nf-row" label={t('routing.settings.enable')} source={rowSource} reset={enableReset}
       toggle={settings ? { checked: settings.enabled, onChange: () => save({ enabled: !settings.enabled }), name: t('routing.settings.enable') } : undefined}
       status={!settings && !error ? <DelayedWait as="span" label={t('routing.settings.loading')}><span className="rm-skel" /></DelayedWait> : undefined} />
     {error && <p className="rm-state rm-strong" role="status">{error}{!settings && <> <Button className="btn btn-quiet rt-load-retry"
@@ -459,6 +461,7 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
           <RoutingLevels source={source} data={data} root={root} save={save} refresh={readUsage} modelsRevision={modelsRevision} levelReset={levelReset} />
           <h3 className="rt-sub-title">{t('routing.settings.tableTitle')}</h3>
           <KindTable data={data} source={source} save={save} t={t} />
+          {shows('delegation.usagePolicy') && <>
           <h3 className="rt-sub-title">{t('routing.settings.policyTitle')}</h3>
           <div className="rt-policy">
             {([
@@ -489,6 +492,7 @@ export function DelegationSettings({ source, t }: { source: DelegationSettingsSo
               </label>;
             })}
           </div>
+          </>}
         </div>
       </div>
     </>}

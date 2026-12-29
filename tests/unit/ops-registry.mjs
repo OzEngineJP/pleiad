@@ -48,7 +48,7 @@ export default async function (t) {
   t.ok('human-only は画面だけなら定義できる', throws(() => defineOp(base('t.h', { risk: 'human-only', surfaces: { ui: true, mcp: false, cli: false } }))) === null);
 
   // ---- defineSetting の検査
-  const setting = (key, extra = {}) => ({ key, summary: `agent:settings.${key}`, risk: 'read', schema: z.string(), default: '', read: () => '', write: () => {}, ...extra });
+  const setting = (key, extra = {}) => ({ key, shows: { screens: ['desktop'], hosts: ['pc'] }, summary: `agent:settings.${key}`, risk: 'read', schema: z.string(), default: '', read: () => '', write: () => {}, ...extra });
   t.ok('defineSetting: 正しい定義は通り、prefKeys の既定は key', defineSetting(setting('memoryLearnAt')).prefKeys[0] === 'memoryLearnAt');
   t.ok('defineSetting: prefKeys を [] にできる（prefs 以外に保存するもの）', defineSetting(setting('hooks.owner', { prefKeys: [] })).prefKeys.length === 0);
   for (const [label, def] of [

@@ -17017,6 +17017,8 @@ wss.on("connection", (ws, req) => {
           const childHosts = (!browserScope || browserRemote)
             && Boolean(opsRegistry.get('sessions.childHosts')?.surfaces?.ui && opsRegistry.get('sessions.setChildHosts')?.surfaces?.ui);
           return reply(true, { osActions: local, hostName: remote.hostInfo()?.hostName ?? os.hostname(), ...(ownHostId ? { hostId: ownHostId } : {}), ...(isReviewMode() ? { reviewMode: true } : {}), chromeWindow: Boolean(chromeScreencast),
+            // 画面はクラウドのホストに対象の無い設定の項目を出さない（web/setting-shows.mjs）
+            ...(BOOT_ENV.PLEIAD_KIND === 'cloud' ? { hostKind: 'cloud' } : {}),
             ...(childHosts ? { features: { childHosts: true } } : {}),
             // エージェントのブラウザー（PC の Chrome）への接続の入口。ホストの PC の画面だけ。Electron の無いホストは false、OS の層が使えなければ 'unsupported'
             chromeBrowser: local && chromeConnection ? (chromeConnection.state().state === 'unsupported' ? 'unsupported' : 'available') : false,
