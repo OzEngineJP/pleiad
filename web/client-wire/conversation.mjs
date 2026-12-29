@@ -72,7 +72,6 @@ export function wireConversation() {
     cachedVocabFor: app.cachedVocabFor, peekVocab: app.peekVocab, loadVocab: app.loadVocab, revalidateVocab: app.revalidateVocab, forgetVocab: app.forgetVocab, subscribeBrands: app.subscribeBrands, cwdOptions: app.cwdOptions } = app.agents);
   // ほかのホストのエージェントの一覧（入力欄はメインのホストのエージェント・モデルを出す。web/host-agents.mjs）
   app.hostAgents = createHostAgents({
-    hostStateIfOpen: id => app.hostConnections?.hostStateIfOpen(id),
     request: (command, args) => app.requestHost(command, args),
     onChange: () => { app.sessionStore.invalidateHeader(); app.syncTopbar?.().catch(() => {}); app.controls?.paint?.(); app.channelsUi?.hostAgentsChanged(); },
   });

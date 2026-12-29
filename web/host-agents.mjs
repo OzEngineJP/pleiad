@@ -2,7 +2,7 @@
 // tests/unit/remote-composer-host.mjs から直接呼ぶ）。
 // 入力欄はメインのホスト（開いている会話のホスト・新しい会話の欄で選んだホスト）のエージェントとモデルを出す。手元の一覧（app.state.backends）は
 // 手元のホストのもので、ほかのホストには入っていないエージェントもある（そのまま出すと、そのホストに無いエージェントで会話を作ってしまう）。
-import { isHostId, isOwnHost } from './host-ref.mjs';
+import { isOwnHost } from './host-ref.mjs';
 import { createRowKit } from './agent-row-core.mjs';
 
 /** 読めなかったホストを読み直すまでの間（描き直しのたびに問い合わせを重ねない） */
@@ -51,10 +51,10 @@ export function newConversationCwd({ cwd = '', composerCwd = '', cwdHost = '', l
 }
 
 /**
- * @param {{ request: (command: string, args: object) => Promise<any>, hostStateIfOpen?: (hostId: string) => string | undefined, onChange?: (hostId: string) => void, now?: () => number }} options
+ * @param {{ request: (command: string, args: object) => Promise<any>, onChange?: (hostId: string) => void, now?: () => number }} options
  *   request は hostId を付けた問い合わせをそのホストへ送る口（web/host-router.mjs の requestHost）
  */
-export function createHostAgents({ request, hostStateIfOpen, onChange = () => {}, now = () => Date.now() }) {
+export function createHostAgents({ request, onChange = () => {}, now = () => Date.now() }) {
   /** hostId -> { backends, preferred, prefs, auth: Map, failedAt } */
   const entries = new Map();
   const loads = new Map();
@@ -113,8 +113,6 @@ export function createHostAgents({ request, hostStateIfOpen, onChange = () => {}
 
   /** 読んでいなければ読み始める（読めなかったホストは間を置いてから） */
   function ensure(host) {
-    // 表示だけでは停止中のクラウドへ一覧や既定を問い合わせない。
-    if (!isHostId(host) || hostStateIfOpen?.(host) === 'cloud-stopped') return entries.get(host) ?? null;
     const entry = entries.get(host);
     if (!loads.has(host) && (!entry || (entry.failedAt != null && now() - entry.failedAt >= HOST_AGENTS_RETRY_MS))) void load(host);
     return entries.get(host) ?? null;
