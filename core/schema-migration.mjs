@@ -40,22 +40,37 @@ export function replaceFileSync(file, text) {
   } finally { fs.rmSync(tmp, { force: true }); }
 }
 
-/** data-schema.json を 1 回で置き換える */
-export function writeSchemaFile(dir, schema) {
+/** 中間の番号だけ、最初の控えの名前も同じ置き換えで残す。移行完了時は番号だけに戻す */
+export function writeSchemaFile(dir, schema, firstBackup) {
   assertNotGuarded(dir, 'write the format number in');
-  replaceFileSync(path.join(dir, 'data-schema.json'), JSON.stringify({ schema }) + '\n');
+  const backup = firstBackup && path.basename(firstBackup);
+  replaceFileSync(path.join(dir, 'data-schema.json'), JSON.stringify({ schema, backup }) + '\n');
+}
+
+/** DB の確定後、番号が進む前に止まった場合は、DB に一緒に書いた名前を使う */
+export function firstSchemaBackup(dir, committedName) {
+  let name = committedName;
+  const current = migratedDirs.get(path.resolve(dir));
+  if (current) name = path.basename(current);
+  if (name === undefined) {
+    try { name = JSON.parse(fs.readFileSync(path.join(dir, 'data-schema.json'), 'utf8')).backup; }
+    catch { return undefined; }
+  }
+  if (typeof name !== 'string' || !BACKUP_NAME.test(name)) return undefined;
+  const backup = path.join(dir, name);
+  return fs.lstatSync(backup, { throwIfNoEntry: false })?.isDirectory() ? backup : undefined;
 }
 
 /**
  * 移行の前の控え backup-schema<元の番号>-<日時>/ を作る。DB 全体と data-schema.json、files（置き場からの相対パス。無いものは飛ばす）を写す。
  * texts（相対パス → 中身）は、今のファイルではなく渡された中身で残す（途中で止まった移行のやり直しで、足した行を除いた元の中身を渡す）。
- * このプロセスですでに控えを作っていれば新しく作らず、まだ入っていない files・texts だけを足す（DB・data-schema.json・既にあるファイルは上書きしない）。
+ * 今回の更新ですでに控えを作っていれば、再起動後もまだ入っていない files・texts だけを足す（DB・data-schema.json・既にあるファイルは上書きしない）。
  * ファイルの写しに失敗したらそのファイルは消す（同じプロセスでのやり直しで、途中まで写した物を完全な物と間違えない）。作る途中で失敗したら、その回に作ったフォルダーは消す。
  * この起動では控えを消さない印も付ける（pruneSchemaBackups）。db は開いている接続。返りは控えのフォルダー
  */
 export function createSchemaBackup(dir, db, { from, now, files = [], texts = {} }) {
   const key = path.resolve(dir);
-  const first = migratedDirs.get(key);
+  const first = firstSchemaBackup(dir);
   let backup = first;
   if (!backup) {
     backup = path.join(dir, `backup-schema${from}-${stamp(now)}`);
@@ -128,7 +143,7 @@ function mergeThreadTodos(dir, { now = new Date(), afterTodosMerge, from, to, ki
   try {
     const backup = createSchemaBackup(dir, db, { from, now });
     transaction(db, () => mergeThreadTodoRows(db, { afterTodosMerge, kind, requireChannel }));
-    writeSchemaFile(dir, to);
+    writeSchemaFile(dir, to, backup);
     return { backup, counts: {} };
   } finally { db.close(); }
 }

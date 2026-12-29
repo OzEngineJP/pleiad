@@ -8,7 +8,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRelay, openRows } from '../../relay/server.mjs';
 import { SAMPLES } from '../../relay/items/conformance.mjs';
-import { openData } from '../../core/data-schema.mjs';
+import { ensureDataSchemaSync, openData } from '../../core/data-schema.mjs';
 import { conversationTable, loadSqlite } from '../../core/db.mjs';
 import { CLOSED, hostMarkOf } from '../../relay/items/contract.mjs';
 import { openItemStore } from '../../relay/items/sqlite.mjs';
@@ -72,6 +72,11 @@ async function checkBootNews(t, dir) {
 
 async function checkFirstRun(t, dir) {
   await oldHome(dir);
+  fs.writeFileSync(path.join(dir, 'data-schema.json'), '{"schema":8}');
+  const log = 'channels/c_dmowl001.jsonl';
+  const raw = JSON.stringify({ op: 'post', post: { id: 'p_000000001aaaaa', channelId: 'c_dmowl001', author: { kind: 'human' }, text: '前の話', at: 100 } }) + '\n';
+  fs.writeFileSync(path.join(dir, log), raw);
+  const { backup } = ensureDataSchemaSync(dir);
   const index = path.join(dir, 'channels', 'index.json'), kept = fs.readFileSync(index);
   fs.writeFileSync(index, '{');
   const failed = await serve(dir, () => '').catch(error => error.message);
@@ -83,6 +88,10 @@ async function checkFirstRun(t, dir) {
     && first.some(key => key.startsWith('todo/')) && !first.includes('bot/b_fox00001') && schemaOf(dir) === PLACE_SCHEMA, first.join());
   const second = await serve(dir, ({ invoke }) => seen(invoke));
   t.ok('次の起動でも同じ物が見える', JSON.stringify(first) === JSON.stringify(second), second.join());
+  t.ok('作り変えの失敗から再起動を重ねても、最初の控えに更新前の投稿とチャンネル一覧がそろう',
+    fs.readdirSync(dir).filter(n => n.startsWith('backup-schema')).join() === path.basename(backup)
+    && schemaOf(backup) === 8 && fs.readFileSync(path.join(backup, log), 'utf8') === raw
+    && fs.readFileSync(path.join(backup, 'channels/index.json')).equals(kept));
 }
 
 /** 前の版の物が、置き場の合計の上限（50 MB）と 1 件の上限（256 KB）を超えていても起動する */
