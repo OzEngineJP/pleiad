@@ -1,6 +1,0 @@
-{
-  "section": "修正",
-  "items": [
-    "別の PC（ホスト）を登録していない環境では、委譲ツール pleiad_delegate と pleiad_usage の説明から、使えない host 引数の案内を除くようになりました。"
-  ]
-}
