@@ -170,7 +170,7 @@ export function UsageSettings({ source, backends, endpoints, onUsageLogin, onAcc
   }, [source, backends, endpoints]);
   const force = (backend: string) => source.load(backend, { force: true }).catch(() => {});
   return <>
-    <div className="usage-screen-head"><h3>{t('settings.nav.usage')}</h3>
+    <div className="usage-screen-head"><h3>{t('settings.tab.usage')}</h3>
       <Button className="btn" id="refreshUsage" disabled={refreshing} onClick={() => void refresh.current(true)}>{t('settings.usage.refresh')}</Button>
     </div>
     <div id="usageCards" aria-live="polite">

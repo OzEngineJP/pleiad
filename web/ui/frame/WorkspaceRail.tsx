@@ -138,7 +138,7 @@ function Switcher({ switcher, translate: t, notify, plusSections, onExternal }: 
   async function pay(refusal: Refusal & { payment: true }) {
     setBusy(true);
     try {
-      if (plusSections) await plusSections('billing', refusal.made ? 'organization' : 'personal', refusal.made);
+      if (plusSections) await plusSections('payment', refusal.made ? 'organization' : 'personal', refusal.made);
       else onExternal?.(sectionUrls.billing);
       setAdding(null);
     } catch {

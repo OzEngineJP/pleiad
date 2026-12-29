@@ -113,7 +113,7 @@ export function createConversationPanels(dependencies) {
           const box = frame.browserMenuBounds();
           showMenu(box ? box.left : x, box ? box.bottom + 4 : y, items, title, options);
         },
-        openSettings: () => dependencies.settingsConnection.openSettings('browser', ['profile']),
+        openSettings: () => dependencies.settingsConnection.openSettings('access', ['browser', 'profile']),
       },
     },
     onBrowserState: event => {
@@ -273,10 +273,10 @@ export function createConversationPanels(dependencies) {
    */
   function openContextPage(target) {
     // ほかの PC の会話: 設定の窓はこの PC の設定なので、向こうのフォルダーで開かない（この PC に知らないフォルダーの設定ができる）。
-    // その PC の画面を開く口（設定 › リモートの「開く」）へ案内する
+    // その PC の画面を開く口（設定 › リモート接続 › ほかの PC の「開く」）へ案内する
     if (remoteContextHost()) return openRemoteSettings();
     const { page = 'instructions', folder = null } = typeof target === 'string' || target === null || target === undefined ? { folder: target } : target;
-    return dependencies.settingsConnection.openSettings(page, folder ? ['folder', encodeURIComponent(folder)] : []);
+    return dependencies.settingsConnection.openSettings('plugins', [page, ...(folder ? ['folder', encodeURIComponent(folder)] : [])]);
   }
   /** 開いている会話がほかの PC のものなら、その PC の名前（分からなければ「ほかの PC」）。手元の会話は null */
   function remoteContextHost() {
@@ -284,7 +284,7 @@ export function createConversationPanels(dependencies) {
     if (!hostId || isOwnHost(hostId)) return null;
     return hostStartup?.capabilitiesFor?.(hostId)?.hostName || t('sessionContext.remote.otherPc');
   }
-  function openRemoteSettings() { return dependencies.settingsConnection.openSettings('remote'); }
+  function openRemoteSettings() { return dependencies.settingsConnection.openSettings('remote', ['hosts']); }
 
   /** 頭の行の右の欄のボタンと「…」の点を描き直す。会話が替わったとき・読み込み記録が届いたとき */
   function paintHeaderEntries() {
@@ -582,7 +582,7 @@ export function createConversationPanels(dependencies) {
       dependencies.remoteSettings.setReviewMode(c?.reviewMode === true);
       dependencies.deviceSettings.receiveCapabilities(runtime.hostCaps);
       // エージェントのブラウザー（PC の Chrome）への接続の入口。使える環境なら今の状態を取る（設定 › ブラウザー）
-      dependencies.browserSettings.receiveHost(c?.chromeBrowser ?? null);
+      dependencies.browserSettings.receiveHost(c?.chromeBrowser ?? null, c?.platform);
       runtime.receiveHostScreen(c, remoteBridge(window));
       dependencies.remoteSettings.setHostScreen(runtime.osActions);
       // 可視化を隔離の originの localhost で描く。隔離のリスナーはループバックだけで待つので、LAN のブラウザーの画面では使わず srcdoc で描く

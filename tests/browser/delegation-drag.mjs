@@ -41,26 +41,22 @@ try {
   for (let i = 0; i < 100; i++) {
     const shown = await page.evaluate(() => {
       document.getElementById('delegationTab')?.click();
-      return Boolean(document.querySelector('#delegationPanel .rt-advanced'));
+      return Boolean(document.querySelector('#delegationPanel .rt-cand-row'));
     });
     if (shown) break;
     await wait(100);
   }
-  await page.waitForSelector('#delegationPanel .rt-advanced', { state: 'attached' });
-  // 詳細が折りたたみのとき（main の画面）だけ開く。React の画面は最初から開いている
-  const fold = page.locator('#delegationPanel details.rt-advanced:not([open]) > summary');
-  if (await fold.count()) await fold.click();
   await page.locator('#delegationPanel .rt-cand-row').first().waitFor();
   await page.waitForTimeout(800);
 
-  const order = () => page.evaluate(() => [...document.querySelectorAll('#delegationPanel .rt-cand-list')].map(l => [...l.children].map(r => r.dataset.candidate ?? r.className)));
+  const order = () => page.evaluate(() => [...document.querySelectorAll('.rt-page .rt-cand-list')].map(l => [...l.children].map(r => r.dataset.candidate ?? r.className)));
   const stored = async () => (await admin.cmd('delegationRouting', {}).catch(() => null)) ?? null;
   const before = (await order()).find(l => l.includes('fake:a'));
   check(before?.join() === cands.join(), '準備: 5 つの候補が並んでいる', before);
-  const handle = c => page.locator(`#delegationPanel .rt-cand-row[data-candidate="${c}"] .rt-grip`);
-  const row = c => page.locator(`#delegationPanel .rt-cand-row[data-candidate="${c}"]`);
+  const handle = c => page.locator(`.rt-page .rt-cand-row[data-candidate="${c}"] .rt-grip`);
+  const row = c => page.locator(`.rt-page .rt-cand-row[data-candidate="${c}"]`);
   const probe = () => page.evaluate(() => ({ ghost: document.querySelectorAll('.rt-order-ghost').length, gap: document.querySelectorAll('.rt-order-gap').length,
-    rows: [...document.querySelectorAll('#delegationPanel .rt-cand-list > *')].map(r => r.dataset.candidate ?? (r.classList.contains('rt-order-gap') ? '_gap' : '?')) }));
+    rows: [...document.querySelectorAll('.rt-page [data-tier="t1"] .rt-cand-list > *')].map(r => r.dataset.candidate ?? (r.classList.contains('rt-order-gap') ? '_gap' : '?')) }));
 
   // 先頭の a を、d の下へ（3 つ先）一度のドラッグで引く
   await handle('fake:a').scrollIntoViewIfNeeded();

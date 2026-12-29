@@ -57,22 +57,11 @@
 .mp-check { display:flex; gap:8px; align-items:center; margin-top:14px; }
 .mp-link { color:var(--ink-blue); }
 @media(max-width:520px) { .mp-grid { grid-template-columns:1fr; } .mp-panel { padding:14px; } .mp-presets { grid-template-columns:repeat(2,minmax(0,1fr)); } }
-/* 設定 › 委譲（web/ui/frame/settings/DelegationSettings.tsx）。種類ごとの自動選択・キー・段ごとの候補・種類 × 難しさ・使用量の方針 */
+/* 委譲の候補（web/ui/channels/RoutingLevels.tsx。bot のページと設定 › 委譲）。設定 › 委譲のページの形は web/ui/frame/settings/delegation-settings.css */
 #delegationPanel .rm-state:empty,#delegationPanel [hidden]{display:none}
-.rt-judge-row{display:flex;align-items:center;justify-content:space-between;gap:6px 16px;flex-wrap:wrap}
-/* スイッチの直下: 自動で選ぶのに効いていない理由（⚠ と強い字。警告色は使わない）と、直す場所への文字だけのボタン */
-.rt-eff{margin:6px 0 0;display:flex;flex-direction:column;gap:2px}
-.rt-eff p{margin:0;font-size:var(--fs-s);color:var(--ink-strong);font-weight:600;overflow-wrap:anywhere}
-.rt-eff .btn.link{font-weight:400;font-size:var(--fs-s);color:var(--ink-blue);padding:0 6px;margin-left:2px}
 .rt-key-form{margin-top:10px}
 .rt-key-form .mp-keyrow input{min-width:0;padding:10px 14px;border-radius:var(--r-pill);background:var(--surface-1);color:var(--ink)}
 .rt-key-form .mp-card-actions{margin-top:10px}
-.rt-advanced>summary{font-weight:600}
-.rt-advanced h3{margin:0}
-.rt-sub-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:18px}
-.rt-sub-title{margin-top:24px !important;margin-bottom:10px !important}
-.rt-usage-at{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:4px 0 6px}
-.rt-usage-at .btn{color:var(--ink-blue);font-size:var(--fs-s);padding:2px 8px}
 /* 段ごとの候補。コンテナの幅で、強さの選択を行の 2 行目へ回す（設定の脇パネルの有無でも同じ） */
 .rt-tier{margin-top:14px;container-type:inline-size}
 .rt-tier-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;min-height:30px}
@@ -103,12 +92,11 @@
 .rt-pending .rm-skel{width:min(13em,70%);height:10px}
 .rt-cand-info small.rt-off{display:flex;align-items:flex-start;gap:4px}
 .rt-off-ic{margin-top:.15em;width:12px;height:12px}
-.rt-usage-at .rm-skel{width:min(16em,70%)}
 .rt-cand-actions{grid-area:actions;display:flex}
 /* 思考の強さの選択（設定 › API キーの「使うキー」と同じ pill + リストボックス）。既定から外した値は青い字 */
 .ef-wrap{position:relative;display:inline-flex;max-width:100%}
 .ef-btn{display:inline-flex;align-items:center;gap:6px;max-width:100%;padding:4px 10px 4px 12px;border-radius:var(--r-pill);background:var(--surface-1);color:var(--ink);font-size:var(--fs-s);line-height:1.5;text-align:left;cursor:pointer;transition:background-color var(--dur-fast) var(--ease-out)}
-.rt-tier-head .ef-btn,.rt-judge-row .ef-btn{background:var(--surface-paper)}
+.rt-tier-head .ef-btn{background:var(--surface-paper)}
 /* レベルの見出しは「選ぶ pill + レベルの既定」。既定は右端へ */
 .rt-tier-head>.ef-wrap{margin-left:auto}
 /* レベルの名前を直す欄（見出しのプルダウンと同じ大きさの pill） */
@@ -143,33 +131,6 @@
 .rt-order-ghost .rt-grip{cursor:grabbing}
 @media(prefers-reduced-motion:reduce){.rt-order-ghost{transform:none}}
 .rt-add{margin-top:4px;color:var(--ink-blue);font-size:var(--fs-s)}
-.rt-table{margin:0}
-.rt-table th,.rt-table td{padding:4px 10px}
-.rt-table tbody th{text-align:left;font-weight:400;color:var(--ink);background:transparent;white-space:normal}
-/* 表の縞は「作業の種類」の偶数行（行に ev を付けて塗る。nth-child だと、開いた欄の行が挟まるたびにずれる） */
-.rt-table tbody tr:not(.ev) td{background:transparent}
-.rt-table tbody tr.ev>*{background:var(--surface-2)}
-.rt-cell{min-width:3em;padding:3px 10px;font-size:var(--fs-s);color:var(--ink)}
-/* 表の種類の名前（押すと下に名前と説明の欄が開く。閉じた見た目は今の文字のまま） */
-.rt-kind{display:block;width:calc(100% + 12px);margin:-2px -6px;padding:2px 6px;border-radius:var(--r-s);background:transparent;text-align:left;color:var(--ink);font-weight:400;cursor:pointer}
-.rt-kind:hover,.rt-kind:focus-visible{background:var(--surface-3)}
-.rt-kind[aria-expanded=true]{font-weight:600}
-.rt-kind-ed>td{padding:0 10px 12px}
-.rt-kind-ed .mp-field{margin-top:6px}
-.rt-kind-ed .mp-field>span{font-size:var(--fs-s);color:var(--ink-weak);margin-bottom:4px}
-.rt-kind-ed textarea{display:block;width:100%;min-width:0;padding:8px 14px;border-radius:var(--r-m);background:var(--surface-paper);color:var(--ink);line-height:var(--lh);resize:none;overflow:hidden}
-.rt-kind-ed :is(input,textarea):focus{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
-.rt-kind-ed .rt-count{display:block;text-align:right}
-.rt-kind-foot{margin:2px 0 0 -12px}
-.rt-kind-foot .btn{font-size:var(--fs-s)}
-.rt-kind-ed .mp-confirm{margin:6px 0 0}
-.rt-policy{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:4px 16px}
-.rt-policy .mp-field{margin-top:6px}
-.rt-number-row{display:flex;align-items:center;gap:8px}
-.mp-field .rt-number-row input:not([type=checkbox]){width:90px;flex:none;border:1px solid var(--line-strong);border-radius:var(--r-s);background:var(--surface-1)} /* allow-border: 数値の欄は枠で入力できる所だと分かる */
-.rt-unit{font-size:var(--fs-s);color:var(--ink-weak)}
-.rt-reset{margin:18px 0 8px}
-.rt-reset>.btn{color:var(--ink-blue)}
 /* 設定のほかの PC へ（web/remote-hosts.mjs・web/remote-parts.mjs）と Plus・コンピューターの設定が使う行の部品。
    タブの行・スイッチの行・まとまり・一覧の行・詳しい画面・＋ の流れのダイアログ・承認のダイアログ */
 .rm-switch { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-top:8px; }
@@ -434,21 +395,4 @@ button.rm-row:hover { background:var(--surface-hover); }
 .mp-duo{display:flex;gap:10px;align-items:center;margin-left:auto}
 .mp-acct .mp-stage code{font-family:var(--font-mono,ui-monospace,Consolas,monospace);font-size:.92em}
 
-.rt-number-row > .rt-reset-field.btn-icon {
-  flex: none;
-  width: 28px;
-  height: 28px;
-  min-height: 28px;
-  padding: 0;
-  color: var(--ink-weak);
-}
 
-.rt-reset-field .i {
-  width: 15px;
-  height: 15px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}

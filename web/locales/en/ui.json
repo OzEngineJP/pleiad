@@ -10,9 +10,6 @@
       }
     },
     "settings": {
-      "scopeTitle": {
-        "host": "{{name}} · Cloud"
-      },
       "plugins": {
         "fromHost": "Cloud setting",
         "pcWide": "This applies across the cloud host. It cannot be changed per folder",
@@ -26,9 +23,6 @@
         "skillLayer": {
           "host": "Cloud"
         }
-      },
-      "nav": {
-        "remote": "Connections to the cloud"
       },
       "shell": {
         "hostNote": "This setting applies in the cloud and is chosen per agent."
@@ -44,18 +38,13 @@
           "switch": "Cloud: {{label}}"
         },
         "phone": {
-          "empty": "No phones are paired. Add one under Hosts and devices › Connections to the cloud."
+          "empty": "No phones are paired. Add one in Settings › Remote access."
         }
       },
       "plus": {
         "syncWhatItem": {
           "settings": "Settings (account-wide values only, excluding cloud and folder overrides)"
         }
-      }
-    },
-    "app": {
-      "frame": {
-        "settingsAccountGroup": "Account and Cloud"
       }
     },
     "secrets": {
@@ -91,7 +80,9 @@
       "resetToDefaultWithValue": "Reset to default ({{value}})",
       "resetToScope": "Restore the {{scope}} value",
       "resetToScopeWithValue": "Restore the {{scope}} value ({{value}})",
-      "resetNamed": "{{action}}: {{name}}"
+      "resetNamed": "{{action}}: {{name}}",
+      "on": "On",
+      "off": "Off"
     },
     "scope": {
       "workspace": "Workspace",
@@ -228,20 +219,6 @@
         "dark": "Dark"
       }
     },
-    "category": {
-      "general": "General",
-      "agents": "Agents",
-      "plugins": "Plugins",
-      "secrets": "Secrets and variables",
-      "hosts": "Hosts and devices",
-      "account": "Account",
-      "workspace": "Workspace"
-    },
-    "scopeTitle": {
-      "account": "{{name}} · Account",
-      "host": "{{name}} · This PC",
-      "folder": "{{name}} · Folder"
-    },
     "plugins": {
       "noFolder": "There is no folder to set up",
       "fromHost": "This PC's setting",
@@ -323,31 +300,21 @@
       "openInPlus": "Manage in Pleiad Plus"
     },
     "nav": {
-      "chatDefaults": "Chat defaults",
       "connections": "Connections",
-      "apiKeys": "Secrets and variables",
-      "apiKeysUnencrypted": "Secrets and variables (stored unencrypted)",
-      "usage": "Usage",
-      "appearance": "Appearance and language",
-      "sync": "Data location",
-      "input": "Input",
-      "instructions": "Instructions",
-      "skills": "Skills",
-      "mcp": "External MCP",
-      "hooks": "Hooks",
-      "services": "External services",
-      "context": "Plugins",
       "notify": "Notifications",
-      "voice": "Calls",
-      "remote": "Connections to this PC",
-      "plus": "Pleiad Plus",      "about": "About Pleiad",
+      "voice": "Voice",
+      "remote": "Remote access",
+      "about": "About",
       "delegation": "Delegation",
-      "memory": "Bots",
-      "autoCompaction": "Auto compaction",
-      "browser": "Browser",
-      "computer": "Computer use",
-      "operationAccess": "Permissions",
-      "sharing": "Sharing"
+      "general": "General",
+      "chat": "Chat",
+      "access": "Permissions",
+      "plugins": "Plugins",
+      "secrets": "Secrets and variables",
+      "secretsUnencrypted": "Secrets and variables (stored unencrypted)",
+      "profile": "Profile",
+      "links": "Linked accounts",
+      "data": "Data location"
     },
     "sharing": {
       "consent": "Let members use this PC",
@@ -371,11 +338,10 @@
       "saveFailed": "Couldn't save: {{error}}"
     },
     "shell": {
-      "title": "How the shell runs",
-      "hostNote": "This setting belongs to this PC and is chosen per agent.",
-      "plyOnly": "{{agent}}: use only pleiad_shell",
-      "description": "When on, the agent's own shell is turned off and only the Pleiad shell is used. Approval before running stays as the conversation's approval mode sets it.",
-      "saveFailed": "Could not save: {{error}}"
+      "title": "Use only the Pleiad shell",
+      "plyOnly": "{{agent}}: use only the Pleiad shell",
+      "saveFailed": "Could not save: {{error}}",
+      "help": "When on, the agent's own shell is turned off (only agents that support this are listed). Approval before running stays as the conversation's approval mode sets it."
     },
     "chatDefaults": {
       "pickFolder": "Pick a folder to set the defaults for chats opened in it",
@@ -409,7 +375,7 @@
     "memory": {
       "botEnabled": "Turn on bots",
       "botOffNote": "Bots are off, so memory is unavailable.",
-      "botOffLink": "Turn bots on in Settings › Hosts and devices › Bots",
+      "botOffLink": "Turn bots on in Settings › General",
       "enableTitle": "Turn on bots?",
       "enableTitleHost": "Turn on bots on {{host}}?",
       "enable": "Turn on",
@@ -556,7 +522,7 @@
       },
       "phone": {
         "title": "Phones",
-        "empty": "No phones are paired. Add one under Hosts and devices › Connect to this PC.",
+        "empty": "No phones are paired. Add one in Settings › Remote access.",
         "lastSent": "Last sent {{when}}",
         "never": "Nothing sent yet",
         "on": "On",
@@ -923,12 +889,10 @@
     },
     "accessLevel": { "always": "Always allow", "ask": "Ask first", "off": "Don't use" },
     "operationAccess": {
-      "addSite": "+ Add site",
-      "addSiteTitle": "Add site",
+      "addSite": "Add site",
       "siteField": "Site",
       "siteInvalid": "Enter a site such as https://example.com",
-      "addApp": "+ Add app",
-      "addAppTitle": "Add app",
+      "addApp": "Add app",
       "appName": "App name",
       "appLocation": "Location",
       "appInvalid": "Enter an app name and location",
@@ -936,26 +900,23 @@
       "removeSite": "Remove \"{{origin}}\" from allowed sites",
       "usableCount_one": "{{count}} usable",
       "usableCount_other": "{{count}} usable",
-      "backToProfiles": "Close Chrome profiles",
-      "profileGroupLabel": "Default and usable profiles",
-      "defaultColumn": "Default profile",
-      "usableColumn": "Usable",
       "makeDefault": "Make {{name}} the default",
       "allowProfile": "Allow {{name}}",
-      "defaultLocked": "The default profile cannot be unchecked",
-      "lastLocked": "Keep at least one usable profile",
-      "permitSite": "Allow {{origin}}"
+      "defaultLocked": "The default profile cannot be turned off",
+      "lastLocked": "The last usable profile cannot be turned off",
+      "permitSite": "Allow {{origin}}",
+      "defaultBadge": "Default",
+      "setDefault": "Make default"
     },
     "browser": {
       "saveFailed": "Couldn't save: {{error}}",
       "access": "Browser use",
       "profiles": {
-        "title": "Chrome profiles",
+        "title": "Profiles to use",
         "allowed": "Profiles agents may use",
         "all": "All profiles",
         "lastUsed": "Chrome's last used profile",
-        "notesTitle": "Notes",
-        "notesNote": "Hints for agents choosing a profile (for example, \"Work account. Use for internal sites\"). Notes are shown to agents in the profile list.",
+        "notesNote": "Notes help agents choose a profile.",
         "notePlaceholder": "Note (optional)",
         "noteLabel": "Note for {{name}}"
       },
@@ -966,10 +927,9 @@
           "copyFailed": "Couldn’t copy. Select the address and copy it.",
           "unreachable": "Chrome isn’t running, or remote debugging is off",
           "unreachableNote": "If Chrome is closed, it continues on its own once you start Chrome. If Chrome is running and nothing happens, turn it on with these steps.",
-          "step1": "Copy this address",
-          "step2": "Paste it into Chrome’s address bar, open it, and turn on “Allow remote debugging for this browser instance”",
-          "note": "It continues on its own once the setting is on (no need to press again). You only do this once; it stays on after Chrome restarts.",
-          "copy": "Copy address"
+          "step2": "Paste it into Chrome’s address bar, open it, and turn on “Allow remote debugging for this browser instance”. It continues on its own once the setting is on.",
+          "note": "You only do this once; it stays on after Chrome restarts.",
+          "copy": "Copy"
         },
         "permission": {
           "status": "Chrome is asking for permission",
@@ -978,8 +938,8 @@
           "allowing": "Connecting to Chrome…"
         },
         "idleClose": {
-          "label": "Close idle Chrome windows after",
-          "note": "Closes dedicated conversation windows unused for this long and keeps a snapshot in the conversation. Windows in a running turn, handed over to you, or waiting for your input stay open.",
+          "label": "Close when done",
+          "note": "The time counts from the last action. Windows in use or waiting for your input stay open.",
           "never": "Never",
           "minutes_one": "{{count}} minute",
           "minutes_other": "{{count}} minutes",
@@ -987,23 +947,21 @@
           "hours_other": "{{count}} hours"
         },
         "windowReuse": {
-          "label": "Chrome windows for bots and routines",
-          "bot": "Reuse across the same bot's conversations",
-          "routine": "Reuse across runs of the same routine",
-          "conversation": "Open a new one per conversation",
-          "note": "When reusing, a conversation takes over the previous conversation's window and tabs instead of opening a new window, as long as the previous conversation has finished using it. It doesn't take over while the previous conversation is in a turn or you're operating the window. Conversations started from Pleiad always get their own window."
+          "label": "Bots and routines",
+          "bot": "Reuse for the same bot",
+          "routine": "Reuse for the same routine",
+          "conversation": "Open one per conversation",
+          "note": "When reusing, a conversation takes over the window and tabs that the previous conversation has finished using. Conversations started from Pleiad always get their own window."
         },
         "windowBackground": {
           "label": "Open new windows in the background",
-          "note": "On macOS, gives the foreground back to the app you were using when a new window opens. On Windows, windows always open hidden off screen."
+          "note": "After opening, the app you were using returns to the front."
         },
         "denied": {
           "status": "Chrome didn’t allow the connection",
           "retry": "Try again"
         },
         "title": "Agent browser",
-        "name": "Chrome",
-        "description": "Connects to the Chrome on this PC so agents can operate it.",
         "unsupportedOs": "Not available on this OS yet",
         "unsupportedEnv": "Not available in this environment yet",
         "giveUp": "Stop",
@@ -1012,9 +970,9 @@
         "off": {
           "status": "Not connected",
           "connect": "Connect",
-          "chromeClosed": "Chrome was closed.",
-          "revoked": "Chrome revoked the permission.",
-          "protocol": "Chrome gave an unexpected response."
+          "chromeClosed": "Not connected. Chrome was closed.",
+          "revoked": "Not connected. Chrome revoked the permission.",
+          "protocol": "Not connected. Chrome gave an unexpected response."
         },
         "consent": {
           "status": "An agent in a conversation is waiting for permission to connect to Chrome",
@@ -1032,9 +990,10 @@
         },
         "connected": {
           "status": "Connected · {{browser}}",
-          "disconnect": "Disconnect",
-          "note": "While connected, Chrome windows may show the banner “Chrome is being controlled by automated test software”."
-        }
+          "disconnect": "Disconnect"
+        },
+        "connection": "Chrome connection",
+        "help": "Connects to the Chrome on this PC so agents can operate it. While connected, Chrome windows may show the banner “Chrome is being controlled by automated test software”."
       },
       "confirm": {
         "external": "Ask before loading external resources",
@@ -1044,7 +1003,6 @@
         "agentList": "Agent access",
         "always": "Always",
         "ask": "Ask each time",
-        "remove": "Remove",
         "load": "Load",
         "settings": "Settings",
         "blocked_one": "Blocked {{count}} external resource",
@@ -1052,33 +1010,89 @@
         "once": "Just once",
         "alwaysSite": "Always for this site",
         "deny": "Deny",
-        "stopped": "Blocked origins",
+        "stopped": "Blocked sites",
         "permit": "Allow"
-      }
+      },
+      "windows": "Browser windows"
     },
     "computer": {
       "access": "Computer use",
       "enable": "Let agents operate apps on this PC",
       "allowAll": "Allow all apps",
-      "antigravity": "In Antigravity conversations with the “Fully automatic” approval mode, apps are operated without asking, except those that can’t be operated. In other modes, it asks for approval like the other agents.",
+      "antigravity": "In Antigravity’s “Fully automatic” mode, apps are operated without asking.",
       "allowedTitle": "Always-allowed apps",
       "empty": "None yet",
-      "remove": "Remove",
       "removeApp": "Remove “{{name}}” from always allowed",
-      "forbiddenTitle": "Apps agents can’t operate",
-      "forbidden": {
-        "terminal": { "name": "Terminals", "apps": "Windows Terminal, PowerShell, Command Prompt, WSL, Git Bash and more" },
-        "password": { "name": "Password managers", "apps": "1Password, Bitwarden, KeePass, LastPass and more" },
-        "security": { "name": "Security", "apps": "Windows Security, antivirus software" },
-        "system": { "name": "Windows internals", "apps": "Lock screen, Start, Search, User Account Control" },
-        "agent": { "name": "The agents themselves", "apps": "Claude, Codex, ChatGPT, Antigravity" }
-      },
       "unsupported": {
         "desktop": "Available in the desktop version of Pleiad. This way of running it can’t operate apps on the PC.",
         "platform": "Available on Windows or macOS 14 and later.",
         "native": "The component that operates the screen couldn’t be loaded on this PC. Reinstalling Pleiad may fix it."
       },
-      "saveFailed": "Could not save: {{error}}"
+      "saveFailed": "Could not save: {{error}}",
+      "accessHelp": "Terminals, password managers, security apps, Windows internals and the agents’ own apps can’t be operated even when allowed."
+    },
+    "group": {
+      "app": "Pleiad",
+      "agents": "Agents",
+      "account": "Account",
+      "workspace": "Workspace"
+    },
+    "tab": {
+      "agents": "Agents",
+      "usage": "Usage",
+      "candidates": "Candidates",
+      "kinds": "Work kinds",
+      "detail": "Details",
+      "browser": "Browser",
+      "computer": "Computer",
+      "shell": "Shell",
+      "instructions": "Instructions",
+      "skills": "Skills",
+      "mcp": "External MCP",
+      "hooks": "Hooks",
+      "outside": "Use from other AI tools",
+      "allow": "Connect to this PC",
+      "hosts": "Other PCs",
+      "share": "Share with organization"
+    },
+    "search": {
+      "clear": "Clear search",
+      "count": "Results: {{count}}",
+      "none": "No results for \"{{query}}\""
+    },
+    "searchWords": {
+      "general": "appearance language input app",
+      "about": "about pleiad update version",
+      "voice": "calls speech dictation",
+      "connections": "agent settings account sign in cli",
+      "usage": "tokens cost quota limits",
+      "chat": "chat defaults",
+      "access": "approval allow",
+      "computer": "computer use screen control",
+      "browser": "chrome browser control",
+      "plugins": "context",
+      "instructions": "claude.md agents.md rules",
+      "mcp": "external services oauth",
+      "outside": "external services mcp config",
+      "secrets": "api key environment variable token password",
+      "profile": "pleiad plus account",
+      "remote": "hosts and devices connections phone",
+      "allow": "pairing phone device",
+      "share": "sharing team",
+      "data": "sync backup move",
+      "workspace": "organization members billing storage",
+      "theme": "appearance dark mode light",
+      "language": "japanese english",
+      "sleep": "sleep power",
+      "launch": "startup autostart",
+      "channel": "alpha beta experimental release channel",
+      "releaseNotes": "release notes changelog",
+      "compaction": "auto compaction context compact",
+      "ai": "openrouter key",
+      "screenWait": "wait_until decision model",
+      "routing": "routing auto select",
+      "pairing": "pairing hosts and devices",
+      "sync": "settings sync other pcs"
     }
   },
   "time": {
@@ -1647,7 +1661,7 @@
     "remote": {
       "title": "This conversation is on {{host}}",
       "hint": "Skill choices, hooks, MCP sign-ins and plugin settings belong to {{host}} and can't be changed from this PC. To change them, open {{host}}'s screen.",
-      "open": "Open {{host}} in Settings › Remote",
+      "open": "Open {{host}} in Settings › Remote access",
       "otherPc": "another PC"
     },
     "guarded": {
@@ -3017,12 +3031,12 @@
     },
     "account": {
       "chooseAgain": "Choose again",
-      "noTokenWarning": "Connection \"{{name}}\" isn’t signed in. Sign in from Connections in Settings › Agent settings."
+      "noTokenWarning": "Connection \"{{name}}\" isn’t signed in. Sign in from Settings › Connections."
     },
     "endpoint": {
       "deleted": "Deleted connection",
       "deletedWarning": "The selected connection was deleted. Choose another connection from the model chip.",
-      "failedWarning": "The last check of the connection \"{{name}}\" failed. Check it again under Connections in Settings › Agent settings.",
+      "failedWarning": "The last check of the connection \"{{name}}\" failed. Check it again under Settings › Connections.",
       "noWebSearch": "Web search isn't available with this connection ({{name}}).",
       "details": "Connection details",
       "failedNote": "⚠ Check failed"
@@ -3263,7 +3277,6 @@
       "readOnlyPage": "Read only",
       "viewCode": "View source",
       "searchSettings": "Search settings",
-      "settingsAccountGroup": "Account and this PC",
       "consumption": "Usage and billing",
       "storage": "Storage",
       "organization": "Organization",
@@ -3311,7 +3324,7 @@
       "back": "Back to hosts",
       "revoked": { "title": "The host revoked this device", "body": "Go back to the host list to ask for approval again." },
       "reapprove": { "title": "The host needs to approve this device again", "body": "Go back to the host list, pick this PC, and approve on the PC's screen." },
-      "removed": { "title": "This PC was removed from the Pleiad Plus account", "body": "On that PC, open Settings › Pleiad Plus and press \"Register this PC again\" to connect again." },
+      "removed": { "title": "This PC was removed from the Pleiad Plus account", "body": "On that PC, open Settings › Profile and press \"Register this PC again\" to connect again." },
       "blocked": { "title": "This account can't use the official relay", "body": "Check the state of your Pleiad Plus account." },
       "limit": { "title": "This account has reached its limit", "body": "Remove a device or PC you no longer use to connect again." },
       "update": { "title": "This version of Pleiad can't use the official relay", "body": "Update Pleiad." },
@@ -3860,7 +3873,7 @@
         "updateRequired": "Update required",
         "error": "Cannot connect",
         "noTransport": "Not available from here yet",
-        "reapproveTip": "Needs to be allowed again · Ask for approval in Settings › To other PCs",
+        "reapproveTip": "Needs to be allowed again · Ask for approval in Settings › Remote access › Other PCs",
         "notInWorkspace": "Not connected to this workspace",
         "pcNotAllowed": "This organization doesn't allow personal PCs"
       }
@@ -4434,9 +4447,9 @@
       "thread": "#{{channel}} › {{thread}}",
       "channel": "#{{channel}}",
       "chat": "Chats › {{title}}",
-      "remote": "Settings › Remote",
-      "sync": "Settings › Pleiad Plus",
-      "memory": "Settings › Bots › Memory agent"
+      "remote": "Settings › Remote access",
+      "sync": "Settings › Profile",
+      "memory": "Settings › General"
     },
     "outcome": {
       "allowed": "Approved",
@@ -5077,7 +5090,9 @@
       "now": "now {{value}}",
       "perAgent": "per agent",
       "recommended": "recommended",
-      "fitNote": "An effort the model does not have is matched to the nearest lower one."
+      "fitNote": "An effort the model does not have is matched to the nearest lower one.",
+      "depthValue": "Reasoning effort: {{value}}",
+      "depthHead": "Reasoning effort · {{tier}}"
     },
     "retry": {
       "open": "Retry with another candidate",
@@ -5102,20 +5117,20 @@
       "noCandidates": "There are no candidates to try. Add candidates in Settings › Delegation.",
       "tried_one": "Tried {{count}} candidate",
       "tried_other": "Tried {{count}} candidates",
-      "openAgents": "Open Agents",
+      "openAgents": "Open Connections",
       "openDelegation": "Open Delegation settings",
       "openUsage": "Open Usage"
     },
     "settings": {
       "enable": "Choose the delegate automatically",
       "judgeTitle": "Difficulty judging",
-      "judgeModel": "Model used for judging",
+      "judgeModel": "Model",
       "judgeNone": "Don't judge",
       "effective": {
-        "noKey": "No OpenRouter key is registered, so difficulty is treated as mid.",
-        "noCandidates": "No delegates are available, so automatic delegate selection will fail.",
+        "noKey": "There is no OpenRouter key, so the difficulty is always treated as mid",
+        "noCandidates": "No candidate can be used, so every automatic delegation fails",
         "viewCandidates": "View candidates",
-        "noAi": "Difficulty is treated as mid"
+        "noAi": "The difficulty is treated as mid"
       },
       "levelsTitle": "Candidates by level",
       "levelName": "Level {{n}}",
@@ -5140,13 +5155,13 @@
       "delCancel": "Cancel",
       "delYes": "Delete",
       "nameJoin": ", ",
-      "kindAdd": "+ Add work kind",
+      "kindAdd": "Add work kind",
       "kindNew": "New work kind",
       "kindName": "Name",
-      "kindDesc": "Description sent to the AI",
-      "kindDelete": "Delete this work kind",
+      "kindDesc": "Description (helps pick the delegate)",
+      "kindDelete": "Delete this kind…",
       "kindDelConfirm": "Delete \"{{name}}\"?",
-      "usageAt": "Usage checked: {{time}}",
+      "usageAt": "Usage as of {{time}}",
       "refresh": "Check again",
       "candidateRemove": "Remove {{name}}",
       "addCandidate": "+ Add candidate",
@@ -5159,7 +5174,7 @@
       "accountLogin": "CLI login",
       "accountLoginSame": "CLI login ({{name}})",
       "relogin": "Sign in again",
-      "reloginLabel": "Sign in to {{account}} again (Settings › Agent settings)",
+      "reloginLabel": "Sign in to {{account}} again (Settings › Connections)",
       "endpointNoUsage": "usage not reported",
       "recheck": "Check again",
       "recheckLabel": "Check {{name}} again",
@@ -5169,17 +5184,27 @@
       "tableCell": "{{kind}} · {{difficulty}}: {{tier}}",
       "policyTitle": "Usage policy",
       "lowHeadroom": "Low headroom ({{reason}})",
-      "avoid": "Defer at usage (except 5h)",
-      "avoidUnit": "% or more",
+      "avoid": "Usage to put off",
+      "avoidUnit": "%",
       "avoidValue": "{{value}}%",
-      "pace": "Weekly pace",
-      "paceUnit": "× or faster defers",
+      "pace": "Weekly pace limit",
+      "paceUnit": "x",
       "paceValue": "{{value}}×",
       "saveFailed": "Couldn't save: {{error}}",
       "loadFailed": "Couldn't load: {{error}}",
       "loading": "Loading",
       "folderPick": "Choose a folder from the bar above to change the settings for that folder only.",
-      "retry": "Retry"
+      "retry": "Retry",
+      "enableHelp": "Picks who does the work from its kind, its difficulty, and usage.",
+      "judgeHelp": "With “Don't judge”, the difficulty is always treated as mid.",
+      "addLevel": "Add level",
+      "addCandidateTo": "Add a candidate to {{name}}",
+      "levelDelMove": "Delete \"{{name}}\"? Choose where to move the work kinds that use it ({{names}})",
+      "modelNotListed": "Not in the model list. The CLI decides whether it works",
+      "tableDifficulty": "Difficulty: {{difficulty}}",
+      "policyHost": "Change this under “This PC”",
+      "avoidHelp": "Candidates at or above this usage are tried last. The 5-hour window does not count.",
+      "paceHelp": "Using the weekly allowance evenly is 1x. Candidates being used up faster than this are tried last."
     }
   },
   "schedule": {

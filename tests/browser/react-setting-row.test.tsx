@@ -38,6 +38,39 @@ test('help sits next to the name: named for screen readers, opened by touch, clo
   expect(onChange).not.toHaveBeenCalled();
 });
 
+test('a tip inside a shadow root opens on hover and touch, also when the pointer was already inside, and closes when its row is redrawn', async () => {
+  vi.useFakeTimers();
+  try {
+    render(<SettingRow label="この PC" help="外側の説明。" />);
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = host.attachShadow({ mode: 'open' });
+    root.innerHTML = '<div class="row"><a href="https://example.invalid/">名前</a><button data-tip="中の説明。" data-tip-help>?</button></div>';
+    const link = root.querySelector('a')!, help = root.querySelector('button')!;
+    help.getBoundingClientRect = () => ({ left: 100, right: 124, top: 200, bottom: 224, width: 24, height: 24 }) as DOMRect;
+    const over = (target: Element, from: Element) => target.dispatchEvent(new MouseEvent('pointerover', { bubbles: true, composed: true, relatedTarget: from }));
+    const out = (target: Element, to: Element) => target.dispatchEvent(new MouseEvent('pointerout', { bubbles: true, composed: true, relatedTarget: to }));
+    const tip = () => document.querySelector('body > .cx-tip');
+    over(link, document.body);
+    vi.advanceTimersByTime(300);
+    expect(tip()?.className ?? '').not.toContain('on');
+    // Shadow DOM の中どうしの移りは、外側（文書）へは伝わらない
+    over(help, link);
+    vi.advanceTimersByTime(300);
+    expect(tip()!.className).toContain('on');
+    expect(tip()!.className).toContain('help');
+    expect(tip()!.textContent).toBe('中の説明。');
+    out(help, link);
+    expect(tip()!.className).not.toContain('on');
+    fireEvent.pointerDown(help, { pointerType: 'touch', composed: true });
+    fireEvent.click(help, { composed: true });
+    expect(tip()!.className).toContain('on');
+    root.querySelector('.row')!.remove();
+    await Promise.resolve();
+    expect(tip()!.className).not.toContain('on');
+    host.remove();
+  } finally { vi.useRealTimers(); }
+});
+
 test('the row marks a strong description, a wide control and a hanging row, and keeps ↺ to the left of the control', () => {
   const { container } = render(<SettingRow label="モデル" description="上限に達しました" strong wide sub reset={{ onReset() {} }}>
     <span id="control">Opus 5.5</span>

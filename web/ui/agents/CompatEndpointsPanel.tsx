@@ -50,7 +50,7 @@ const Field = ({ label, children, help = null }: { label: string; children: Reac
 /** 秘密を入れる場所で共通の 1 行（旧 api-key-ui.mjs の notEncryptedNote） */
 function NotEncrypted({ storage, openPage }: { storage: any; openPage: (page: string) => void }) {
   if (!storage || storage.encrypted !== false) return null;
-  return <p className="mp-warn ak-warn">⚠ {t('apiKeys.notEncrypted')}<Button className="ak-link" onClick={() => openPage('apiKeys')}>{t('apiKeys.howToFix')}</Button></p>;
+  return <p className="mp-warn ak-warn">⚠ {t('apiKeys.notEncrypted')}<Button className="ak-link" onClick={() => openPage('secrets')}>{t('apiKeys.howToFix')}</Button></p>;
 }
 
 export function CompatEndpointsPanel({ store }: { store: Store }) {
@@ -150,7 +150,7 @@ export function CompatEndpointsPanel({ store }: { store: Store }) {
       {picked ? <small>{/* 「登録済みのキー」と言った後ろなので、確認の結果（確かめていれば）・使っている数・管理へのリンクだけ続ける */}
         {check ? <>{check.failed ? <span className="mp-warn">{check.text}</span> : check.text}{' · '}</> : null}
         {`${uses ? t('apiKeys.endpoint.usedBy', { count: uses }) : t('apiKeys.endpoint.unused')} · `}
-        <Button className="ak-link" onClick={() => store.openPage('apiKeys')}>{t('apiKeys.manage')}</Button>
+        <Button className="ak-link" onClick={() => store.openPage('secrets')}>{t('apiKeys.manage')}</Button>
       </small> : null}
     </>;
     return <fieldset className="mp-field ak-pick">

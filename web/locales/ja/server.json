@@ -12,7 +12,7 @@
     }
   },
   "claudeSdk": {
-    "missing": "Claude を使うには Anthropic の Claude Agent SDK（{{version}}）が要ります。設定の「エージェント」の Claude の行から取得してください。SDK は npm のレジストリから取得し、Anthropic の規約が適用されます。",
+    "missing": "Claude を使うには Anthropic の Claude Agent SDK（{{version}}）が要ります。設定 › 接続先の Claude の行から取得してください。SDK は npm のレジストリから取得し、Anthropic の規約が適用されます。",
     "errors": {
       "offline": "Claude Agent SDK を取得できませんでした（ネットワークにつながりません）: {{detail}}",
       "proxy": "Claude Agent SDK を取得できませんでした（プロキシが通しません）: {{detail}}",
@@ -22,7 +22,7 @@
       "extract": "取得した Claude Agent SDK を展開できませんでした: {{detail}}",
       "disk": "Claude Agent SDK を保存できませんでした: {{detail}}",
       "aborted": "Claude Agent SDK の取得が中断されました: {{detail}}",
-      "consent": "Claude Agent SDK の取得にまだ同意していません。設定の「エージェント」の Claude の行から取得してください。"
+      "consent": "Claude Agent SDK の取得にまだ同意していません。設定 › 接続先の Claude の行から取得してください。"
     }
   },
   "errors": {
@@ -401,14 +401,14 @@
     "resolve": {
       "deleted": "この会話の接続先は削除されています。入力欄のモデルの面で接続先を選び直してください",
       "wrongAgent": "この会話の接続先「{{name}}」は {{agent}} 用です。接続先を選び直してください",
-      "failed": "接続先「{{name}}」は前回の確認に失敗しています。設定 › エージェント設定の「接続先」で確認し直すか、接続先を選び直してください",
+      "failed": "接続先「{{name}}」は前回の確認に失敗しています。設定 › 接続先で確認し直すか、接続先を選び直してください",
       "keyMissing": "接続先「{{name}}」にキーが選ばれていません。設定 › 秘密情報と変数に登録し、接続先の編集でキーを選んでください。",
       "keyUnreadable": "接続先「{{name}}」のキーを読めません"
     }
   },
   "mcp": {
     "oauth": {
-      "loginRequired": "ログインが必要です。設定 › プラグインの外部 MCP から「ログイン」してください",
+      "loginRequired": "ログインが必要です。設定 › プラグイン › 外部 MCP から「ログイン」してください",
       "registrationMissing": "registration_client_uri / registration_access_token がありません",
       "labelRegistration": "登録管理の URL",
       "labelAuthorization": "認可エンドポイント",
@@ -584,7 +584,7 @@
     },
     "usage": {
       "timeout": "使用量の取得が時間切れです",
-      "needsLogin": "使用量を表示するには、設定 › エージェント設定の接続先で「ログインする」を済ませてください。",
+      "needsLogin": "使用量を表示するには、設定 › 接続先で「ログインする」を済ませてください。",
       "loginAccount": "CLI のログイン",
       "failed": "取得できませんでした: {{message}}",
       "failedReauth": "取得できませんでした: {{message}}。続くときは「ログインし直す」を押してください。",
@@ -633,14 +633,14 @@
       "deleted": "この会話で選んでいる接続先は削除されています。接続先を選び直してください"
     },
     "connectors": {
-      "ownDirLogin": "接続先「{{name}}」は claude.ai にログインしていないか、ログインが切れています。設定 › エージェント設定の接続先でログインしてください。",
+      "ownDirLogin": "接続先「{{name}}」は claude.ai にログインしていないか、ログインが切れています。設定 › 接続先でログインしてください。",
       "keychain": "「{{name}}」のログインが入っている Mac のキーチェーンを開けません。画面でロックを解除してから送り直してください。",
       "keychainAuth": "接続先「{{name}}」のログインで断られました。Mac のキーチェーンのロックを解除して送り直してください。解除しても続くときはログインし直してください。",
       "ssh": "ssh などの画面の無いログインからは、接続先「{{name}}」を使えません。Mac の画面から Pleiad を起動してください。",
       "ownDirLinks": "「{{name}}」の専用フォルダーから共有の設定フォルダーへのリンクを準備できませんでした。フォルダーの内容とアクセス権を確認してください。",
       "ownDirLinksWindows": "「{{name}}」の専用フォルダーにリンクを作成できませんでした。Windows の開発者モード、またはシンボリックリンクの作成権限と対象フォルダーのアクセス権を確認してください。",
       "ownDirProfile": "「{{name}}」の専用フォルダーにコネクターの設定を反映できませんでした。",
-      "login": "接続先「{{name}}」の claude.ai のログインが見つからないか、読み込めません。設定 › エージェント設定の接続先でログインし直してください",
+      "login": "接続先「{{name}}」の claude.ai のログインが見つからないか、読み込めません。設定 › 接続先でログインし直してください",
       "version": "Claude Code を更新してください。登録した接続先には CLI 2.1.322 以上と Pleiad が固定する SDK が必要です（今: CLI {{cli}} / SDK {{sdk}}、基準: {{verified}}）。SDK が異なる場合は Pleiad を更新してください",
       "platform": "接続先「{{name}}」は、この OS（{{platform}}）ではまだ使えません",
       "env": "接続先「{{name}}」は、別の認証・接続先の指定（{{names}}。環境変数か settings.json（共有・作業場所・ローカル・管理者））があると使えません",
@@ -964,7 +964,7 @@
       "notice": "Pleiad からの知らせ: {{body}}"
     },
     "auth": {
-      "notLoggedInTurn": "Antigravity にログインしていません。設定 › エージェント設定 の［ログインする］からログインしてください。",
+      "notLoggedInTurn": "Antigravity にログインしていません。設定 › 接続先の［ログインする］からログインしてください。",
       "account": "Google アカウント",
       "detail": "Antigravity（サブスクの枠を使う）",
       "notLoggedIn": "Antigravity にログインしていない（［ログインする］からログイン）",
@@ -982,7 +982,7 @@
       "unknownDefault": "既定（agy の設定）",
       "unknownDefaultNote": "agy の設定をそのまま使う（Pleiad からは読めない）",
       "effortReason": "agy の既定のモデルが分からないため、段はモデルを選ぶと選べます",
-      "checkNeeded": "Antigravity のモデル一覧がまだ確認できていないため、覚えている強さを適用できません。設定 › エージェント設定 で Antigravity の「状態を確認」を押してから、もう一度送ってください。"
+      "checkNeeded": "Antigravity のモデル一覧がまだ確認できていないため、覚えている強さを適用できません。設定 › 接続先で Antigravity の「状態を確認」を押してから、もう一度送ってください。"
     },
     "usage": {
       "badResponse": "使用枠の応答形式が不正です",
@@ -1112,9 +1112,9 @@
       "plyUnavailable": "Pleiad の MCP 登録を読み込めません",
       "oauthUnavailable": "OAuth を扱えない起動です",
       "configUnreadable": "接続設定を読み込めません",
-      "unsupportedHint": "{{message}}。認証の設定が要る MCP は、設定 › プラグインの外部 MCP で「Pleiad に取り込む」と Pleiad 側で認証できます",
-      "authRequiredPly": "MCP が認証を求めています。設定 › プラグインの外部 MCP で認証の方式と値を確かめてください",
-      "authRequiredNative": "MCP が認証を求めています。設定 › プラグインの外部 MCP で「Pleiad に取り込む」とログインできます。または外部 MCP をエージェントに任せてください",
+      "unsupportedHint": "{{message}}。認証の設定が要る MCP は、設定 › プラグイン › 外部 MCP で「Pleiad に取り込む」と Pleiad 側で認証できます",
+      "authRequiredPly": "MCP が認証を求めています。設定 › プラグイン › 外部 MCP で認証の方式と値を確かめてください",
+      "authRequiredNative": "MCP が認証を求めています。設定 › プラグイン › 外部 MCP で「Pleiad に取り込む」とログインできます。または外部 MCP をエージェントに任せてください",
       "pagingLoop": "MCP の一覧が先に進まない（同じページの繰り返し、または新しい項目の無いページ）ため、読み込みを止めました",
       "connectFailed": "MCP に接続できません。接続先・認証・起動コマンドを確認してください",
       "metadataListFailed": "MCP の一覧（{{kind}}）を取得できませんでした",
@@ -1168,7 +1168,7 @@
       "settingsObject": "設定はオブジェクトで指定してください",
       "metadataUrl": "clientMetadataUrl は URL で指定してください",
       "metadataUrlScheme": "clientMetadataUrl は、パスを持つ https の URL で指定してください（例: https://example.com/ply/oauth-client.json）",
-      "pendingValues": "未入力の値があります（{{keys}}）。設定 › プラグインの外部 MCP で登録を編集して入力してください",
+      "pendingValues": "未入力の値があります（{{keys}}）。設定 › プラグイン › 外部 MCP で登録を編集して入力してください",
       "bearerMissing": "bearer トークンが保存されていません。MCP の登録を編集して入力してください"
     }
   },
@@ -1373,7 +1373,7 @@
         "hostOffline": "PC で Pleiad を開くと、自動でつながります。",
         "offline": "中継につながりません。ネットワークを確かめてください。つながり次第、自動で開きます。",
         "reapprove": "「ほかの PC へ」の一覧でこの PC を押し、ホストの画面で許可を受けてください。",
-        "removed": "その PC の 設定 › Pleiad Plus で「この PC を登録し直す」を押すと、またつなげます。"
+        "removed": "その PC の 設定 › プロフィールで「この PC を登録し直す」を押すと、またつなげます。"
       },
       "reapprove": "この端末はホストでもう一度の許可が要ります"
     },
@@ -1402,9 +1402,9 @@
     "hostOnly": "この操作はホストの画面でだけできます",
     "pcWorkspacesInvalid": "この PC を使うワークスペースの指定が正しくありません",
     "workspaceHostRequired": "このホストは組織のワークスペースにつながっていません。",
-    "hostConsentRequired": "この PC では、チームの新しいスレッドをまだ始められません。設定 › 共有 で「メンバーにこの PC を使ってもらう」をオンにし、使う作業フォルダーを登録すると始められます。",
+    "hostConsentRequired": "この PC では、チームの新しいスレッドをまだ始められません。設定 › リモート接続 › 組織と共有で「メンバーにこの PC を使ってもらう」をオンにし、使う作業フォルダーを登録すると始められます。",
     "channelHostRequired": "このホストの持ち主がこのチャンネルに入っていないため、ここでは始められません。別のホストを選んでください。",
-    "workspaceFolderNotAllowed": "この作業フォルダーは、このワークスペースで使うフォルダーに登録されていません。ホストの 設定 › 共有 で登録してください。",
+    "workspaceFolderNotAllowed": "この作業フォルダーは、このワークスペースで使うフォルダーに登録されていません。ホストの 設定 › リモート接続 › 組織と共有で登録してください。",
     "sharedHostPolicyInvalid": "共有の設定の指定が正しくありません"
   },
   "upload": {
@@ -1546,9 +1546,9 @@
     "unreadable": "Pleiad の Hooks の登録（hooks.json）を読めません。ファイルはそのまま残しています",
     "notFound": "その登録は見つかりません（別の画面で消された可能性があります）",
     "tooMany": "登録できる Hook は 200 件までです",
-    "brokenSave": "hooks.json に壊れた部分があるので保存しません（壊れた部分を消さないため）。設定 › コンテキストの Hooks の「壊れた部分を外して保存し直す」で直してください",
-    "ownerUnknown": "この場所の Hooks の担当を hooks.json から読めないので、送信を止めました（止めるはずの hooks が動くおそれがあるため）。設定 › コンテキストの Hooks で直してください",
-    "brokenEntries": "Hooks を Pleiad がそろえる場所ですが、hooks.json に読めない登録があるので送信を止めました（Pleiad のガードが抜けるおそれがあるため）。設定 › コンテキストの Hooks で直してください",
+    "brokenSave": "hooks.json に壊れた部分があるので保存しません（壊れた部分を消さないため）。設定 › プラグイン › Hooks の「壊れた部分を外して保存し直す」で直してください",
+    "ownerUnknown": "この場所の Hooks の担当を hooks.json から読めないので、送信を止めました（止めるはずの hooks が動くおそれがあるため）。設定 › プラグイン › Hooks で直してください",
+    "brokenEntries": "Hooks を Pleiad がそろえる場所ですが、hooks.json に読めない登録があるので送信を止めました（Pleiad のガードが抜けるおそれがあるため）。設定 › プラグイン › Hooks で直してください",
     "changedSinceReview": "確認した後に Hooks の登録か担当が変わりました。確認の面を開き直してください"
   },
   "hooksAgents": {

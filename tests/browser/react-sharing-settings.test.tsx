@@ -1,16 +1,20 @@
 // @vitest-environment jsdom
-// 設定 › ホストと端末 › 共有（B1-8）: PC だけ出る（組織のクラウドには出さない）・同意は確かめてから送る・ワークスペースごとの作業フォルダーと秘密情報
+// 設定 › リモート接続 › 組織と共有（B1-8）: PC だけ出る（組織のクラウドには出さない）・同意は確かめてから送る・ワークスペースごとの作業フォルダーと秘密情報
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { desktopSettingsEntries } from '../../web/ui/frame/desktopSettings';
-import { entryHidden, isRegistered, registeredCategory } from '../../web/ui/frame/settings-categories';
+import { settingsPageList } from '../../web/settings-pages.mjs';
+import { createRemoteSettings } from '../../web/remote-settings-source.mjs';
 import { createSharingSettings } from '../../web/sharing-settings-source.mjs';
 
 afterEach(cleanup);
 
 const t = (key: string, values?: Record<string, string | number>) => values ? `${key}:${Object.values(values).join(',')}` : key;
-const section = { active: true, path: [], navigate: vi.fn(), closeList: vi.fn() };
-const plus = { available: true, connected: true } as never;
+const section = { active: true, path: [], tab: 'share', navigate: vi.fn(), closeList: vi.fn() };
+const plus = { available: true, connected: true, email: '', operator: false };
+/** 設定 › リモート接続の項目。リモート接続そのものは、まだ何も読めていない状態 */
+const remoteEntry = (sharing: ReturnType<typeof createSharingSettings>) =>
+  desktopSettingsEntries({ sharing, remote: createRemoteSettings({ request: vi.fn(async () => ({})) }) }, t).find(item => item.id === 'remote')!;
 
 function host(initial: Record<string, any>) {
   let view = { cloud: false, consented: false, consentAt: null, workspacesError: null, workspaces: [], ...initial };
@@ -29,25 +33,24 @@ function host(initial: Record<string, any>) {
   return { request };
 }
 
-test('the sharing page shows on every PC, before and after consent (not on an organization cloud), under hosts', async () => {
+test('the sharing tab shows on every PC, before and after consent (not on an organization cloud), under remote access', async () => {
   for (const [view, shown] of [[{ cloud: true }, false], [{}, true], [{ consented: true }, true]] as const) {
     const { request } = host(view);
     const source = createSharingSettings({ request });
-    const entry = desktopSettingsEntries({ sharing: source }, t).find(item => item.id === 'sharing')!;
+    const entry = remoteEntry(source);
+    const tabs = () => settingsPageList({ settings: [entry], plus, t }).find(page => page.id === 'remote')!.tabs.map(tab => tab.id);
     // 読む前は出さない（組織のクラウドに一瞬でも出さない）
-    expect(entry.visible).toBe(false);
+    expect(tabs()).not.toContain('share');
     await source.refresh();
-    expect(entry.visible).toBe(shown);
-    expect(isRegistered(entry) && registeredCategory(entry) === 'hosts' && !entryHidden(entry, plus)).toBe(shown);
-    expect(registeredCategory(entry)).not.toBe('general');
+    expect(tabs().includes('share')).toBe(shown);
   }
 });
 
-test('the sharing page stays hidden when the host cannot be read (no view)', async () => {
+test('the sharing tab stays hidden when the host cannot be read (no view)', async () => {
   const source = createSharingSettings({ request: vi.fn(async () => { throw new Error('offline'); }) });
-  const entry = desktopSettingsEntries({ sharing: source }, t).find(item => item.id === 'sharing')!;
+  const entry = remoteEntry(source);
   await source.refresh();
-  expect(entry.visible).toBe(false);
+  expect(entry.tabVisible!('share')).toBe(false);
   expect(source.getSnapshot().error).toBe('offline');
 });
 
@@ -55,7 +58,7 @@ test('consent is sent only after confirming the dialog, and turning it off sends
   const { request } = host({ workspaces: [{ id: 'T1', name: 'Team', folders: [], secrets: [] }] });
   const source = createSharingSettings({ request });
   await source.refresh();
-  const Body = await desktopSettingsEntries({ sharing: source }, t).find(item => item.id === 'sharing')!.loadBody!();
+  const Body = await remoteEntry(source).loadBody!();
   render(<Body {...section} />);
   const toggle = await screen.findByRole('switch', { name: 'settings.sharing.consent' });
   expect(screen.getByText('settings.sharing.consentNote')).toBeTruthy();
@@ -84,7 +87,7 @@ test('each workspace registers its own folders and secrets (checking a secret ad
   const chooseFolder = vi.fn(async () => 'D:/work/b');
   const source = createSharingSettings({ request, chooseFolder });
   await source.refresh();
-  const Body = await desktopSettingsEntries({ sharing: source }, t).find(item => item.id === 'sharing')!.loadBody!();
+  const Body = await remoteEntry(source).loadBody!();
   render(<Body {...section} />);
   const team = (await screen.findByRole('region', { name: 'Team' }));
   const unnamed = screen.getByRole('region', { name: 'settings.sharing.unnamed' });
