@@ -24,6 +24,7 @@ import { createConversationSupportOperations } from '../../web/ui/data/conversat
 import { updateStopsOf, updateStopsLabel, updateProgress } from '../../web/ui/data/update-settings.mjs';
 import { reloadForVersion } from '../../web/connection-status.mjs';
 import { setReducedMotion } from '../../web/motion.mjs';
+import { testRows } from '../lib/conversation-rows.mjs';
 
 export const name = 'web-interrupt';
 export const title = '中断と再開の画面: 三角の未読・理由の文言・再開ボタン・更新で止めた会話・更新の確認の作業一覧と進み';
@@ -163,7 +164,7 @@ export default async function (t) {
     const session = { id: 's', interrupted: { reason: 'update', at: 200 } };
     const ui = createClientInterrupt({
       thread, historyBodies: historyBodies(), append: line => thread.append(line),
-      state: { current: 's', sessions: [session], runningIds: new Set() },
+      state: { current: 's', sessions: [session], runningIds: new Set() }, conversationRows: testRows({ current: 's', sessions: [session] }),
     });
     ui.paintInterruptLine({ reason: 'user', at: 100 });
     ui.paintInterruptLine();
@@ -270,7 +271,7 @@ export default async function (t) {
     const state = { current: 's1', sessions: [{ id: 's1', interrupted: { at: 1, reason: 'user' } }], attached: [], runningIds: new Set(), waitingCards: new Map(), stopping: new Set() };
     let fits = 0;
     const interrupt = createClientInterrupt({
-      $: id => parts[id], state, retiredHere: () => false, freshSessionId: 'fresh', submittingMessages: new Set(), uploadsHere: () => [], outboxes: new Map(),
+      $: id => parts[id], state, conversationRows: testRows(state), retiredHere: () => false, freshSessionId: 'fresh', submittingMessages: new Set(), uploadsHere: () => [], outboxes: new Map(),
       belongsHere: () => true, controls: { fit() { fits++; } }, syncSendMore() {}, promptPlaceholder: () => '', workComposer: { childId: null, setResume() {} },
       conversationSupport: { resume: async () => {} },
     });

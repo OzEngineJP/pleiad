@@ -35,6 +35,7 @@ export function setupSendMenu({ send, more, pop, veil, narrow, context, environm
   let view = 'menu';
   let pick = { day: 1, time: '9:00' };
   let env = { persistent: true, hostZone: null };
+  let opening = 0;
   let note = null, summary = null, ok = null, hostNote = null;
 
   const commit = async (at) => {
@@ -128,7 +129,9 @@ export function setupSendMenu({ send, more, pop, veil, narrow, context, environm
     when: () => !narrow.matches && context().available,
     onShow: () => {
       setShownOnChange(veil, narrow.matches, { kind: 'fast' });
-      environment().then((e) => { env = e; update(); }).catch(() => {});
+      const ticket = ++opening;
+      env = { persistent: true, hostZone: null };
+      environment().then((e) => { if (ticket === opening) { env = e; update(); } }).catch(() => {});
     },
     onHide: () => { setShownOnChange(veil, false, { kind: 'fast' }); view = 'menu'; },
     render: () => {

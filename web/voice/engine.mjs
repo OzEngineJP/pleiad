@@ -234,7 +234,7 @@ export function createCallEngine({ token, now = () => performance.now(), AudioCo
      * @param {object} target { kind: 'chat', sessionId }（スレッドに通話は無い。チャンネルの通話は web/call/voice-uplink.mjs）
      * @returns {Promise<boolean>} 始まったら true。マイクが許可されない・キーが無いなどは false（理由は denied と notice）
      */
-    async start(target) {
+    async start(target, socket = openChatVoiceSocket) {
       if (active || starting) finish('restart');
       const mine = ++seq;
       denied = null;
@@ -248,7 +248,7 @@ export function createCallEngine({ token, now = () => performance.now(), AudioCo
         if (mine !== seq) return false;
         player = make.createPlayer({ context: ctx, onEvent: onPlayer });
         capture = make.createCapture({ context: ctx, onFrame });
-        link = make.createLink({ token, WebSocketImpl, openChatVoiceSocket,
+        link = make.createLink({ token, WebSocketImpl, openChatVoiceSocket: socket,
           onJson: msg => { if (mine === seq) onJson(msg); },
           onAudio: (id, bytes) => { if (mine === seq) player?.chunk(id, bytes); },
           onClose: () => { if (mine === seq && (active || starting)) { emit({ type: 'notice', code: 'link' }); finish('link'); } } });

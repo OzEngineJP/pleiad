@@ -31,7 +31,7 @@ export function createConversationSupportOperations(request, { knownHostOf, curr
   }
   return {
     markCompletionsRead,
-    resume: sessionId => request('resume', { sessionId }),
+    resume: (sessionId, hostId) => request('resume', { sessionId, ...(hostId ? { hostId } : {}) }),
     closeChrome: sessionId => request('chromeCloseWindow', { sessionId }),
     chromeWindows: sessionId => invoke('browser.chromeWindows', { sessionId }),
     findSubagent: (sessionId, toolId) => request('findSubagent', { sessionId, toolId }),
@@ -44,7 +44,7 @@ export function createConversationSupportOperations(request, { knownHostOf, curr
     // window: 末尾の窓・持っている分の続き・遡りの頼み（history-sync の serveHistory と同じ形）。無ければ全部。
     // 大きい返事（窓でも 30 万字を超える）は WS の外（bulk）で受ける。読み直しは作業の面が 1 本ずつに並べるので、出来事との順序に頼らない
     loadSubagent: (sessionId, agentId, window) => request('loadSubagent', window ? { sessionId, agentId, window } : { sessionId, agentId }, { bulk: true }),
-    hostTaskView: (args, cursor) => invoke('delegation.hostView', cursor ? { ...args, cursor } : args),
+    hostTaskView: (args, cursor, issuer = currentHostId?.()) => invoke('delegation.hostView', cursor ? { ...args, cursor } : args, undefined, issuer),
     taskStatus: taskId => invoke('delegation.status', { taskId }),
     instructions: (taskId, hostId = currentHostId?.()) => request('agentTaskInstructions', { taskId, ...(hostId ? { hostId } : {}) }),
     childTimeline: (sessionId, options) => {

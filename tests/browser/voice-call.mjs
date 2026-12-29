@@ -146,6 +146,8 @@ await voice.run(async () => {
     });
     const result = await page.evaluate(async cloudId => {
       const { createChatVoice } = await import('/composer/chat-voice.mjs');
+      const { setOwnHostSource } = await import('/host-ref.mjs');
+      setOwnHostSource(() => cloudId);
       const root = document.createElement('form');
       const row = document.createElement('div');
       root.append(row);
@@ -156,8 +158,9 @@ await voice.run(async () => {
       const chat = createChatVoice({
         plusHost: { status: { host: { id: cloudId } }, chatVoiceSignal: new AbortController().signal },
         runtime: { voice: true }, retiredHere: () => false,
-        sessions: [{ id: 'existing' }], get current() { return current; },
-        mainHostId: () => main, sessionHost: () => owner,
+        conversationRows: { find: id => ({ id }) }, get current() { return current; },
+        mainHostId: () => main, sessionHost: () => owner, hostOfSession: () => owner,
+        hostConnections: { hostConnection: () => ({}) }, // 声を許していない PC の接続
         conversationSupport: { invoke() { settings++; return Promise.resolve({}); } },
         openChatVoiceSocket() { opens++; },
         $: id => document.getElementById(id), thread: document.getElementById('thread'),

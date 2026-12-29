@@ -29,12 +29,12 @@ export function createChatShell(ports) {
 
   /** 空の欄の先頭で `!` を打ったときに、いまの会話で走らせられるか */
   function shellAvailability() {
-    const row = ports.sessions.find(s => s.id === ports.current);
+    const row = ports.conversationRows.current();
     // 次の送信でエージェントが替わる予約があれば、渡す先（替えた先）で決める。ホストで走らせる形どうしでなければ渡せない
     const current = ports.activeBackendId();
     const backend = row?.nextSettings?.backend ?? current;
-    const caps = ports.capsOf(backend);
-    if (!caps.shell || (backend !== current && !(caps.shell === 'host' && ports.capsOf(current).shell === 'host'))) return { ok: false, text: t('chat.shell.unavailable', { agent: ports.labelOf(backend) || t('browser.agentFallback') }) };
+    const caps = ports.currentCapsOf(backend);
+    if (!caps.shell || (backend !== current && !(caps.shell === 'host' && ports.currentCapsOf(current).shell === 'host'))) return { ok: false, text: t('chat.shell.unavailable', { agent: ports.labelOf(backend) || t('browser.agentFallback') }) };
     // Codex はスレッドができてから（最初の発言の後）
     if (caps.shell === 'native' && (!row || row.unsent || ports.current === ports.freshSessionId)) return { ok: false, text: t('chat.shell.notStarted') };
     return { ok: true };
@@ -91,7 +91,7 @@ export function createChatShell(ports) {
   function mountShell() {
     shellComposer = ports.chatComposer.useShell({
       availability: shellAvailability,
-      where: () => ({ cwd: ports.cwd.trim() || ports.sessions.find(s => s.id === ports.current)?.cwd || '', host: remoteInfo(remoteBridge(window))?.host ?? '' }),
+      where: () => ({ cwd: ports.cwd.trim() || ports.conversationRows.current()?.cwd || '', host: remoteInfo(remoteBridge(window))?.host ?? '' }),
       touch: () => matchMedia('(pointer:coarse)').matches,
       onAsText: () => ports.submit(),
       onChange: () => { ports.setShellMode(shellComposer.active, shellComposer.mode); ports.composerEditor.modeChanged(); ports.fitPrompt(); ports.controls.fit(); ports.syncRunState(); } });

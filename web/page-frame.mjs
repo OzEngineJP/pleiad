@@ -2,6 +2,9 @@ import { samePath } from './file-actions.mjs';
 
 export { pageRequestOf, framePoint, MERMAID_SOURCE_MAX } from './page-request.mjs';
 
+/** プレビューの窓で開けるか（web/ui/side-tools/panel-host.mjs の pageCapsForHost。window の無い宣言は埋め込みと同じ） */
+export const pageWindowAllowed = caps => Boolean(caps?.window ?? caps?.pages);
+
 /** Resolve aliases on the server before choosing a tab; no Chrome startup or chooser. */
 export function createFilePageRouter({ pageOpen, resolvePath, caps, openTab, openWindow, tabs = () => [], focusTab, flashTab, resolved = () => {}, getGeneration = () => 0 } = {}) {
   /**
@@ -10,7 +13,8 @@ export function createFilePageRouter({ pageOpen, resolvePath, caps, openTab, ope
    */
   return async function open(ref, context = {}, element, options = {}) {
     const sessionId = context.sessionId;
-    if (!caps()?.pages || !sessionId) return false;
+    const usable = () => (options.window ? pageWindowAllowed(caps(sessionId)) : Boolean(caps(sessionId)?.pages));
+    if (!sessionId || !usable()) return false;
     // 窓で開く頼みは、窓を開ける手段が無ければサーバーへ問い合わせる前に false（呼び手がすぐ今までの開き方へ戻れる）
     if (options.window && !openWindow) return false;
     const generation = getGeneration();
@@ -18,7 +22,7 @@ export function createFilePageRouter({ pageOpen, resolvePath, caps, openTab, ope
     const opened = await pageOpen({ sessionId, kind:'file', path:ref.path, ...(ref.line ? { line:ref.line } : {}) }).catch(() => null);
     const where = opened?.path ? { path:opened.path, kind:opened.kind === 'dir' ? 'directory' : 'file', cwd:opened.cwd ?? context.cwd }
       : await resolvePath({ ...context, path:ref.path });
-    if (generation !== getGeneration() || !caps()?.pages) return false;
+    if (generation !== getGeneration() || !usable()) return false;
     resolved(where);
     const page = where.kind === 'directory' ? 'dir' : 'file';
     if (options.window) {

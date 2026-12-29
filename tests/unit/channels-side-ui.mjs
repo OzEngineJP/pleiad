@@ -685,12 +685,16 @@ export default async function (t) {
     let reads = 0;
     const pending = Promise.withResolvers();
     const opened = [];
-    let search, directory, menu, searchQuery;
+    let search, directory, menu, searchQuery, deleted;
     let lastRead;
     let duringRead = 'channelsChanged';
     let offline = false;
     const sidebar = createSidebar({
       side: { connectChannels(api) { search = api; }, setDirectory(data) { directory = data; }, refreshChannelExtras() {} },
+      deleteBot(bot) { deleted = bot; },
+      state: { sessions, waitingIds: new Set(['s2']) },
+      otherRows: () => ({ channel: () => [], botSessions: id => id === OTHER ? sessions : [] }),
+      activityForHost: id => id === OTHER ? { runningIds: new Set(['s1']) } : {},
       showSidebarMenu(_x, _y, entries) { menu = entries; },
       navigate: view => opened.push(view),
       ownHostId: () => 'hostownzzzzzzzzzzzzl56od73',
@@ -731,8 +735,13 @@ export default async function (t) {
       }
       offline = true;
       t.ok('一覧を読めないときは古い一覧を使えない', !await sidebar.loadFresh());
+      t.ok('同じ bot と会話 ID でも待ちと作業中をホストごとに判定する',
+        directory.stateOf(owl) === 'waiting' && directory.stateOf({ ...owl, hostId: OTHER }) === 'working');
       directory.botMenu({ id: 'owl', dmChannelId: 'direct', hostId: OTHER }, 0, 0);
       for (const item of menu) item.onClick?.();
+      t.ok('削除する bot は選んだホストのもの', deleted?.hostId === OTHER && deleted.id === 'owl');
+      directory.botMenu({ id: 'owl', hostId: OTHER, readOnly: true }, 0, 0);
+      t.ok('閲覧だけの bot は削除できない', !menu.some(item => item.danger));
       t.ok('脇の DM と bot ページは行のホストで開く', opened[1]?.id === 'direct' && opened[2]?.id === 'owl'
         && opened.slice(1).every(view => view.hostId === OTHER));
       const [hit] = await search.searchPosts('N+1');
@@ -1062,7 +1071,7 @@ export default async function (t) {
   await withPage(async () => {
     const { createUiStore } = await import('../../web/generated/store.mjs');
     const { setupFrame } = await import('../../web/frame-bridge.mjs');
-    location.hash = '#pleiad/channels/channel/c_first';
+    history.replaceState(null, '', '#pleiad/channels/channel/c_first');
     const applied = [];
     const frame = setupFrame(createUiStore(), {
       getSettings: () => ({ isOpen: () => false, close() {} }),
@@ -1073,9 +1082,7 @@ export default async function (t) {
       await new Promise(resolve => setTimeout(resolve, 50));
       t.ok('接続できずに始めても、住所のチャンネルは開き、チャットに置き換えない',
         applied.includes('channel/c_first') && location.hash === '#pleiad/channels/channel/c_first', JSON.stringify({ applied, hash: location.hash }));
-    } finally {
-      frame.dispose();
-    }
+    } finally { frame.dispose(); }
   });
 
   // ---- 配線（setupChannels に偽の request とルーターを渡して動かして見る）

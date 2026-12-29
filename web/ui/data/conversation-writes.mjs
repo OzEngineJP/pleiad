@@ -19,7 +19,7 @@ import { t } from '../../i18n.mjs';
 import { keepsSourceSession } from '../../workspace-hosts.mjs';
 import { fitChangesToHost, fitChoiceToHost, newConversationCwd } from '../../host-agents.mjs';
 import { streamSkills } from './skill-stream.mjs';
-import { hostOrOwn, hostOrOwnOrNull, isNoHost, isOwnHost, ownHostIdOrNull } from '../../host-ref.mjs';
+import { hostIdOf, hostOrOwn, hostOrOwnOrNull, isNoHost, isOwnHost, ownHostIdOrNull } from '../../host-ref.mjs';
 
 const timeout = { timeoutMs: 15_000 };
 const receiptStorageKey = 'pleiad-message-receipts';
@@ -94,7 +94,8 @@ export function createConversationRequests(request) {
     runShell: args => request('runShell', args),
     backends: () => request('backends'),
     // 入力欄の「/」の候補。読めたものから順に届く（イテレーター。web/slash-skills.mjs が受ける）
-    slashSkills: (cwd, backend, options) => streamSkills(request, { cwd, backend, current: options?.current }),
+    // 候補は、書いている会話（新しい会話なら作成先）のホストに聞く。分からなければ手元へ聞かずに失敗する
+    slashSkills: (cwd, backend, options) => streamSkills(request, { cwd, backend, hostId: hostIdOf(options?.hostId, 'slashSkills'), current: options?.current }),
     // turn = 止めるつもりのターンの印。今走っているターンが違えばサーバーは止めない（確かめの間の入れ替わり）。省くと今のターンを止める
     abort: (sessionId, turn) => request('abort', turn ? { sessionId, turn } : { sessionId }),
     draftReview: args => request('newSession', args),
@@ -156,11 +157,13 @@ export function createConversationDelivery({ storage, commands, generation, sett
 }
 
 /** Owns scheduled messages and prevents in-flight reads from replacing newer events. */
-export function createConversationSchedules({ invoke, generation, changed = () => {} }) {
+export function createConversationSchedules({ invoke, generation, changed = () => {}, hostFor, remoteEntries }) {
   let entries = [];
   let revision = 0;
   let disposed = false;
   const armed = new Map();
+  const key = id => JSON.stringify([hostFor?.(id), id ?? '']);
+  const invokeOn = (hostId, op, args) => invoke(op, args, undefined, hostId);
 
   function publish(next) {
     entries = next ?? [];
@@ -171,7 +174,7 @@ export function createConversationSchedules({ invoke, generation, changed = () =
     async refresh() {
       const ticket = ++revision;
       const opened = generation();
-      const next = await invoke('sessions.schedules');
+      const next = await invokeOn(ownHostIdOrNull(), 'sessions.schedules');
       if (!disposed && ticket === revision && generation() === opened) publish(next);
       return entries;
     },
@@ -181,16 +184,20 @@ export function createConversationSchedules({ invoke, generation, changed = () =
       publish(next);
     },
     forSession(id) {
-      return entries.filter(item => item.kind === 'send' && item.sessionId === id).sort((a, b) => a.at - b.at);
+      const hostId = hostFor?.(id);
+      if (hostFor && !hostId) return [];
+      const source = hostId && !isOwnHost(hostId) ? remoteEntries(hostId) : entries;
+      return source.filter(item => item.kind === 'send' && item.sessionId === id)
+        .map(item => hostId ? { ...item, hostId } : item).sort((a, b) => a.at - b.at);
     },
     sidebar() {
       return sidebarSchedules(entries);
     },
-    arm: (id, at) => armed.set(id ?? '', at),
-    armed: id => armed.get(id ?? ''),
-    disarm: id => armed.delete(id ?? ''),
-    sendNow: id => invoke('sessions.sendScheduledNow', { id }),
-    cancel: id => invoke('sessions.cancelSchedule', { id }),
+    arm: (id, at) => armed.set(key(id), at),
+    armed: id => armed.get(key(id)),
+    disarm: id => armed.delete(key(id)),
+    sendNow: (id, hostId) => invokeOn(hostId, 'sessions.sendScheduledNow', { id }),
+    cancel: (id, hostId) => invokeOn(hostId, 'sessions.cancelSchedule', { id }),
     dispose() { disposed = true; armed.clear(); },
   };
 }
@@ -231,7 +238,8 @@ export function createMainConversationSelection(ports) {
     // 入力欄の作業ディレクトリと、それがどのホストのフォルダーか（chat-attachments の applyCwd が添える。元の会話が手元にあれば手元）
     const composerCwd = keepInput ? '' : state.cwd;
     // （入力欄の値が下書きの値と違えば、どのホストのものか分からない: ほかのホストにはそのホストのホームで作る）
-    const composerCwdHost = source ? (state.sessions.some((s) => s.id === source) ? ownHostIdOrNull() : null)
+    const sourceListed = source ? ports.conversationRows.find(source) : null;
+    const composerCwdHost = source ? (sourceListed ? ports.conversationRows.hostOf(source) || ownHostIdOrNull() : null)
       : state.draft.cwd === composerCwd ? state.draft.cwdHost ?? ownHostIdOrNull() : null;
     // もう新しい会話の欄にいる（作成に失敗してやり直す・最初の送信）なら、そこで選んだ設定（chooseSettings）を持ち越す。
     // 別の会話から作るときは、その会話の設定をサーバーが引き継ぐ（newSession の sourceSessionId）
@@ -244,7 +252,7 @@ export function createMainConversationSelection(ports) {
     // 持ち越した変更とは別: 作成の引数には載せず、「選んだ」印（selectedSettings）も付けない）
     // サーバーが引き継ぐのは、同じリポジトリで、元の会話のエージェントのまま作るとき。ここで確実に言えるのは、同じ作業場所（同じリポジトリの
     // 別の場所はサーバーの判定が要るので、作る前の選択は残さず、できた会話の値に合わせる）と、別のエージェントを明示していないとき
-    const sourceRow = source && !changes ? state.sessions.find((s) => s.id === source) : null;
+    const sourceRow = changes ? null : sourceListed;
     const shownBackend = state.shownBackend ?? ports.activeBackendId();
     state.current = null;
     ports.watchTaskRoot(null);
@@ -298,7 +306,11 @@ export function createMainConversationSelection(ports) {
     ports.syncTopbar({ list: false });
     ports.settleDrawer();   // 閉じた脇の背後の inert を、入力欄へ置く前に外す（setDrawer は後ろへ回している）
     $('prompt').focus();
-    if (lazy) return null;
+    if (lazy) {
+      // 送信まで作成後の一覧更新がないので、前の会話の選択をここで外す。
+      renderSessions();
+      return null;
+    }
     ports.creatingSession = (async () => {
       try {
         const result = await conversationWrites.create(creationRequest);
@@ -448,7 +460,7 @@ export function createMainConversationSelection(ports) {
       ports.syncTopbar().catch(() => {});
       clearThread();
       if (!fresh) ports.loadDraft();
-      const row = state.sessions.find(session => session.id === id);
+      const row = ports.conversationRows.find(id, targetHost);
       const editable = fresh || canEditDraft(row);
       const localDraft = ports.drafts.get(id);
       const transferDraft = fresh && Boolean($('prompt').value || state.attached.length);
@@ -515,7 +527,16 @@ export function createMainConversationSelection(ports) {
       await ports.ensureListRows([id]);
       if (ticket.stale()) return false;
     }
-    const route = localHost ? childRoute(id, state.sessions) : null;
+    // ほかのホストの委譲の子も、そのホストの行で親を引き、根の会話の上のモーダルで開く。
+    // 行はつながっているホストからだけ読む（止まっているクラウドは、開くだけでは起こさず、子だけを開く）
+    const remoteHost = localHost ? '' : resolvedHost;
+    if (remoteHost) {
+      await ports.hostRows?.ensure(remoteHost, [id]);
+      if (ticket.stale()) return false;
+    }
+    const listedRows = remoteHost ? ports.hostRows?.rows(remoteHost) ?? [] : state.sessions;
+    const route = childRoute(id, listedRows);
+    const taskHost = remoteHost || ownHostIdOrNull();
     const dialog = $('workDialog');
     if (!route) {
       if (dialog.open) void closeDialog(dialog);
@@ -529,18 +550,20 @@ export function createMainConversationSelection(ports) {
       return !ticket.stale() && state.current === id && !state.loadingSession && composerWait.mode !== 'failed';
     }
     if (ports.narrowView.matches && !keepDrawer) ports.setDrawer(false);
-    const byId = new Map(state.sessions.map(s => [s.id, s]));
+    const byId = new Map(listedRows.map(s => [s.id, s]));
     const taskIds = [];
     for (let child = id; child !== route.root; ) {
       const delegation = byId.get(child).delegation;
-      if (delegation.taskId && ports.taskById(delegation.taskId)?.sessionId !== child) taskIds.push(delegation.taskId);
+      if (delegation.taskId && ports.taskById(delegation.taskId, undefined, taskHost)?.sessionId !== child) taskIds.push(delegation.taskId);
       child = delegation.parentSessionId;
     }
-    const requested = sessionStore.tasks(taskIds, { hostId: ownHostIdOrNull() }).catch(() => []);
-    if (state.current !== route.root) {
+    const requested = sessionStore.tasks(taskIds, { hostId: taskHost }).catch(() => []);
+    // 根の会話と同じ番号でも、別のホストの会話を開いているなら開き直す
+    const onRoot = () => state.current === route.root && (!remoteHost || ports.currentHostId?.() === remoteHost);
+    if (!onRoot()) {
       // 別の根の会話のモーダルを残さない。閉じる動きは読み込みと並べ、このあとモーダルを開き直す前に閉じ終わらせる
       const closing = dialog.open ? closeDialog(dialog) : null;
-      await select(route.root, { keepDrawer, viaOpen: true });
+      await select(route.root, { keepDrawer, viaOpen: true, ...(remoteHost ? { hostId: remoteHost } : {}) });
       await closing;
       if (ticket.stale() || state.current !== route.root) return false;
     }
@@ -548,12 +571,12 @@ export function createMainConversationSelection(ports) {
     const rows = await requested;
     if (ticket.stale() || state.current !== route.root) return false;
     if (rows.length) {
-      ports.watchTaskRoot(route.root);
-      ports.taskIndex.forHost().add(route.root, rows);
+      ports.watchTaskRoot(route.root, taskHost);
+      ports.taskIndex.forHost(taskHost).add(route.root, rows);
     }
     const key = `t:${route.taskId}`;
     // 上書きされた古い会話（タスクが今の子として指す会話が別）・まだ行が無い子は開けない。根の会話だけを開いたままにする
-    if (ticket.stale() || state.current !== route.root || ports.taskById(route.taskId)?.sessionId !== id || !ports.backgroundItems().some(x => x.key === key)) return false;
+    if (ticket.stale() || state.current !== route.root || ports.taskById(route.taskId, undefined, taskHost)?.sessionId !== id || !ports.backgroundItems().some(x => x.key === key)) return false;
     ports.openWork(key);
     const view = ports.bg.view;
     await view?.firstPaint;
@@ -596,7 +619,7 @@ export function createMainConversationSelection(ports) {
     // 開いてから最新が見えるまでの印（1 秒以上か、最新より先に古い行が見えたときだけ slow-commands.log へ）
     const probe = wait ? startHistoryOpen({
       record: ports.recordHistoryOpen, pane: 'main', sessionId: id, from, at: wait.startedAt,
-      running: (ports.currentActivity?.() ?? state).runningIds?.has?.(id), backend: state.sessions?.find?.((s) => s.id === id)?.backend, log,
+      running: (ports.currentActivity?.() ?? state).runningIds?.has?.(id), backend: ports.conversationRows.find(id)?.backend, log,
       alive: () => state.displayLoad === load,
     }) : null;
     let data, empty = false, draft, historyRequestId;
@@ -744,7 +767,7 @@ export function createMainConversationSelection(ports) {
     }
     paintComputerWait();
     // 中断した会話は末尾に「■ 中断しました」（保存された状態から。読み直しても消えない）。loadSession の値が一覧より新しい
-    const opened = state.sessions.find(s => s.id === id) ?? { id };
+    const opened = ports.conversationRows.find(id) ?? { id };
     if (data && 'interrupted' in data) opened.interrupted = data.interrupted ?? null;
     paintInterruptLine(!ports.isRunningHere() && isInterrupted(opened) ? opened.interrupted : undefined);
     acknowledgeDisplayed(id, Math.max(data?.completedAt ?? 0, isInterrupted(opened) ? interruptReadPoint(opened) : 0) || data?.completedAt);

@@ -13,6 +13,7 @@ import { threadFolderItems } from '../../web/sidebar-thread-menu.mjs';
 import { sessionTitle } from '../../core/bots/sessions.mjs';
 import { t as tr } from '../../web/i18n.mjs';
 import { createDescribeRoute } from '../../web/frame-describe-route.mjs';
+import { testRows } from '../lib/conversation-rows.mjs';
 import { setOwnHostSource } from '../../web/host-ref.mjs';
 
 export const name = 'side-thread-status';
@@ -228,7 +229,7 @@ export default async function (t) {
     side.render(chats, { statuses: [{ status: 'A' }] });
     const root = nameDom.els.get('groups');
     // 会話の題は画面の要素を読まない（screen は渡さない）
-    const describeRoute = createDescribeRoute({ app: { state: { sessions: chats }, side }, settingsPages: [], t: tr });
+    const describeRoute = createDescribeRoute({ app: { state: { sessions: chats }, side, conversationRows: testRows({ sessions: chats }) }, settingsPages: [], t: tr });
     for (const chat of chats) {
       const sideName = rowOf(root, chat.id)?.getAttribute('aria-label')?.split(', ')[0];
       const shown = describeRoute({ area: 'chats', path: [chat.id] });

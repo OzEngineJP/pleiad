@@ -7,7 +7,7 @@ import { fileReference, fileDownloadUrl } from './file-reference.mjs';
 import { hostDownloadUrl, hostMediaTarget, resolveHostMediaSrc } from './host-media.mjs';
 import { markdownContent, parseTable } from './file-preview-content.mjs';
 import { configureVisualizationTabs, downloadVisualization } from './visualize-frame.mjs';
-import { createFilePageRouter } from './page-frame.mjs';
+import { createFilePageRouter, pageWindowAllowed } from './page-frame.mjs';
 import { savedVizOf } from './page-tabs.mjs';
 import { folderIcon, fileIcon, moreIcon, historyIcon, openInBrowserIcon, downloadIcon, copyIcon } from './icons.mjs';
 import { fileMenuItems, copyPathText, relativeTo, samePath, notify, download } from './file-actions.mjs';
@@ -83,7 +83,7 @@ export function bindGitPanelShortcut(toggle, canOpen, signal) {
 
 /**
  * showMenu は web/client.mjs の右クリックメニュー（1 つを共有する）。
- * osActions() はサーバーのある PC の画面から見ているか（OS の操作を出してよいか。判定はサーバー）。
+ * osActions(会話) は、その会話のホストの PC の画面から見ているか（OS の操作を出してよいか。判定はサーバー。ほかのホストの会話では断られるので偽）。
  * ファイル・可視化のクリックは Pleiad のページ（画面内のタブ。configureBrowserUnify）で開く。
  * ページの口がまだ無い間（サーバーの hostCapabilities が届く前）は右パネルで開く（HTML は原文）
  */
@@ -106,6 +106,10 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     resolvedFiles.set(where.path, where);
   };
   const unifiedEnabled = sessionId => !!unified?.caps?.(sessionId)?.pages;
+  /** プレビューの窓で開けるか。右パネルに埋め込めないホストの会話でも、窓なら開ける */
+  const windowEnabled = sessionId => pageWindowAllowed(unified?.caps?.(sessionId)) && typeof unified.openWindow === 'function' && previewWindowAvailable();
+  /** 対象の会話（無ければ要素の会話・今出ているファイルの会話）で、OS の操作を出してよいか */
+  const osAllowed = target => osActions(target?.sessionId ?? (target?.element ? contextAt(target.element) : context)?.sessionId ?? null);
   // 可視化カードはページの準備より先に描くので、端末の操作の判定は先に渡す。
   if (!localOnly) configureVisualizationTabs({ osActions });
   /** Connect file links to the screen-owned page tabs. */
@@ -123,7 +127,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     more: () => {
       if (!file) return;
       const r = more.getBoundingClientRect();
-      menu(r.left, r.bottom + 4, { path:file.path, kind:file.kind === 'directory' ? 'directory' : 'file', cwd:file.cwd, current:true });
+      menu(r.left, r.bottom + 4, { path:file.path, kind:file.kind === 'directory' ? 'directory' : 'file', cwd:file.cwd, current:true, element:panel });
     },
     widen: () => { hostNode().classList.toggle('file-preview-wide'); layout(); },
     close: () => close(),
@@ -141,11 +145,11 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     collapse: () => tree.collapseAll(),
     reveal: () => file && osAction('revealPath', { path:file.path }),
     use: () => {
-      if (!file || context.sessionId !== getContext().sessionId) return;
+      if (!file || !canUseHere(panel, context)) return;
       const selectedFile = file;
       hostNode().classList.remove('file-preview-wide');
       if (narrow()) close(false); else layout();
-      useFile(selectedFile, panel);
+      useFile(selectedFile, panel, context);
     },
   };
   let mountedPane = createPane?.(actionsForPane, t);
@@ -200,7 +204,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       }));
     },
     onSelect(node) {
-      activate({ path: node.id });
+      activate({ path: node.id }, panel);
     },
     onContext(node, x, y) { treeMenu(node, x, y); },
     onLoad: node => listFolder(node),
@@ -255,7 +259,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     }
   }
   function treeMenu(node, x, y) {
-    menu(x, y, { path:node.id, kind:node.kind === 'directory' ? 'directory' : 'file', cwd:file?.cwd, current:samePath(node.id, file?.path) });
+    menu(x, y, { path:node.id, kind:node.kind === 'directory' ? 'directory' : 'file', cwd:file?.cwd, current:samePath(node.id, file?.path), element:panel });
   }
   // 枠の部品。どれを出すかはモードの設定（web/side-panel.mjs）が決め、show() だけが当てる
   const parts = { panel, actions, tools, location, footActions, content,
@@ -291,6 +295,11 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   let custom = null;   // ファイル以外の中身（この会話のコンテキストなど）を出しているときの { key, label }
   let pdfTask, pdfDoc, pdfPage = 1, pdfZoom = 1, renderTask;
   let previewContent, previewKind;
+  // パネルの中から次へ進むとき（ツリー・フォルダーの行・文書内のリンク・⋯）は、パネルを開いた時の会話・ホスト・コメントの束を引き継ぐ。
+  // パネルの中の要素は面を持たないので、getContext へ渡すと今の Chats の会話に替わる。
+  // Chrome の映像の欄は、開いた後に別の会話のタブへ替わるので引き継がない
+  const insidePanel = element => !!element && custom?.key !== 'chrome-window' && panel.contains(element);
+  const contextAt = element => (insidePanel(element) ? context : getContext(element));
   const layout = () => {
     const open = !panel.hidden, expanded = hostNode().classList.contains('file-preview-wide');
     // ダイアログの中では、幅を決める前に開閉を知らせる。一覧の畳み方（web/work-side.mjs）がここで決まり、その列の幅で欄の幅を測る
@@ -399,7 +408,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   function slots() {
     if (custom?.key === 'chrome-window') return chromeSlots({ label:custom.label, toolbar:custom.toolbar ?? [] });
     if (custom) return custom.footer || custom.head || custom.wide ? gitSlots({ label:custom.label, footer:custom.footer, head:custom.head, toolbar:custom.toolbar, wide:custom.wide }) : customSlots({ label:custom.label });
-    return fileSlots({ file, osActions:osActions() });
+    return fileSlots({ file, osActions:osAllowed(null) });
   }
   /**
    * 枠に今のモードを当てる。extra は見出し・下の行・状態などの文言（渡さなければ今のまま）。
@@ -408,6 +417,8 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   function show({ body, ...text } = {}) {
     const browser = custom?.key === 'chrome-window';
     const slotsForView = slots();
+    // 「会話で使う」は、開いた時の会話の入力欄があるときだけ出す
+    if (slotsForView.footer?.includes('use') && !canUseHere(panel, context)) slotsForView.footer = slotsForView.footer.filter(id => id !== 'use');
     mountedPane.updateLayout(applySlots({ ...parts, content:browser ? browserContent : content }, { ...slotsForView, body }), { ...slotsForView, ...text });
     if (file) reveal.textContent = file.kind === 'directory' ? t('files.menu.revealFolder') : t('files.menu.revealFile');
   }
@@ -656,7 +667,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     leaveCustom();
     previous?.onClose?.();
     if (!base) opener = element;
-    reference = ref; file = null; context = { ...getContext(element), ...(sessionId ? { sessionId } : {}), ...(base ? {base} : {}) };
+    reference = ref; file = null; context = { ...contextAt(element), ...(sessionId ? { sessionId } : {}), base:base || undefined };
     panel.hidden = false; hostNode().classList.add('file-preview-open');
     save.download = '';
     content.setAttribute('aria-label', t('filePreview.contents'));
@@ -673,9 +684,13 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   /** サーバーへ渡す場所の手がかり。相対パスは発言の時刻（at）かプレビュー中の文書（base）で解く */
   /** 「会話で使う」を出すか。作業のダイアログの中（子の会話・その右の欄）は、受ける入力欄（子の会話の入力欄）が出ているときだけ（canUse が答える）。
    *  ほかのダイアログの中には入力欄が無いので出さない */
-  const canUseHere = element => !!useFile && (canUse?.(element) ?? (!element?.closest?.('#workBody') && !(host && host === element?.closest?.('dialog'))));
+  const canUseHere = (element, origin) => {
+    if (!useFile) return false;
+    const at = insidePanel(element) ? undefined : element;   // パネルの中の要素は、要素を持たない操作と同じに判定する
+    return canUse?.(at, origin) ?? (!at?.closest?.('#workBody') && !(host && host === at?.closest?.('dialog')));
+  };
   const whereFrom = target => {
-    const ctx = (target.element ? getContext(target.element) : unifiedEnabled() ? getContext(null) : context) ?? {};
+    const ctx = (target.element ? contextAt(target.element) : unifiedEnabled() ? getContext(null) : context) ?? {};
     const sessionId = target.sessionId ?? ctx.sessionId;
     const commentScope = target.commentScope ?? ctx.commentScope;
     return { path:target.path, ...(sessionId ? { sessionId } : {}), ...(commentScope ? { commentScope } : {}), ...(ctx.at ? { at:ctx.at } : {}), ...(target.base ? { base:target.base } : {}) };
@@ -690,6 +705,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
    * 返り値は窓で開いたら true、そうでなければ false か undefined（既存の呼び手は見ない）。
    */
   async function activate(ref, element, base, sessionId, options = {}) {
+    sessionId ??= insidePanel(element) ? context.sessionId : undefined;
     const moves = conversationMoves;
     if (!unified) {
       const loading = ensureBrowser?.(element);
@@ -699,7 +715,14 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
         return activate(ref, element, base, sessionId, options);
       }
     }
-    if (unifiedEnabled(sessionId)) {
+    // 会話を渡されない呼び出し（リンクの押下）は、要素の会話で決める（作業のダイアログの子は、親とホストが違うことがある）
+    const owner = sessionId ?? getContext(element)?.sessionId;
+    // 簡易表示（右パネル）。窓でしか開けない会話から戻るときは、作業のダイアログの中ならそのダイアログの右の欄に出す
+    const openSimple = () => {
+      if (pageWindowAllowed(unified?.caps?.(owner)) && !unifiedEnabled(owner)) unified.mountPane?.(owner, element);
+      return open(ref, element, base, sessionId);
+    };
+    if (unifiedEnabled(owner) || (!options.panel && windowEnabled(owner))) {
       const where = whereFrom({ path:ref.path, element, base, sessionId, commentScope:options.commentScope });
       // ページの口が答えずに false へ落ちたとき（会話の口がまだ無い・窓が断った）は、何も起きない押下にせず右パネルへ戻す。
       // 失敗（ファイルが無いなど）は openPage の拒否で分かるので、お知らせを出して二重には開かない
@@ -709,10 +732,11 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
         if (opened === false && moves === conversationMoves) return open(ref, element, base, sessionId);
         return false;
       };
-      if (!options.panel && previewWindowAvailable() && typeof unified.openWindow === 'function') {
+      if (!options.panel && windowEnabled(owner)) {
         const opened = await openPage(ref, where, element, { window:{ pinned:false } }).catch(() => false);
         if (opened) return true;
         if (options.windowOnly || moves !== conversationMoves) return false;
+        if (!unifiedEnabled(owner)) return openSimple();
         // 窓が断った: 今までの開き方（右パネルのタブ。それも開けなければ右パネル）へ戻す
         return openPageOrPanel(whereFrom({ path:ref.path, element, base, sessionId, commentScope:options.commentScope }));
       }
@@ -720,7 +744,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       return openPageOrPanel(where);
     }
     if (options.windowOnly) return false;
-    return open(ref, element, base, sessionId);
+    return openSimple();
   }
   /**
    * 右の欄の ⋮ とタブの右クリックに足すファイルの操作（Pleiad のファイル・フォルダーのページ。web/browser-unify.mjs）。
@@ -730,8 +754,9 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     if (tab?.page?.kind === 'viz') return vizMenuItems(vizTargetOf(tab), { variant:'saved' });
     if (!tab?.page?.path) return [];
     const where = resolvedFiles.get(tab.page.path) ?? tab.page;
-    const items = fileMenuItems(where, { osActions:osActions(), defaultAppAllowed:where.defaultAppAllowed === true,
-      canUse:canUseHere(tab.element), run:action => run(action, { ...where, sessionId:tab.sessionId ?? where.sessionId, element:tab.element }) });
+    const target = { ...where, sessionId:tab.sessionId ?? where.sessionId, element:tab.element };
+    const items = fileMenuItems(where, { osActions:osAllowed(target), defaultAppAllowed:where.defaultAppAllowed === true,
+      canUse:canUseHere(tab.element, whereFrom(target)), run:action => run(action, target) });
     const viz = savedVizOf(tab);
     if (viz) {
       const target = { path:viz.path, sessionId:tab.sessionId, element:tab.element,
@@ -746,7 +771,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   const menuFailed = (target, error) => (target.menuError ?? notify)(fileActionErrorMessage(error));
   async function osAction(command, target) {
     if (!fileOperations) return;
-    if (unifiedEnabled(target?.sessionId) && !osActions()) return target.menuError?.(t('server:files.remoteOnly'));
+    if (!osAllowed(target) && pageWindowAllowed(unified?.caps?.(whereFrom(target).sessionId))) return target.menuError?.(t('server:files.remoteOnly'));
     try { await fileOperations.open(command, whereFrom(target)); }
     catch (error) { menuFailed(target, error); }
   }
@@ -763,7 +788,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
           globalThis.navigator?.userActivation?.isActive !== true) return;
       if (action === 'external') return osAction('openPath', target);
       if (action === 'default') return osAction('openDefault', target);
-      if (action === 'panel') return open({ path:target.path, line:target.line ?? null }, target.element, target.base);
+      if (action === 'panel') return open({ path:target.path, line:target.line ?? null }, target.element, target.base, target.sessionId);
       if (action === 'reveal') return osAction('revealPath', target);
       if (action === 'copy') return copy(/^(?:[a-z]:[\\/]|\/)/i.test(target.path) ? target.path : (await resolve(target)).path);
       if (action === 'copyRelative') {
@@ -777,8 +802,9 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       const name = where.path.split(/[\\/]/).at(-1);
       if (action === 'save') return saveFile(fileDownloadUrl(where.path, whereFrom(target).sessionId), name, whereFrom(target).sessionId);
       if (action === 'use') {
-        if ((target.element ? getContext(target.element) : getContext())?.sessionId !== whereFrom(target).sessionId) return;
-        useFile({ path:where.path, name, mime:'' }, target.element);
+        const origin = whereFrom(target);
+        if (!canUseHere(target.element, origin)) return;
+        useFile({ path:where.path, name, mime:'' }, target.element, origin);
       }
     } catch (error) { failed(error); }
   }
@@ -793,18 +819,22 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     if (!VIZ_HASH.test(hash ?? '') && !detail.path) return false;
     const sessionId = detail.sessionId ?? getContext(detail.element)?.sessionId;
     if (!sessionId || !unified?.connected?.(sessionId) || (!unified.openTab && typeof unified.openWindow !== 'function')) return false;
+    // 埋め込めないホストの会話で窓も使えない（ブラウザー版・電話の幅）: 呼び手が会話に残っている中身から出す
+    if (!unifiedEnabled(sessionId) && !windowEnabled(sessionId)) return false;
     void openVizTab(detail, mode, sessionId).catch(failed);
     return true;
   }
   async function openVizTab(detail, mode, sessionId) {
     const hash = detail.hash ?? detail.vizHash ?? detail.bundle?.hash, entry = detail.entry ?? detail.bundle?.entry, title = detail.title ?? '';
     const tabs = unified.tabs?.(sessionId) ?? unified.tabsOf?.(sessionId) ?? [];
-    // PC 版で窓を開けるときは、可視化もプレビューの窓で開く。開けなかったら今までの右パネルのタブへ戻す
-    const openWindowTab = request => previewWindowAvailable() && typeof unified.openWindow === 'function'
+    // PC 版で窓を開けるときは、可視化もプレビューの窓で開く。開けなかったら今までの右パネルのタブへ戻す（埋め込めないホストの会話では、理由を出す）
+    const embed = unifiedEnabled(sessionId);
+    const openWindowTab = request => windowEnabled(sessionId)
       ? unified.openWindow(request, { pinned:false }).catch(() => false) : Promise.resolve(false);
     const openSaved = async () => {
       if (!VIZ_HASH.test(hash ?? '')) return;
       if (await openWindowTab({ sessionId, kind:'viz', vizHash:hash, entry, title, path:detail.path ?? '' })) return;
+      if (!embed) { notify(t('tabs:strip.remotePagesUnavailable')); return; }
       const existing = tabs.find(tab => tab.local && tab.page?.kind === 'viz' && tab.page?.vizHash === hash && tab.page?.entry === entry);
       if (existing) { await unified.focusTab?.(existing, sessionId); unified.flashTab?.(existing, sessionId); return; }
       await unified.openTab({ sessionId, kind:'viz', vizHash:hash, entry, title, path:detail.path ?? '' });
@@ -813,6 +843,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     // 消えていると分かっているものは保存版へ進んで、モックと同じ切り替えの知らせを出す（元パス不明・明示の保存版は静かに開く）
     if (detail.missing === true) { notify(t('files.vizFallback')); await openSaved(); return; }
     const openTab = async () => {
+      if (!embed) { unified.mountPane?.(sessionId, detail.element); open({ path:detail.path, line:null }, detail.element, undefined, sessionId); return; }
       const existing = tabs.find(tab => tab.local && tab.page?.kind !== 'viz' && tab.page?.path && samePath(tab.page.path, detail.path));
       // 使い回すタブにも今回の可視化の記録を付ける（普通に開いたタブ・同じパスの別の束から開いたタブ。別ファイルへ移ったタブは同じパスではないのでここに来ない）
       if (existing) { unified.markViz?.(existing, { hash, entry, title, path:detail.path }); await unified.focusTab?.(existing, sessionId); unified.flashTab?.(existing, sessionId); return; }
@@ -820,7 +851,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       await unified.openTab({ sessionId, kind:'file', path:detail.path, viz:{ hash, entry, title, path:detail.path }, title:String(detail.path).split(/[\\/]/).at(-1) || title });
     };
     const titleOf = String(detail.path).split(/[\\/]/).at(-1) || title;
-    if (previewWindowAvailable() && typeof unified.openWindow === 'function') {
+    if (windowEnabled(sessionId)) {
       try {
         if (await unified.openWindow({ sessionId, kind:'file', path:detail.path, viz:{ hash, entry, title, path:detail.path }, title:titleOf }, { pinned:false })) return;
       } catch (error) {
@@ -844,7 +875,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   }
   const vizItem = (label, action, icon, target) => ({ label, icon, onClick:() => runViz(action, target) });
   /** 可視化のメニュー。row: 新しいタブの行の ⋯ / card: 会話のカードの ⋯ / saved: 保存版のタブの ⋮。OS の操作は元のパスの記録があるものに出す（消えたものは押すと「元のファイルが見つかりません」。記録自体が無いもの・remote には出さない） */
-  function vizMenuItems(target, { osActions: allowed = osActions(), variant = 'row' } = {}) {
+  function vizMenuItems(target, { osActions: allowed = osAllowed(target), variant = 'row' } = {}) {
     const hasPath = typeof target.path === 'string' && target.path.length > 0;
     const hasHash = VIZ_HASH.test(target.viz?.hash ?? '');
     // HTML の保存は中身（withContent）を優先し、中身の無い経路は束（api/viz）から
@@ -930,8 +961,8 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
         present(x, y, vizMenuItems(target, { variant:target.variant ?? 'row' }), target.path ?? target.viz.title);
         return;
       }
-      present(x, y, fileMenuItems(target, { osActions:osActions(),
-        defaultAppAllowed:where.defaultAppAllowed === true, canUse:canUseHere(target.element), run:action => run(action, target) }), target.path);
+      present(x, y, fileMenuItems(target, { osActions:osAllowed(target),
+        defaultAppAllowed:where.defaultAppAllowed === true, canUse:canUseHere(target.element, whereFrom(target)), run:action => run(action, target) }), target.path);
     } catch (error) { menuFailed(target, error); }
   }
   /** マウスなら押した位置、キーボード（ContextMenu キー・Shift+F10）なら要素の左下 */
@@ -1020,7 +1051,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     const ref = fileReference(d.path);
     if (!ref) return;
     const sessionId = getContext(target)?.sessionId;
-    const openInWindow = () => unified && unifiedEnabled(sessionId) && !signal.aborted
+    const openInWindow = () => windowEnabled(sessionId) && !signal.aborted
       ? openPage(ref, whereFrom({ path:ref.path, element:target, sessionId }), target, { window:{ pinned:false } }) : false;
     if (unified) d.handled = Promise.resolve(openInWindow()).catch(() => false);
     else {
@@ -1064,6 +1095,8 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   }));
   handle.onkeydown = event => { if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); percentage = Math.max(30,Math.min(65,percentage + (event.key === 'ArrowLeft' ? 2 : -2))); layout(); } };
   addEventListener('resize', layout, { signal });
+  // 入力欄が替わった（スレッドを開いた・閉じた・返信できなくなった・Chats と Channels の切り替え）: 「会話で使う」の出し入れを合わせる
+  listen('pleiad-thread-input', () => { if (!panel.hidden && file) show(); });
   const observer = new MutationObserver(() => { if (!detached() && !panel.hidden && document.body.classList.contains('settings')) close(false); });
   observer.observe(document.body,{attributes:true,attributeFilter:['class']});
   return { element: panel,
@@ -1098,7 +1131,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     openVisualization,
     /** 拡大表示の「既定のアプリで開く」を出してよいか（ホストの画面で、サーバーが許した種類の実体だけ） */
     defaultAppAllowed: async (target) => {
-      if (!fileOperations || !unifiedEnabled() || !osActions() || !target?.path) return false;
+      if (!fileOperations || !unifiedEnabled(whereFrom(target ?? {}).sessionId) || !osAllowed(target) || !target?.path) return false;
       try { return (await fileOperations.resolve(whereFrom(target)))?.defaultAppAllowed === true; } catch { return false; }
     },
     openDefault: (target) => run('default', target),

@@ -11,7 +11,7 @@ import { setupRefPreview } from '../../web/composer/ref-preview.mjs';
 import { setupLinkMenu } from '../../web/link-menu.mjs';
 import { setOwnHostSource } from '../../web/host-ref.mjs';
 import { openExternalLink } from '../../web/link-open.mjs';
-import { registerMessageRefs } from '../../web/ui/history/MessageRefs';
+import { presentPagePreview, registerMessageRefs } from '../../web/ui/history/MessageRefs';
 import { BackToChat } from '../../web/ui/workspace-pages/BackToChat';
 
 vi.mock('../../web/plus-host-transport.mjs', () => ({ createPlusHostTransport: () => ({}) }));
@@ -124,6 +124,17 @@ test('手元の一覧で、投稿と引用本文のリンクはそれぞれの�
   }
 });
 
+test.each([['pg-missing', 'chat.refs.pageNotFound'], ['pg-deny', 'chat.refs.pageNoAccess'], ['pg-flaky', 'app.noReply']])(
+  '読み込み中の表示と失敗の理由を同じダイアログに出す %s', async (id, message) => {
+    configure({ viewHost: () => ({ hostId: OTHER, sessionId: 'sess-b' }) });
+    fireEvent.click(bodyLink('#pleiad/pages/' + id));
+    const dialog = document.querySelector('.present-preview-dialog')!;
+    expect(dialog?.querySelector('[aria-busy="true"]')).toBeTruthy();
+    await screen.findByText(message);
+    expect(dialog.textContent).toContain(message);
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+  });
+
 test('入力欄で手元の再検索の有無が違う札は別々に外せる', () => {
   configure({ viewHost: () => ({ hostId: OTHER, sessionId: null }) });
   const input = document.createElement('div');
@@ -187,7 +198,7 @@ beforeAll(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal('IntersectionObserver', FakeObserver);
-  registerMessageRefs(createRoot);
+  registerMessageRefs(createRoot, (...args) => presentPagePreview(createRoot(document.createDocumentFragment()), ...args));
 });
 beforeEach(() => {
   configure();
@@ -341,6 +352,17 @@ test('ほかの PC の会話の中のページは、その PC から読み、見
   expect(card.getAttribute('role')).toBeNull();
   fireEvent.click(card);
   expect(openPage).not.toHaveBeenCalled();
+  let finish!: (doc: typeof PAGE) => void;
+  readPage.mockReturnValueOnce(new Promise<typeof PAGE>(resolve => { finish = resolve; }));
+  const opener = bodyLink('#pleiad/pages/pg-1');
+  opener.focus();
+  fireEvent.click(opener);
+  const dialog = document.querySelector('.present-preview-dialog')!;
+  expect(dialog?.textContent).toContain('本文の一行目');
+  await act(async () => { finish({ ...PAGE, title: '新しい題' }); });
+  expect(dialog.textContent).toContain('新しい題');
+  fireEvent.keyDown(dialog, { key: 'Escape' });
+  expect(document.activeElement).toBe(opener);
 });
 
 test('ワークスペースの無いリンクは、今の個人の保存先から本文と画像を読み、札にもその置き場所を出す', async () => {

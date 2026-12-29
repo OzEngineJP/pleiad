@@ -62,6 +62,8 @@ async page => {
 
   // ============ 1. 窓があるとき、映像の上に層が重なる。古い状態の一行（止める・引き継ぐ）は無い
   await page.evaluate((id) => window.__event({ type: 'chromeWindow', sessionId: id, windows: 1, operating: false }), sessionId);
+  // 映像は AI のブラウザーのタブを映している間だけ受ける。タブの知らせが無いと「新しいタブ」が出て、映像は止まる
+  await page.evaluate((id) => window.__event({ type: 'tab:info', sessionId: id, reset: true, tabs: [{ sessionId: id, targetId: 'T1', windowId: 1, title: 'Example', url: 'https://example.com/' }] }), sessionId);
   await page.locator('#browserEntry').click();
   await page.locator('#filePreview[data-panel="chrome-window"]').waitFor();
   await page.locator('.cp-screen').waitFor();

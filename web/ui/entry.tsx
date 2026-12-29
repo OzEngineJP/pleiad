@@ -70,7 +70,7 @@ import { presentResendBand } from './history/ResendBand';
 import { presentMermaid } from './history/MermaidDiagram';
 import { registerFoldControls } from './history/FoldControls';
 import { registerCodeCopy } from './history/CodeCopy';
-import { registerMessageRefs } from './history/MessageRefs';
+import { presentPagePreview, registerMessageRefs } from './history/MessageRefs';
 import { presentLatestButton } from './conversation-support/LatestButton';
 import { RailTip } from './conversation-support/RailTip';
 import { TocRows, type TocRow } from './conversation-support/TocRows';
@@ -786,7 +786,7 @@ export const mountMermaid = mountDetached(presentMermaid);
 // A fresh root every time: the page unmounts when it closes, and an unmounted root cannot be used again
 export const mountTodoPage = mountDetached(presentTodoPage);
 export const installCodeCopy = () => registerCodeCopy(createRoot);
-export const installMessageRefs = () => registerMessageRefs(createRoot);
+export const installMessageRefs = () => registerMessageRefs(createRoot, mountDetached(presentPagePreview));
 export const installFoldControls = () => registerFoldControls(createRoot);
 export const mountOpenDelegate = mountAt((root, props: ComponentProps<typeof OpenDelegate>) => {
   flushSync(() => root.render(<OpenDelegate {...props} />));

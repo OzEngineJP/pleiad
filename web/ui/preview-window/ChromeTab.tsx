@@ -72,8 +72,9 @@ export function ChromeTab({ tab, active, post, subscribe, onInfo, showMenu }: Ch
   const [busy, setBusy] = useState(false);
   const [nudged, setNudged] = useState(false);
   const [sheet, setSheet] = useState<{ container: HTMLElement; props: PhoneInputSheetProps } | null>(null);
-  const live = useRef({ control, nudged, post, onInfo, showMenu });
-  live.current = { control, nudged, post, onInfo, showMenu };
+  const live = useRef({ control, nudged, post, onInfo, showMenu, active });
+  live.current = { control, nudged, post, onInfo, showMenu, active };
+  const visibility = useRef<(() => void) | null>(null);
   const pending = useRef(new Map<string, (reply: Reply) => void>());
   const inputRef = useRef<ReturnType<typeof createScreencastInput> | null>(null);
 
@@ -121,9 +122,15 @@ export function ChromeTab({ tab, active, post, subscribe, onInfo, showMenu }: Ch
       onError: () => {} });
     inputRef.current = input;
 
-    // 映す大きさは窓の映像の箱（隠れているタブは窓の面の大きさ）
+    // 窓やタブを隠したら、最後の絵を残して配信だけ止める。
     let lastSize = '', timer: ReturnType<typeof setTimeout> | undefined, alive = true, startSeq = 0;
     const start = (force = false) => {
+      if (!live.current.active || document.hidden) {
+        if (lastSize || force) tell('stop', {});
+        lastSize = '';
+        ++startSeq;
+        return;
+      }
       const box = screen.getBoundingClientRect();
       const pane = rootRef.current?.parentElement?.getBoundingClientRect();
       const width = Math.round(box.width || pane?.width || 0), height = Math.round(box.height || (pane ? pane.height - 40 : 0));
@@ -156,11 +163,24 @@ export function ChromeTab({ tab, active, post, subscribe, onInfo, showMenu }: Ch
         case 'restart': sink.reset(); setEnded(false); setFailed(null); start(true); break;
       }
     });
+    const changed = () => start();
+    visibility.current = changed;
+    document.addEventListener('visibilitychange', changed);
     start(true);
-    return () => { alive = false; off(); observer.disconnect(); clearTimeout(timer); input.destroy(); inputRef.current = null; sink.reset(); for (const done of pending.current.values()) done({ ok: false, error: 'closed' }); pending.current.clear(); };
+    return () => {
+      document.removeEventListener('visibilitychange', changed);
+      visibility.current = null;
+      alive = false; off(); observer.disconnect(); clearTimeout(timer);
+      input.destroy(); inputRef.current = null; sink.reset();
+      for (const done of pending.current.values()) done({ ok: false, error: 'closed' });
+      pending.current.clear();
+    };
   }, []);
 
-  useLayoutEffect(() => { if (rootRef.current) setShown(rootRef.current, active, { kind: 'fast' }); }, [active]);
+  useLayoutEffect(() => {
+    if (rootRef.current) setShown(rootRef.current, active, { kind: 'fast' });
+    visibility.current?.();
+  }, [active]);
   useLayoutEffect(() => { if (badgeRef.current) setShown(badgeRef.current, control.badge.visible, { kind: 'fast' }); }, [control.badge.visible]);
 
   async function press() {

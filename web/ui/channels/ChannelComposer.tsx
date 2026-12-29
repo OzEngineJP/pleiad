@@ -10,6 +10,7 @@ import { ContextStripMeter, ContextStripStatus } from '../history/ContextUsage';
 import { presentResendBand } from '../history/ResendBand';
 import { mountWorkspacePlace } from '../composer/WorkspacePlacePop';
 import { panel as panelRaw } from '../../composer-controls.mjs';
+import { viewRows } from '../../channels/agent-run.mjs';
 import { buildThreadContextView } from '../../channels/thread-context.mjs';
 import { mountMentionList } from './MentionList';
 import { getSelfPerson, personSrc } from '../parts/PersonFace';
@@ -184,7 +185,8 @@ export type ThreadComposerOptions = {
   stopMark?: () => Record<string, number>;
   /**
    * 確かめを開いた時に、走っている応答の印をその場で読み直す（ほかのホストのスレッドは画面の状態が古くなるため）。
-   * 読み直さない（手元のスレッド）なら null を返す。resolve した印で止め、reject したら印なしで今の応答を止める（今までの動き）。stopMark() が読み直した印を返すようになってから resolve する
+   * 読み直さない（手元のスレッド）なら null を返す。resolve した印で止め、reject したら止めずに「確かめられなかった」と出す
+   * （印なしで止めると、確かめている間に始まった次の応答まで止まる）。stopMark() が読み直した印を返すようになってから resolve する
    */
   readStopMark?: () => Promise<Record<string, number>> | null;
   /** 「中断」の確かめに出す、一緒に止まる動いている委譲の子の数（開いている間は描くたびに呼ぶ） */
@@ -273,7 +275,7 @@ export function createThreadComposer(createRoot: MountRoot, {
   // 「中断」は押してすぐ止めず、確かめてから止める（押し間違いで止めない）。チャットの入力欄と同じ部品
   const abortConfirm = createAbortConfirmation(createRoot);
   // 確かめを開いた時に走っていた応答の印。確かめている間に応答が替わったら閉じ、押したときはこの印で止める（新しい応答を止めない）
-  // null = 印が取れなかった（読み直しが失敗した）。確かめは閉じず、止めるときは印なしで今の応答を止める（黙って何もしないよりよい）
+  // null = 印が取れなかった（読み直しが失敗した）。確かめは閉じず、「中断」を押しても止めずに、もう一度押すように出す
   let askedMark: Record<string, number> | null = {};
   let askTicket = 0;                           // 前の確かめの読み直しの結果が、今の確かめの印を書き換えないように
   const markReplaced = () => {
@@ -298,9 +300,9 @@ export function createThreadComposer(createRoot: MountRoot, {
         opener: els.abort,
         children: liveChildren,
         watch: watchChildren,
-        // 読み直しの途中で押されたら、その結果（新しい印・取れなければ印なし）を待ってから止める
+        // 読み直しの途中で押されたら、その結果（新しい印・取れたかどうか）を待つ
         confirm: () => {
-          const stop = () => onStop(askedMark ?? undefined);
+          const stop = () => { if (askedMark) onStop(askedMark); else say(t('ui:interrupt.confirm.failed')); };
           if (fresh) void fresh.then(stop); else stop();   // 読み直さない（手元のスレッド）なら、今までどおりすぐ止める
         },
       });
@@ -682,7 +684,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     // プレビューで付けたコメントと書き込みは、送る文の末尾に [コメント N 件] として足す（メインの会話と同じ）。コメント・書き込みだけでも送れる
     const scope = commentScope?.() ?? null;
     const notes = scope ? host.previewComments?.get(scope) ?? [] : [];
-    const agentLang = host.state?.sessions?.find((s: Loose) => s.id === session()?.sessionId)?.agentLocale ?? lang;
+    const agentLang = viewRows(host).find((s: Loose) => s.id === session()?.sessionId)?.agentLocale ?? lang;
     // 送る前の写し。送れた後で、写した分だけを消す（送れなかったとき・送っている間に足した分は残す）
     const sentPreview = scope && host.previewComments?.snapshot ? { scope, sent: host.previewComments.snapshot(scope) } : null;
     const inks = scope ? sentInks(notes, inkEntries(scope, sentPreview?.sent?.ink ?? null, sentPreview?.sent?.inkMeta ?? null)) : [];

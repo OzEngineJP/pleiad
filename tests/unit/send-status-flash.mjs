@@ -7,6 +7,7 @@ import { mountMainSessionSettings } from '../../web/ui/data/session-settings.mjs
 import { createClientSessionList, createSessionListSync } from '../../web/session-list-sync.mjs';
 import { createClientTaskCards } from '../../web/task-cards.mjs';
 import { createClientInterrupt } from '../../web/interrupt.mjs';
+import { testRows } from '../lib/conversation-rows.mjs';
 
 export const name = 'send-status-flash';
 export const title = '止まっている会話から送った瞬間に、予約の帯が一瞬も出ない';
@@ -98,7 +99,7 @@ export default async function (t) {
   const sessionList = createClientSessionList(listPorts);
   const ports = {
     transport: { request: async () => ({}), generation: 0 },
-    state,
+    state, conversationRows: testRows(state),
     composerWait: listPorts.composerWait,
     $: (id) => nodes.get(id),
     labelOf: (id) => id,

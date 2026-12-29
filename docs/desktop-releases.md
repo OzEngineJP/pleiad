@@ -17,11 +17,14 @@ GitHub の hosted runner を取得できず job が始まらなかった失敗�
 
 ### 正式版を切る手順
 
-正式版は人が明示したときだけ出す。`--dry-run` で前提を確認する。
+正式版は人が指示したときだけ出す。以下の `X.Y.Z` は出す版に置き換える。初回は旧手順の公開がすべて終わり、新手順が main に入ってから切る。
 
-1. `releases/<version>.json` の原稿を書く。無ければスクリプトが雛形を置いて止まる。別の場所で書いた原稿は `--notes <file>` で取り込む。
-2. `node scripts/release-bump.mjs <版> --stable` でコミットとタグを作る。統合ブランチを早送りしてから版を上げる場合だけ `--from <ブランチ>` を付ける。
-3. 版と原稿を確認し、`node scripts/release-bump.mjs <版> --stable --push-existing` で送る。正式版のタグ送信で `Evaluation release` が起動する。送信だけ失敗した場合も同じコマンドを使う。
+1. **切る**　`gh workflow run release-cut.yml --ref main -f version=X.Y.Z` を実行し、`gh run list -w release-cut.yml` で成功を確認する。既定は全統合試験が通った最新の main。指定するなら `-f sha=<40桁>` を足す。すでに出した β を含む版を選ぶ。
+2. **直す**　先に main に入れる。`git fetch origin` → `git switch -c backport/X.Y.Z origin/release/X.Y.Z` → `git cherry-pick -x <修正のコミット>`（マージコミットなら `-m 1` も付ける）→ `git push -u origin HEAD` → `gh pr create --base release/X.Y.Z --fill`。試験を通して取り込む。
+3. **出す**　`git fetch origin` → `git switch -c release/X.Y.Z origin/release/X.Y.Z`。断片をまとめて `releases/X.Y.Z.json` を書き、`node scripts/release-bump.mjs X.Y.Z --stable --consume-notes-fragments`。確認後に `node scripts/release-bump.mjs X.Y.Z --stable --push-existing` でブランチとタグを一緒に送る。送信失敗時も同じコマンドを使う。タグで起動した `Evaluation release` の公開を確認する。
+4. **戻す**　`git fetch origin --tags` → `git switch -c restore/X.Y.Z origin/main` → `node scripts/release-branch.mjs restore X.Y.Z` → `git add package.json package-lock.json web/release-info*.json scripts/release-beta-base.json releases` → `git commit -m "正式版 X.Y.Z の原稿と版番号を反映"` → `git push -u origin HEAD` → `gh pr create --base main --fill`。取り込み忘れは毎日と次の切り出し時に検出する。
+
+切り出しと β 公開は同時に行わない。切った瞬間から main の β は X.Y.(Z+1) になり、通し番号は main 上の従来の起点から数え続ける。正式版ブランチは削除・作り直しをせず、手動で切らない。GitHub で `release/*` の作成を配布用 App に限定し、削除と強制 push を禁止する。公開後はブランチに追加の変更を入れない。
 
 ### 統合ブランチの試験用に α を出す
 

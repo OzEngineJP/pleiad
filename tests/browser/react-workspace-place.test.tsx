@@ -455,22 +455,21 @@ test('choose folder opens FolderBrowser instead of the local OS dialog when main
   expect(localList).toHaveBeenCalledWith('D:\\work\\picked');
 });
 
-test('hides the local recent folders section when main host is remote, and shows it when local', () => {
-  const recents = [{ value: 'D:\\work\\app', time: Date.now() }];
-  const { pop, view } = mount({
-    cwd: '/srv/work/app',
-    recent: recents,
-    place: place({ mainHostId: 'mac', localHostId: 'hostownzzzzzzzzzzzzl56od73', host: 'MacBook' }),
-  });
+test('shows the recent folders of the main host, and no empty section for a remote host', () => {
+  const remote = place({ mainHostId: 'mac', localHostId: 'hostownzzzzzzzzzzzzl56od73', host: 'MacBook' });
+  const { pop, view } = mount({ cwd: '/srv/work/app', recent: [], place: remote });
   expect(pop.querySelector('.chead')).toBeNull();
   expect(screen.queryByText('最近')).toBeNull();
-  expect(screen.queryByText('D:\\work\\app')).toBeNull();
+
+  // ほかのホストの欄には、呼び手がそのホストの会話の場所を渡す
+  view.paint({ cwd: '/srv/work/app', recent: [{ value: '/srv/work/other', time: Date.now() }], place: remote });
+  expect(screen.getByText('最近')).toBeTruthy();
+  expect(screen.getByText('/srv/work/other')).toBeTruthy();
 
   view.paint({
     cwd: 'D:\\work\\app',
-    recent: recents,
+    recent: [],
     place: place({ mainHostId: 'hostownzzzzzzzzzzzzl56od73', localHostId: 'hostownzzzzzzzzzzzzl56od73' }),
   });
-  expect(screen.getByText('最近')).toBeTruthy();
-  expect(screen.getByText('D:\\work\\app')).toBeTruthy();
+  expect(screen.getByText('最近のフォルダーはありません')).toBeTruthy();
 });

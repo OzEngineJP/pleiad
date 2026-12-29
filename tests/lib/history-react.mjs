@@ -51,8 +51,6 @@ export function withReactHistory(run) {
     } finally {
       current = undefined;
       bodies.dispose();
-      // HistoryBodies.release は取り外した行のアンマウントを setTimeout に積む。
-      await new Promise(resolve => setTimeout(resolve, 0));
       await settleReactViews();
       dom.window.close();
       for (const [name, descriptor] of saved) {

@@ -3,7 +3,9 @@
 //   - 提示の本文（fetchPresentBody）・自分の発言の吹き出し（paintUserBody）・添付の一覧の縮小・提示の画像（PresentImage）・
 //     道具の結果の画像（ToolResultImage）が、ほかのホストの分はその口から取り、手元の /local-file を読まない
 //   - 手元（ホスト 1 つ・手元の会話）は URL も HTML もこれまでと同じ
-import { withReactHistory, historyBodies } from '../lib/history-react.mjs';
+import { toolNodes } from '../../web/channels/thread-tools.mjs';
+import { applyToolResult } from '../../web/render.mjs';
+import { withReactHistory, historyBodies, renderToolCall } from '../lib/history-react.mjs';
 import { paintUserBody } from '../../web/user-message.mjs';
 import { fetchPresentBody } from '../../web/present-lazy.mjs';
 import { openAttachmentList } from '../../web/attachment-list.mjs';
@@ -56,6 +58,10 @@ export default withReactHistory(async function (t) {
 
     // ---- 読むホストの決め方
     const target = media.hostMediaTarget ?? (() => undefined);
+    const capture = '/computer-shot/' + 'b'.repeat(32) + '.jpg';
+    t.ok('操作画像は会話のホストから読み、不正なパスは通さない',
+      target(capture, { hostId: OWN }) === null && target(capture, { hostId: HOST_B }) === HOST_B
+      && target(capture + '/extra', { hostId: HOST_B }) === null);
     t.ok('URL の sessionId の会話がほかのホストなら、そのホストから読む',
       target('/present-body?sessionId=s-remote&i=0&field=dataUri') === HOST_B);
     t.ok('描く面が明示したホストが先（チャンネルの投稿など）',
@@ -66,6 +72,23 @@ export default withReactHistory(async function (t) {
       target('data:image/png;base64,AAAA', { hostId: HOST_B }) === null && target('https://example.com/a.png', { hostId: HOST_B }) === null);
     t.ok('手元を明示したら手元', target(img('D:/up/a.png'), { hostId: OWN }) === null);
 
+    const call = { name: 'mcp__pleiad_computer__screenshot', input: { title: 'test' },
+      result: { text: 'ok', computer: { tool: 'screenshot', state: 'ok', title: 'test', shot: 'b'.repeat(32) },
+        images: [{ url: capture, shot: 'b'.repeat(32), width: 1, height: 1 }] } };
+    for (const [chat, owner] of [[HOST_B, OWN], [OWN, HOST_B]]) {
+      router.currentHostId = chat;
+      const { cards } = toolNodes([call], { hostId: owner, projectTool: historyBodies() });
+      const work = renderToolCall(call.name, call.input, { sessionId: owner === OWN ? 's-local' : 's-remote' });
+      applyToolResult(work, call.result);
+      await settle();
+      for (const [where, card] of [['チャンネル', cards[0]], ['作業の会話', work]]) {
+        const button = card.querySelector('.tc-shot');
+        t.ok(where + 'の操作画像は Chats と別の持ち主から読む ' + owner,
+          owner === OWN ? button?.querySelector('img')?.getAttribute('src') === capture
+            : button?.querySelector('img')?.getAttribute('src')?.startsWith('blob:'));
+      }
+    }
+    router.calls.length = 0;
     // ---- 描く前の HTML（添付の仮の枠は、会話の sessionId を付けてそのホストを書く。手元の HTML は 1 字も変えない）
     const shape = media.hostMediaHtml ?? ((html) => html);
     const frameUrl = '/local-file?path=D%3A%2Fup%2Fb.png';

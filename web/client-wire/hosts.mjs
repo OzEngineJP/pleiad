@@ -38,7 +38,11 @@ export function wireHosts({ protocolVersion }) {
   app.hostActivity = createHostActivity();
   app.currentActivity = (id = app.hostRouter?.currentHostId) => activityForHost(id, app.state, app.hostActivity, ownHostId());
   app.hostActivity.subscribe((hostId, change) => {
-    if (change === 'schedules' || change === 'drop') app.channelsUi?.schedulesChanged?.();
+    if (change === 'schedules' || change === 'drop') {
+      app.channelsUi?.schedulesChanged?.();
+      if (app.schedules && app.hostRouter?.currentHostId === hostId) app.chatOutbox.paintOutbox();
+      app.workComposer?.paintOutbox();
+    }
     if (change !== 'panel') app.side?.remoteActivityChanged?.(hostId);
     if (app.channelsUi?.currentHostId?.() === hostId) app.channelsUi.workChanged();
     if (app.hostRouter?.currentHostId === hostId) {
@@ -62,7 +66,12 @@ export function wireHosts({ protocolVersion }) {
   app.localRequestHost = app.requestHost;
   // PC 版のプレビューの窓のタブの会話も、手元の口が見ている会話に数えてもらう（サーバーの windows の枠。窓の頼みは手元の口から届く）
   const windowWatch = createWindowSessionWatch({ bridge: desktopBridge(window)?.previewWindows,
-    declare: sessionIds => app.transport.request('watchSession', { slot: 'windows', sessionIds }) });
+    // 別ホストのページのタブの会話は、そのホストの口へ（手元の口に宣言しない。開いていない口を、宣言のためには開かない）
+    declare: (sessionIds, hostId) => {
+      if (hostId && !app.hostConnections?.openHosts?.().includes(hostId)) throw noHost('window sessions');
+      const connection = hostId ? app.hostConnections.hostConnection(hostId) : app.transport;
+      return connection.request('watchSession', { slot: 'windows', sessionIds });
+    } });
   // 手元の口の ready。入口（web/client.mjs の onHostMessage）より先に購読するので、起動の会話の読み込み（loadSession の watch）より前に届く。
   // ワークスペースの切り替えでつなぎ直したときも届く（入口の復帰は右パネルのつなぎ直しを飛ばすので、枠の宣言はここで毎回する）
   app.transport.subscribe?.(frame => {
@@ -123,13 +132,12 @@ export function wireHosts({ protocolVersion }) {
   const isCloudHost = hostId => app.state?.work?.remoteHosts?.[hostId]?.cloud === true
     || app.mainControls?.plusHosts?.()?.some(h => h.id === hostId && h.kind === 'cloud') === true;
   /**
-   * 受信箱・あなた待ちが、手元のほかに読むホスト: 今つながっている（ready）クラウドのホスト（組織の共有ホストなど）。
-   * 組織のホストで起きた bot の完了・@ の知らせ・承認待ちは、そのホストの受信箱にある。手元の受信箱だけでは見えない
+   * 受信箱・あなた待ちが、手元のほかに読むホスト: 今つながっている（ready）ホストの全部（ほかの PC もクラウドも）。
+   * そのホストで起きた bot の完了・@ の知らせ・承認待ちは、そのホストの受信箱にある。つながっていない口は読まない
+   * （数えない。止まったクラウドも起こさない）
    */
   app.notificationHosts = () => (app.hostConnections?.openHosts?.() ?? [])
-    .filter(id => id && id !== ownHostId()
-      && (isCloudHost(id) || (app.plusHost?.status?.hosts ?? []).some(h => h?.id === id && h.kind === 'cloud'))
-      && app.hostConnections.hostConnection(id).state === 'ready');
+    .filter(id => id && id !== ownHostId() && app.hostConnections.hostConnection(id).state === 'ready');
   app.hostConnections = createHostConnections({
     localHostId: ownHostId, local: app.transport, plus: app.plusHost ?? null, desktop: desktopHostBridge,
     // デスクトップの口がクラウドかは、main が一覧に付けた印で分かる（止まったクラウドは送るときに起こす）
@@ -159,23 +167,39 @@ export function wireHosts({ protocolVersion }) {
           }).catch(() => {});
           const instance = connection.ready?.hostInstance;
           if (instance) app.approvals?.connectHost?.(hostId, instance);
-          app.hostStartup?.hostCapabilities?.(null, hostId).catch(() => {});
+          app.hostStartup?.hostCapabilities?.(caps => {
+            if (scope !== workspace || epoch !== opened) return;
+            app.conversationPanels?.browserHostChanged(hostId, null);
+            if (caps?.chromeWindow) connection.command('chromeStatus').then(status => {
+              if (scope === workspace && epoch === opened) app.conversationPanels?.browserHostChanged(hostId, status?.state);
+            }).catch(() => {});
+          }, hostId).catch(() => {});
           // つなぎ直したホストのエージェントの一覧は読み直す（入れた・直したエージェントを入力欄に出す。web/host-agents.mjs）
           app.hostAgents?.forget(hostId);
+          app.hostAccounts?.forget(hostId);
           app.openRemote?.retry(hostId);
-          // つながったクラウドのホストの受信箱・あなた待ちを、手元の分と合わせて読み直す（切れている間の分も拾う）
+          // そのホストの会話の行（中断した会話の帯・作業場所の候補・子の会話の開き方が使う）を読み始める
+          app.hostRows?.connected(hostId);
+          // つながったホストの受信箱・あなた待ちを、手元の分と合わせて読み直す（切れている間の分も拾う）
           void app.notificationInbox?.reconnected();
           void app.openWaits?.reconnected();
           void app.drafts?.flush();   // このホストの会話の保存前の下書きを送り直す
           declareMainWatch(hostId, (command, args) => connection.command(command, args));
+          windowWatch.reconnected(hostId);
           // 止まっている間に開いて中身を読めなかった会話・スレッドを読み直す
           if (app.hostRouter?.currentHostId === hostId && app.composerWait?.mode === 'failed') void app.select(app.state.current, { retry: true });
           app.channelsUi?.hostReady(hostId);
         } else if (state !== 'ready' && prevState === 'ready') {
           epoch++;
+          app.conversationPanels?.browserHostChanged(hostId, null, true);
           app.approvals?.disconnectHost?.(hostId);
           // 口が切れたホストの稼働状況は残さない（ワークスペースの切り替えでも ready → 接続し直しになる）
           app.hostActivity?.drop(hostId);
+          if (!connection.cloud) app.hostAccounts?.forget(hostId);
+          app.hostRows?.disconnected(hostId);
+          // 切れたホストの知らせは、ベル・受信箱・あなた待ちから外す（読むホストの一覧から外れた形で読み直す）
+          void app.notificationInbox?.reconnected();
+          void app.openWaits?.reconnected();
         }
         prevState = state;
         app.controls?.paint?.();
@@ -250,6 +274,15 @@ export function wireHosts({ protocolVersion }) {
     });
   };
   app.requestHost = app.hostRouter.requestHost;
+  // ほかのホストの会話の行が変わった（web/rows/other-rows.mjs の hostRows。web/client-wire/session.mjs が配線する）
+  app.hostRowsChanged = (hostId) => {
+    app.syncResumeStrip?.();
+    if (app.hostRouter.currentHostId === hostId) {
+      app.syncResume?.();
+      app.syncTopbar?.().catch(() => {});
+      app.syncRunState?.();
+    }
+  };
   // 中断の返事が無かった後に、その会話を持つホストの running を読み直す。手元は通常の running 反映へ流し、
   // ほかのホストは手元の稼働一覧を上書きせず、対象の会話の実行中・中断中とターンの印だけを直す
   app.readRunning = async (sessionId) => {
@@ -276,21 +309,28 @@ export function wireHosts({ protocolVersion }) {
   addEventListener('pagehide', event => { if (!event.persisted) connections.closeAll(); });
 }
 
-/** 開いている会話と同じ番号でも別ホストの出来事は混ぜない。会話の ToDo だけは通知元に印を残す。 */
+/** 同じ番号の別ホストの出来事は、通知元を区別できる欄と別窓にだけ渡す。 */
 export function handleOtherHostSessionEvent(ev, sourceHost) {
   if (!ev.sessionId || ev.sessionId !== app.state.current || !app.hostRouter) return false;
   if (app.hostRouter.matchesCurrent(sourceHost, ev.sessionId)) return false;
   if (ev.type === 'todosChanged' && ev.scopeKind !== 'bot') app.sessionTodo.onEvent(ev, sourceHost);
+  if (ev.type === 'worktreesChanged') app.conversationPanels?.worktreeEvent(ev, sourceHost);
+  // 主の画面で同じ番号の会話を見ていても、別窓の映像の見出し・持ち手は元の接続で更新する。
+  app.panels?.windowBrowserEvent?.(ev, sourceHost);
   return true;
 }
 
 /** 手元以外のホストの口から届いたフレーム。ready は口の中で処理済みで、手元の画面のリロードや設定の上書きを起こさない */
 export function onRemoteHostMessage(hostId, m) {
   if (!m || m.kind === 'ready') return;
+  // 映像の持ち主は受信した接続で決める。映像自身から会話の所属を登録しない。
+  if (m.kind === 'screencast' && m.source === 'chrome') return app.panels?.onEvent(m, hostId);
   if (m.kind === 'event') {
     const ev = m.event;
     if (!ev) return;
     app.hostRouter.recordEvent(hostId, ev);
+    // 帯・入力欄から再開した会話は、ターンが始まったら押せない状態を解く（手元は web/work-status.mjs の applyRunning）
+    if (ev.type === 'running') for (const turn of ev.turns ?? []) app.resumeSettled?.(turn.sessionId);
     if (ev.type === 'waitingCards') {
       if (app.approvals.apply(ev, hostId)) app.paintWaitingCards?.(ev);
       app.hostActivity?.setWaitingCards(hostId, app.approvals.cardsOf?.(hostId));
@@ -301,6 +341,7 @@ export function onRemoteHostMessage(hostId, m) {
       if (ev.status?.rowsNotice?.destinations?.length) void app.sessionSidebar?.carryNotice();
       return;
     }
+    if (ev.type === 'chromeBrowser') return app.conversationPanels?.browserHostChanged(hostId, ev.state);
     if (ev.type === 'agentTaskChanged') return app.cards.receiveTaskSettings(ev, hostId);
     if (ev.type === 'title' && ev.sessionId) {
       const current = app.hostRouter?.currentHostId === hostId && app.state?.current === ev.sessionId;
@@ -327,9 +368,13 @@ export function onRemoteHostMessage(hostId, m) {
     if (ev.type === 'todoWaits') return void app.hostActivity?.setTodoWaits(hostId, ev.items);
     if (ev.type === 'schedules') return void app.hostActivity?.setSchedules(hostId, ev.entries);
     if (ev.type === 'read') return void app.hostActivity?.setReads(hostId, ev.reads);
+    // そのホストの設定の知らせは、手元の設定には混ぜず、そのホストの設定の控え（web/host-agents.mjs）にだけ重ねる
+    if (ev.type === 'prefs' && ev.prefs) return void app.hostAgents?.receivePrefs(hostId, ev.prefs);
+    if (ev.type === 'autoCompactionSettings' && ev.settings) return void app.hostAgents?.receivePrefs(hostId, { autoCompaction: ev.settings });
     // 種類ごとの扱いは remote-events.mjs の表が決める。channel は sessionId が無くても hostId を添えて渡す（受ける側 web/channels/index.mjs が
     // 見ているホストと違う面へは渡さない。捨てると、別のホストのチャンネルで bot の返事が開き直すまで出ない）。host（prefs・remotePairing・
     // plusStatus・usageChanged など）は、相手の値が手元の設定・承認の画面・通知を上書きするので、会話の id があっても捨てる
+    app.hostAccounts?.changed(hostId, ev);
     const policy = remoteEventPolicy(ev.type);
     if (policy === 'channel') return app.onEvent(savedEvent({ ...ev, hostId }), false, hostId);
     if (policy === 'host' || typeof ev.sessionId !== 'string' || !ev.sessionId) return;

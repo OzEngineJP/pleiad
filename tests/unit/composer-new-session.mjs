@@ -35,6 +35,7 @@ import { createSideToolOperations, startConversationWorktree } from '../../web/u
 import { mountMainConversationDrafts } from '../../web/ui/data/conversation-drafts.mjs';
 import { createConversationDelivery, createConversationRequests, createConversationSchedules, createConversationWrites, createMainConversationSelection } from '../../web/ui/data/conversation-writes.mjs';
 import { setOwnHostSource } from '../../web/host-ref.mjs';
+import { testRows } from '../lib/conversation-rows.mjs';
 
 export const name = 'composer-new-session';
 export const title = '新しい会話を作っている間に書いた字が消えない・作成中の送信の予約・作成中の作業場所と設定の反映・読み込み失敗で欄が戻る';
@@ -116,6 +117,8 @@ export default withReactHistory(async function (t) {
   };
   const fetchedSchedules = [];
   const context = {
+    conversationRows: testRows(state),
+    cwdOptions: () => [],
     closedQuestions: createClosedQuestions({}),
     voiceUi: { sync() {} },
     // Chats の面か（web/channels/index.mjs）と、見ている場所のアドレス（web/view-address.mjs）。会話を開くと残す。このテストの対象外
@@ -792,7 +795,7 @@ export default withReactHistory(async function (t) {
   Object.defineProperty(node('cancelSettings'), 'title', {
     get() { return this.attrs.title; }, set(value) { this.attrs.title = value; },
   });
-  const ui = { state: { current: 'p', sessions: [{ id: 'p', unsent: true, worktreePending: true }] },
+  const ui = { get conversationRows() { return testRows(this.state); }, state: { current: 'p', sessions: [{ id: 'p', unsent: true, worktreePending: true }] },
     $: node, t: k => k, el: (tag, cls, value) => { const n = new N(tag); n.className = cls ?? ''; if (value) n.textContent = value; return n; },
     transport: { generation: 1, request: async (_command, patch) => { ui.patch = patch; } },
     controls: { paint: noop }, composerWait: { mode: null, release: noop }, syncTopbar: async () => {} };

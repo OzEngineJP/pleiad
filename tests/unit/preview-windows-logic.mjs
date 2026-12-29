@@ -159,7 +159,8 @@ export default async function(t) {
   assert.deepEqual(creq({ tabId: 'w', method: 'start', args: { width: 10 }, reqId: 'r', sessionId: 'other' }), { tabId: 'w', sessionId: 's1', method: 'start', args: { width: 10 }, reqId: 'r' }, '会話の印は main の記録から');
   assert.deepEqual(creq({ tabId: 'w', method: 'ack', args: { seq: 1 } }), { tabId: 'w', sessionId: 's1', method: 'ack', args: { seq: 1 }, reqId: null });
   for (const method of ['start', 'ack', 'input', 'navigate', 'takeOver', 'resume']) assert.ok(creq({ tabId: 'w', method }), method);
-  assert.equal(creq({ tabId: 'w', method: 'stop' }), null, '知らない頼み');
+  assert.equal(creq({ tabId: 'w', method: 'stop' }).method, 'stop', '隠れた窓の配信を止める');
+  assert.equal(creq({ tabId: 'w', method: 'unknown' }), null, '知らない頼み');
   assert.equal(creq({ tabId: 'a', method: 'input' }), null, 'ファイルのタブからは渡さない');
   assert.equal(creq({ tabId: 'zz', method: 'input' }), null, 'この窓に無いタブ');
   assert.equal(creq({ tabId: 'w', method: 'input', args: [1] }), null, 'args は object');

@@ -141,6 +141,10 @@ export default async function (t) {
     }, 10_000, 'あなた待ちに中継の承認が出る').catch(() => null);
     t.ok('中継の承認が「あなた待ち」（notifications.waits）に出る', Boolean(waits1) && waits1.waiting === 1 && waits1.items[0].target.sessionId === sid && waits1.items[0].ask === 'approval', JSON.stringify(waits1));
     const count1 = await call('notifications.count', {});
+    const sent = await hostCmd('invoke', { op: 'notifications.waits', args: {} });
+    const sharedId = waits1?.items[0]?.wait?.sharedId;
+    t.ok('同じ承認は委譲先と依頼元の待ちと件数で照合できる',
+      Boolean(sharedId) && count1.shared?.[0]?.sharedId === sharedId && sent.items.some(row => row.wait?.sharedId === sharedId));
     t.ok('通知のベルの件数（notifications.count.waiting）が 1 になる', count1.waiting === 1 && count1.unread >= 1, JSON.stringify(count1));
     const changed1 = ct.since(m1).some(e => e.type === 'notificationsChanged' && e.waiting >= 1);
     t.ok('notificationsChanged が配信される', changed1);

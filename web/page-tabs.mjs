@@ -6,21 +6,24 @@ export function savedVizOf(tab) {
   return viz?.hash && viz.path && tab.page?.path && samePath(tab.page.path, viz.path) ? viz : null;
 }
 
-/** Screen-owned pages. Chrome targets are attached only by an explicit display change. */
-export function createPageTabs({ pageOpen, origin, changed = () => {}, touched = null, release = null, onError = null }) {
+/**
+ * Screen-owned pages. Chrome targets are attached only by an explicit display change.
+ * origin: 画面の origin。originOf: 会話のページ（/_pleiad/…）の origin。手元の会話は画面と同じ、別ホストの会話はそのホストのページの origin で、聞く間は Promise（web/host-page-frame.mjs）
+ */
+export function createPageTabs({ pageOpen, origin:screen, originOf = () => screen, changed = () => {}, touched = null, release = null, onError = null }) {
   const sessions = new Map(); let serial = 0;
   const MARK = /^[a-z0-9][a-z0-9-]{0,61}\.localhost$/;
   const list = id => sessions.get(id) ?? [];
   // 隔離の origin（<印>.localhost:<port>。core/isolated-origins.mjs）。URL はサーバーが pageOpen で決める。
-  // 画面が自分で作るのは本体と同じ出どころのページ（/_pleiad/…）だけ
+  // 画面が自分で作るのは、その会話のページの origin のページ（/_pleiad/…）だけ
   /** 「触った」の判定（読み位置・入力を捨てるか）。既定はページが送る活動の印。画面は Chrome の映像の持ち手も足せる */
   const isTouched = tab => (touched ? touched(tab) : false) || tab.touched || tab.dirty;
   /** 履歴・タブにつけるページの印。可視化は束の場所（hash・entry）、HTML は題も持つ（アドレスバーが出す） */
   const tabPage = page => ({ kind:page.kind, path:page.path,
     ...(page.vizHash ? { vizHash:page.vizHash, entry:page.entry } : {}),
     ...(page.title ? { title:page.title } : {}) });
-  /** pageOpen の応答をタブの印へ戻す。ページは suffix（本体と同じ出どころ）、隔離のものは返ってきた URL のまま */
-  const applyOpened = (tab, opened, at) => {
+  /** pageOpen の応答をタブの印へ戻す。ページは suffix（会話のページの origin）、隔離のものは返ってきた URL のまま */
+  const applyOpened = (tab, opened, at, origin) => {
     const url = opened.suffix ? new URL(opened.suffix, origin).href : at.href;
     Object.assign(tab, { url, origin:new URL(url).origin });
     tab.page = { kind:opened.kind ?? tab.page?.kind,
@@ -35,7 +38,8 @@ export function createPageTabs({ pageOpen, origin, changed = () => {}, touched =
   async function open(input, replace = null) {
     const { sessionId, kind = 'new', path, vizHash, hash, entry } = input;
     const targetId = replace?.targetId ?? input.targetId ?? `page:${++serial}`;
-    let page;
+    let page, origin = originOf(sessionId);
+    if (typeof origin !== 'string') origin = await origin;
     if (kind === 'viz' || (kind === 'html' && path && !input.url) || ['file', 'dir'].includes(kind)) {
       // 開く先はサーバーが決める（core/browser-unify-ws.mjs の pageOpen。可視化は hash）。
       // HTML のファイルもほかのファイルと同じファイルのページ（共通のプレビュー）で開く。元の HTML の鍵の URL は kind:'html' で頼んだときだけ
@@ -205,12 +209,14 @@ export function createPageTabs({ pageOpen, origin, changed = () => {}, touched =
       ? { sessionId:tab.sessionId, kind:'viz', hash:page.vizHash, entry:page.entry, title:page.title, path:page.path, tab:tab.targetId }
       : { sessionId:tab.sessionId, kind:page.kind === 'html' ? 'html' : (tab.request?.kind ?? 'file'),
           path:page.path ?? tab.request?.path, title:page.title ?? tab.title, line:tab.request?.line, tab:tab.targetId };
+    let origin = originOf(tab.sessionId);
+    if (typeof origin !== 'string') origin = await origin;
     const opened = await pageOpen(request);
     if (!opened?.url) throw Object.assign(new Error('invalid-url'), { code:'invalid-url' });
     if (!list(tab.sessionId).includes(tab) || placeOf(tab) !== asked) return tab;
     const at = new URL(opened.url, origin);
     const was = tab.url;
-    applyOpened(tab, opened, at);
+    applyOpened(tab, opened, at, origin);
     if (tab.page?.kind === 'html') tab.keyIssuedAt = Date.now();
     // 戻ってきた URL が同じなら読み直さない（鍵・見張りはサーバー側で戻った。つなぎ直しで触っていないタブを毎回読み直さない。指摘 9）。
     // 版の印（stamp）が分かるときは、見ていない間にファイルが変わったかで決める: 変わっていて入力が無ければ読み直し、

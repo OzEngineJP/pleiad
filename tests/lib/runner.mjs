@@ -35,6 +35,7 @@ import { snapshotPleiadWorktrees, leakedWorktrees } from "./worktree-guard.mjs";
 import { installDomStub } from "./dom-stub.mjs";
 import { GLOBALS_ENV, createGlobalGuard, globalsModeFromEnv } from "./global-restore.mjs";
 import { settleReactViews, consumeReactViewProblems } from "./react-views.mjs";
+import { setOwnHostSource } from "../../web/host-ref.mjs";
 import { reapOwned, killTagged, WORKER_TAG_ENV } from "./process-reap.mjs";
 import { isRetryable, buildRetryEntry, retryLines, reportRetriesToCi } from "./runner-retry.mjs";
 import { ArgError, USAGE, parseArgs, loadRegistry, loadWeights, weightOf, isWeighted, heaviestFirst, assignShards, planHash, readTimeoutEnv, suiteLimitMs } from "./runner-plan.mjs";
@@ -93,6 +94,8 @@ export function createGuardedRunner({ root, parallel = false, globals = createGl
         }
         return suite;
       } finally {
+        // 模擬画面が登録した自分のホストを、次の suite の通知先に使わない。
+        setOwnHostSource(null);
         // 待ちの後（遅れて動く処理を、できるだけ拾う）の 1 回だけ。出力は suite の出力の末尾に付く（worker では suite の出力と一緒に親へ渡る）
         for (const line of globals.end(globalsBefore)) console.log(line);
       }

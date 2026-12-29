@@ -217,7 +217,13 @@ function navigation(state: CardState) {
 
 function TopView({ state, render }: { state: CardState; render: () => void }) {
   const d = state.target, autoValue = t('composer.autoPick.value');
-  if (d.cloudStopped) return <p className="pnote" role="status">{t('composer.model.cloudStopped')}</p>;
+  if (d.cloudStopped) return <>
+    <p className="pnote" role="status">{t('composer.model.cloudStopped')}</p>
+    {d.startCloud && <LinkRow k="start-cloud" text={t('channels:bot.hosts.start')} onClick={() => {
+      state.hide();
+      void d.startCloud();
+    }} />}
+  </>;
   const { automatic, conn, mode, canOpen } = navigation(state);
   const open = (view: Exclude<View, 'top'>) => canOpen[view] ? () => {
     state.view = view;

@@ -13,10 +13,10 @@ const BUSY = { limit: 15, waitMs: 200 }; // wait: 別の画面の探索が終わ
 
 /**
  * @param {(op: string, args: object) => Promise<any>} request
- * @param {{ cwd?: string, backend?: string, retries?: number, waitMs?: number, current?: () => boolean }} [o]
+ * @param {{ cwd?: string, backend?: string, hostId?: string, retries?: number, waitMs?: number, current?: () => boolean }} [o]
  */
-export async function* streamSkills(request, { cwd, backend, retries = BUSY.limit, waitMs = BUSY.waitMs, current = () => true } = {}) {
-  const base = { ...(cwd ? { cwd } : {}), ...(backend ? { backend } : {}), progressive: true };
+export async function* streamSkills(request, { cwd, backend, hostId, retries = BUSY.limit, waitMs = BUSY.waitMs, current = () => true } = {}) {
+  const base = { ...(cwd ? { cwd } : {}), ...(backend ? { backend } : {}), ...(hostId ? { hostId } : {}), progressive: true };
   let scan, after = 0, gen;
   for (;;) {
     let got;

@@ -12,7 +12,7 @@ export function createHistoryBranches(dependencies) {
     request: requestHost,
     lineageOf: sessionStore.lineage,
     // 枝の名前は一覧のタイトル。refresh() が保つものを読むだけで、筋の側に写しは持たない
-    titleOf: (id) => state.sessions.find((x) => x.id === id)?.title ?? null,
+    titleOf: (id) => dependencies.conversationRows.find(id)?.title ?? null,
   });
 
   // 発言の高さが変わったら（画像の読み込み・折り畳み・返答が伸びる）筋の位置を確かめる。
@@ -102,7 +102,7 @@ export function createHistoryBranches(dependencies) {
     const total = state.base + state.messages.length;
     const byNode = nodeKeys(branches.junctions(state.current), total);
     if (!byNode.size) {
-      const parent = state.sessions.find(x => x.id === state.current)?.parent?.sessionId;
+      const parent = dependencies.conversationRows.current()?.parent?.sessionId;
       if (parent) byNode.set(0, [{ id: parent, name: t('session.parentChat'), n: 0, back: true }]);
     }
     // Empty forks still have a selectable group before their first message.

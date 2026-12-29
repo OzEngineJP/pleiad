@@ -73,10 +73,10 @@ export function ChromeActivityContents({ event, openFile }: { event: ChromeActiv
   </span><span className="cc-line-t">{t('chromeControl.handover', { duration: durationText(event.chromeHandover?.seconds) })}</span></>;
 }
 
-export function TimelineEvent({ event, worktreeMode = 'here', changeWorktree, agent, screenshotUrl, openFile, logo, contentsOnly, presentation }: {
+export function TimelineEvent({ event, worktreeMode = 'here', changeWorktree, agent, hostId, screenshotUrl, openFile, logo, contentsOnly, presentation }: {
   event: TimelineEventData; worktreeMode?: 'here' | 'backing' | 'back';
   changeWorktree?: (action: 'back' | 'again', note: WorktreeNote) => void;
-  agent?: string; screenshotUrl?: string; openFile?: (path: string) => void; logo?: (agent: string) => ReactNode; contentsOnly?: boolean;
+  agent?: string; hostId?: string | null; screenshotUrl?: string; openFile?: (path: string) => void; logo?: (agent: string) => ReactNode; contentsOnly?: boolean;
   presentation?: SettingsPresentation;
 }) {
   switch (event.kind) {
@@ -105,7 +105,7 @@ export function TimelineEvent({ event, worktreeMode = 'here', changeWorktree, ag
       return contentsOnly ? <ChromeActivityContents event={event} openFile={openFile} />
         : <div className="cc-line"><ChromeActivityContents event={event} openFile={openFile} /></div>;
     case 'chromeClosed': {
-      const content = <ChromeClosedContents event={event} agent={agent} screenshotUrl={screenshotUrl} openFile={openFile} />;
+      const content = <ChromeClosedContents event={event} agent={agent} hostId={hostId} screenshotUrl={screenshotUrl} openFile={openFile} />;
       return contentsOnly ? content : <div className="cc-closed">{content}</div>;
     }
     case 'settingsChange':
@@ -113,15 +113,15 @@ export function TimelineEvent({ event, worktreeMode = 'here', changeWorktree, ag
   }
 }
 
-export function ChromeClosedContents({ event, agent, screenshotUrl, openFile }: {
+export function ChromeClosedContents({ event, agent, hostId, screenshotUrl, openFile }: {
   event: Extract<TimelineEventData, { kind: 'chromeClosed' }>;
-  agent?: string; screenshotUrl?: string; openFile?: (path: string) => void;
+  agent?: string; hostId?: string | null; screenshotUrl?: string; openFile?: (path: string) => void;
 }) {
       const by = event.chromeClosed?.by;
       // i18n-dynamic: ui:chromeControl.closed.
       const label = t(`chromeControl.closed.${by === 'agent' || by === 'idle' ? by : 'human'}`, { name: agent || t('browser.agentFallback') });
       // ほかのホストの会話の写しは、URL の sessionId の会話のホストの口から読む（手元は URL のまま。web/host-media.mjs）
-      const shot = useHostMediaSrc(screenshotUrl);
+      const shot = useHostMediaSrc(screenshotUrl, { hostId });
       return <><div className="cc-line"><span className="cc-line-t">{label}</span></div>
         {event.path && screenshotUrl && <img className="cc-closed-shot" src={shot.src} alt={t('chromeControl.closed.image')}
           loading="lazy" data-file-path={event.path} onClick={() => openFile?.(event.path!)} />}

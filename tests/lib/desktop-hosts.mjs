@@ -22,10 +22,33 @@ const BRIDGE = `(() => {
   window.plyDesktop = {
     platform: 'win32',
     hostConnections: { open: invoke('pleiad:host-connection-open'), close: invoke('pleiad:host-connection-close'), http: invoke('pleiad:host-connection-http'),
+      pageTicket: invoke('pleiad:host-page-ticket'),
       onStatus: on('pleiad:host-connection-status') },
     rowStores: { list: invoke('pleiad:row-stores'), call: invoke('pleiad:row-store-call'), watch: invoke('pleiad:row-store-watch'), onChange: on('pleiad:row-store-changed') },
   };
 })();`;
+
+/**
+ * ホストが行を送るのは、個人のデータの保存先がこの中継になってから。そのホストに会話があると移すかを聞かれるので、
+ * 人と同じく移すと答える（中身が無ければ聞かれずに決まる）
+ */
+export async function keepOnRelay(client) {
+  const invoke = (op, args = {}) => client.cmd('invoke', { op, args });
+  async function until(done) {
+    for (const end = Date.now() + 20_000; ; await new Promise(resolve => setTimeout(resolve, 100))) {
+      const status = await invoke('place.status');
+      if (done(status)) return status;
+      if (Date.now() > end) throw new Error(`the host did not keep its data on the relay: ${JSON.stringify(status)}`);
+    }
+  }
+  const onRelay = status => Boolean(status.serverId) && status.current.id === status.serverId;
+  const asked = await until(status => onRelay(status) || status.ask === 'server');
+  const kind = asked.left.some(data => data.kind === 'server') ? 'add' : 'move';   // 画面と同じく、行き先にもうデータがあれば追加
+  if (onRelay(asked)) return;
+  await invoke('place.start', { kind, from: 'current', to: 'server' });
+  await until(status => onRelay(status) && status.move?.status === 'done');
+  await invoke('place.closeMove');   // 結果の窓は画面を塞ぐ
+}
 
 /** @param {string} dir 中継の保存先と、端末の資格の置き場 */
 export async function startDesktopHosts(dir) {
@@ -54,28 +77,6 @@ export async function startDesktopHosts(dir) {
     await client.waitFor(event => event.type === 'remoteStatus' && event.status.connection.state === 'connected', { from: 0, ms: 20_000 });
   }
 
-  /**
-   * ホストが行を送るのは、個人のデータの保存先がこの中継になってから。そのホストに会話があると移すかを聞かれるので、
-   * 人と同じく移すと答える（中身が無ければ聞かれずに決まる）
-   */
-  async function keepOnRelay(client) {
-    const invoke = (op, args = {}) => client.cmd('invoke', { op, args });
-    async function until(done) {
-      for (const end = Date.now() + 20_000; ; await new Promise(resolve => setTimeout(resolve, 100))) {
-        const status = await invoke('place.status');
-        if (done(status)) return status;
-        if (Date.now() > end) throw new Error(`the host did not keep its data on the relay: ${JSON.stringify(status)}`);
-      }
-    }
-    const onRelay = status => Boolean(status.serverId) && status.current.id === status.serverId;
-    const asked = await until(status => onRelay(status) || status.ask === 'server');
-    const kind = asked.left.some(data => data.kind === 'server') ? 'add' : 'move';   // 画面と同じく、行き先にもうデータがあれば追加
-    if (onRelay(asked)) return;
-    await invoke('place.start', { kind, from: 'current', to: 'server' });
-    await until(status => onRelay(status) && status.move?.status === 'done');
-    await invoke('place.closeMove');   // 結果の窓は画面を塞ぐ
-  }
-
   return {
     start, stop,
     /** ホストを中継につなぎ、この端末を承認して、保存先を中継にする。返り値はホストの id */
@@ -98,7 +99,7 @@ export async function startDesktopHosts(dir) {
     stored: async hostId => (await rows.store.list({ uid: OWNER, hostIds: [hostId] }, { cursor: null, limit: 1000 })).rows,
     /** 開く前の画面に、デスクトップの橋を付ける */
     async attach(page) {
-      const sender = Object.assign(new EventEmitter(), { isDestroyed: () => page.isClosed(),
+      const sender = Object.assign(new EventEmitter(), { isDestroyed: () => page.isClosed(), getURL: () => page.url(),
         send: (channel, ...args) => { page.evaluate(([name, values]) => window.__ipcEmit?.(name, values), [channel, args]).catch(() => {}); } });
       windows.add(sender);
       page.on('close', () => { windows.delete(sender); sender.emit('destroyed'); });

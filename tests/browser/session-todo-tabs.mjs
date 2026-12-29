@@ -144,8 +144,9 @@ try {
       await loginPage.goto(loginUrl);
       await until(async () => (await client.cmd('plusStatus')).signedIn, 'Plus sign-in');
       await loginPage.close();
-      if (await panel.locator('.td-tab-chooser').isVisible()) await page.keyboard.press('Escape');
-      await add.click();
+      // ログイン直後は利用者の確認で画面全体が一時的に隠れる。ボードが表示されてから追加メニューに戻る。
+      await boardOption().waitFor();
+      await option('戻る').click();
       await option('新規 ToDo リスト').click();
       await panel.getByRole('textbox', { name: 'リスト名' }).fill('試験用の独立リスト');
       await option('作成').click();
