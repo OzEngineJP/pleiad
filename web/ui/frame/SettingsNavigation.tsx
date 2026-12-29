@@ -3,6 +3,7 @@ import { Button } from '../components/Button';
 import { ShownButton } from '../components/Shown';
 import { Input } from '../components/Input';
 import { ChevronIcon, SearchIcon, SettingsCategoryIcon } from './icons';
+import { useShows } from '../patterns/useShows';
 import { settingsGroups } from '../../frame-settings.mjs';
 import { categoryOf, entryHidden, isRegistered, registeredCategory, rowHidden, settingsNavId, settingsNavPath } from './settings-categories';
 import type { AppRoute, FrameState, SettingsCategory, Translate } from './types';
@@ -34,6 +35,8 @@ const entryFirstSection = (settings: readonly { id: string; sections?: ReadonlyA
  * 検索すると、名前が合う項目のある分類をすべて広げ、合わない項目と分類を隠す。
  */
 export function SettingsNavigation({ route, settings, plus, translate: t, onNavigate, current, onJump, narrow, onListChange, workspaceName }: Props) {
+  // ホストの種類が分かった・変わったときに左の列を描き直す（出さないページは rowHidden が決める）
+  useShows();
   const [query, setQuery] = useState('');
   const [collapsedFor, setCollapsedFor] = useState<SettingsCategory>();
   const nav = useRef<HTMLElement>(null);

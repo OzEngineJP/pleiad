@@ -64,12 +64,12 @@ export function AutoCompactionSettings({ source, t }: {
   const rebuilding = host && rebuild?.value === true;
   const rebuildSource: SettingSource = rebuild?.source === 'host' ? { kind: 'local', scopeName: scopeName('host') } : { kind: 'default' };
   return <div className="auto-compaction-settings" data-scope={scope.scope}>
-    <SettingRow label={t('contextRebuild.name')} description={t('contextRebuild.description')}
+    <SettingRow item="contextRebuild" label={t('contextRebuild.name')} description={t('contextRebuild.description')}
       locked={!host} sourceNote={host ? undefined : t('contextRebuild.hostOnly')} source={rebuildSource}
       reset={host && rebuild?.source === 'host' ? { onReset: () => void run(() => scope.reset('contextRebuild')) } : undefined}
       toggle={{ checked: host ? rebuild?.value === true : prefs.contextRebuild === true, name: t('contextRebuild.name'),
         onChange: () => void run(() => scope.set('contextRebuild', !(rebuild?.value === true))) }} />
-    <SettingRow label={t('compaction.autoEnabled')} className={rebuilding ? 'off-part' : undefined}
+    <SettingRow item="compaction.auto" label={t('compaction.autoEnabled')} className={rebuilding ? 'off-part' : undefined}
       source={sourceOf('enabled')} reset={resetOf('enabled')} locked={rebuilding}
       toggle={{ checked: enabledOf(value), name: t('compaction.autoEnabled'),
         onChange: () => void run(() => scope.set('compaction.auto', { enabled: !enabledOf(value) })) }} />
@@ -80,7 +80,7 @@ export function AutoCompactionSettings({ source, t }: {
         const agent = value[backend.id];
         if (backend.idleCompaction !== backend.id || !agent || typeof agent !== 'object') return null;
         const params = { agent: backend.label };
-        return <SettingRow key={backend.id} label={backend.label}
+        return <SettingRow item="compaction.auto" key={backend.id} label={backend.label}
           source={sourceOf(backend.id)} reset={resetOf(backend.id)} locked={rebuilding}
           toggle={{ checked: enabledOf(agent), name: t('compaction.agentEnabled', params),
             onChange: () => void run(() => scope.set('compaction.auto', { [backend.id]: { enabled: !enabledOf(agent) } })) }} />;

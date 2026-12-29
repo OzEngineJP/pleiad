@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createUiStore } from '../../web/ui/data/ui-store.mjs';
 import { setupFrame } from '../../web/frame-bridge.mjs';
+import { setSettingContext } from '../../web/setting-shows.mjs';
 
 vi.hoisted(() => {
   Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true,
@@ -20,7 +21,7 @@ beforeEach(() => {
     + [...mounts, ...others].map(id => `<div id="${id}"></div>`).join('');
   history.replaceState(null, '', '#pleiad/chats');
 });
-afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); });
+afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); setSettingContext({ screen: 'desktop', host: 'pc' }); });
 
 function startFrame() {
   const store = createUiStore();
@@ -96,4 +97,16 @@ test('back from settings restores the page scroll position captured before setti
   await vi.waitFor(() => expect(route(store)).toEqual({ area: 'pages', path: ['p_public'] }));
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   expect(page.scrollTop).toBe(94);
+});
+
+test('クラウドで出ないページの住所を開くと、近いページへ移り住所も書き換える', async () => {
+  setSettingContext({ screen: 'desktop', host: 'cloud' });
+  document.body.insertAdjacentHTML('beforeend', '<button id="instructionsTab"></button>');
+  const { frame, store } = startFrame();
+  history.replaceState(null, '', '#pleiad/settings/services');
+  const length = history.length;
+  frame.start();
+  await vi.waitFor(() => expect(location.hash).toBe('#pleiad/settings/instructions'));
+  expect(route(store)).toEqual({ area: 'settings', path: ['instructions'] });
+  expect(history.length).toBe(length);
 });

@@ -7,6 +7,7 @@ import { Button } from '../../components/Button';
 import { Input, Select } from '../../components/Input';
 import { ConfirmDialog } from '../../patterns/ConfirmDialog';
 import { SettingRow } from '../../patterns/SettingRow';
+import { useShows } from '../../patterns/useShows';
 import type { Translate } from '../types';
 import { OpenRouterSettings, useDeviceSettingsPage } from './OpenRouterSettings';
 import './operation-access.css';
@@ -35,6 +36,7 @@ function buildComputerAppRow(rawName: string, rawLocation: string) {
 }
 
 export function ComputerSettings({ source, t }: { source: ReturnType<typeof createDeviceSettings>['computer']; t: Translate }) {
+  const shows = useShows();
   const { computer, capabilities } = useSyncExternalStore(source.subscribe, source.getSnapshot);
   const [error, setError] = useState('');
   const [addAppOpen, setAddAppOpen] = useState(false);
@@ -85,9 +87,12 @@ export function ComputerSettings({ source, t }: { source: ReturnType<typeof crea
     closeAddApp();
   };
 
+  // クラウドのホストには操作する画面が無いので、節ごと出さない（許可したアプリ・操作できないアプリ・待機判定のキーも）
+  if (!shows('computerUse')) return null;
+
   return <>
     <div className="oa-rows oa-computer">
-      <SettingRow label={t('settings.computer.access')}
+      <SettingRow item="computerUse" label={t('settings.computer.access')}
         source={hostSource}
         locked={!supported}
         reset={accessCustom && supported ? {

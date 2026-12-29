@@ -2,6 +2,7 @@ import { useRef, type MouseEvent, type ReactNode } from 'react';
 import { t } from '../../i18n.mjs';
 import { Button } from '../components/Button';
 import { Switch } from '../components/Switch';
+import { useShows } from './useShows';
 import './patterns.css';
 
 export type SettingSource =
@@ -31,6 +32,8 @@ export type SettingToggle = {
 };
 
 export type SettingRowProps = {
+  /** 設定の画面の行が指す設定のキーか項目の名前（web/setting-shows.mjs）。出ない画面・ホストでは行を描かない */
+  item?: string;
   label: ReactNode;
   description?: ReactNode;
   icon?: ReactNode;
@@ -116,6 +119,7 @@ function ResetIcon() {
 }
 
 export function SettingRow({
+  item,
   label,
   description,
   icon,
@@ -130,6 +134,7 @@ export function SettingRow({
   children,
 }: SettingRowProps) {
   const switchRef = useRef<HTMLButtonElement>(null);
+  const shows = useShows();
   const isInherited = inherited ?? (source ? source.kind !== 'local' : false);
   const note = sourceNote ?? (source ? formatSettingSourceNote(source) : undefined);
   const switchDisabled = Boolean(toggle?.disabled || locked);
@@ -147,6 +152,8 @@ export function SettingRow({
     if (event.target instanceof Element && event.target.closest(INTERACTIVE)) return;
     switchRef.current.click();
   }
+
+  if (item && !shows(item)) return null;
 
   return <div className={rowClasses} data-inherited={isInherited ? 'true' : undefined} data-locked={locked ? 'true' : undefined}
     onClick={toggle ? handleRowClick : undefined}>

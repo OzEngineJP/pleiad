@@ -130,7 +130,7 @@ function HostRemote({ source, t, focusWorkspace }: { source: RemoteSettingsSourc
     const stateText = device.reapprove ? t('settings.remote.groups.reapprove')
       : row.offline ? t('settings.remote.offline') : device.connected ? t('settings.remote.relays.online') : '';
     return <Fragment key={device.id}>
-      <SettingRow className="hs-device" icon={<DeviceIcon name={row.icon} />} label={row.name} description={stateText}>
+      <SettingRow item="remote.connection" className="hs-device" icon={<DeviceIcon name={row.icon} />} label={row.name} description={stateText}>
         {detailToggle(key)}
         <Button className="btn" disabled={busy || reviewMode} onClick={() => setRemoving({ kind: 'device', id: device.id })}>{t('settings.remote.relays.detach')}</Button>
       </SettingRow>
@@ -148,7 +148,7 @@ function HostRemote({ source, t, focusWorkspace }: { source: RemoteSettingsSourc
     which: 'plus' | 'own'; icon: string; name: string; sub: ReactNode; devices: Device[]; extra?: ReactNode; note?: string; removable?: boolean;
   }) {
     return <div className="hs-relay-group" data-relay={which} key={which}>
-      <SettingRow className="hs-relay" icon={<DeviceIcon name={icon} />} label={name} description={sub}>
+      <SettingRow item="remote.connection" className="hs-relay" icon={<DeviceIcon name={icon} />} label={name} description={sub}>
         {extra}
         {editable && <>
           <Button className="btn" disabled={busy} onClick={() => setDeviceFor(which)}>{t('settings.remote.addDevice')}</Button>
@@ -195,7 +195,7 @@ function HostRemote({ source, t, focusWorkspace }: { source: RemoteSettingsSourc
   }
 
   return <section className="hs-section">
-    <SettingRow label={t('settings.remote.allow')}
+    <SettingRow item="remote.connection" label={t('settings.remote.allow')}
       toggle={{ checked: enabled, disabled: busy || !status || !hostScreen, onChange: () => void source.toggleAllow() }} />
     {locked && <p className="mp-state" role="alert">{locked}</p>}
     {!enabled && status && <p className="hs-gate-note">{t('settings.remote.relays.gated')}</p>}
@@ -223,7 +223,7 @@ function HostRemote({ source, t, focusWorkspace }: { source: RemoteSettingsSourc
       {status.revoked.map((k: Revoked) => {
         const key = `revoked:${k.key}`;
         return <Fragment key={k.key}>
-          <SettingRow icon={<DeviceIcon name={deviceRow({ id: k.key, name: k.name, platform: k.platform }, status).icon} />} label={k.name || t('settings.remote.devices.unnamed')}
+          <SettingRow item="remote.connection" icon={<DeviceIcon name={deviceRow({ id: k.key, name: k.name, platform: k.platform }, status).icon} />} label={k.name || t('settings.remote.devices.unnamed')}
             description={k.revokedAt ? dateText(k.revokedAt) : undefined}>
             {detailToggle(key)}
             <Button className="btn" disabled={busy || reviewMode} onClick={() => void source.hideRevoked(k.key)}>{t('settings.remote.detail.hideRevoked')}</Button>
@@ -239,11 +239,11 @@ function HostRemote({ source, t, focusWorkspace }: { source: RemoteSettingsSourc
     </div>}
     {message && !adding && !ownForm && !removing && !state.pendingRemoval && <p className="mp-state" role="alert">{message}</p>}
     {hostScreen && (hostsOpenable || thisPcId) && <div className="hs-sub">
-      {hostsOpenable && <SettingRow label={t('settings.remote.relays.workspaceHost')}>
+      {hostsOpenable && <SettingRow item="remote.connection" label={t('settings.remote.relays.workspaceHost')}>
         <Button className="btn" onClick={() => source.workspaceHosts?.open()}>{t('settings.remote.relays.workspaceLink')}</Button>
       </SettingRow>}
       {thisPcId && <>
-        <SettingRow label={t('settings.remote.workspaces.title')} description={status?.hostName || undefined}>
+        <SettingRow item="remote.connection" label={t('settings.remote.workspaces.title')} description={status?.hostName || undefined}>
           <Button className="btn" aria-expanded={workspacesOpen} aria-label={t('settings.remote.workspaces.button', { name: status?.hostName || t('settings.remote.detail.thisPc') })}
             onClick={() => { if (!workspacesOpen) void source.loadPcWorkspaces(thisPcId); setWorkspacesOpen(!workspacesOpen); }}>
             {t('settings.remote.relays.detail')}
@@ -317,9 +317,9 @@ function AddRelay({ source, state, t, plusAdded, ownAdded, onOwn, onClose }: {
   return <Dialog className="confirm-dialog hs-add-dialog" label={t('settings.remote.relays.addTitle')} labelledBy={titleId} onClose={onClose}>
     <header className="hs-dialog-head"><h2 id={titleId}>{t('settings.remote.relays.addTitle')}</h2><DialogClose onClose={onClose} /></header>
     <div className="hs-dialog-body">
-      {plusRemoteShown(plusStatus, status) && <SettingRow icon={<DeviceIcon name="plus" />} label={t('settings.remote.groups.plus')}
+      {plusRemoteShown(plusStatus, status) && <SettingRow item="remote.connection" icon={<DeviceIcon name="plus" />} label={t('settings.remote.groups.plus')}
         description={t('settings.remote.relays.plusHint')}>{plusAction}</SettingRow>}
-      <SettingRow icon={<DeviceIcon name="server" />} label={t('settings.remote.groups.own')} description={t('settings.remote.relays.ownHint')}>
+      <SettingRow item="remote.connection" icon={<DeviceIcon name="server" />} label={t('settings.remote.groups.own')} description={t('settings.remote.relays.ownHint')}>
         <Button className="btn" disabled={busy} onClick={onOwn}>{ownAdded ? t('settings.remote.relay.edit') : t('settings.remote.relays.addAction')}</Button>
       </SettingRow>
       {message && <p className="mp-state" role="alert">{message}</p>}

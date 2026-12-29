@@ -14,7 +14,8 @@ export const name = 'ops-coverage';
 export const title = '操作の一覧の載せ忘れ: WS のコマンド・prefs のキー・画面へ送る出来事の種類の網羅と、store.setPref を一覧の外から呼んでいないこと（ラチェット）';
 
 const op = (id, legacyCommand) => defineOp({ id, summary: `agent:ops.${id}.summary`, risk: 'read', input: z.object({}), output: z.object({}), surfaces: { ui: true, mcp: false, cli: false }, whenStopped: 'wake', legacyCommand, handler: () => ({}) });
-const setting = (key, prefKeys) => defineSetting({ key, summary: `agent:settings.${key}`, risk: 'read', schema: z.string(), default: '', read: () => '', write: () => {}, ...(prefKeys ? { prefKeys } : {}) });
+const shows = { screens: ['desktop'], hosts: ['pc'] };
+const setting = (key, prefKeys) => defineSetting({ key, shows, summary: `agent:settings.${key}`, risk: 'read', schema: z.string(), default: '', read: () => '', write: () => {}, ...(prefKeys ? { prefKeys } : {}) });
 const rules = (problems) => problems.map((p) => p.rule).sort().join(',');
 
 export default async function (t) {
@@ -90,7 +91,7 @@ export default async function (t) {
   t.ok('自己診断: 5 つに当たらない操作を human-only にすると落ちる（検査用の probe.* は除く）', checkFive({ ...good, commands: { a: 'todo', c: 'human-only' } }, { reg: createRegistry({ ops: [humanOp('x.b', 'b'), humanOp('probe.x')] }) }) === 'human-only-outside');
   t.ok('自己診断: 5 つに当たる操作を human-only 以外にすると落ちる', checkFive({ ...good, commands: { a: 'todo', b: 'ui-internal' } }, { reg: createRegistry({ ops: [op('x.c', 'c')] }) }) === 'human-only-missing');
   t.ok('自己診断: 5 つに当たらない設定を human-only にすると落ちる・当たる設定を human-only 以外にすると落ちる',
-    checkFive(good, { reg: createRegistry({ settings: [defineSetting({ key: 'p', summary: 'agent:settings.p', risk: 'human-only', sync: false, schema: z.string(), default: '', read: () => '' })] }) }) === 'human-only-outside'
+    checkFive(good, { reg: createRegistry({ settings: [defineSetting({ key: 'p', shows, summary: 'agent:settings.p', risk: 'human-only', sync: false, schema: z.string(), default: '', read: () => '' })] }) }) === 'human-only-outside'
     && checkFive(good, { reg: createRegistry({ settings: [setting('s')] }) }) === 'human-only-missing');
 
   const shrunk = shrinkBaseline({ baseline: { ...good, commands: { ...good.commands, z: 'todo' }, todoMax: 2, setPrefAllowed: 3 }, commands, registry: createRegistry({ ops: [op('x.a', 'a')] }), setPrefCalls: [call(true)] });

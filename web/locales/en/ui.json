@@ -5894,6 +5894,8 @@
       "polishDictationNoKey": "Choose a key to use this.",
       "callPages": "Keep ended calls as pages",
       "callPagesHint": "Save transcripts in “This PC › Call records”. When this PC hosts the call, also post a recap in the thread.",
+      "callSummary": "Post a recap of ended calls in the thread",
+      "callSummaryHint": "When a call ends, post its recap in that thread.",
       "models": {
         "engine": "Text to speech",
         "standard": "Supertonic 3 (default)",
