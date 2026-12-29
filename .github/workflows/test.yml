@@ -249,7 +249,7 @@ jobs:
     # Chromium の導入方法を変更する場合は提出時にも実行する。
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group') || needs.decision-ledger.outputs.chromium-install-changed == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
