@@ -89,7 +89,8 @@ export default async function (t) {
     conn.command = async (cmd, args) => {
       calls.push({ cmd, args });
       if (calls.length === 1) throw new Error('retry');
-      return { full: true, seq: String(calls.length), rows: [{ id: 'open', cwd: '/demo' }] };
+      return { full: true, seq: String(calls.length), rows: [{ id: 'open', cwd: '/demo' }],
+        next: calls.length === 5 ? 'next-page' : null };
     };
     const { other } = openSide({ stores: [['server:s', shelf([row(A, 'open')])]], links: { [A]: conn },
       options: { visible: () => visible, createList: createSessionListSync, prepare: id => prepared.push(id),
@@ -101,7 +102,7 @@ export default async function (t) {
     await tick();
     t.ok('表示時に一覧用の行と開いた家族を頼む', calls[0]?.cmd === 'listSessions' && calls[0].args.listed
       && calls[0].args.keep.join() === 'open' && prepared[0] === A);
-    await other.retry(A);
+    await other.retry(A, 'open');
     t.ok('失敗後は次の通知を待たずに再取得', calls.length === 2 && other.detail(A, 'open')?.cwd === '/demo');
     for (let i = 0; i < 20; i++) conn.changed('sessionsChanged');
     await wait(300);
@@ -117,6 +118,14 @@ export default async function (t) {
     current = null;
     other.show();
     t.ok('開いた会話が別のホストへ移れば家族を外す', calls.length === 5 && !calls[4].args.keep.length);
+    await tick();
+    t.ok('詳細の続きがある', other.hasOlder());
+    await other.more();
+    t.ok('次の位置を指定して読み足す', calls[5]?.args.cursor === 'next-page' && !other.hasOlder());
+    await other.retry(A, 'outside');
+    t.ok('範囲外の会話は個別に指定する', calls[6]?.args.keep.join() === 'outside');
+    t.ok('初回・再試行・差分・再表示・読み足しに上限がある', calls.every(({ args }) =>
+      args.paged && args.listed && Number.isInteger(args.window) && args.window > 0));
     other.dispose();
   }
   {
