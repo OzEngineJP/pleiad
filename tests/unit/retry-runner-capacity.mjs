@@ -191,7 +191,7 @@ export default async function (t) {
     const arm = job();
     const testFailure = job({
       id: 2,
-      name: 'integration / test (ubuntu-latest, 22.16, 1/1)',
+      name: 'integration / test (ubuntu-latest, 24, 1/2)',
       conclusion: 'failure',
       runner_name: 'GitHub Actions 2',
       steps: [{ name: 'npm test' }],
