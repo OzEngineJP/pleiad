@@ -42,7 +42,12 @@ export function createChatVoice(ports) {
   }
 
   function mountVoice() {
-    voiceUi.dictation.mount(ports.chatComposer, () => ports.current, () => sameHost(ports.current) && !ports.retiredHere(),
+    // 作成前と、その下書きに会話の ID が付いた後は、同じ入力欄として扱う。
+    const dictationTarget = () => {
+      const { current, draft } = ports;
+      return current === (draft.sessionId ?? null) ? draft : current;
+    };
+    voiceUi.dictation.mount(ports.chatComposer, dictationTarget, () => sameHost(ports.current) && !ports.retiredHere(),
       () => ({ place: ports.current ? { sessionId: ports.current } : null }));
     chatCall = voiceUi.mount({
       id: 'chat',
