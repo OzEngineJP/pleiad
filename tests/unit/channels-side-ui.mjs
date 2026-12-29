@@ -963,7 +963,7 @@ export default async function (t) {
       ...ui, channelRoots: new Map(), channelTaskListeners: new Set(), backgroundItems: () => [],
       usageSource: { onResult() {}, get() {} }, setupComposerUsage: () => null,
       $: id => document.getElementById(id), sessionStore: {}, transport: {}, runtime: {},
-      state: { sessions: [], backends: [] }, side: {}, narrowView: { matches: false },
+      state: { sessions: [], backends: [] }, side: { refreshChannelExtras() {} }, narrowView: { matches: false },
       conversationSupport: {}, watchSessions() {}, paintDelegateCards() {},
       channelActions: { invoke: async () => ({}), invokeOn: async (_, op) => {
         if (op === 'channels.get') return { id: 'c-b', kind: 'channel', name: 'daily', members: [] };
@@ -1010,7 +1010,7 @@ export default async function (t) {
       botEnablement: { check: async () => 'enabled' }, lastBotView: () => remembered,
       forgetViews() {}, createDeleteConfirmation: () => ({}), createBotPage: () => ({}),
       noteView(view) { opened = view; }, onOpenView() {}, openSidebar() {},
-      navigate() {}, openSession() {}, side: {}, state: { sessions: [], backends: [] },
+      navigate() {}, openSession() {}, side: { refreshChannelExtras() {} }, state: { sessions: [], backends: [] },
     }, { legacyEvents: false });
     try {
       faces.querySelector('[data-face="channels"]').click();
@@ -1041,7 +1041,7 @@ export default async function (t) {
       defaultHost: () => CLOUD_ID, blockedHost: () => false, ownHostId: () => 'pcownzzzzzzzzzzzzzzbtakwzl',
       invoke: async () => ({}), invokeOn: async (_id, op) => { enabledOn.push(op); return { value: true }; },
       forgetViews() {}, createDeleteConfirmation: () => ({}), createBotPage: () => ({}), noteView() {}, onOpenView() {}, openSidebar() {},
-      navigate() {}, openSession() {}, side: {}, state: { sessions: [], backends: [] },
+      navigate() {}, openSession() {}, side: { refreshChannelExtras() {} }, state: { sessions: [], backends: [] },
     }, { legacyEvents: false });
     try {
       faces.querySelector('[data-face="channels"]').click();
@@ -1078,7 +1078,7 @@ export default async function (t) {
       plusHosts: () => [{ id: PC, kind: 'pc', name: 'pc', status: 'online' }],
       ownHostId: () => 'cloud:new', defaultHost: () => 'cloud:new', hostStateOf: id => (id === PC ? 'ready' : 'offline'),
       forgetViews() {}, createDeleteConfirmation: () => ({}), createBotPage: () => ({}), noteView() {}, onOpenView() {}, openSidebar() {},
-      navigate(view) { navigated.push(view); }, openSession() {}, side: {}, state: { sessions: [], backends: [] },
+      navigate(view) { navigated.push(view); }, openSession() {}, side: { refreshChannelExtras() {} }, state: { sessions: [], backends: [] },
     }, { legacyEvents: false });
     try {
       faces.querySelector('[data-face="channels"]').click();
@@ -1117,7 +1117,7 @@ export default async function (t) {
       plusHosts: () => [{ id: PC, kind: 'pc', name: 'pc', status: 'online' }],
       ownHostId: () => 'cloud:new', defaultHost: () => 'cloud:new', hostStateOf: id => (id === PC ? pcState : 'offline'),
       forgetViews() {}, createDeleteConfirmation: () => ({}), createBotPage: () => ({}), noteView() {}, onOpenView() {}, openSidebar() {},
-      navigate(view) { navigated.push(view); }, openSession() {}, side: {}, state: { sessions: [], backends: [] },
+      navigate(view) { navigated.push(view); }, openSession() {}, side: { refreshChannelExtras() {} }, state: { sessions: [], backends: [] },
     }, { legacyEvents: false });
     try {
       // 起動の順: 面の確かめがホストの一覧を待つ間に、住所の表示の依頼が来る。一覧はまだ 1 つも無い
@@ -1303,7 +1303,7 @@ export default async function (t) {
         openSidebar() {},
         navigate(address) { navigated.push(address); },
         openSession(id, opts) { sessionsOpened.push({ id, opts }); },
-        side: {},
+        side: { refreshChannelExtras() {} },
         state: { sessions: [], backends: [] },
       }, { legacyEvents: false });
       localCalls.length = 0;
@@ -1457,7 +1457,7 @@ export default async function (t) {
           invokeOn: readSettings,
           hostConnections: { hostConnection: id => (id === target ? stoppedConnection : id === 'cloudbzzzzzzzzzzzzzjuja3bg' ? readyConnection : null) },
           createDeleteConfirmation: () => ({}), createBotPage: () => ({}), noteView() {}, onOpenView() {}, openSidebar() {}, navigate() {},
-          side: {}, state: { sessions: [], backends: [] },
+          side: { refreshChannelExtras() {} }, state: { sessions: [], backends: [] },
         }, { legacyEvents: false });
         const opened = await ui2.openChannelSettings({ id: 'c-s', kind: 'channel', name: 'stale', hostId: target });
         t.ok(`止まったクラウド（手元=${target === OWN}、起こせる=${wakes}）: 設定はホストの応答を待たずに開き、起こすのは 1 回`, woke === 1 && Boolean(document.querySelector('dialog.ch-settings')));
@@ -1485,7 +1485,7 @@ export default async function (t) {
         onOpenView() {},
         openSidebar() {},
         navigate() {},
-        side: {},
+        side: { refreshChannelExtras() {} },
         state: { sessions: [], backends: [] },
       }, { legacyEvents: false });
       fallbackBase.length = 0;
@@ -1507,7 +1507,7 @@ export default async function (t) {
         onOpenView() {},
         openSidebar() {},
         navigate(address) { hereNav.push(address); },
-        side: {},
+        side: { refreshChannelExtras() {} },
         state: { sessions: [], backends: [] },
       }, { legacyEvents: false });
       const { openBotRun } = await import('../../web/channels/agent-run.mjs');
@@ -1547,7 +1547,7 @@ export default async function (t) {
         onOpenView() {},
         openSidebar() {},
         navigate() {},
-        side: {},
+        side: { refreshChannelExtras() {} },
         state: { sessions: [], backends: [] },
       }, { legacyEvents: false });
       todoLocal.length = 0;
