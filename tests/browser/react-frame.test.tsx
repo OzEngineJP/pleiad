@@ -1057,6 +1057,46 @@ test('a Plus contract that stacks its sections lists them as rows and scrolls in
   expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['plus-account', 'profile'] });
 });
 
+test('a stacked Plus body keeps the opened section in place while its contents arrive, until the person touches the screen', async () => {
+  const grown = new Set<() => void>();
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private readonly changed: () => void) {}
+    observe(node: Element) { if (node.classList.contains('plus-settings-entry')) grown.add(this.changed); }
+    disconnect() { grown.delete(this.changed); }
+  });
+  const grow = () => { for (const changed of [...grown]) changed(); };
+  const scrolled: string[] = [];
+  const contract: PlusSettingsContract = {
+    entries: [{ id: 'plus-workspace', group: 'plus', category: 'workspace', label: 'Workspace', sections: ['overview', 'members', 'usage'].map(id => ({ id, label: id })) }],
+    mount: (_id, root) => {
+      for (const id of ['overview', 'members', 'usage']) {
+        const section = root.appendChild(document.createElement('section'));
+        section.dataset.section = id;
+        section.scrollIntoView = () => { scrolled.push(id); };
+      }
+    },
+  };
+  const settings = plusSettingsEntries(contract, { session: {}, theme: () => 'light', close: vi.fn(), openExternal: vi.fn(), signOut: vi.fn(), changed: vi.fn() }, key => key);
+  const { props, update } = renderFrame({ route: { area: 'settings', path: ['plus-workspace', 'members'] }, settings, plus: signedIn });
+  await waitFor(() => expect(props.outlets.settingsBody.querySelector('[data-section="members"]')).not.toBeNull());
+  // 最初に送るのは Plus の本文。中身が届いて伸びた分だけ、枠が送り直す
+  expect(scrolled).toEqual([]);
+  grow();
+  expect(scrolled).toEqual(['members']);
+  // 人が触ったら、もう動かさない
+  fireEvent.wheel(props.outlets.settingsBody);
+  grow();
+  expect(scrolled).toEqual(['members']);
+  // 別の節を選んだら、その節へ送り、また伸びた分を直す。前の節へは戻らない
+  update({ route: { area: 'settings', path: ['plus-workspace', 'usage'] } });
+  grow();
+  expect(scrolled).toEqual(['members', 'usage', 'usage']);
+  // 先頭の節を開いたときと、離れた後は何もしない
+  update({ route: { area: 'settings', path: ['general'] } });
+  grow();
+  expect(scrolled).toEqual(['members', 'usage', 'usage']);
+});
+
 test('the storage item is Plus\'s own item: Pleiad adds no storage row of its own with a contract, and none when Plus returns no item', async () => {
   const settings = { organizationName: 'Production team', personalBilling: true, organizationBilling: true, storageEnabled: true };
   const withItem = contractSettings();
