@@ -788,7 +788,11 @@ export function createThreadComposer(createRoot: MountRoot, {
   input.addEventListener('blur', leave);
   const onHidden = () => { if (document.visibilityState === 'hidden') leave(); };
   document.addEventListener('visibilitychange', onHidden);
-  addEventListener('pagehide', leave);
+  const onPageHide = (event: PageTransitionEvent) => {
+    if (event.persisted) leave();
+    else view.destroy();
+  };
+  addEventListener('pagehide', onPageHide);
   els.cbox.addEventListener('pointerdown', (e: PointerEvent) => {
     if ((e.target as Element | null)?.closest('button, .md-b, [contenteditable], input, .clist')) return;
     e.preventDefault();
@@ -935,7 +939,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     })
     : null;
 
-  return {
+  const view = {
     dismissWake,
     showReplyTarget: notices.showReplyTarget,
     hasOpenSuggestions: () => !list.hidden || Boolean(els.skillList && !els.skillList.hidden),
@@ -1046,9 +1050,10 @@ export function createThreadComposer(createRoot: MountRoot, {
       stripWatch?.disconnect();
       stripPhone.removeEventListener('change', onStripPhoneChange);
       document.removeEventListener('visibilitychange', onHidden);
-      removeEventListener('pagehide', leave);
+      removeEventListener('pagehide', onPageHide);
       notices.destroy();
       c.destroy();
     },
   };
+  return view;
 }

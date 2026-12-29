@@ -1,6 +1,7 @@
 // ブラウザ画面の単体試験が使う jsdom 環境の補助。
 // web/dom.mjs の el() は globalThis.document を使うため、試験の間だけ document と window を差し込み、終わったら戻す。
 import { JSDOM } from 'jsdom';
+import { settleReactViews } from './react-views.mjs';
 
 /** 脇（#sidebar）だけがある空の画面を作る */
 export function makeEnv({ width = 1280, height = 800, url = 'about:blank' } = {}) {
@@ -18,7 +19,8 @@ export function makeEnv({ width = 1280, height = 800, url = 'about:blank' } = {}
     pointer(target, type, init = {}) {
       target.dispatchEvent(new window.MouseEvent(type, { bubbles: true, cancelable: true, button: 0, ...init }));
     },
-    restore() {
+    async restore() {
+      await settleReactViews();
       for (const [key, descriptor] of previous) {
         if (descriptor) Object.defineProperty(globalThis, key, descriptor); else delete globalThis[key];
       }
