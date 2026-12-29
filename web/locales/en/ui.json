@@ -951,7 +951,7 @@
           "bot": "Reuse for the same bot",
           "routine": "Reuse for the same routine",
           "conversation": "Open one per conversation",
-          "note": "When reusing, a conversation takes over the window and tabs that the previous conversation has finished using."
+          "note": "When reusing, a conversation takes over the window and tabs that the previous conversation has finished using. Conversations started from Pleiad always get their own window."
         },
         "windowBackground": {
           "label": "Open new windows in the background",
