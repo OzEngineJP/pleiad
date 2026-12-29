@@ -9,6 +9,7 @@ import { UpdateSettings } from '../../web/ui/frame/settings/UpdateSettings';
 import { createUpdateSettings } from '../../web/ui/data/update-settings.mjs';
 import { inputPrefs } from '../../web/composer/input-prefs.mjs';
 import { GeneralSettings } from '../../web/ui/frame/settings/GeneralSettings';
+import { MemorySettings } from '../../web/ui/frame/settings/MemorySettings';
 
 // 実物の日本語辞書で引く。無い鍵は例外にして、鍵のまま画面に出る不具合を見逃さない
 type Dictionary = { [key: string]: Dictionary | string };
@@ -199,18 +200,26 @@ test('input suggestions and history recall default to on and turn off only when 
   expect(inputPrefs({ composerSuggestions: false })).toEqual({ historyRecall: true, suggestions: false });
 });
 
-test('the sleep choice is on the general page, and the bot power switch is not part of it', async () => {
-  const snapshot = { resident: { available: true, keepRunning: true, sleep: 'off' }, login: null };
+test('the sleep choice and the bot power switch are rows of the same section', async () => {
+  let snapshot: Record<string, unknown> = { resident: { available: true, keepRunning: true, sleep: 'off' }, login: null, botEnabled: true };
   const source = {
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
     refreshLogin: async () => {},
+    refreshBot: async () => {},
     platform: 'win32',
     setLogin: vi.fn(async () => ({ supported: true, enabled: false })),
     saveResident: vi.fn(async () => {}),
   } as unknown as Parameters<typeof GeneralSettings>[0]['source'];
-  render(<GeneralSettings source={source} t={translate} />);
+  const page = () => <GeneralSettings source={source} t={translate}><MemorySettings source={{ power: source }} t={translate} /></GeneralSettings>;
+  render(page());
+  const section = () => screen.getByRole('heading', { name: 'この PC' }).closest('section')!;
+  expect([...section().querySelectorAll('.setting-row')].map(row => row.getAttribute('data-setting-label'))).toEqual(['作業中はスリープしない', 'bot を使う']);
   fireEvent.click(screen.getByRole('switch', { name: '作業中はスリープしない' }));
   await waitFor(() => expect(source.saveResident).toHaveBeenCalledWith({ sleep: 'working' }));
-  expect(screen.queryByRole('switch', { name: 'bot を使う' })).toBeNull();
+  // 常駐できない画面（ブラウザー版）でも、bot の行は見出しの付いた節に残る
+  cleanup();
+  snapshot = { resident: null, login: null, botEnabled: true };
+  render(page());
+  expect([...section().querySelectorAll('.setting-row')].map(row => row.getAttribute('data-setting-label'))).toEqual(['bot を使う']);
 });

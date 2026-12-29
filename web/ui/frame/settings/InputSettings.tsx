@@ -18,6 +18,6 @@ export function InputSettings({ source, t }: { source: ReturnType<typeof createI
       help={t('settings.input.suggestions.description')}
       description={metered ? t('settings.input.suggestions.coveredNote') : !suggestible.length ? t('settings.input.suggestions.descriptionNoAgents') : undefined}
       toggle={{ checked: values.suggestions, disabled: saving, onChange: () => void source.change('composer.suggestions', !values.suggestions) }} />}
-    {error && <p className="mp-state" role="alert">{t('settings.input.saveFailed', { error })}</p>}
+    {error && <p className="setting-error" role="alert">{t('settings.input.saveFailed', { error })}</p>}
   </SettingSection>;
 }

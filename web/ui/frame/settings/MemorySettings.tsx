@@ -8,7 +8,7 @@ export interface MemorySettingsSource {
   power: ReturnType<typeof createDeviceSettings>['general'];
 }
 
-/** 設定 › 一般。この PC 全体で bot を使うかの電源。bot ごとの記憶の整理は bot のページが持つ */
+/** 設定 › 一般 › この PC の節の行。この PC 全体で bot を使うかの電源。bot ごとの記憶の整理は bot のページが持つ */
 export function MemorySettings({ source, t }: { source: MemorySettingsSource; t: Translate }) {
   const { power } = source;
   const { botEnabled } = useSyncExternalStore(power.subscribe, power.getSnapshot);
@@ -27,6 +27,6 @@ export function MemorySettings({ source, t }: { source: MemorySettingsSource; t:
   return <>
     <SettingRow item="botEnabled" label={t('settings.memory.botEnabled')}
       toggle={{ checked: botEnabled === true, disabled: busy || typeof botEnabled !== 'boolean', onChange: () => void change(botEnabled !== true) }} />
-    {error && <p className="mp-state" role="alert">{error}</p>}
+    {error && <p className="setting-error" role="alert">{error}</p>}
   </>;
 }

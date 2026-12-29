@@ -33,6 +33,6 @@ export function AppearanceSettings({ source, t }: { source: ReturnType<typeof cr
             : t('settings.appearance.language.auto')}</Button>)}
       </div>
     </SettingRow>
-    {error && <p className="mp-state" role="alert">{t('settings.appearance.language.saveFailed', { error })}</p>}
+    {error && <p className="setting-error" role="alert">{t('settings.appearance.language.saveFailed', { error })}</p>}
   </SettingSection>;
 }
