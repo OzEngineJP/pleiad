@@ -80,6 +80,7 @@ import { isUnreadCompletion } from '../../web/unread.mjs';
 import { EMOJI_RE } from '../../web/emoji.mjs';
 import { firstLineExcerpt, hasText, isTurnFailure, replyExcerpt } from '../../web/channels/reply-excerpt.mjs';
 import { promptTitle } from '../prompt-title.mjs';
+import { beforeCut } from '../../web/before-cut.mjs';
 import { ARCHIVE_STATUS, isReservedStatusName, restoreTargetOf, sameStatusName, statusIdOf } from '../../web/channels/thread-statuses.mjs';
 import { applyStatusAction } from './thread-statuses.mjs';
 import { authorKey, channelPeople, humanUid, isAuthor, newId, normalizePeople, personReadFloor, POST_STATES } from './types.mjs';
@@ -177,7 +178,7 @@ const LAST_REPLY_MAX = 120;
  */
 function lastReplyOf(post) {
   if (post.deletedAt || post.author?.kind === 'system' || ['working', 'waiting', 'checking'].includes(post.state) || isTurnFailure(post)) return null;
-  const body = hasText(post) ? post.text : '';
+  const body = hasText(post) ? beforeCut(post.text) : '';
   const presents = post.presents ?? [];
   const files = [...(post.attachments ?? []), ...presents.filter((p) => p.kind !== 'visualization' && p.path)
     .map((p) => ({ kind: p.kind, name: String(p.path).split(/[\\/]/).pop() }))];

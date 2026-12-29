@@ -13,6 +13,7 @@ import { visualizeReferences } from "./visualize-reference.mjs";
 import { hash53 } from "./hash53.mjs";
 import { changeKind, changeOf } from "./tool-change.mjs";
 import { isPleiadDelegateToolName } from "./delegate-result.mjs";
+import { beforeCut, beforeCutGeneration } from "./before-cut.mjs";
 
 const messageSigs = new WeakMap();
 /** 発言 1 件の署名。同じオブジェクトなら 1 度しか数えない */
@@ -261,7 +262,8 @@ const MAX_INPUT_DEPTH = 16;
 export const inputSig = (input) => hash53(JSON.stringify(input) ?? "");
 
 /** 頭だけの文字列。切り口が絵文字などの組（サロゲートペア）の前半なら 1 字手前で切る。切ったことが分かるよう「…」を足す */
-function cutText(text) {
+function cutText(value) {
+  const text = beforeCut(value);   // 切れ目にまたがる秘密の値の前半を残さない
   let end = INPUT_HEAD;
   const code = text.charCodeAt(end - 1);
   if (code >= 0xd800 && code <= 0xdbff) end--;
@@ -305,10 +307,12 @@ function stubCall(call, names, hints) {
   if (input === null || typeof input !== "object") return call;
   if (names.has(call.name) || isPleiadDelegateToolName(call.name)) return call;
   let info = inputInfos.get(input);
-  if (info === undefined) {
+  // 伏せる値が変わった後は、覚えた頭を作り直す
+  const generation = beforeCutGeneration();
+  if (info === undefined || (info && info.generation !== generation)) {
     const head = headOf(input, 0);
     if (head === input) info = false;
-    else { const json = JSON.stringify(input); info = { head, size: json.length, sig: hash53(json), change: new Map() }; }
+    else { const json = JSON.stringify(input); info = { head, size: json.length, sig: hash53(json), change: new Map(), generation }; }
     inputInfos.set(input, info);
   }
   if (!info) return call;
