@@ -327,3 +327,22 @@ test('the modal scrolls with the same keys, and only while the preview has focus
   expect(fireEvent.keyDown(stage, { key:'=', ctrlKey:true })).toBe(true);
   expect(view().z).toBe(1);
 });
+
+test('a standalone modal page accepts tool keys on body focus without handling Escape itself, while an overlay modal ignores body focus', async () => {
+  const { unmount } = render(<Preview file={codeFile} where="modal" scope="s1" host={{}} />);
+  await act(async () => {});
+  expect(document.activeElement).toBe(document.body);
+  // 本体の画面に重ねる modal（ImageLightbox など）は body フォーカスのキーを奪わない
+  expect(fireEvent.keyDown(document.body, { key:'c' })).toBe(true);
+  expect(stageOf().getAttribute('data-tool')).toBe('select');
+  unmount();
+
+  // 別窓の FilePage（where="modal" + page）は body フォーカスでもツールのキーを受け、Esc は呼び手（FilePage）に任せる
+  render(<Preview file={codeFile} where="modal" page scope="s1" host={{}} />);
+  await act(async () => {});
+  expect(document.activeElement).toBe(document.body);
+  expect(fireEvent.keyDown(document.body, { key:'c' })).toBe(false);
+  expect(stageOf().getAttribute('data-tool')).toBe('comment');
+  expect(fireEvent.keyDown(document.body, { key:'Escape' })).toBe(true);
+  expect(stageOf().getAttribute('data-tool')).toBe('comment');
+});

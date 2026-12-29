@@ -173,6 +173,20 @@ async function checkPageFrames(t, browser, f) {
     t.ok('窓の中のページは右パネルと同じ共通の Preview（見出し・表示の切り替え・コピー）を where="modal" で描く',
       panelParts.where === 'panel' && windowParts.where === 'modal' && windowParts.head && windowParts.copy
       && windowParts.views >= 2 && windowParts.views === panelParts.views && panelParts.copy, JSON.stringify({ panelParts, windowParts }));
+    // 手元の PC のファイルの別窓（iframe、where="modal"）でも、中を押す前の body フォーカスのまま C などのツールのキーと Esc が効く
+    await page.evaluate(() => document.querySelector('iframe').contentWindow.postMessage({
+      type:'pleiad:env', env:{ comments:true, commentScope:'alpha' },
+    }, location.origin));
+    await frame.locator('.pv-clist-btn:enabled').waitFor();
+    const beforeBody = await frame.locator('body').evaluate(body => {
+      const ok = document.activeElement === body;
+      body.dispatchEvent(new KeyboardEvent('keydown', { key:'c', bubbles:true, cancelable:true }));
+      return ok;
+    });
+    await frame.locator('.pv-stage[data-tool="comment"]').waitFor();
+    await frame.locator('body').evaluate(body => body.dispatchEvent(new KeyboardEvent('keydown', { key:'Escape', bubbles:true, cancelable:true })));
+    await frame.locator('.pv-stage[data-tool="select"]').waitFor();
+    t.ok('手元の別窓（iframe・where="modal"）でも開いた直後の body フォーカスのまま C でコメント道具へ切り替わり Esc で戻る', beforeBody);
     await frame.locator('.pv').waitFor();
     await frame.getByRole('link', { name:'メモ' }).click();
     await page.waitForFunction(origin => globalThis.pageMessages.some(({ validSource, origin:from, data }) =>

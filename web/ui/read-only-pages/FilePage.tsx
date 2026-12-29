@@ -116,7 +116,7 @@ function FilePreview({ file, attachment, source, onSource, onPart, finish }: {
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [frame]);
-  return <Preview file={preview} where={frame ? 'modal' : 'panel'} win={win} handle={handle} scope={scope} comments={comments} host={host}
+  return <Preview file={preview} where={frame ? 'modal' : 'panel'} page win={win} handle={handle} scope={scope} comments={comments} host={host}
     onPart={onPart}
     view={source ? 'source' : split ? 'split' : 'render'}
     onView={view => { setSplit(view === 'split'); onSource(view === 'source'); }}
