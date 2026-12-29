@@ -6,6 +6,7 @@ import { closeIcon, copyIcon, downloadIcon, shareIcon, fileIcon, imageIcon, visu
 import { codeBlock, langFromPath, mountRenderedMarkdown, presentImg, renderMarkdown, withCsp } from '../../render.mjs';
 import { Button } from '../components/Button';
 import { Dialog, DialogClose } from '../components/Dialog';
+import { hostOfMedia } from '../../host-media.mjs';
 import { VisualizationFrame } from '../side-tools/VisualizationFrame';
 import { useHostMediaSrc, type MediaScope } from './useHostMedia';
 import { t } from './history-text';
@@ -151,7 +152,7 @@ function ViewerBody({ event, active, source, onReady }: { event: PresentEvent; a
   let body: ReactNode;
   if (kind === 'visualization') {
     body = text !== undefined || event.content !== undefined
-      ? <VisualizationFrame content={text ?? event.content ?? ''} title={event.caption} conversation bundle={event.bundle} hostId={event.mediaHost} />
+      ? <VisualizationFrame content={text ?? event.content ?? ''} title={event.caption} conversation bundle={event.bundle} hostId={hostOfMedia(scopeOf(event))} />
       : <div className="present-viewer-state">{t('timeline.present.truncated')}</div>;
   } else if (kind === 'image') {
     const src = original.imageSrc?.startsWith('data:') || original.imageSrc?.startsWith('blob:') ? original.imageSrc : hosted.src;

@@ -115,7 +115,15 @@ async function run() {
     await waitFor(() => js(`(() => { const image = document.querySelector('#log img[data-file-path*="${host.label}-photo.png"]'); image?.click(); return Boolean(image); })()`), `${name}: image in the history`);
     await waitFor(() => tabsOf().some(url => url.includes('/file?') && url.includes(`${host.label}-photo.png`)), `${name}: image in a window`);
     assert(!(await js('Boolean(document.querySelector("dialog[open]"))')), `${name}: 画像を押すと、画面内の拡大ではなく別窓に出る`);
-    // 可視化: 元の HTML と、保存した版
+    // 可視化: 会話の中の枠（主の窓の iframe）と、別窓の元の HTML・保存した版
+    const inline = await waitFor(async () => {
+      for (const frame of main.webContents.mainFrame.framesInSubtree) if (frame !== main.webContents.mainFrame) {
+        const read = await frame.executeJavaScript('[document.body?.innerText ?? "", document.querySelector("img[src$=\\".png\\"]")?.naturalWidth ?? 0, typeof window.plyDesktop]').catch(() => null);
+        if (read?.[0].includes(`CHART ${host.label}`) && read[1] > 0) return read;
+      }
+      return null;
+    }, `${name}: visualization in the conversation`);
+    assert(inline[2] === 'undefined', `${name}: 会話の中の可視化に、そのホストの束が画像ごと出る（主の窓の口は渡らない）`);
     await click('#log .visualize-open');
     await waitFor(() => pageWith(`CHART ${host.label}`), `${name}: visualization in a window`);
     assert(true, `${name}: 可視化を別窓で開く`);

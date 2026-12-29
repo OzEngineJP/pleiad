@@ -49,7 +49,7 @@ try {
   await desktop.attach(page);
   await page.addInitScript(`${multiHostInitScript(fixture)}
     window.__opened = [];
-    window.plyDesktop.previewWindows = { open: async request => { window.__opened.push(...request.tabs); return true; } };`);
+    window.plyDesktop.previewWindows = { open: async request => { window.__opened.push(...request.tabs); return true; }, panelStrip() {} };`);
   await page.goto(fixture.url);
   await page.locator('html[data-agent-gate="off"]').waitFor();
   const later = page.getByRole('button', { name: 'あとで', exact: true });
@@ -102,6 +102,13 @@ try {
       const tab = await opened(() => log.locator('.present .present-hover-tools:not(.visualize-tools) button').first().evaluate(button => button.click()));
       return { tab, inPageViewer: await dialogOpen() > 0 };
     });
+    await step('19 会話の中の可視化', async () => {
+      const frame = page.frameLocator('#log iframe.visualize-frame').first();
+      await frame.locator('h1').waitFor();
+      // 束の中の画像まで読めるか（会話に残った本文だけで描くと、画像は欠ける）
+      await waitUntil(() => frame.locator('img').evaluate(image => image.naturalWidth > 0), 'visualization image', 6_000);
+      return (await frame.locator('h1').textContent()).replace(label, 'X');
+    });
     await step('19a 可視化を開く', () => opened(() => log.locator('.visualize-open').first().evaluate(button => button.click())));
     await step('19b 可視化の保存した版に切り替える', () => opened(async () => {
       await log.locator('.visualize-menu').first().evaluate(button => button.click());
@@ -129,11 +136,12 @@ try {
 
   const check = (name, fn) => { try { fn(); console.log(`PASS  ${name}`); } catch (error) { failures.push(name); console.log(`FAIL  ${name}\n      near ${JSON.stringify(results.near[name])}\n      far  ${JSON.stringify(results.far[name])}\n      ${error.message.split('\n')[0]}`); } };
   const tabIn = result => (result && 'tab' in result ? result.tab : result);
-  for (const name of Object.keys(results.near).filter(key => !key.startsWith('21'))) check(name, () => {
+  for (const name of Object.keys(results.near).filter(key => !/^(21|19 )/.test(key))) check(name, () => {
     // 2 台とも開かないまま「同じ」で通らないように、手元が別窓で開いたことを先に見る
     assert.equal(tabIn(results.near[name])?.host, 'その会話のホスト', '手元の会話で別窓が開かない');
     assert.deepEqual(results.far[name], results.near[name], '別のホストの会話で結果が違う');
   });
+  check('19 会話の中の可視化', () => { assert.equal(results.near['19 会話の中の可視化'], 'CHART X'); assert.equal(results.far['19 会話の中の可視化'], 'CHART X'); });
   check('20 作業のダイアログの中のファイルを押す', () => assert.equal(results.far['20 作業のダイアログの中のファイルを押す'].dialogKept, true, 'ダイアログが閉じた'));
   // 別のホストの PC の画面は動かせないので、その項目だけを出さない。ほかの項目は同じ
   for (const name of ['21a ファイルの右クリック', '21b 可視化のメニュー']) check(name, () => {
