@@ -206,6 +206,7 @@ try {
     await until(() => commands(fixture.proxy.since(mark).remote, ['slashSkills']).length, '新しいチャットの slashSkills が B に届く');
     await page.locator('#skillList').getByText('b-only-skill').first().waitFor(WAIT);
     assert.deepEqual(commands(fixture.proxy.since(mark).local, ['slashSkills']), [], '新しいチャットの「/」が A に届いた');
+    assert.equal(await page.locator(`#groups .row[data-session="${a.sessionId}"]`).getAttribute('aria-selected'), 'false', '新しいチャットで直前の A が選択されたまま');
   });
 
   await scenario('8 プラグインの欄の補助の読み取りは会話のホストから', async () => {

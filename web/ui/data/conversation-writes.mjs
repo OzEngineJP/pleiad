@@ -306,7 +306,11 @@ export function createMainConversationSelection(ports) {
     ports.syncTopbar({ list: false });
     ports.settleDrawer();   // 閉じた脇の背後の inert を、入力欄へ置く前に外す（setDrawer は後ろへ回している）
     $('prompt').focus();
-    if (lazy) return null;
+    if (lazy) {
+      // 送信まで作成後の一覧更新がないので、前の会話の選択をここで外す。
+      renderSessions();
+      return null;
+    }
     ports.creatingSession = (async () => {
       try {
         const result = await conversationWrites.create(creationRequest);
