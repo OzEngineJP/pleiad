@@ -233,6 +233,22 @@ export default async function (t) {
     const [room] = directory.channels;
     t.ok('全台停止中も脇の一覧と bot の編集画面で読める', room.name === '相談' && directory.bots[0].name === '助手'
       && (await invoke('bots.get', { botId: 'b1' })).name === '助手');
+    {
+      const empty = { channels: [], bots: [] };
+      const bot = { id: 'helper', usualHostId: 'pc' };
+      const source = { list: kind => kind === 'channel' ? [room] : [bot] };
+      const org = { ...source, workspaceId: () => 'org' };
+      const cloud = storedDirectory(org, empty, () => 'cloud');
+      const none = storedDirectory(org, empty, () => null);
+      t.ok('組織の保存先だけの行は既定のクラウド、無ければホスト無し',
+        cloud.channels[0].hostId === 'cloud' && cloud.bots[0].hostId === 'cloud'
+        && none.channels[0].hostId == null && none.bots[0].hostId == null);
+      const shared = storedDirectory(org, { channels: [{ id: room.id, hostId: 'pc' }], bots: [{ id: bot.id, hostId: 'pc' }] }, () => 'cloud');
+      const personal = storedDirectory(source, empty, () => 'own');
+      t.ok('答えた共有 PC と、個人の手元・bot のいつもの PC を保つ',
+        shared.channels[0].hostId === 'pc' && shared.bots[0].hostId === 'pc'
+        && personal.channels[0].hostId === 'own' && personal.bots[0].hostId === 'pc');
+    }
     const args = channelSettingsArgs(room, { name: '雑談部屋', purpose: room.purpose, memo: room.memo,
       members: room.members, cwd: '', notify: room.notify !== false });
     t.ok('PC に固有の設定は正本へ送らない', invoke('channels.update', { ...args, cwd: '/local' }) === null);
