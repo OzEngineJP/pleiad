@@ -228,7 +228,7 @@ try {
 
   // 保存先を共有している 2 台では、チャンネルは共有の物で、その設定（作業フォルダー）は自分のホストの物。A の動きはここで確かめ、
   // そのホストだけが持つチャンネル（組織のクラウド）の設定は、下で確かめる
-  const openSettings = async row => {
+  const openSettings = async (row, beforePick) => {
     await page.locator('#faceChannels').click();
     await row.waitFor(WAIT);
     await row.hover();
@@ -236,6 +236,7 @@ try {
     await page.getByText('チャンネルの設定', { exact: true }).click();
     const settings = page.locator('.ch-settings[open]');
     await settings.waitFor(WAIT);
+    beforePick?.();
     await settings.locator('.cs-pick').click();
     return settings.locator('.cs-pop');
   };
@@ -271,12 +272,14 @@ try {
   await chooseOrganization(page, cloud.orgName);
 
   await scenario('3 ほかのホストの設定の「最近」と一覧はそのホストのもの。手元の OS のフォルダー選択は開かない', async () => {
-    const recentMark = cloud.proxy.mark();
-    const pop = await openSettings(page.locator(`[data-key^="c:${C.hostId}"][data-key$="${channel.id}"]`));
+    // チャンネルに移った時の脇の一覧も listSessions を使う。「最近」を開く直前から測る。
+    let recentMark;
+    const pop = await openSettings(page.locator(`[data-key^="c:${C.hostId}"][data-key$="${channel.id}"]`),
+      () => { recentMark = cloud.proxy.mark(); });
     await pop.locator(`button[title="${C.cwd}"]`).waitFor(WAIT);
     const recent = commands(cloud.proxy.since(recentMark).remote, ['listSessions']);
     assert.ok(recent.length && recent.every(({ args }) => args.delta && args.paged && args.window > 0),
-      'B の「最近」は会話一覧の先頭ページだけを頼む');
+      'B の「最近」は会話一覧の先頭ページだけを頼む ' + JSON.stringify(recent.map(({ args }) => [args.delta, args.paged, args.window, args.listed])));
     assert.equal(await pop.locator(`button[title="${cloud.local.cwd}"]`).count(), 0, 'B の設定の「最近」に A のフォルダーが出る');
     await shot('3-recent-b');
     const dialogs = await folderDialogs();

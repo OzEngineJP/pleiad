@@ -438,7 +438,7 @@ export function mountSessionSidebar(ports) {
   });
   const syncStores = () => { void otherRows.sync(); void screenItems()?.sync(); void carryNotice(); };
   const channelActions = createChannelActions(requestHost, {
-    pageSize: ports.listWindow?.pageSize,
+    pageSize: () => sessionPageSize(ports.$),
     zoneFor: (id, localZone) => isOtherHost(id)
       ? ports.hostConnections.hostConnection(id).ready?.hostTimeZone ?? null : localZone,
   });

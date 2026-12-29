@@ -514,7 +514,7 @@ export default async function (t) {
     await Promise.all([rStore.refresh(), remoteStore.refresh()]);
     const listCalls = sent.filter((s) => s.op === 'routines.list');
     t.ok('ルーティンの一覧読み込みは手元とほかのホストで分かれ、混ざらない',
-      listCalls.some((s) => !('hostId' in s) && !('hostId' in s.args))
+      listCalls.some((s) => s.hostId === OWN && !('hostId' in s.args))
       && listCalls.some((s) => s.hostId === STUDIO && !('hostId' in s.args))
       && rStore.list()[0]?.id === 'r_local' && remoteStore.list()[0]?.id === 'r_remote', JSON.stringify(listCalls));
 
@@ -583,7 +583,7 @@ export default async function (t) {
     const searchCall = sent.find((s) => s.op === 'channels.search');
     const pauseCalls = sent.filter((s) => s.op === 'routines.pause');
     t.ok('投稿検索は手元のまま、ルーティンの一時停止は行のホストへ送る',
-      Boolean(searchCall) && !('hostId' in searchCall) && !('hostId' in searchCall.args)
+      searchCall?.hostId === OWN && !('hostId' in searchCall.args)
       && pauseCalls.some((s) => s.hostId === STUDIO && s.args.routineId === 'r_remote')
       && pauseCalls.some((s) => s.hostId === OWN && !('hostId' in s.args) && s.args.routineId === 'r_local'),
       JSON.stringify({ searchCall, pauseCalls }));

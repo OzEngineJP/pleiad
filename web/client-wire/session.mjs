@@ -197,6 +197,7 @@ export function wireSession() {
   };
 
   app.sessionSidebar = mountSessionSidebar({
+    $: app.$,
     mountHostSidebar: overrides => app.mountHostSidebar(overrides),
     get hostAgents() { return app.hostAgents; }, get openRemote() { return app.openRemote; },
     get loadVocab() { return app.loadVocab; }, get effortsLoader() { return app.effortsLoader; },
