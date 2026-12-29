@@ -187,12 +187,12 @@ export function defaultCipher({ mainPort = getMainPort() } = {}) {
  * 秘密の key-value ストア。値は JSON にしてから 1 件ずつ暗号化する。
  * 形式: { version: 1, entries: { <key>: { enc: 'safeStorage' | 'plain', data: string, at } } }
  */
-export function createSecretStore({ file, cipher = plainCipher, onWrite = () => {} }) {
+export function createSecretStore({ file, cipher = plainCipher, onWrite = () => {}, readFile: readText = path => fs.readFile(path, 'utf8') }) {
   let queue = Promise.resolve();
   const lock = `${file}.lock`;
   async function readFile() {
     try {
-      const raw = JSON.parse(await fs.readFile(file, 'utf8'));
+      const raw = JSON.parse(await readText(file));
       if (raw?.version !== 1 || !raw.entries || typeof raw.entries !== 'object' || Array.isArray(raw.entries)) throw new Error('bad');
       return raw;
     } catch (e) {
