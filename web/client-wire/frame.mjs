@@ -174,9 +174,9 @@ export function wireFrame() {
   } : undefined, () => app.requestHost('invoke', { op: 'place.status', args: {} }));
   if (!app.plusBrowser) mountStorageBanner(app.$('storageBannerHost'), app.uiStore);
   app.unregisterPlusBrowserSettings = app.plusBrowser ? registerPlusBrowserSettings(app.frame.openPlusBrowserSettings)
-    : desktopHost() ? registerPlusBrowserSettings(async (section, kind, tenantId) => {
+    : desktopHost() ? registerPlusBrowserSettings(async (section, kind, tenantId, tab) => {
       const theme = pageRoot().dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-      const { url } = await app.requestHost('plusSettingsLink', { section, kind, tenantId, theme });
+      const { url } = await app.requestHost('plusSettingsLink', { section, kind, tenantId, theme, tab });
       if (!openExternalLink(url)) throw new Error('Invalid Plus settings link');
     }) : null;
   mountConnectionNotice({ store: app.uiStore, noteHost: app.$('connNoteHost'), sideHost: app.$('connLostHost'), liveHost: app.$('connLiveHost'),
@@ -262,9 +262,13 @@ async function wirePlusSettingsContract(session) {
     const unregister = registerPlusSettingsContract(contract, {
       session: session.account, tenantId: session.tenant?.id,
       theme: () => pageRoot().dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
-      close: frame.close, openExternal: frame.openExternal, signOut: frame.signOut,
-      // ワークスペースの名前やホスト一覧・削除予定が変わった通知。左の列・設定の見出し・ホスト一覧を読み直す
-      changed: () => { refreshWorkspaces(); void app.plusHost?.refreshHosts?.(); },
+      close: frame.close, openExternal: frame.openExternal, signOut: frame.signOut, openSettings: frame.openSettingsPath,
+      // ワークスペースの名前やホスト一覧・削除予定が変わった、組織ができた通知。左の列・設定の見出し・ホスト一覧を読み直す。
+      // ワークスペースの一覧は、覚えている GET /session から作るので、先にそれを取り直す。取り直せなければ今の一覧のまま
+      changed: () => {
+        void app.plusBrowser.refreshTenants().then(refreshed => { if (refreshed) refreshWorkspaces(); }, error => console.error(error));
+        void app.plusHost?.refreshHosts?.();
+      },
       // 表示名を保存できた通知（検査済みの値）。枠の表示を GET /session の読み直しなしで変える。session.account は loadSession() の
       // 結果と同じ物なので、ここを書き換えるとコメントの作者名（web/ui/data/plus-workspace.mjs の identity）も次から新しい名前になる
       profileChanged: displayName => {

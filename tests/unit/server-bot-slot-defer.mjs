@@ -71,7 +71,7 @@ export default async function (t) {
     t.ok('候補が 1 つで使用量のログイン切れの印があっても、ターンの再ログイン案内が出る',
       expired.row && expired.posts.some(p => p.notice?.kind === 'loginExpired'
         && p.text.includes('接続先「ログイン中のアカウント」のログインが切れているため')
-        && p.text.includes('設定 › エージェント設定の接続先でログインし直してください')));
+        && p.text.includes('設定 › 接続先でログインし直してください')));
     const single = await attempt('throw', 'echo:check');
     t.ok('候補が 1 つで確認が投げてもターンが始まる', single.row?.model === 'smart');
     await setRouting([A, B]);

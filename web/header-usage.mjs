@@ -12,7 +12,7 @@ import { hide, show } from './motion.mjs';
 import { setShownOnChange } from './ui/shown-state.mjs';
 import { createConversationSheet } from './conversation-usage.mjs';
 import { fmt, t } from './i18n.mjs';
-import { isExpired, isStaleUsage, heldTexts, heldSlotName, heldTime, heldWindowName, heldGuess, quotaFetchState, expiredText, connectionOf, connectionName, connectionLabel } from './usage.mjs';
+import { isExpired, isStaleUsage, heldTexts, heldSlotName, heldTime, heldWindowName, heldGuess, quotaFetchState, expiredText, connectionOf, connectionName, connectionLabel, windowName } from './usage.mjs';
 import { REFRESH_MS } from './usage-timing.mjs';
 
 /** これ以上の使用率は強い見た目にする（帯の札・入力欄と bot のページのアカウントの行） */
@@ -73,7 +73,7 @@ export function shortLabel(w) {
   const full = String(w?.provider ? connectionLabel(w) : w?.label ?? '');
   let label = full;
   if (w?.group && label.startsWith(w.group)) label = label.slice(w.group.length).replace(/^[\s·・:：]+/, '');
-  return label.replace(/\s*[（(][^（）()]*[）)]\s*$/, '') || full;
+  return windowName(label) || full;
 }
 
 /** モデルの系統（Mythos は Fable と同じ使用枠を使うので fable として扱う） */

@@ -181,7 +181,8 @@ export default async function testOpencodeUsage(t) {
     await withUsageSettings({ backend: 'opencode', label: 'OpenCode', current: { backend: 'opencode', model: 'opencode-go/kimi-k2.5' },
       cmd: async () => ({ label: 'OpenCode', quota: snapshot(api), local: { error: 'fixture' } }) }, ({ cards }) => {
       assert.equal(cards.querySelectorAll('.usage-window').length, 3);
-      assert.equal(cards.querySelectorAll('.usage-provider').length, 1);
+      assert.equal(cards.querySelectorAll('.usage-section').length, 1);
+      assert.match(cards.querySelector('.usage-section > h4').textContent, /OpenCodeGo$/);
     });
     t.ok('Settings render account → connection → three periods once, without the top-level copy', true);
 

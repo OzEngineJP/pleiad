@@ -350,7 +350,7 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
         if (kind === 'desktop') return peer.wake?.(cause);
         if (kind === 'peer') return peer.wake?.() ?? false;
         if (!isBaseLink()) return false;
-        return plus.wakeCloud();
+        return plus.wakeCloud(cause);
       },
       /** つなぎ直す（承認のあとや error の再試行） */
       retry() { return kind === 'peer' || kind === 'desktop' ? peer?.retry?.() : isBaseLink() ? plus.retry() : undefined; },

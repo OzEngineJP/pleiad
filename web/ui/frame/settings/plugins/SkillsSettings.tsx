@@ -1,10 +1,14 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { t } from '../../../../i18n.mjs';
 import { Button } from '../../../components/Button';
 import { Input, Textarea } from '../../../components/Input';
-import { SettingResetButton, scopedReset } from '../../../patterns/SettingRow';
+import { scopedReset } from '../../../patterns/SettingRow';
+import { useSettingChanges } from '../../../patterns/SettingSave';
+import { SettingSection } from '../../../patterns/SettingSection';
 import { DocList } from './DocList';
-import { CONFIRM_MS, LoadState, WholeSwitch, useLoad, usePluginPlace, useStatus, type PluginsSource } from './shared';
+import {
+  AddButton, CONFIRM_MS, ChangedMark, CloseButton, LoadState, NoFolder, PluginRow, WholeSwitch, useLoad, usePluginPlace, useStatus, type PluginsSource,
+} from './shared';
 
 type Layer = 'account' | 'host';
 type Skill = {
@@ -24,17 +28,17 @@ const layerName = (layer: Layer) => t(`settings.plugins.skillLayer.${layer}`);
  * 今、エージェントへ渡している Skill の一覧とオン・オフ。
  * 上段は Pleiad に登録した Skill（アカウント／この PC。U-1-13 の context.pleiadSkills）、下段はエージェントの設定ファイルから見つかった Skill。
  */
-export function SkillsSettings({ source, addEntry }: { source: PluginsSource; addEntry?: ReactNode }) {
+export function SkillsSettings({ source }: { source: PluginsSource }) {
   const place = usePluginPlace();
   const status = useStatus();
+  if (place.noFolder) return <NoFolder />;
   return <>
     <PleiadSkills source={source} place={place} run={status.run} />
-    <div className="cx-block">
-      <DocList source={source} kind="skill" place={place} empty={t('settings.plugins.skillsEmpty')} run={status.run}>
-        {addEntry}
-      </DocList>
-      {status.node}
-    </div>
+    {/* ファイルの Skill の決まりにはアカウントの層が無いので、アカウントの範囲には出さない（この PC とフォルダーで変える） */}
+    {place.scope !== 'account' && <SettingSection title={t('settings.plugins.skillFilesTitle')} help={t('settings.plugins.help.files')}>
+      <DocList source={source} kind="skill" place={place} empty={t('settings.plugins.skillsEmpty')} run={status.run} />
+    </SettingSection>}
+    {status.node}
   </>;
 }
 
@@ -42,6 +46,7 @@ function PleiadSkills({ source, place, run }: {
   source: PluginsSource; place: ReturnType<typeof usePluginPlace>;
   run: (action: () => Promise<string | void>) => Promise<boolean>;
 }) {
+  const { stopped } = useSettingChanges();
   const layer: Layer = place.scope === 'account' ? 'account' : 'host';
   const enabled = !place.noFolder && !place.isFolder;
   const [opened, setOpened] = useState<Set<string>>(new Set());
@@ -116,23 +121,22 @@ function PleiadSkills({ source, place, run }: {
     if (!description) return t('settings.plugins.skillForm.descriptionRequired');
     if (!body) return t('settings.plugins.skillForm.bodyRequired');
     try {
+      const queued = stopped && !value.existing;
+      if (queued) setDraft(null);
       await invoke(source, 'context.savePleiadSkill', {
         name, description, body,
         scope: value.existing ?? layer,
         // 新規のときだけ入にする。編集では on を送らず、今の入り切りを保つ
         ...(value.existing ? {} : { on: true }),
       });
-      setDraft(null);
+      if (!queued) setDraft(null);
       await reload();
       return null;
     } catch (e) { return (e as Error).message; }
   };
 
-  return <div className="cx-block cx-pleiad-skills">
-    <div className="cx-sec">
-      <h5 className="n">{t('settings.plugins.pleiadSkillsTitle')}</h5>
-      <span className="r">{layer === 'account' ? t('settings.plugins.accountReach') : ''}</span>
-    </div>
+  return <SettingSection className="cx-pleiad-skills" title={t('settings.plugins.pleiadSkillsTitle')} help={t('settings.plugins.help.skills')}
+    actions={layer === 'account' && <span className="plg-note">{t('settings.plugins.accountReach')}</span>}>
     {error && <LoadState error={error} loading={false} />}
     {!error && !data && <LoadState error={null} loading />}
     {data && <div className="cx-list" role="group" aria-label={t('settings.plugins.pleiadSkillsTitle')}>
@@ -146,28 +150,22 @@ function PleiadSkills({ source, place, run }: {
         const hostOn = layer === 'account' && !shadowed ? skill.layers?.host?.on : undefined;
         const note = shadowed ? t('settings.plugins.skillShadowed')
           : typeof hostOn === 'boolean' ? (hostOn ? t('settings.plugins.hostOverrideOn') : t('settings.plugins.hostOverrideOff')) : '';
+        // 保存先は名前の横の札、渡す場所は選んだフォルダーだけのときに出す（どちらも開いた中に全部ある）
         const sub = shadowed ? note : [
           skill.description,
-          layerName(skill.source),
-          skill.places === 'all' ? t('settings.plugins.skillPlacesAll') : t('settings.plugins.skillPlacesFolders', { n: skill.places.folders?.length ?? 0 }),
+          skill.places === 'all' ? '' : t('settings.plugins.skillPlacesFolders', { n: skill.places.folders?.length ?? 0 }),
           note,
         ].filter(Boolean).join(' · ');
         const reset = shadowed ? undefined : rowReset(skill);
         return <div key={skill.name}>
-          <div className={`cx-row${on ? '' : ' off'}`} data-key={skill.name}>
-            <span className="cx-open">
-              <span className="t">
-                <span className="nl">
-                  <Button className="cx-tog nm" aria-expanded={open} onClick={() => toggleOpen(skill.name)}>{skill.name}</Button>
-                  {(skill.source === 'account' || shadowed) && <span className="cbadge">{layerName('account')}</span>}
-                </span>
-                <span className="p">{sub}</span>
-              </span>
-            </span>
-            {reset && <SettingResetButton reset={reset} />}
+          <PluginRow data-key={skill.name} saveKey={skill.name} name={skill.name} off={!on} open={open} onToggle={() => toggleOpen(skill.name)} sub={sub}
+            marks={<>
+              {skill.source === 'account' && layer !== 'account' && <span className="cbadge">{layerName('account')}</span>}
+              {reset && <ChangedMark reset={reset} />}
+            </>}>
             {shadowed ? <span className="cx-sw0" aria-hidden="true" />
-              : <WholeSwitch state={on ? 'true' : 'false'} next={on ? 'off' : 'on'} name={skill.name} onToggle={() => toggle(skill)} />}
-          </div>
+              : <WholeSwitch state={on ? 'true' : 'false'} next={on ? 'off' : 'on'} name={skill.name} saveKey={skill.name} onToggle={() => toggle(skill)} />}
+          </PluginRow>
           {open && <div className="cx-peek">
             <div className="fm facts">
               <span className="k">{t('settings.plugins.skillLayerLabel')}</span><span className="v">{layerName(shadowed ? 'account' : skill.source)}</span>
@@ -177,7 +175,7 @@ function PleiadSkills({ source, place, run }: {
             </div>
             {(skill.source === 'account' || shadowed) && <p className="cx-sub">{t('settings.plugins.accountReach')}</p>}
             <div className="acts">
-              {canEdit && <Button className="btn" onClick={() => void edit(skill)}>{t('settings.plugins.skillEdit')}</Button>}
+              {canEdit && <Button className="btn btn-quiet" onClick={() => void edit(skill)}>{t('settings.plugins.skillEdit')}</Button>}
               {canEdit && <Button className="btn" onClick={() => askDelete(skill)}>{armed === skill.name ? t('settings.plugins.skillDeleteConfirm') : t('settings.plugins.skillDelete')}</Button>}
             </div>
           </div>}
@@ -186,11 +184,9 @@ function PleiadSkills({ source, place, run }: {
       {!rows.length && !draft && <p className="cx-empty">{t('settings.plugins.pleiadSkillsEmpty')}</p>}
       {draft
         ? <SkillForm draft={draft} layer={draft.existing ?? layer} onChange={setDraft} onSubmit={submit} />
-        : <Button className="cx-add" onClick={() => setDraft({ name: '', description: '', body: '', existing: null })}>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>{t('settings.plugins.skillAdd')}
-        </Button>}
+        : <AddButton label={t('settings.plugins.skillAdd')} onClick={() => setDraft({ name: '', description: '', body: '', existing: null })} />}
     </div>}
-  </div>;
+  </SettingSection>;
 }
 
 function SkillForm({ draft, layer, onChange, onSubmit }: {
@@ -208,7 +204,7 @@ function SkillForm({ draft, layer, onChange, onSubmit }: {
   return <form className="cx-card mcp-form" aria-label={title} onSubmit={go}>
     <div className="cx-khead">
       <h5>{title}</h5>
-      <Button className="tbtn" aria-label={t('settings.plugins.close')} title={t('settings.plugins.close')} onClick={() => onChange(null)}>×</Button>
+      <CloseButton onClick={() => onChange(null)} />
     </div>
     <label className="mcp-field">{t('settings.plugins.skillForm.name')}
       <Input className="mono" value={draft.name} autoComplete="off" spellCheck={false} placeholder="daily-report"

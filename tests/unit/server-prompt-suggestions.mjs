@@ -9,6 +9,7 @@ import path from 'node:path';
 import { startServer } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 import * as P from '../../core/protocol.mjs';
+import { currentSettingsPath } from '../../web/frame-routes.mjs';
 import { settingsPages } from '../../web/frame-settings.mjs';
 
 export const name = 'server-prompt-suggestions';
@@ -107,5 +108,5 @@ export default async function (t) {
   }
 
   t.ok('共通設定から入力欄の設定を開ける',
-    settingsPages.some(([page, tab, panel]) => page === 'input' && tab === 'inputTab' && panel === 'inputPanel'));
+    settingsPages.some(([page, tab, panel]) => page === currentSettingsPath(['input'])[0] && tab === 'generalTab' && panel === 'generalPanel'));
 }

@@ -1,6 +1,6 @@
 import '../lib/source-read-guard.cjs';
 // ログインを待っている間の［やめる］（実ブラウザー）:
-//   - 設定のカード: ［ログイン］→ 回る印と「ログインを待っている」・［やめる］（焦点が移る）・ログインの画面を開く／リンクをコピー。
+//   - 設定の行: ［ログイン］→「ログインを待っています」・［ログインの画面を開く］［やめる］（焦点が移る）・リンクをコピー。
 //     ［やめる］は押したらすぐ押せなくなり、2 度押してもやめる命令は 1 回。やめたら一文を出さずに「未ログイン」と［ログイン］へ戻り、焦点も［ログイン］へ
 //   - 時間切れ: 「時間切れになりました（10 分）。」をカードの中に出す（会話には足さない）
 //   - 初回の案内の行: 同じく［やめる］と開く・写す入口。やめたら［ログイン］へ戻る
@@ -62,14 +62,14 @@ async function session(url, { onboarding = false } = {}) {
 }
 const cardState = page => page.evaluate(sel => {
   const c = document.querySelector(sel);
-  const act = c?.querySelector('[data-act="cancel"], [data-conn="cli"] [data-act="login"]');
+  const waiting = Boolean(c?.querySelector('[data-act="cancel"]'));
+  const act = c?.querySelector(waiting ? '[data-act="cancel"]' : '[data-conn="cli"] [data-act="login"]');
   return {
-    state: c?.querySelector('.st.wait, [data-conn="cli"] .mp-ln')?.textContent.trim(),
-    spin: Boolean(c?.querySelector('.st.wait .run')),
+    state: c?.querySelector(waiting ? '[data-part="state"]' : '[data-conn="cli"] .mp-ln')?.textContent.trim(),
     act: act?.textContent.trim(), label: act?.getAttribute('aria-label'), disabled: act?.disabled,
-    focused: Boolean(act && document.activeElement === act),
-    links: [...(c?.querySelectorAll('.auth-links a, .auth-links button') ?? [])].map(x => ({ text: x.textContent.trim(), href: x.getAttribute('href') })),
-    note: c?.querySelector(':scope > .auth-note')?.textContent.trim() ?? null,
+    focused: Boolean(act && document.activeElement?.closest('.agent-card') === c && document.activeElement.dataset.act === act.dataset.act),
+    links: [...(c?.querySelectorAll('[data-act="open-login"], .auth-links a, .auth-links button') ?? [])].map(x => ({ text: x.textContent.trim(), href: x.getAttribute('href') })),
+    note: c?.querySelector('.agent-notes > .auth-note')?.textContent.trim() ?? null,
     live: document.getElementById('authLive')?.textContent ?? '',
   };
 }, card);
@@ -82,12 +82,12 @@ try {
 
   scenes.push(['設定のカード: 待っている間とやめる', await serve({ PLEIAD_FAKE_LOGIN_MS: '60000' }), {}, async page => {
     const before = await cardState(page);
-    check(before.state === '公式 · ⚠ ログインしていません' && before.act === 'ログインする', 'はじめは「未ログイン」と［ログイン］', before);
-    await page.locator(`${card} [data-act="login"]`).focus();
+    check(before.state === 'ログインしていません' && before.act === 'ログイン', 'はじめは「未ログイン」と［ログイン］', before);
+    await page.locator(`${card} [data-conn="cli"] [data-act="login"]`).focus();
     await page.keyboard.press('Enter');
     await page.waitForFunction(sel => document.querySelector(`${sel} .auth-links`), card, { timeout: 10000 });
     const pend = await cardState(page);
-    check(pend.state === 'ログインを待っている' && pend.spin, '待っている間は回る印と「ログインを待っている」', pend);
+    check(pend.state === 'ログインを待っています', '待っている間は「ログインを待っています」', pend);
     check(pend.act === 'やめる' && pend.label === 'Fake (test) のログインをやめる' && pend.disabled === false, '［ログイン］の場所に［やめる］（読み上げの名前にエージェント名）', pend);
     check(pend.focused, '焦点は［やめる］へ移る', pend);
     check(pend.links.length === 2 && pend.links[0].text === 'ログインの画面を開く' && pend.links[0].href === 'https://example.invalid/login' && pend.links[1].text === 'リンクをコピー',
@@ -104,10 +104,10 @@ try {
       return { disabled };
     }, card);
     check(pressed.disabled, '［やめる］は押したらすぐ押せなくなる', pressed);
-    await page.waitForFunction(sel => document.querySelector(`${sel} [data-act="login"]`)?.textContent.trim() === 'ログインする', card, { timeout: 10000 });
+    await page.waitForFunction(sel => document.querySelector(`${sel} [data-conn="cli"] [data-act="login"]`)?.textContent.trim() === 'ログイン', card, { timeout: 10000 });
     await page.waitForTimeout(400);
     const after = await cardState(page);
-    check(after.state === '公式 · ⚠ ログインしていません' && after.act === 'ログインする' && !after.links.length, 'やめると「未ログイン」と［ログイン］に戻り、入口は消える', after);
+    check(after.state === 'ログインしていません' && after.act === 'ログイン' && !after.links.length, 'やめると「未ログイン」と［ログイン］に戻り、入口は消える', after);
     check(after.note === null, 'やめたときは一文を出さない', after.note);
     check(after.focused, '焦点は［ログイン］へ戻る', after);
     const sent = await page.evaluate(() => window.__commands.filter(c => c === 'authCancel').length);
@@ -115,26 +115,26 @@ try {
     check(!(await sysLines(page)).some(x => /やめ|キャンセル|失敗|できません/.test(x)), 'やめたことを会話に書かない', await sysLines(page));
 
     // もう一度始められる
-    await page.locator(`${card} [data-act="login"]`).focus();
+    await page.locator(`${card} [data-conn="cli"] [data-act="login"]`).focus();
     await page.keyboard.press('Enter');
     await page.waitForFunction(sel => document.querySelector(`${sel} [data-act="cancel"]`)?.textContent.trim() === 'やめる', card, { timeout: 10000 });
     check(true, 'やめた後はすぐ次のログインを始められる');
     await page.locator(`${card} [data-act="cancel"]`).click();
-    await page.waitForFunction(sel => document.querySelector(`${sel} [data-act="login"]`)?.textContent.trim() === 'ログインする', card, { timeout: 10000 });
+    await page.waitForFunction(sel => document.querySelector(`${sel} [data-conn="cli"] [data-act="login"]`)?.textContent.trim() === 'ログイン', card, { timeout: 10000 });
   }]);
 
   scenes.push(['設定のカード: 時間切れ', await serve({ PLEIAD_FAKE_LOGIN_MS: '1500', PLEIAD_FAKE_LOGIN_FAIL: 'timeout' }), {}, async page => {
-    await page.locator(`${card} [data-act="login"]`).focus();
+    await page.locator(`${card} [data-conn="cli"] [data-act="login"]`).focus();
     await page.keyboard.press('Enter');
-    await page.waitForFunction(sel => document.querySelector(`${sel} > .auth-note`), card, { timeout: 15000 });
+    await page.waitForFunction(sel => document.querySelector(`${sel} .agent-notes > .auth-note`), card, { timeout: 15000 });
     await page.waitForTimeout(400);
     const st = await cardState(page);
     check(st.note === '時間切れになりました（10 分）。', '時間切れの一文をカードの中に出す', st);
-    check(st.state === '公式 · ⚠ ログインしていません' && st.act === 'ログインする', '時間切れの後は［ログイン］でやり直せる', st);
+    check(st.state === 'ログインしていません' && st.act === 'ログイン', '時間切れの後は［ログイン］でやり直せる', st);
     check(st.live.includes('時間切れになりました（10 分）。'), '時間切れも読み上げる', st.live);
     check(!(await sysLines(page)).some(x => x.includes('時間切れ') || x.includes('timed out')), '時間切れを会話には足さない', await sysLines(page));
     // やり直すと一文は消える
-    await page.locator(`${card} [data-act="login"]`).focus();
+    await page.locator(`${card} [data-conn="cli"] [data-act="login"]`).focus();
     await page.keyboard.press('Enter');
     await page.waitForFunction(sel => document.querySelector(`${sel} [data-act="cancel"]`)?.textContent.trim() === 'やめる', card, { timeout: 10000 });
     check((await cardState(page)).note === null, 'やり直すと時間切れの一文は消える');

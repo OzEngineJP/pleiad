@@ -13,6 +13,7 @@ import { createSessionSettings } from '../../web/ui/data/session-settings.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
 import { createHostConnections } from '../../web/host-connection.mjs';
 import { createStoppedCloudAccess } from '../../web/stopped-cloud-read.mjs';
+import { stoppedSettingKey } from '../../web/stopped-settings-key.mjs';
 import { STOPPED_CLOUD_AGENTS } from '../../web/stopped-agents.generated.mjs';
 import { createHostAccounts } from '../../web/host-accounts.mjs';
 import { endpointOf } from '../../web/agent-connections.mjs';
@@ -614,11 +615,12 @@ async function mainControlsOnRemoteHost(t) {
       connect() { requests.push('connect'); },
       async request(name) { requests.push(name); },
     };
-    // 手元の PC から別のホストを選ぶ画面。ブラウザー版だけが読む停止中の設定は、実際の PC 版と同じく読まない。
-    const stoppedRead = createStoppedCloudAccess({
-      savedSettings: () => false,
-      read: async (_, kind) => { requests.push(kind); },
-    });
+    // 設定の保存値を写しから読むのはブラウザー版だけ（web/client-wire/hosts.mjs の savedSettings）。先に PC 版で確かめる
+    let savedSettings = false;
+    const stoppedRead = createStoppedCloudAccess({ savedSettings: () => savedSettings, read: async (hostId, kind) => {
+      requests.push(savedSettings ? `${kind}:${hostId}` : kind);
+      return { state: 'ready', entries: { [stoppedSettingKey('agents.models', { backend: STOPPED_CLOUD_AGENTS[0].id })]: { result: { saved: { label: 'Saved model' } } } } };
+    } });
     const stopped = createHostConnections({ plus, local: plus, stoppedRead });
     const previous = { ...hostConnections };
     hostConnections.hostConnection = id => id === 'hostownzzzzzzzzzzzzl56od73' ? previous.hostConnection(id) : stopped.hostConnection(id);
@@ -672,6 +674,25 @@ async function mainControlsOnRemoteHost(t) {
     await Promise.all([starting, cached.startCloud()]);
     t.ok('同じ欄の起動操作を続けて呼んでも起動は一度だけ', requests.join() === 'wake,wake');
     t.ok('起動に失敗したらもう一度起動できる', typeof mounted.get().startCloud === 'function');
+    savedSettings = true;
+    requests.length = 0;
+    hostAgents.forget(cloud);
+    plus.status = { state: hostBState, freshCloud: true, host: { id: 'cloud:new', kind: 'cloud' } };
+    controls.presetDraftHost('cloud:new');
+    await controls.syncTopbar({ list: false });
+    mounted.get();
+    await settle();
+    t.ok('ブラウザー版でも、作成前のクラウドの保存値は読みに行かない', !requests.length && !wakes.length, JSON.stringify(requests));
+    plus.status = { state: hostBState, host: { id: cloud, kind: 'cloud' } };
+    controls.presetDraftHost(cloud);
+    for (let i = 0; i < 3; i++) {
+      await controls.syncTopbar({ list: false });
+      mounted.get();
+      await settle();
+    }
+    t.ok('ブラウザー版は、止まっているクラウドのモデルを写しから出す', mounted.get().models.saved?.label === 'Saved model', JSON.stringify(mounted.get().models));
+    t.ok('写しのモデルが出ている間も、普段の欄から起動できる', !mounted.get().cloudStopped && typeof mounted.get().startCloud === 'function');
+    t.ok('写しはそのクラウドの 1 回だけ読み、起動も接続もしない', requests.join() === `settings:${cloud}` && !wakes.length, JSON.stringify(requests));
     Object.assign(hostConnections, previous);
     stoppedRouter = null;
     ports.loadVocab = loadVocab;

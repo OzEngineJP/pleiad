@@ -822,10 +822,10 @@ export function mountClientChannels(ports) {
     agentView: (id) => { const b = state.backends.find((x) => x.id === id); return b ? agentRows.condensed(rowAgent(b)) : null; },
     recentCwds: (rows) => cwdOptions(rows),   // チャンネルの設定の作業フォルダーの「最近」（入力欄の作業フォルダーと同じ一覧。rows はほかのホストの会話の行）
     onUsage: (fn) => usageSource.onResult(fn),
-    openSharing: ports.plusBrowser || remoteBridge(globalThis) ? undefined : () => ports.settingsConnection.openSettings('sharing'),
+    openSharing: ports.plusBrowser || remoteBridge(globalThis) ? undefined : () => ports.settingsConnection.openSettings('remote', ['share']),
     openReplySettings: () => ports.settingsConnection.openSettings('voice', ['reply']),
-    openUsage: () => { void ports.settingsConnection.openSettings('setup', ['usage']); },
-    // bot の記憶欄の「自動整理: …」から、全 bot 共通の 設定 › bot へ
+    openUsage: () => { void ports.settingsConnection.openSettings('connections', ['usage']); },
+    // bot の記憶欄の「自動整理: …」から、全 bot 共通の設定（設定 › 一般）へ
     openMemory: () => openMemorySettings(),
     // bot のページの記憶の欄（その bot があるホスト全体の整理）。手元の bot は memoryOps、ほかのホストの bot は memoryOpsFor
     memoryOps: createMemoryPageOperations({ request: (op, args) => transport.request(op, args), subscribe: transport.subscribe }, botEnablement),

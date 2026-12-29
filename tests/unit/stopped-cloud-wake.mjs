@@ -1,7 +1,7 @@
 // 止まったクラウドへの、人が押した操作（各 op の whenStopped どおり）の振り分けの試験。
 //   - 起こす操作（反応・bot の設定・ToDo・添付など）: 止まっていれば 1 回起こして、起きてから届ける。起きなければ届けずに cloud-stopped
 //   - 使えない操作（検索・通知の数など）: 起こさず、画面に出す文言の鍵（messageKey）つきで失敗する。黙って握りつぶさない
-//   - 読める操作: 起こさない（stopped-read）
+//   - 読める操作: 起こさない（stopped-read）。設定の値は、保存した答えが無ければ文言つきで失敗する
 //   - 起こす扱いでも読むだけの操作: つなぎ直し中の読み直しと、人が何もしていない時の読み直しは起こさない（書き込み・送信は起こす）
 //   - 添付の保存・プレビュー（HTTP）: 人が押したときだけ起こす。自動の表示（画像のインライン）は起こさない
 import { createStoppedCloudAccess } from '../../web/stopped-cloud-read.mjs';
@@ -138,10 +138,13 @@ export default async function (t) {
     for (const [op] of kinds('read')) {
       const s = setup({ wakes: true });
       const error = await fail(s.router.requestHost('invoke', { hostId: 'cloudzzzzzzzzzzzzzzsuqzjlw', op, args: { channelId: 'c1' } }));
-      if (!(s.woke === 0 && s.sent.length === 0 && (error === null || error.code !== 'stopped-unavailable'))) bad.push(op);
+      // 一覧の読み以外は設定のまとめ読みから引く。この試験の読み手は答えを持たないので、文言の鍵つきで失敗する
+      const listed = /^(channels|bots|rows|statuses)\.|^agents\.list$/.test(op);
+      const noValue = error?.code === 'stopped-unavailable' && error.state === 'cloud-stopped' && Boolean(error.messageKey);
+      if (!(s.woke === 0 && s.sent.length === 0 && (listed ? error === null || error.code !== 'stopped-unavailable' : noValue))) bad.push(op);
       s.hosts.closeAll();
     }
-    t.ok(`読める操作 ${kinds('read').length} 個: 起こさない・使えない失敗にもしない`, bad.length === 0, bad.slice(0, 8).join(' '));
+    t.ok(`読める操作 ${kinds('read').length} 個: 起こさない（一覧は読め、保存した値の無い設定は文言つきで失敗する）`, bad.length === 0, bad.slice(0, 8).join(' '));
   }
 
   // ---- 添付（命令）: 始めは人が押したときなので起こす。続きは始めを受けたホストへ（起きた後）

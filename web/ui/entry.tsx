@@ -132,7 +132,7 @@ import { FileTreeRow, type FileTreeRowProps } from './side-tools/FileTreeRow';
 import { createSidebarViewport as configureSidebarViewport } from './SidebarViewport';
 import { AppFrame, type AppFrameProps } from './frame/AppFrame';
 import { provideNavHistory, type NavHistoryStore } from './frame/nav-history-hub';
-import { desktopSettingsEntries, type DesktopSettingsSources } from './frame/desktopSettings';
+import { desktopSettingsEntries, watchSettingTabs, type DesktopSettingsSources } from './frame/desktopSettings';
 import type { FrameArea, FrameState, SettingsEntry, Translate } from './frame/types';
 import { createCheckingHost, mountPlusEntrance as mountEntrance, PlusEntrance } from './frame/PlusEntrance';
 import { plusSettingsEntries, type PlusSettingsContract, type PlusSettingsHandlers } from './frame/PlusSettingsEntry';
@@ -939,12 +939,12 @@ export function registerDesktopSettings(sources: DesktopSettingsSources) {
     ...(plus.source.avatar && { avatar: plus.source.avatar }),
   } : undefined;
   if (store && actions) store.setState(({ frame }) => ({ frame: { ...frame, accountActions: actions } }));
-  // 共有の項目は、読んだ中身（PC か、組織のクラウドか）で出す・出さないが決まる。中身が変わったら左の列を描き直す
-  const stopSharing = store && sources.sharing?.subscribe(() =>
+  // 読んだ中身で出す・出さないが決まるタブがある。変わったら左の列とタブを描き直す
+  const stopTabs = store && watchSettingTabs(sources, () =>
     store.setState(({ frame }) => ({ frame: { ...frame, settings: [...frame.settings] } })));
   // 登録したものだけを戻す（あとから別の登録が差し替えていれば、それは残す）
   return () => {
-    if (stopSharing) stopSharing();
+    if (stopTabs) stopTabs();
     store?.setState(({ frame }) => ({
       frame: {
         ...frame,
@@ -964,7 +964,7 @@ function plusEntrance(store: Store) {
   return {
     billing: () => {
       const sections = frame().plusSections;
-      if (sections) void sections('billing', 'personal').catch(() => openExternalLink(sectionUrls.billing));
+      if (sections) void sections('payment', 'personal').catch(() => openExternalLink(sectionUrls.billing));
       else openExternalLink(sectionUrls.billing);
     },
   };

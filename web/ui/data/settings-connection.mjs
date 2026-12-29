@@ -1,3 +1,4 @@
+import { createStoppedSettings } from './stopped-settings.mjs';
 import { gateKind, usableReport } from '../../agent-usable.mjs';
 import { blockedPreviewOrigins, onBlockedPreviewOrigins } from '../../preview-confirm.mjs';
 import { createSettingsOperations } from '../../settings-operations.mjs';
@@ -15,15 +16,21 @@ const eventTypes = new Set([
  * @param {{
  *   transport: Pick<ReturnType<typeof import('../../transport.mjs').createTransport>, 'request' | 'subscribe'>,
  *   accounts: ReturnType<typeof import('../../session-store.mjs').createSessionStore>['connections'],
+ *   cloud?: { current: Function, settle: Function, subscribe: Function } | null,
  *   navigate: (route: import('../frame/types').AppRoute) => void | Promise<unknown>,
  * }} options
  */
-export function createSettingsConnection({ transport, accounts, navigate }) {
-  const operations = createSettingsOperations(transport.request);
+export function createSettingsConnection({ transport, accounts, navigate, cloud = null }) {
+  const stopped = cloud && createStoppedSettings({ ...cloud, send: transport.request });
+  const off = stopped && cloud.subscribe(stopped.sync);
+  const requestFor = section => stopped?.forSection(section) ?? transport.request;
+  const operations = createSettingsOperations(requestFor(''));
+  const notifications = createSettingsOperations(requestFor('notify'));
   /** @type {Set<(event: any, generation: number) => void>} */
   const listeners = new Set();
   const unsubscribe = transport.subscribe((frame, generation) => {
     if (frame.kind === 'ready') {
+      stopped?.sync();
       accounts.claude.invalidate();
       accounts.accounts.invalidate();
       accounts.endpoints.invalidate();
@@ -38,9 +45,17 @@ export function createSettingsConnection({ transport, accounts, navigate }) {
   });
 
   return {
-    operations,
-    openSettings(page = 'setup', path = []) {
-      return navigate({ area: 'settings', path: [page, ...path] });
+    stopped, requestFor,
+    operations: stopped ? {
+      ...operations,
+      notificationStatus: notifications.notificationStatus,
+      setPcNotifications: notifications.setPcNotifications,
+      setDeviceNotifications: notifications.setDeviceNotifications,
+      setPreference: (key, value) => requestFor(key === 'locale' ? 'appearance' : 'input')('setPref', { key, value }),
+    } : operations,
+    /** 設定のページを開く。page は 'ページ' か 'ページ/タブ'、path はその後ろの道筋（エージェントの ID など） */
+    openSettings(page = 'connections', path = []) {
+      return navigate({ area: 'settings', path: [...page.split('/'), ...path] });
     },
     listClaudeAccounts: (options = {}) => accounts.claude.get(CLAUDE_ACCOUNTS_KEY, options),
     listAgentAccounts: (backend, options = {}) => accounts.accounts.get(backend, options),
@@ -56,13 +71,15 @@ export function createSettingsConnection({ transport, accounts, navigate }) {
     },
     blockedPreviewOrigins,
     onBlockedPreviewOrigins,
-    openPreviewSettings: () => navigate({ area: 'settings', path: ['browser', 'confirmation'] }),
+    openPreviewSettings: () => navigate({ area: 'settings', path: ['access', 'browser', 'confirmation'] }),
     /** @param {(event: any, generation: number) => void} listener */
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
     dispose() {
+      stopped?.dispose();
+      off?.();
       unsubscribe();
       listeners.clear();
     },

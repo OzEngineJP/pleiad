@@ -100,7 +100,7 @@ test('最初の案内の変更からログインと自分のサーバーを選�
   const { location, update } = open(state());
   const row = render(<FirstLocation location={location} />).container;
   expect(row.textContent).toContain('この PC');
-  press('変更', within(row));
+  press('変更…', within(row));
   const dialog = within(screen.getByRole('dialog'));
   expect(dialog.getByText('自分のサーバー')).toBeTruthy();
   fireEvent.click(dialog.getByText('Pleiad Plus'));
@@ -126,7 +126,7 @@ test('ブラウザーでは設定と隅に期限を出し、移行や変更は�
   const { update } = open(state({ device: 'browser', current: { kind: 'plus' },
     account: { login: 'in', plan: 'grace', readableUntil: '2027-01-11' } }));
   expect(settings().getByText('Pleiad Plus')).toBeTruthy();
-  expect(settings().queryByText('変更')).toBeNull();
+  expect(settings().queryByText('変更…')).toBeNull();
   expect(within(corner()).getByRole('status').textContent).toContain('1月11日まで読めます');
   expect(screen.queryByText('移行')).toBeNull();
   expect(screen.getByText('書き出す')).toBeTruthy();
@@ -416,7 +416,7 @@ test('移行中に開き直して失敗を知り、もう一度を押す', async
 
 test('Plus の設定からこの PC に戻す', async () => {
   const { invoke } = await fromHost(state({ current: { kind: 'plus' } }));
-  press('変更');
+  press('変更…');
   fireEvent.click(screen.getByRole('radio', { name: /^この PC/ }));
   press('次へ');
   await act(async () => { press('移行する'); });
@@ -576,7 +576,7 @@ test('まとめる先のサーバーが古ければ、［まとめる］の代�
 
 test('この PC に戻す時は、一覧から外れる件数を、契約の終了後はクラウドの件数も出す', () => {
   const { actions, update } = open(state({ account: PLUS, current: { kind: 'plus', otherHostSessions: 12, cloudSessions: 8 } }));
-  press('変更');
+  press('変更…');
   fireEvent.click(screen.getByRole('radio', { name: /^この PC/ }));
   press('次へ');
   expect(screen.getByRole('dialog', { name: 'この PC に移行' })).toBeTruthy();
@@ -593,7 +593,7 @@ test('この PC に戻す時は、一覧から外れる件数を、契約の終�
 
 test('保存先は 1 組のラジオで選び、ログインが済むと確認へ進む', () => {
   const { actions, update } = open(state());
-  press('変更');
+  press('変更…');
   const pc = screen.getByRole('radio', { name: /^この PC/ });
   expect(pc).toHaveProperty('checked', true);
   expect(screen.getByRole('button', { name: '次へ' })).toHaveProperty('disabled', true);
@@ -612,7 +612,7 @@ test('保存先は 1 組のラジオで選び、ログインが済むと確認�
 
 test('自分のサーバーは URL と登録コードでつなぎ、失敗した理由をその場に出す', () => {
   const { actions, update } = open(state());
-  press('変更');
+  press('変更…');
   fireEvent.click(screen.getByRole('radio', { name: /^自分のサーバー/ }));
   const connect = () => screen.getByRole('button', { name: '接続' });
   expect(connect()).toHaveProperty('disabled', true);
@@ -712,7 +712,7 @@ test('設定には、今の保存先と、PC ごとの未移行のデータを�
     left: [left('this', 'this-pc', { stoppedBots: 1 }), left('mac', 'pc', { name: 'MacBook' }), left('old', 'pc', { name: '経理のノート', online: false })],
   }));
   const text = screen.getByRole('region', { name: '設定' }).textContent;
-  for (const part of ['会話 128・ページ 24', '未移行のデータ', '会話 18・ページ 3 · bot 停止中', '会話 18・ページ 3 · オンライン', '次に接続したときに追加できます']) expect(text).toContain(part);
+  for (const part of ['会話 128・ページ 24', 'まだ移していないデータ', '会話 18・ページ 3 · bot 停止中', '会話 18・ページ 3 · オンライン', '次に接続したときに追加できます']) expect(text).toContain(part);
   press('経理のノートを外す', settings());
   expect(screen.getByText('この一覧から外します。経理のノートの中のデータは消えません。')).toBeTruthy();
   press('外す', within(screen.getByRole('dialog')));
@@ -733,13 +733,29 @@ test('契約が終わった・停止された Plus は、開けない行と次�
   expect(actions.openLink).toHaveBeenLastCalledWith('support');
 });
 
-test('以前の保存先は、メニューから元に戻すか、確かめてから消す', async () => {
+// 狭い画面の ⋮。広い画面の見た目の決まりでは隠れているので、隠れたままのボタンを押す
+const pressPreviousMenu = () => fireEvent.click(screen.getByLabelText('以前の保存先の操作'));
+
+test('以前の保存先は、行のボタンから元に戻すか、確かめてから消す', () => {
   const { actions } = open(state({ account: PLUS, current: { kind: 'plus' }, previous: previous('this-pc') }));
-  press('以前の保存先の操作');
+  expect(screen.queryByRole('button', { name: '以前の保存先の操作' })).toBeNull();
+  press('元に戻す', settings());
+  expect(screen.getByRole('dialog', { name: 'この PC に移行' })).toBeTruthy();
+  press('閉じる', within(screen.getByRole('dialog')));
+  press('削除', settings());
+  expect(screen.getByRole('dialog', { name: '以前の保存先を削除' }).textContent).toContain('チャットとスレッドの中身は消えません');
+  expect(actions.deletePrevious).not.toHaveBeenCalled();
+  press('削除', within(screen.getByRole('dialog')));
+  expect(actions.deletePrevious).toHaveBeenCalledTimes(1);
+});
+
+test('狭い画面の以前の保存先は、メニューから元に戻すか、確かめてから消す', async () => {
+  const { actions } = open(state({ account: PLUS, current: { kind: 'plus' }, previous: previous('this-pc') }));
+  pressPreviousMenu();
   fireEvent.click(await screen.findByRole('menuitem', { name: '元に戻す' }));
   expect(screen.getByRole('dialog', { name: 'この PC に移行' })).toBeTruthy();
   press('閉じる', within(screen.getByRole('dialog')));
-  press('以前の保存先の操作');
+  pressPreviousMenu();
   fireEvent.click(await screen.findByRole('menuitem', { name: '削除' }));
   expect(screen.getByRole('dialog', { name: '以前の保存先を削除' }).textContent).toContain('チャットとスレッドの中身は消えません');
   press('削除', within(screen.getByRole('dialog')));
@@ -748,7 +764,9 @@ test('以前の保存先は、メニューから元に戻すか、確かめて�
 
 test('契約が終わって読むだけの Plus にある以前の保存先は、理由を出して消せなくする', async () => {
   const { actions, update } = open(state({ account: { login: 'in', plan: 'grace', readableUntil: '2027-01-11' }, previous: previous('plus') }));
-  press('以前の保存先の操作');
+  expect((settings().getByRole('button', { name: '削除' }) as HTMLButtonElement).disabled).toBe(true);
+  expect(settings().getByText(/契約が終わっています/)).toBeTruthy();
+  pressPreviousMenu();
   const item = await screen.findByRole('menuitem', { name: /削除/ });
   expect((item as HTMLButtonElement).disabled).toBe(true);
   expect(item.textContent).toContain('契約が終わっています');
@@ -817,8 +835,8 @@ test('状態が届くまでは、本物と同じ行の骨組みだけを出す',
   await waitFor(() => expect(settings().getByRole('status')).toBeTruthy());
   const row = () => screen.getByRole('region', { name: '設定' }).querySelector('.setting-row')!;
   expect(row().querySelectorAll('.history-line')).toHaveLength(3);
-  expect(settings().getByRole('button', { name: '変更' })).toHaveProperty('disabled', true);
+  expect(settings().getByRole('button', { name: '変更…' })).toHaveProperty('disabled', true);
   act(() => location.update(state()));
   expect(row().querySelectorAll('.history-line')).toHaveLength(0);
-  expect(settings().getByRole('button', { name: '変更' })).toHaveProperty('disabled', false);
+  expect(settings().getByRole('button', { name: '変更…' })).toHaveProperty('disabled', false);
 });

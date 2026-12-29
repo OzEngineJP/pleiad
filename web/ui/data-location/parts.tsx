@@ -5,7 +5,7 @@ import { Button } from '../components/Button';
 import { Glyph } from '../components/Glyph';
 import { DeviceIcon } from '../frame/settings/DeviceIcon';
 import { GearIcon, PagesIcon, SettingsIcon } from '../frame/icons';
-import { formatJaSpacing } from '../patterns/SettingRow';
+import { formatJaSpacing } from '../patterns/jaSpacing';
 import type { DataLocation } from './location';
 import type { Contents, DataLocationState, Place } from './model';
 
@@ -54,7 +54,7 @@ export function ContentIcon({ name }: { name: keyof Contents | 'cloud' | 'settin
   switch (name) {
     case 'sessions': return <Glyph markup={replyIcon} />;
     case 'channels': return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d={HASH_PATH} /></svg>;
-    case 'bots': return <SettingsIcon name="setup" />;
+    case 'bots': return <SettingsIcon name="connections" />;
     case 'pages': return <PagesIcon />;
     case 'cloud': return <Glyph markup={cloudIcon} />;
     case 'settings': return <GearIcon />;
@@ -64,7 +64,7 @@ export function ContentIcon({ name }: { name: keyof Contents | 'cloud' | 'settin
 /** ［今すぐ確かめる］。確かめている間は押せない */
 export function CheckButton({ location, state }: { location: DataLocation; state: DataLocationState }) {
   const checking = state.current.link === 'checking';
-  return <Button className="btn" disabled={checking} onClick={() => location.actions.check()}>
+  return <Button className="btn btn-quiet" disabled={checking} onClick={() => location.actions.check()}>
     {checking ? t('dataLocation.action.checking') : t('dataLocation.action.check')}
   </Button>;
 }

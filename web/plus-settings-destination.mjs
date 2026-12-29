@@ -27,10 +27,13 @@ export function plusSettingsNavigation(session) {
  * Resolve the settings pages served by Plus (organization, billing, storage) and their permitted return URL.
  * Storage is not billing: it needs no billing contract, and it opens the workspace the screen is in (or the one named by tenantId).
  * @param {ReturnType<import('./transport.mjs').createPlusBrowserTransport>} app
- * @param {'organization' | 'billing' | 'storage'} section
- * @param {{ origin: string, kind?: 'personal' | 'organization', tenantId?: string, theme?: string, pageId?: string, viewId?: string, fetch?: typeof fetch }} options
+ * 'payment' is the billing page opened on its payment tab (tab=pay; a Plus that has no such tab ignores it).
+ * tab names the section of the organization settings to open (the entrance drops it when Plus does not know it).
+ * @param {'organization' | 'billing' | 'payment' | 'storage'} wanted
+ * @param {{ origin: string, kind?: 'personal' | 'organization', tenantId?: string, theme?: string, pageId?: string, viewId?: string, tab?: string, fetch?: typeof fetch }} options
  */
-export async function plusSettingsDestination(app, section, { origin, kind, tenantId, theme, pageId, viewId, fetch: send = globalThis.fetch.bind(globalThis) }) {
+export async function plusSettingsDestination(app, wanted, { origin, kind, tenantId, theme, pageId, viewId, tab, fetch: send = globalThis.fetch.bind(globalThis) }) {
+  const section = wanted === 'payment' ? 'billing' : wanted;
   if (section !== 'organization' && section !== 'billing' && section !== 'storage') throw new TypeError('Invalid Plus setting');
   const session = await app.loadSession();
   const { manifest, account, tenant } = session;
@@ -64,5 +67,7 @@ export async function plusSettingsDestination(app, section, { origin, kind, tena
   destination.searchParams.set('return', returnTo.pathname + returnTo.search);
   if (navigation.theme === 'light' || navigation.theme === 'dark') destination.searchParams.set('theme', navigation.theme);
   else destination.searchParams.delete('theme');
+  if (wanted === 'payment') destination.searchParams.set('tab', 'pay');
+  else if (section === 'organization' && tab) destination.searchParams.set('tab', tab);
   return destination.href;
 }

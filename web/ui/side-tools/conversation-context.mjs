@@ -33,7 +33,7 @@ export function createConversationCompaction(dependencies) {
     historyActions.compact(state.current).catch(showCompactionError);
   }
 
-  function openAutoCompactionSettings() { closeMeterPop(); dependencies.onboarding.open('autoCompaction'); }
+  function openAutoCompactionSettings() { closeMeterPop(); dependencies.onboarding.open('chat'); }
 
   function bindCompactionMenu() {
     bindContextMenu();

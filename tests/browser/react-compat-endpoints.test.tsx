@@ -280,8 +280,8 @@ test('the panel renders nothing while closed and one card per compat endpoint of
   expect(panel.tagName).toBe('SECTION');
   expect(panel.classList.contains('mp-panel')).toBe(true);
   expect(panel.querySelectorAll('.mp-card.mp-acct.cc[data-endpoint]')).toHaveLength(1);
-  expect(card().querySelector('.mp-ln.warn')).not.toBeNull();
-  expect(card().querySelector('.mp-ln.warn')?.textContent).toMatch(/^conn\.compatLine$|openrouter\.ai/);
+  expect(card().querySelector('.mp-ln > .warn')?.textContent).toBe('compat.check.failed');
+  expect(card().querySelector('.mp-ln')?.textContent).toContain('openrouter.ai');
   expect(panel.querySelector('p.mp-state[role=status]')).not.toBeNull();
   await act(async () => { e.store.close(); });
   expect(document.querySelector('#compatEndpointsPanel')).toBeNull();
@@ -350,7 +350,7 @@ test('adding: the steps row, the name and URL fields, the check cost line, and t
   expect(stage.textContent).toContain(t('apiKeys.endpoint.registered'));
   expect(stage.querySelector('.ak-radio small')?.textContent).toContain(t('apiKeys.endpoint.usedBy', { count: 1 }));
   await act(async () => { fireEvent.click(stage.querySelector('.ak-radio small .ak-link')!); });
-  expect(e.openPage).toHaveBeenCalledWith('apiKeys');
+  expect(e.openPage).toHaveBeenCalledWith('secrets');
 });
 
 test('with one registered key the label names it and there is no picker; "own key" shows a hidden input that returns focus and starts a check from the typed key', async () => {
@@ -464,7 +464,7 @@ test('a key stored without encryption shows the warning with the way to fix it',
   const warn = document.querySelector('.ak-warn') as HTMLElement;
   expect(warn.textContent).toContain(t('apiKeys.notEncrypted'));
   await act(async () => { fireEvent.click(within(warn).getByRole('button', { name: t('apiKeys.howToFix') })); });
-  expect(e.openPage).toHaveBeenCalledWith('apiKeys');
+  expect(e.openPage).toHaveBeenCalledWith('secrets');
 });
 
 test('startAdd on an open panel puts focus in the name field; Codex shows the default model and the context fields after a check', async () => {

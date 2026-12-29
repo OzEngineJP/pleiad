@@ -67,7 +67,7 @@ const scopeText = (s) => (!s ? null : s === 'all' ? 'all' : s.folders.join(', ')
 
 export const secretOps = [
   defineOp({
-    whenStopped: 'unavailable',
+    whenStopped: 'read',
     id: 'secrets.list',
     summary: 'agent:ops.secrets.list.summary',
     risk: 'read',

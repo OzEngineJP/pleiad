@@ -9,8 +9,7 @@ import { UpdateSettings } from '../../web/ui/frame/settings/UpdateSettings';
 import { createUpdateSettings } from '../../web/ui/data/update-settings.mjs';
 import { inputPrefs } from '../../web/composer/input-prefs.mjs';
 import { GeneralSettings } from '../../web/ui/frame/settings/GeneralSettings';
-import { settingsGroups } from '../../web/frame-settings.mjs';
-import { desktopSettingsEntries } from '../../web/ui/frame/desktopSettings';
+import { MemorySettings } from '../../web/ui/frame/settings/MemorySettings';
 
 // 実物の日本語辞書で引く。無い鍵は例外にして、鍵のまま画面に出る不具合を見逃さない
 type Dictionary = { [key: string]: Dictionary | string };
@@ -42,18 +41,27 @@ test('voice settings name every field in words and link to the model license', a
     onChange: () => () => {},
   };
   render(<VoiceSettings source={source} t={translate} />);
-  const language = await screen.findByRole('combobox', { name: '聞き取りと読み上げの言語' });
-  expect(screen.queryByRole('combobox', { name: '読み上げ' })).toBeNull();
+  const language = await screen.findByRole('combobox', { name: '言語' });
+  expect(screen.queryByRole('combobox', { name: '読み上げの品質' })).toBeNull();
   const voice = screen.getByRole('combobox', { name: '声' });
   const license = screen.getByRole('link', { name: '利用制限（Attachment A）' });
   expect(license.getAttribute('href')).toContain('/LICENSE#');
-  expect(screen.getByRole('switch', { name: '終わった通話をページに残す' })).toBeDefined();
+  expect(screen.getByRole('switch', { name: '通話の記録を残す' })).toBeDefined();
   expect(document.body.textContent).not.toMatch(/voice\.settings\./);
   expect(screen.queryByText(/製品で決めた動き/)).toBeNull();
   fireEvent.change(voice, { target: { value: 'F1' } });
   await waitFor(() => expect(save).toHaveBeenCalledWith({ ttsVoice: 'F1' }));
   fireEvent.change(language, { target: { value: 'en' } });
   await waitFor(() => expect(save).toHaveBeenCalledWith({ language: 'en' }));
+});
+
+test('shows both downloads before selecting high quality playback', async () => {
+  const read = async () => ({ settings: normalizeVoiceSettings({}), tts: {
+    supported: true, phase: 'idle', preparing: false, downloadBytes: 2300000000, fallbackBytes: 120500000,
+  } });
+  render(<VoiceSettings source={{ keys, unavailable: undefined, read, save: vi.fn(), onChange: () => () => {} }} t={translate} />);
+  expect(await screen.findByRole('option', { name: '高い（初回 約 2.3 GB）' })).toBeDefined();
+  expect(screen.getByText(/代読用.*121 MB/)).toBeDefined();
 });
 
 test('voice settings offer the cloud call voices and save them apart from the PC voice', async () => {
@@ -77,11 +85,11 @@ test('voice settings allow switching back to Supertonic when the GPU becomes una
   const read = async () => ({ settings, tts: { supported: false, phase: 'idle', preparing: false } });
   render(<VoiceSettings source={{ keys, unavailable: undefined, read, save, onChange: () => () => {} }} t={translate} />);
   expect((await screen.findByRole('alert')).textContent).toContain('対応する GPU が見つかりません');
-  const engine = screen.getByRole('combobox', { name: '読み上げ' });
+  const engine = screen.getByRole('combobox', { name: '読み上げの品質' });
   fireEvent.change(engine, { target: { value: 'supertone/supertonic-3' } });
   expect(save).toHaveBeenCalledWith({ ttsModel: 'supertone/supertonic-3' });
   await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
-  expect(screen.queryByRole('combobox', { name: '読み上げ' })).toBeNull();
+  expect(screen.queryByRole('combobox', { name: '読み上げの品質' })).toBeNull();
 });
 
 test('voice settings poll during preparation and retry only on request', async () => {
@@ -95,7 +103,7 @@ test('voice settings poll during preparation and retry only on request', async (
     tts: { supported: true, phase: 'downloading', reason: '', preparing: true, percent: 42 } });
   render(<VoiceSettings source={{ keys, unavailable: undefined, read, save, onChange: () => () => {} }} t={translate} />);
   expect(await screen.findByText(/取り込み中 42%/)).toBeDefined();
-  expect(screen.getByRole('combobox', { name: '読み上げ' })).toBeDefined();
+  expect(screen.getByRole('combobox', { name: '読み上げの品質' })).toBeDefined();
   expect(screen.getByRole('option', { name: 'ono_anna' })).toBeDefined();
   expect(screen.getByRole('link', { name: 'Apache License 2.0' })).toBeDefined();
   const retry = await screen.findByRole('button', { name: translate('pending.retry') });
@@ -113,20 +121,20 @@ test('voice settings show the speech recognition model row only when a GPU can r
     source={{ keys, unavailable: undefined, read: async () => status, save, onChange: () => () => {} }} t={translate} />);
   // GPU が無く既定のまま: 行は出さない
   const hidden = view({ settings: normalizeVoiceSettings({}), stt: { supported: false, phase: 'idle', preparing: false, downloadBytes: 0 } });
-  await screen.findByRole('combobox', { name: '聞き取りと読み上げの言語' });
-  expect(screen.queryByRole('combobox', { name: '聞き取りのモデル' })).toBeNull();
+  await screen.findByRole('combobox', { name: '言語' });
+  expect(screen.queryByRole('combobox', { name: '聞き取りの精度' })).toBeNull();
   hidden.unmount();
   // GPU が無く標準を選んだ: 行は出さない
   const hiddenStandard = view({ settings: normalizeVoiceSettings({ sttModel: nano }), stt: { supported: false, phase: 'idle', preparing: false, downloadBytes: 0 } });
-  await screen.findByRole('combobox', { name: '聞き取りと読み上げの言語' });
-  expect(screen.queryByRole('combobox', { name: '聞き取りのモデル' })).toBeNull();
+  await screen.findByRole('combobox', { name: '言語' });
+  expect(screen.queryByRole('combobox', { name: '聞き取りの精度' })).toBeNull();
   hiddenStandard.unmount();
   // GPU あり・既定: 高精度が選ばれていて、標準と 2B（初回の大きさ付き）から選べる。標準を選ぶと保存する
   view({ settings: normalizeVoiceSettings({}), stt: { supported: true, phase: 'idle', preparing: false, downloadBytes: 1_223_161_888 } });
-  const model = await screen.findByRole('combobox', { name: '聞き取りのモデル' }) as HTMLSelectElement;
+  const model = await screen.findByRole('combobox', { name: '聞き取りの精度' }) as HTMLSelectElement;
   expect(model.value).toBe(high);
-  expect(screen.getByRole('option', { name: '標準（Nano）' })).toBeDefined();
-  expect(screen.getByRole('option', { name: '高精度（2B・GPU）（初回 約 1.2 GB）' })).toBeDefined();
+  expect(screen.getByRole('option', { name: '標準' })).toBeDefined();
+  expect(screen.getByRole('option', { name: '高い（初回 約 1.2 GB）' })).toBeDefined();
   expect(screen.queryByRole('alert')).toBeNull();
   fireEvent.change(model, { target: { value: nano } });
   await waitFor(() => expect(save).toHaveBeenCalledWith({ sttModel: nano }));
@@ -135,7 +143,7 @@ test('voice settings show the speech recognition model row only when a GPU can r
   // 標準を選んだまま: 標準が選ばれていて、高精度へ切り替えられる
   save.mockClear();
   view({ settings: normalizeVoiceSettings({ sttModel: nano }), stt: { supported: true, phase: 'idle', preparing: false, downloadBytes: 0 } });
-  const standard = await screen.findByRole('combobox', { name: '聞き取りのモデル' }) as HTMLSelectElement;
+  const standard = await screen.findByRole('combobox', { name: '聞き取りの精度' }) as HTMLSelectElement;
   expect(standard.value).toBe(nano);
   expect(screen.queryByRole('alert')).toBeNull();
   fireEvent.change(standard, { target: { value: high } });
@@ -145,8 +153,8 @@ test('voice settings show the speech recognition model row only when a GPU can r
   save.mockClear();
   view({ settings: normalizeVoiceSettings({ sttModel: high }), stt: { supported: false, phase: 'idle', preparing: false, downloadBytes: 0 } });
   expect((await screen.findByRole('alert')).textContent).toContain('対応する GPU が見つかりません');
-  expect(screen.getByRole('alert').textContent).toContain('標準（Nano）で聞き取ります');
-  fireEvent.change(screen.getByRole('combobox', { name: '聞き取りのモデル' }), { target: { value: nano } });
+  expect(screen.getByRole('alert').textContent).toContain('「標準」で聞き取ります');
+  fireEvent.change(screen.getByRole('combobox', { name: '聞き取りの精度' }), { target: { value: nano } });
   await waitFor(() => expect(save).toHaveBeenCalledWith({ sttModel: nano }));
 });
 
@@ -161,7 +169,7 @@ test('voice settings poll the speech recognition model while it downloads and re
     stt: { supported: true, phase: 'downloading', preparing: true, percent: 42, downloadBytes: 1_223_161_888 } });
   render(<VoiceSettings source={{ keys, unavailable: undefined, read, save, onChange: () => () => {} }} t={translate} />);
   const progress = await screen.findByText(/取り込み中 42%/);
-  expect(progress.textContent).toContain('標準（Nano）で聞き取ります');
+  expect(progress.textContent).toContain('「標準」で聞き取ります');
   const retry = await screen.findByRole('button', { name: translate('pending.retry') });
   expect(read).toHaveBeenCalledTimes(2);
   expect(save).not.toHaveBeenCalled();
@@ -169,7 +177,7 @@ test('voice settings poll the speech recognition model while it downloads and re
   await waitFor(() => expect(save).toHaveBeenCalledWith({ sttModel }));
 });
 
-test('the distribution channel is a pair of buttons that sends only the channel', async () => {
+test('the three distribution buttons send only the channel', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ version: '1.0.0', releases: [] }) })));
   const base = { phase: 'current', enabled: true, version: '1.0.0', channel: 'stable' };
   const update = vi.fn(async (name: string, value?: unknown) => name === 'preferences' ? { ...base, channel: (value as { channel: string }).channel } : base);
@@ -177,9 +185,8 @@ test('the distribution channel is a pair of buttons that sends only the channel'
   render(<UpdateSettings source={source} t={translate} />);
   const stable = await screen.findByRole('button', { name: '正式版' });
   expect(stable.getAttribute('aria-pressed')).toBe('true');
-  // 配布チャネルは 2 つのボタン。スイッチは試験的な機能（α 版）の 1 つだけ
-  expect(screen.queryAllByRole('switch')).toHaveLength(1);
-  expect(screen.getByRole('switch', { name: 'α 版を受け取る' }).getAttribute('aria-checked')).toBe('false');
+  expect(screen.queryAllByRole('switch')).toHaveLength(0);
+  expect(screen.getByRole('button', { name: 'アルファ' }).getAttribute('aria-pressed')).toBe('false');
   fireEvent.click(screen.getByRole('button', { name: 'ベータ' }));
   await waitFor(() => expect(update).toHaveBeenCalledWith('preferences', { channel: 'beta' }));
   await waitFor(() => expect(screen.getByRole('button', { name: 'ベータ' }).getAttribute('aria-pressed')).toBe('true'));
@@ -193,20 +200,26 @@ test('input suggestions and history recall default to on and turn off only when 
   expect(inputPrefs({ composerSuggestions: false })).toEqual({ historyRecall: true, suggestions: false });
 });
 
-test('the "This PC" section is gone: hosts start at remote and the general page has no bot power switch', async () => {
-  const hosts = settingsGroups.find(([id]) => id === 'hosts');
-  expect(hosts?.[2].map(([id]) => id)).toEqual(['remote', 'memory']);
-  expect(desktopSettingsEntries({}, key => key).some(entry => entry.id === 'general')).toBe(false);
-  const snapshot = { resident: { available: true, keepRunning: true, sleep: 'off' }, login: null };
+test('the sleep choice and the bot power switch are rows of the same section', async () => {
+  let snapshot: Record<string, unknown> = { resident: { available: true, keepRunning: true, sleep: 'off' }, login: null, botEnabled: true };
   const source = {
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
     refreshLogin: async () => {},
+    refreshBot: async () => {},
     platform: 'win32',
     setLogin: vi.fn(async () => ({ supported: true, enabled: false })),
     saveResident: vi.fn(async () => {}),
   } as unknown as Parameters<typeof GeneralSettings>[0]['source'];
-  render(<GeneralSettings source={source} t={translate} />);
-  expect(screen.getByRole('group', { name: 'スリープ' })).toBeDefined();
-  expect(screen.queryByRole('switch', { name: 'bot をオンにする' })).toBeNull();
+  const page = () => <GeneralSettings source={source} t={translate}><MemorySettings source={{ power: source }} t={translate} /></GeneralSettings>;
+  render(page());
+  const section = () => screen.getByRole('heading', { name: 'この PC' }).closest('section')!;
+  expect([...section().querySelectorAll('.setting-row')].map(row => row.getAttribute('data-setting-label'))).toEqual(['作業中はスリープしない', 'bot を使う']);
+  fireEvent.click(screen.getByRole('switch', { name: '作業中はスリープしない' }));
+  await waitFor(() => expect(source.saveResident).toHaveBeenCalledWith({ sleep: 'working' }));
+  // 常駐できない画面（ブラウザー版）でも、bot の行は見出しの付いた節に残る
+  cleanup();
+  snapshot = { resident: null, login: null, botEnabled: true };
+  render(page());
+  expect([...section().querySelectorAll('.setting-row')].map(row => row.getAttribute('data-setting-label'))).toEqual(['bot を使う']);
 });

@@ -264,6 +264,9 @@ export const DATA_WRITES = [
     { name: 'secrets.json', limit: '秘密情報と変数の台帳。MAX_ITEMS=500 件（秘密の値は持たない。値は secret-values.json）。最後の入力（lastUse）は項目ごとに 1 つを上書き', reason: '設定の台帳。名前・種類・使い道・メモ・変数の値だけ。固定の小ささ' },
     { name: 'secrets-account.json', limit: 'アカウントの層の台帳。MAX_ITEMS=500 件（秘密の値は持たない。値は secret-values.json の account:<id>）と持ち主の uid 1 つ', reason: '設定の台帳。この PC の層と同じ形で、同期で受けた項目もここに書く。固定の小ささ' },
   ] },
+  { file: 'core/settings-last.mjs', sites: 1, targets: [
+    { name: 'settings-last.json', limit: 'SETTINGS_LAST_MAX=200 件・全体 1 MiB・1 件 256 KiB（超えた古いものから捨てる）', reason: '起きている時にしか組めない設定の値の、画面が最後に読んだ答え。止まっているときに時刻を付けて返す。上限の決まった大きさで、中身が同じなら書き直しは 1 分に 1 回まで' },
+  ] },
   { file: 'core/compat-endpoints.mjs', sites: 3, targets: [
     { name: 'compat-endpoints.json', limit: '互換の接続先。ユーザーが数個作る', reason: '設定の台帳' },
     { name: 'run/claude-compat-<uuid>.json', limit: 'ターンごとに 1 つ。dispose で消す', reason: 'ターン中だけの一時ファイル' },

@@ -28,10 +28,9 @@ export const direct = {
   'ui/frame/settings/plugins/DocList.tsx': 'repairDocAgents revertDocRows',
   'ui/frame/settings/plugins/HooksSettings.tsx': 'plyHooks scanHooks repairPlyHooks setHookPlace revertHookRow saveHooks',
   'ui/frame/settings/plugins/InstructionsSettings.tsx': 'plyInstructions setPlyInstructions',
-  'ui/frame/settings/plugins/McpSettings.tsx': 'listPlyMcp contextSettings setContextSettings mcpAuthStart mcpAuthLogout deletePlyMcp renamePlyMcp readPlyMcp savePlyMcp',
+  'ui/frame/settings/plugins/McpSettings.tsx': 'listPlyMcp contextSettings setContextSettings mcpAuthStart mcpAuthLogout deletePlyMcp renamePlyMcp readPlyMcp savePlyMcp setPlyMcpSettings',
   'ui/frame/settings/plugins/PinnedSources.tsx': 'contextSettings setContextSettings',
   'ui/frame/settings/plugins/PlaceStatus.tsx': 'contextScopes removeContextPlace',
-  'ui/frame/settings/plugins/ServicesSettings.tsx': 'listPlyMcp setPlyMcpSettings',
   'usage-source.mjs': 'delegation.usageRefresh',
   'voice/index.mjs': 'voice.status',
 };

@@ -590,7 +590,7 @@ await voice.run(async () => {
     await microphoneSettings.click();
     await page.locator('#voicePanel').waitFor({ state: 'visible', timeout: 8000 }).catch(() => {});
     check(await page.locator('#voicePanel').isVisible(), '「設定を開く」で設定 › 通話が開く');
-    await page.waitForSelector('#voicePanel .nf-card', { timeout: 8000 }).catch(async (e) => { console.error(await page.locator('#voicePanel').innerHTML()); throw e; });
+    await page.waitForSelector('#voicePanel .setting-row', { timeout: 8000 }).catch(async (e) => { console.error(await page.locator('#voicePanel').innerHTML()); throw e; });
     const voicePanelText = await page.locator('#voicePanel').innerText();
     check(voicePanelText.includes('Supertonic 3') && voicePanelText.includes('OpenRAIL-M'), '設定 › 通話にモデルと利用条件が出る');
     check(!(await page.locator('#voicePanel').innerHTML()).includes(KEY), '設定 › 通話の DOM にキーが無い');

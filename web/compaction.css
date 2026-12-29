@@ -59,17 +59,6 @@
 .compaction-boundary .boundary-rows dd { margin:0; overflow:hidden; }
 .compaction-boundary .rebuild-open { display:block; margin-top:4px; }
 /* 自動圧縮のページで「記録から組み立て直す」のために止まっている面と、設定 › bot で毎晩の整理が切れている間の行。触れないので薄くして指も通さない */
-.off-part { opacity:.5; }
-.off-part * { pointer-events:none; }
-#autoCompactionRules.off-part { user-select:none; }
-.auto-compaction-settings { width:100%; }
-.auto-compaction-sub { margin:var(--sp-4) 0 var(--sp-1); font-size:var(--fs-s); font-weight:600; color:var(--ink-strong); }
-.auto-compaction-managed { margin:0; padding-top:8px; font-size:var(--fs-s); }
-.auto-compaction-rules { display:grid; gap:6px; margin:14px 0 0; }
-.auto-compaction-rules > div { display:grid; grid-template-columns:52px minmax(0,1fr); gap:10px; }
-.auto-compaction-rules dt, .auto-compaction-rules dd { margin:0; }
-.auto-compaction-settings #autoCompactionError { margin:6px 0 0; }
-.auto-compaction-settings #autoCompactionError:empty { display:none; }
 /* 脇の行の時計の印（上限の後の再開・送信予定）。「未送信」（.row-unsent）と同じ字（本文の書体・--fs-xs・弱い字）。アイコンは行の他の印と同じ 14px の線画 */
 .row-sched { display:inline-flex; gap:3px; align-items:center; white-space:nowrap; flex:none; color:var(--ink-weak); font-size:var(--fs-xs); font-variant-numeric:tabular-nums; }
 .row-sched svg { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; flex:none; }
@@ -89,5 +78,4 @@
 .context-strip.tight .context-meter-bar { width:0; margin-right:-6px; }
 .context-strip.tight :is(.context-meter,.usage-chip) { overflow:hidden; }
 @media (max-width:600px) {
-  .auto-compaction-rules > div { grid-template-columns:44px minmax(0,1fr); gap:8px; }
 }

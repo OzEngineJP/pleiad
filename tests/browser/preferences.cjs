@@ -3,7 +3,7 @@
 // 入力欄の設定はチップ（web/composer-controls.mjs）。値は data-value / data-backend / data-mode に id で出る。モデルの面は 2 段（1 段目の行 data-key="nav:<段>" → 2 段目の一覧）
 async page => {
  await page.locator('#settings').click();
- await page.locator('#setupTab').click();
+ await page.locator('#connectionsTab').click();
  if(await page.locator('#worktreeSettings, #worktreeAlways').count()) throw Error('removed worktree setting is still visible');
  await page.locator('#backToChat').click();
  const pick = async (chip, view, key) => {

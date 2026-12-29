@@ -123,8 +123,8 @@ export function createPlusHostLink({ plusHost, connStatus, offline, online, vers
     pending = false;
     clearTimer(pollTimer); pollTimer = null;
     const notice = noticeOf(status);
-    // 止まっている・起動している最中のクラウドは案内にしない（送るときに起こす。起こせない理由だけは案内が残る）
-    if (!notice && (state === 'cloud-starting' || state === 'cloud-stopped')) {
+    // 設定からの起動失敗は変更した行だけに出す。会話の送信などでは従来の案内を残す。
+    if (status.wakeCause === 'settings' || (!notice && (state === 'cloud-starting' || state === 'cloud-stopped'))) {
       connStatus.setHostNotice(null);
       connStatus.setRemoteState(null);
       // 止まった・切れた案内が出ていたなら、それも畳む（止まっているクラウドは案内にしない）

@@ -7,10 +7,11 @@ import { Dialog, DialogClose } from '../../components/Dialog';
 import { PersonFace } from '../../parts/PersonFace';
 import { AvatarControls } from '../AvatarFlow';
 import { NameControl } from '../NameControl';
+import { PlusIcon } from '../icons';
 import { personName, validDisplayName } from '../../../plus-profile.mjs';
-import { SettingRow } from '../../patterns/SettingRow';
+import { FoldMark, SettingRow } from '../../patterns/SettingRow';
 import type { WorkspaceItem } from '../../workspace-pages/workspaces';
-import type { AvatarActions, FrameState, ProfileActions, Translate } from '../types';
+import type { AvatarActions, FrameState, OrganizationTab, ProfileActions, Translate } from '../types';
 import { isPersonalKind } from '../../../workspace-key.mjs';
 
 /** 運営者の画面（Plus の運営者だけ）。ブラウザー版もデスクトップ版も外のブラウザーで開く。 */
@@ -39,10 +40,6 @@ export function ExternalMark() {
   return <svg className="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M7 3.5H4.5c-.6 0-1 .4-1 1v7c0 .6.4 1 1 1h7c.6 0 1-.4 1-1V9M9.5 3h3.5v3.5M13 3 8 8" /></svg>;
 }
 
-function ChevronMark() {
-  return <svg className="i" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5" /></svg>;
-}
-
 /** アカウントの行。名前（personName: 表示名、無ければメールの @ より前）を先頭に出し、メールとログイン方法を添える。 */
 /** avatar: プロフィール画像の口と今の版・uid（Plus が画像を持つときだけ。無ければ名前の 1 字のまま、操作も出さない） */
 export interface PlusAvatar { actions: AvatarActions; uid: string; version: number | null; googlePhoto: boolean }
@@ -59,9 +56,11 @@ export function PlusAccountRow({ displayName, email, provider, avatar, profile, 
     <PersonFace name={shown} className={avatar ? 'rm-av avatar-lg' : 'rm-av'}
       src={avatar && avatar.version !== null ? avatar.actions.url(avatar.uid, avatar.version) : undefined} />
     <span className="rm-rt">
-      <span className="rm-nm rm-strong">{shown}</span>
-      {showEmailBelow && <span className="rm-sub">{mail}</span>}
-      {provider === 'google.com' && <span className="rm-sub">{t('settings.plus.providerGoogle')}</span>}
+      <span className="rm-nm">{shown}</span>
+      {(showEmailBelow || provider === 'google.com' || provider === 'apple.com') && <span className="rm-sub">
+        {[showEmailBelow && mail, provider === 'google.com' && t('settings.plus.providerGoogle'),
+          provider === 'apple.com' && t('settings.plus.providerApple')].filter(Boolean).join(' · ')}
+      </span>}
     </span>
     {avatar
       ? <AvatarControls actions={avatar.actions} hasImage={avatar.version !== null} googlePhoto={avatar.googlePhoto} name={shown} t={t}
@@ -70,23 +69,27 @@ export function PlusAccountRow({ displayName, email, provider, avatar, profile, 
   </div>;
 }
 
+/** ほかの画面へ移る行（pressable の SettingRow）の右の印。外へ出る矢印はブラウザー、› は設定の中 */
+export function OpenButton({ name, inside = false, ...button }: {
+  name: string; inside?: boolean; disabled?: boolean; onClick: () => void; 'data-fk'?: string; 'data-plus-entry'?: string;
+}) {
+  return <Button className="btn btn-icon" aria-label={name} {...button}>{inside ? <FoldMark /> : <ExternalMark />}</Button>;
+}
+
 interface Entry { id: string; label: string; sub?: string; open: () => unknown }
 
 function EntryRow({ entry, t }: { entry: Entry; t: Translate }) {
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   return <>
-    <Button className="rm-row" data-plus-entry={entry.id} disabled={pending} onClick={() => {
-      setPending(true);
-      setFailed(false);
-      void (async () => entry.open())().catch(() => setFailed(true)).finally(() => setPending(false));
-    }}>
-      <span className="rm-rt"><span className="rm-nm rm-strong">{entry.label}</span>
-        {entry.sub && <span className="rm-sub">{entry.sub}</span>}
-      </span>
-      <ExternalMark />
-    </Button>
-    {failed && <p className="rm-err" role="alert">{t('app.frame.plusSettingUnavailable')}</p>}
+    <SettingRow item="plus.relays" unlisted pressable label={entry.label} description={entry.sub}>
+      <OpenButton name={entry.label} data-plus-entry={entry.id} disabled={pending} onClick={() => {
+        setPending(true);
+        setFailed(false);
+        void (async () => entry.open())().catch(() => setFailed(true)).finally(() => setPending(false));
+      }} />
+    </SettingRow>
+    {failed && <p className="setting-error" role="alert">{t('app.frame.plusSettingUnavailable')}</p>}
   </>;
 }
 
@@ -103,17 +106,17 @@ export function PlusOperatorRow({ t }: { t: Translate }) {
 export function PlusRemoteLink({ t }: { t: Translate }) {
   const page = useContext(PlusPageContext);
   if (!page) return null;
-  return <Button className="rm-row" data-plus-entry="remote" onClick={() => page.openSettings('remote')}>
-    <span className="rm-rt"><span className="rm-nm rm-strong">{t('settings.nav.remote')}</span></span>
-    <ChevronMark />
-  </Button>;
+  return <SettingRow item="plus.relays" unlisted pressable label={t('settings.nav.remote')}>
+    <OpenButton name={t('settings.nav.remote')} inside data-plus-entry="remote" onClick={() => page.openSettings('remote')} />
+  </SettingRow>;
 }
 
 export type WorkspaceGroupId = 'overview' | 'members' | 'hosts' | 'policy' | 'usage' | 'storage' | 'admin';
 
 /**
- * 開いているワークスペースで出すグループを決める（Plus バンドルの workspaceSections と同じ規則）。
- * 個人のワークスペースではメンバー・管理を隠す。ゲストは基本情報だけ。
+ * 開いているワークスペースで出すグループを決める（Plus バンドルの workspaceSections と同じ規則。共有ポリシーだけ違う）。
+ * 個人のワークスペースではメンバー・管理を隠す。共有ポリシーも、ここでは Plus の組織の設定へ移る行しか持たず、個人では開けないので隠す。
+ * ゲストは基本情報だけ。
  */
 export function workspaceGroupsFor(workspace: WorkspaceItem | undefined, plus: FrameState['plus']) {
   const kind: 'personal' | 'organization' = workspace?.kind ?? (plus.settings?.organizationName ? 'organization' : 'personal');
@@ -124,7 +127,7 @@ export function workspaceGroupsFor(workspace: WorkspaceItem | undefined, plus: F
   const groups: WorkspaceGroupId[] = ['overview'];
   if (!personal && manages) groups.push('members');
   if (!guest) groups.push('hosts');
-  if (manages) groups.push('policy');
+  if (!personal && manages) groups.push('policy');
   if (manages) groups.push('usage');
   if (!guest && plusSectionVisible('storage', plus)) groups.push('storage');
   if (!personal && manages) groups.push('admin');
@@ -133,7 +136,7 @@ export function workspaceGroupsFor(workspace: WorkspaceItem | undefined, plus: F
 
 /**
  * ワークスペースの設定ページ（契約が無いときの固定ページ。デスクトップ版とブラウザー版のフォールバックで共有）。
- * 個人のワークスペースではメンバー・管理を隠し、使用量とストレージをワークスペース側に置く。
+ * 個人のワークスペースではメンバー・共有ポリシー・管理を隠し、使用量とストレージをワークスペース側に置く。
  */
 export function PlusWorkspacePage({ t, usageLead, showRemoteLink = false }: {
   t: Translate; usageLead?: ReactNode; showRemoteLink?: boolean;
@@ -148,8 +151,8 @@ export function PlusWorkspacePage({ t, usageLead, showRemoteLink = false }: {
   const { personal, manages, groups } = workspaceGroupsFor(workspace, plus);
   const tenantId = workspace?.id;
   const workspaceName = workspace?.name || (personal ? personName({ displayName: plus.displayName, email: plus.email }) : plus.settings?.organizationName) || '';
-  const openOrg = () => plusSections
-    ? plusSections('organization', 'organization', tenantId)
+  const openOrg = (tab?: OrganizationTab) => plusSections
+    ? plusSections('organization', 'organization', tenantId, tab)
     : onExternal(sectionUrls.organization);
 
   const billingEntry: Entry | null = personal
@@ -169,29 +172,29 @@ export function PlusWorkspacePage({ t, usageLead, showRemoteLink = false }: {
       <div className="rm-gh">{t('settings.workspace.overview')}</div>
       {workspaceName && <dl className="rm-kv"><dt>{t('settings.workspace.name')}</dt><dd>{workspaceName}</dd></dl>}
       {!personal && manages && plusSectionVisible('organization', plus) && <EntryRow entry={{
-        id: 'organization', label: t('app.frame.organization'), sub: workspaceName || undefined, open: openOrg,
+        id: 'organization', label: t('app.frame.organization'), sub: workspaceName || undefined, open: () => openOrg(),
       }} t={t} />}
     </section>}
     {groups.includes('members') && <section className="rm-group" id="plusWorkspaceMembers" data-workspace-group="members">
       <div className="rm-gh">{t('settings.workspace.members')}</div>
-      <EntryRow entry={{ id: 'members', label: t('settings.workspace.openInPlus'), open: openOrg }} t={t} />
+      <EntryRow entry={{ id: 'members', label: t('settings.workspace.openInPlus'), open: () => openOrg('members') }} t={t} />
     </section>}
     {groups.includes('hosts') && <section className="rm-group" id="plusWorkspaceHosts" data-workspace-group="hosts">
       <div className="rm-gh">{t('settings.workspace.hosts')}</div>
       {personal && <p className="rm-weak">{t('settings.workspace.personalHosts')}</p>}
       {typeof mobilePair === 'function' && (
-        <Button className="btn" data-fk="addHost" onClick={() => setAddOpen(true)}>+ {t('settings.workspace.addHost')}</Button>
+        <Button className="btn hs-add" data-fk="addHost" onClick={() => setAddOpen(true)}><PlusIcon />{t('settings.workspace.addHost')}</Button>
       )}
       {showRemoteLink && <PlusRemoteLink t={t} />}
       {!personal && manages && plusSectionVisible('organization', plus) && <EntryRow entry={{
-        id: 'hosts', label: t('settings.workspace.openInPlus'), open: openOrg,
+        id: 'hosts', label: t('settings.workspace.openInPlus'), open: () => openOrg('hosts'),
       }} t={t} />}
       {addOpen && typeof mobilePair === 'function' && <Dialog className="confirm-dialog" label={t('settings.workspace.addHost')} labelledBy={addTitleId}
         onClose={() => setAddOpen(false)}>
         <header className="hs-dialog-head"><h2 id={addTitleId}>{t('settings.workspace.addHost')}</h2><DialogClose onClose={() => setAddOpen(false)} /></header>
         <div className="hs-dialog-body" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-          <SettingRow item="plus.relays" label={t('settings.remote.groups.plus')} description={t('settings.remote.plusHosts.addHint')} />
-          <SettingRow item="plus.relays" label={t('settings.workspace.addOwnRelay')} description={t('settings.workspace.addOwnRelayHint')}>
+          <SettingRow item="plus.relays" unlisted label={t('settings.remote.groups.plus')} description={t('settings.remote.plusHosts.addHint')} />
+          <SettingRow item="plus.relays" unlisted label={t('settings.workspace.addOwnRelay')} description={t('settings.workspace.addOwnRelayHint')}>
             <Button className="btn btn-primary" data-fk="addOwnRelay" onClick={() => { setAddOpen(false); mobilePair(); }}>
               {t('settings.remote.relays.addAction')}
             </Button>
@@ -201,10 +204,7 @@ export function PlusWorkspacePage({ t, usageLead, showRemoteLink = false }: {
     </section>}
     {groups.includes('policy') && <section className="rm-group" id="plusWorkspacePolicy" data-workspace-group="policy">
       <div className="rm-gh">{t('settings.workspace.policy')}</div>
-      <EntryRow entry={{
-        id: 'policy', label: t('settings.workspace.openInPlus'),
-        open: openOrg,
-      }} t={t} />
+      <EntryRow entry={{ id: 'policy', label: t('settings.workspace.openInPlus'), open: () => openOrg('policy') }} t={t} />
     </section>}
     {groups.includes('usage') && (personalUsage || billingEntry) && <section className="rm-group" id="plusWorkspaceUsage" data-workspace-group="usage">
       <div className="rm-gh">{t('settings.workspace.usage')}</div>
@@ -220,7 +220,8 @@ export function PlusWorkspacePage({ t, usageLead, showRemoteLink = false }: {
     </section>}
     {groups.includes('admin') && <section className="rm-group" id="plusWorkspaceAdmin" data-workspace-group="admin">
       <div className="rm-gh">{t('settings.workspace.admin')}</div>
-      <EntryRow entry={{ id: 'admin', label: t('settings.workspace.openInPlus'), open: openOrg }} t={t} />
+      {/* 監査ログとシングルサインオンがある節。書き出しと削除は先頭の節にあり、上の「組織」の行で開く */}
+      <EntryRow entry={{ id: 'admin', label: t('settings.workspace.openInPlus'), open: () => openOrg('policy') }} t={t} />
     </section>}
   </>;
 }
@@ -233,11 +234,10 @@ export function PlusBrowserPage({ t }: { t: Translate }) {
   if (!page) return null;
   const { plus } = page;
   return <>
-    <section id="plusAccount">
-      <div className="rm-gh">{t('settings.plus.account')}</div>
+    <section className="setting-section" id="plusAccount">
       {plus.connected
         ? <PlusAccountRow displayName={plus.displayName} email={plus.email} t={t} />
-        : <div className="rm-mrow"><span className="rm-lbl rm-plain">{t('settings.plus.signedOut')}</span></div>}
+        : <SettingRow item="plus.relays" label={t('settings.remote.groups.plus')} description={t('settings.plus.signedOut')} />}
     </section>
     <PlusOperatorRow t={t} />
   </>;

@@ -33,8 +33,12 @@ export function quotaText(window, now = Date.now()) {
     : window.usedPercent == null ? t('usage.percentUnknown')
     : t('usage.percent', { used: format(window.usedPercent), remaining: format(window.remainingPercent) });
 }
-/** 解除の見込みの時刻。24 時間より先なら日付を付ける */
-export const heldTime = (until, now = Date.now()) => new Date(until).getTime() - now < 24 * 3600_000 ? fmt.time(until)
+/** 枠の名前から、末尾の括弧書き（「週次（7日間）」の「（7日間）」）を外す */
+export const windowName = label => String(label).replace(/\s*[（(][^（）()]*[）)]\s*$/, '') || String(label);
+/** 12345 → 12k、1000000 → 1M、1500000 → 1.5M */
+export const compactNumber = value => (value >= 1e6 ? `${Math.round(value / 1e5) / 10}M` : `${Math.round(value / 1000)}k`);
+/** 解除の見込み・枠が戻る時刻・いつの値か。今から 24 時間より離れていれば日付を付ける */
+export const heldTime = (until, now = Date.now()) => Math.abs(new Date(until).getTime() - now) < 24 * 3600_000 ? fmt.time(until)
   : fmt.dateTime(until, { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 /**
  * 止まっている枠の名前（モデル・アカウント）。アカウントは quota.accounts の名前で引く（引けなければ出さない）。
