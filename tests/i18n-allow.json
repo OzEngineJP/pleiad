@@ -100,6 +100,7 @@
     "ui:settings.group.app",
     "ui:settings.tab.hooks",
     "ui:settings.tab.skills",
+    "ui:settings.plugins.kind.skill",
     "ui:settings.remote.wizard.pc",
     "channels:routines.kind.cron",
     "channels:routines.kind.webhook",

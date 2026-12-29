@@ -42,7 +42,7 @@ function loginProgress(source: Source, status: Status, t: Translate) {
   if (phase === 'waiting' || phase === 'finishing') return <><SettingRow item="plus.relays" unlisted label={t('settings.remote.groups.plus')} description={<span className="rm-wait" role="status">
     <RemoteSpinner /><span>{t('settings.plus.signingIn')}</span></span>}>
     <Button className="btn" data-fk="cancel" onClick={() => source.send('plusLoginCancel')}>{t('settings.plus.cancel')}</Button></SettingRow></>;
-  if (phase === 'failed') return <><p className="rm-err" role="alert">{status.error?.code === 'save_failed' ? t('settings.plus.saveFailed') : t('settings.plus.signInFailed')}</p>
+  if (phase === 'failed') return <><p className="setting-error" role="alert">{status.error?.code === 'save_failed' ? t('settings.plus.saveFailed') : t('settings.plus.signInFailed')}</p>
     <div className="rm-acts"><Button className="btn btn-primary" data-fk="retry" onClick={() => source.send('plusLogin')}>{t('settings.plus.tryAgain')}</Button></div></>;
   return null;
 }
@@ -54,13 +54,13 @@ function AccountSettings({ source, t, openExternal, state }: PlusSettingsOptions
   const status: Status = state.status ?? {};
   const account = status.account;
   const signOut = <Button className="btn btn-quiet" data-fk="logout" onClick={() => source.send('plusLogout')}>{t('settings.plus.signOut')}</Button>;
-  const warning = status.reachable === false && (account || !status.signedIn) && <p className="rm-warn">{t('settings.remote.failed')}</p>;
-  if (status.needsUpdate) return <>{warning}<p className="rm-warn">{t('settings.plus.needsUpdate')}</p></>;
-  if (status.state === 'maintenance') return <>{warning}<p className="rm-warn">{t('settings.plus.maintenance')}</p>
+  const warning = status.reachable === false && (account || !status.signedIn) && <p className="setting-error">{t('settings.remote.failed')}</p>;
+  if (status.needsUpdate) return <>{warning}<p className="setting-error">{t('settings.plus.needsUpdate')}</p></>;
+  if (status.state === 'maintenance') return <>{warning}<p className="setting-error">{t('settings.plus.maintenance')}</p>
     {status.signedIn && account && <AccountRow account={account} uid={status.uid} t={t} />}</>;
   const progress = loginProgress(source, status, t);
   if (progress) return <>{warning}{progress}</>;
-  if (status.error?.code === 'locked') return <>{warning}<p className="rm-warn">{t('mcp.state.locked')}</p></>;
+  if (status.error?.code === 'locked') return <>{warning}<p className="setting-error">{t('mcp.state.locked')}</p></>;
   if (!status.signedIn) return <>{warning}<SettingRow item="plus.relays" label={t('settings.remote.groups.plus')}
     description={status.error?.code === 'undecryptable' ? t('settings.plus.undecryptable') : status.error?.code === 'relogin' ? t('settings.plus.relogin') : t('settings.plus.signedOut')}>
     <ExternalButton className="btn btn-primary" focusKey="login" onClick={() => source.send('plusLogin')}>{t('settings.plus.signIn')}</ExternalButton>
@@ -71,7 +71,7 @@ function AccountSettings({ source, t, openExternal, state }: PlusSettingsOptions
     {(account || status.email) && <AccountRow account={account ?? { email: status.email }} uid={status.uid} avatar={source.avatar} profile={source.profile} t={t} />}
   </section>;
   if (account?.status === 'disabled') return <>{summary}
-    <p className="rm-warn">{t('settings.plus.disabled')}</p><div className="rm-acts">{signOut}</div><PlusOperatorRow t={t} /></>;
+    <p className="setting-error">{t('settings.plus.disabled')}</p><div className="rm-acts">{signOut}</div><PlusOperatorRow t={t} /></>;
   return <>{summary}
     <section id="plusThisPc">
       <HostState host={status.host} confirming={state.confirming} source={source} t={t} />
@@ -161,7 +161,7 @@ function HostState({ host, confirming, source, t }: { host: Status['host']; conf
     case 'removed': return <SettingRow item="plus.relays" strong label={t('settings.plus.sectionPc')} description={t('settings.plus.hostRemoved')}>
       <Button className="btn btn-quiet" data-fk="hostReregister" onClick={source.hostReregister}>{t('settings.plus.hostReregister')}</Button>
     </SettingRow>;
-    default: return host?.notice === 'reregistered' && <p className="rm-weak">{t('settings.plus.hostReregistered')}</p>;
+    default: return host?.notice === 'reregistered' && <p className="setting-note">{t('settings.plus.hostReregistered')}</p>;
   }
 }
 
@@ -182,7 +182,7 @@ export function PlusSettings({ source, openExternal, t }: PlusSettingsOptions & 
       <div className="mp-card-actions"><Button className="btn btn-icon" aria-label={t('voice.note.close')} onClick={source.dismissAutoNotice}><CloseIcon /></Button></div>
     </div></div>}
     <AccountSettings {...{ source, openExternal, state, t }} />
-    {state.message && <p className="rm-err" role="alert">{state.message}</p>}
+    {state.message && <p className="setting-error" role="alert">{state.message}</p>}
   </div>;
 }
 
@@ -193,7 +193,7 @@ export function PlusDataSync({ source }: Pick<PlusSettingsOptions, 'source'>) {
   const status = state.status as Status | null;
   const progress = status && loginProgress(source, status, translate);
   // 同期からのログインを始められなかったときの理由。押した所のすぐ下に出す
-  const failed = state.message && <div className="plus-page"><p className="rm-err" role="alert">{state.message}</p></div>;
+  const failed = state.message && <div className="plus-page"><p className="setting-error" role="alert">{state.message}</p></div>;
   if (progress) return <SettingSection><div className="plus-page">{progress}</div>{failed}</SettingSection>;
   return status?.signedIn && status.account?.status === 'plus' && !status.needsUpdate && status.state !== 'maintenance'
     ? <><PlusSync view={state.sync} />{failed}</> : null;
@@ -221,7 +221,7 @@ export function PlusWorkspaceSettings({ source, t }: PlusSettingsOptions & { t: 
       used: fmt.number(account.usage.credits ?? 0), limit: fmt.number(account.limits.creditsPerMonth ?? 0),
       date: resetDateText(account.usage.resetAt),
     })}</p>
-    {(account.usage.credits ?? 0) >= (account.limits.creditsPerMonth ?? Infinity) && <p className="rm-warn">{t('settings.plus.limitReached')}</p>}
+    {(account.usage.credits ?? 0) >= (account.limits.creditsPerMonth ?? Infinity) && <p className="setting-error">{t('settings.plus.limitReached')}</p>}
   </>;
   const plan = status.signedIn && (account?.status !== 'disabled' || billing) &&
     <Plan state={state} retry={source.retryPlan} t={t} billing={mobile ? null : billing} />;
@@ -232,6 +232,6 @@ export function PlusWorkspaceSettings({ source, t }: PlusSettingsOptions & { t: 
   </>;
   return <div ref={root} className="plus-page">
     <PlusWorkspacePage t={t} showRemoteLink usageLead={usageLead} />
-    {state.message && <p className="rm-err" role="alert">{state.message}</p>}
+    {state.message && <p className="setting-error" role="alert">{state.message}</p>}
   </div>;
 }

@@ -1,13 +1,12 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { SettingSection } from '../../patterns/SettingSection';
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { createDeviceSettings } from '../../data/device-settings.mjs';
 import { loginItemView } from '../../../login-item-view.mjs';
-import { Button } from '../../components/Button';
 import { SettingRow } from '../../patterns/SettingRow';
 import type { Translate } from '../types';
-import './remote-settings.css';
 
-/** 設定 › ホストと端末 › この PC。スリープ・ログイン時の起動はデスクトップ版だけ（常駐できるとき）。bot の電源は「bot」の行に置く */
-export function GeneralSettings({ source, t }: { source: ReturnType<typeof createDeviceSettings>['general']; t: Translate }) {
+/** 設定 › 一般 › この PC。起動とスリープはデスクトップ版だけ（常駐できるとき）。children は同じ節に続ける行（bot の電源） */
+export function GeneralSettings({ source, t, children }: { source: ReturnType<typeof createDeviceSettings>['general']; t: Translate; children?: ReactNode }) {
   const { resident, login } = useSyncExternalStore(source.subscribe, source.getSnapshot);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -21,24 +20,19 @@ export function GeneralSettings({ source, t }: { source: ReturnType<typeof creat
     catch (error) { setError(String((error as Error).message)); }
     finally { setBusy(false); }
   }
-  const launch = t('settings.updates.resident.launchAtLogin');
-  const sleep = t('settings.updates.resident.sleep');
-  if (!resident?.available) return null;
-  return <section className="hs-section">
-    {resident?.available && <SettingRow item="general.sleep" label={sleep}>
-      <div className="seg sec hs-sleep-seg" role="group" aria-label={sleep}>
-        {(['working', 'off'] as const).map(value => <Button key={value} className={resident.sleep === value ? 'on' : undefined}
-          aria-pressed={resident.sleep === value} disabled={busy}
-          onClick={() => { if (resident.sleep !== value) void change(() => source.saveResident({ sleep: value })); }}>
-          {value === 'working' ? t('settings.updates.resident.sleepWorking') : t('settings.updates.resident.sleepOff')}
-        </Button>)}
-      </div>
-    </SettingRow>}
-    {resident?.available && view.visible && <SettingRow item="launchAtLogin" label={launch}
+  if (!resident?.available && !children) return null;
+  return <SettingSection title={t('settings.notify.pc.title')}>
+    {resident?.available && view.visible && <SettingRow item="launchAtLogin" label={t('settings.updates.resident.launchAtLogin')}
+      help={t('settings.updates.resident.launchAtLoginNote')}
       description={view.blocked
         ? (source.platform === 'darwin' ? t('settings.updates.resident.launchAtLoginBlockedMac') : t('settings.updates.resident.launchAtLoginBlockedWin'))
-        : t('settings.updates.resident.launchAtLoginNote')}
+        : undefined}
+      strong={view.blocked}
       toggle={{ checked: view.checked, disabled: busy, onChange: () => void change(() => source.setLogin(!view.checked)) }} />}
-    {error && <p className="mp-state" role="alert">{error}</p>}
-  </section>;
+    {resident?.available && <SettingRow item="general.sleep" label={t('settings.updates.resident.sleep')}
+      toggle={{ checked: resident.sleep === 'working', disabled: busy,
+        onChange: () => void change(() => source.saveResident({ sleep: resident.sleep === 'working' ? 'off' : 'working' })) }} />}
+    {error && <p className="setting-error" role="alert">{error}</p>}
+    {children}
+  </SettingSection>;
 }

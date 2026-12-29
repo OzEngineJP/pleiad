@@ -965,10 +965,6 @@
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
     },
-    "ui:secrets.unencrypted.heading": {
-      "kind": "debt",
-      "reason": "既存の待ちの文言。置き換えるまで残す"
-    },
     "ui:session.menu.loading": {
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
@@ -1024,6 +1020,10 @@
     "ui:sessionContext.state.settingsRefreshing": {
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
+    },
+    "ui:settings.agents.row.waitingInstall": {
+      "kind": "human",
+      "reason": "人が端末や公式の案内で入れ終えるのを待っている状態（この行に、打つコマンドと［状態を確認］が並ぶ）"
     },
     "ui:settings.agents.stateOn": {
       "kind": "debt",

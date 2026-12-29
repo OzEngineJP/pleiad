@@ -88,7 +88,7 @@ function EntryRow({ entry, t }: { entry: Entry; t: Translate }) {
         void (async () => entry.open())().catch(() => setFailed(true)).finally(() => setPending(false));
       }} />
     </SettingRow>
-    {failed && <p className="rm-err" role="alert">{t('app.frame.plusSettingUnavailable')}</p>}
+    {failed && <p className="setting-error" role="alert">{t('app.frame.plusSettingUnavailable')}</p>}
   </>;
 }
 

@@ -60,7 +60,7 @@ export function SharingSettings({ source, t }: { source: SharingSettingsSource; 
     setAdding({ tenantId: workspace.id, path: '' });
   }
 
-  if (!view) return loadError ? <p className="mp-note rm-strong" role="status" aria-live="polite">{loadError}</p> : null;
+  if (!view) return loadError ? <p className="setting-error" role="status" aria-live="polite">{loadError}</p> : null;
   const consented = view.consented;
   const addingTo = adding ? view.workspaces.find(w => w.id === adding.tenantId) : undefined;
   const recent = (source.recentFolders() ?? []).filter(folder => !addingTo?.folders.includes(folder)).slice(0, 5);
@@ -68,13 +68,13 @@ export function SharingSettings({ source, t }: { source: SharingSettingsSource; 
     <SettingRow item="sharing" label={t('settings.sharing.consent')} description={t('settings.sharing.consentNote')}
       toggle={{ checked: consented, disabled: busy, name: t('settings.sharing.consent'),
         onChange: () => { if (consented) void run(() => source.setConsent(false)); else setConfirming(true); } }} />
-    {consented && view.workspacesError && <p className="mp-note rm-strong">{t('settings.sharing.workspacesFailed')}</p>}
-    {consented && !view.workspaces.length && !view.workspacesError && <p className="mp-note">{t('settings.sharing.noWorkspaces')}</p>}
+    {consented && view.workspacesError && <p className="setting-error">{t('settings.sharing.workspacesFailed')}</p>}
+    {consented && !view.workspaces.length && !view.workspacesError && <p className="setting-note">{t('settings.sharing.noWorkspaces')}</p>}
     {consented && view.workspaces.map(workspace => <section className="setting-section" key={workspace.id} aria-labelledby={`sharing-${workspace.id}`}>
       <div className="setting-section-head"><h4 id={`sharing-${workspace.id}`}>{workspace.name || t('settings.sharing.unnamed')}</h4></div>
       <SettingSection sub item="sharing" title={t('settings.sharing.folders')}
         actions={<Button className="btn hs-add-small" disabled={busy} onClick={() => void addFolder(workspace)}><PlusIcon />{t('settings.sharing.addFolder')}</Button>}>
-        {!workspace.folders.length && <p className="hs-empty hs-warn">{t('settings.sharing.noFolders')}</p>}
+        {!workspace.folders.length && <p className="setting-error">{t('settings.sharing.noFolders')}</p>}
         {workspace.folders.map(folder => <SettingRow unlisted item="sharing" key={folder} icon={<Glyph markup={folderIcon} />} label={folder}>
           <Button className="btn" disabled={busy} aria-label={t('settings.sharing.removeFolderNamed', { folder })}
             onClick={() => void saveWorkspace(workspace, { folders: workspace.folders.filter(f => f !== folder) })}>
@@ -83,7 +83,7 @@ export function SharingSettings({ source, t }: { source: SharingSettingsSource; 
         </SettingRow>)}
       </SettingSection>
       <SettingSection sub item="sharing" title={t('settings.sharing.secrets')}>
-        {secrets && !secrets.length && <p className="hs-empty">{t('settings.sharing.noSecrets')}</p>}
+        {secrets && !secrets.length && <p className="setting-note">{t('settings.sharing.noSecrets')}</p>}
         {(secrets ?? []).map(row => {
           const on = workspace.secrets.includes(row.id);
           return <SettingRow unlisted item="sharing" pressable key={row.id} label={secretName(row)}>
@@ -93,7 +93,7 @@ export function SharingSettings({ source, t }: { source: SharingSettingsSource; 
         })}
       </SettingSection>
     </section>)}
-    <p className="mp-note rm-strong" role="status" aria-live="polite">{error}</p>
+    <p className="setting-error" role="status" aria-live="polite">{error}</p>
     {confirming && <ConfirmDialog title={t('settings.sharing.confirmTitle')} message={t('settings.sharing.confirmMessage')}
       confirmLabel={t('settings.sharing.confirm')} confirmDisabled={busy} onClose={() => setConfirming(false)}
       onConfirm={() => void run(() => source.setConsent(true)).then(ok => { if (ok) setConfirming(false); })} />}

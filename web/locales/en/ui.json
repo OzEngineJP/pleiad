@@ -208,8 +208,8 @@
     "appearance": {
       "language": {
         "title": "Language",
-        "auto": "Match OS",
-        "autoResolved": "Match OS ({{lang}})",
+        "auto": "Auto",
+        "autoResolved": "Auto ({{lang}})",
         "saveFailed": "Couldn't save the language: {{error}}"
       },
       "theme": {
@@ -217,13 +217,14 @@
         "auto": "Auto",
         "light": "Light",
         "dark": "Dark"
-      }
+      },
+      "title": "Appearance"
     },
     "plugins": {
       "noFolder": "There is no folder to set up",
       "fromHost": "This PC's setting",
       "pcWide": "This applies to the whole PC. It cannot be changed per folder",
-      "mcpPcWide": "Add, edit and delete from the This PC setting. Here you choose whether this folder uses each one",
+      "mcpPcWide": "Add, edit and delete in \"This PC\"",
       "mcpEmpty": "No external MCP registered",
       "skillsEmpty": "No Skills are being handed over",
       "docsTitle": "Instructions from files",
@@ -232,12 +233,11 @@
       "moveUpShort": "Up",
       "moveDownShort": "Down",
       "close": "Close",
-            "accountReach": "This is account scope, so Plus sync also reaches agents on your other PCs",
+            "accountReach": "Also reaches agents on your other PCs",
       "hostOnlyFold": "This PC only ({{n}})",
       "moveToAccount": "Move to account",
       "moveToAccountAria": "Move {{name}} to your account",
       "moveToHostAria": "Keep {{name}} on this PC only",
-      "accountUnsupported": "External MCP and Hooks are configured for this PC and folders",
       "hostOverrideOn": "Turned on for this PC",
       "hostOverrideOff": "Turned off for this PC",
       "skillShadowed": "A Skill with the same name on this PC takes priority",
@@ -270,18 +270,40 @@
       },
       "agentOwn": {
         "title": "Agents' own settings ({{n}})",
-        "noteMcp": "These come from each agent's settings files, Claude plugins and claude.ai connectors. Switches you change here are kept in Pleiad's settings.",
-        "noteHooks": "These are the hooks in each agent's settings files. Switches you change here are kept in Pleiad's settings."
+        "noteMcp": "These come from each agent's settings files, plugins and claude.ai connectors",
+        "noteHooks": "These are the hooks in each agent's settings files"
       },
       "placeStatus": "Settings status of {{name}}",
       "pinned": {
         "title": "Settings files being read",
-        "notice": "To keep things working as before, reading from agents' settings files was saved to your settings. You can remove it here.",
-        "note": "Instructions, Skills and external MCP are also read from these agents' settings files. Removing one stops passing what it provides.",
-        "reads": "Reads {{n}} kinds",
+        "note": "Pleiad also reads these agents' settings files. Removing one stops passing what it provides.",
         "remove": "Remove",
         "removeAria": "Stop reading {{name}}'s settings files",
         "removed": "Stopped reading {{name}}"
+      },
+      "mcpTitle": "Registered in Pleiad",
+      "hooksTitle": "Registered in Pleiad",
+      "skillFilesTitle": "From agents' settings files",
+      "tokens": "{{n}} tokens",
+      "accountUnsupportedMcp": "External MCP is configured for this PC and folders",
+      "accountUnsupportedHooks": "Hooks are configured for this PC and folders",
+      "help": {
+        "instructions": "These are passed from top to bottom. The icons on the right are the agents that receive each one; press to switch.",
+        "files": "The icons on the right are the agents that use each one; press to switch. Agents with a lock read it themselves, so it cannot be turned off here.",
+        "skills": "These are passed to every agent.",
+        "mcp": "The icons on the right are the agents that use each one. Press to switch.",
+        "hooks": "The icons on the right are the agents that run each one; press to switch. An empty slot means that agent cannot run it."
+      },
+      "kind": {
+        "instruction": "Instructions",
+        "skill": "Skills",
+        "mcp": "External MCP",
+        "join": ", "
+      },
+      "outside": {
+        "json": "MCP config",
+        "claude": "claude mcp add command",
+        "copy": "Copy"
       }
     },
     "workspace": {
@@ -345,35 +367,36 @@
     },
     "chatDefaults": {
       "pickFolder": "Pick a folder to set the defaults for chats opened in it",
-      "agentAndModel": "Agent and model",
       "agent": "Agent",
       "connection": "Connection",
-      "connectionDefault": "Default connection",
       "model": "Model",
       "effort": "Reasoning effort",
       "mode": "Mode",
       "useDefault": "Agent default",
-      "saveFailed": "Could not save: {{error}}"
+      "saveFailed": "Could not save: {{error}}",
+      "title": "New chats",
+      "hostEndpoint": "This PC defaults to “{{name}}”, which is used first. Choose This PC to change it"
     },
     "input": {
       "historyRecall": {
-        "title": "Recall sent messages with the Up key",
-        "description": "Press Up at the start of the message box to bring back a message you sent before."
+        "title": "Press ↑ to recall earlier messages"
       },
       "suggestions": {
-        "title": "Suggest the next message",
-        "description": "After a reply, a suggestion appears in the empty message box. Press Tab to use it ({{agents}}).{{covered}}{{stopped}}",
-        "descriptionNoAgents": "No agent can offer suggestions.{{stopped}}",
-        "coveredNote": " Generating a suggestion spends a little usage on {{agents}}.",
-        "stoppedNote": " {{agents}} cannot offer suggestions because internal calls cannot run isolated from conversations."
+        "title": "Next message suggestions",
+        "description": "Suggestions appear in the empty message box after a reply. Press Tab to insert one.",
+        "descriptionNoAgents": "No agents can suggest messages.",
+        "coveredNote": "Suggestions use a small amount of your allowance."
       },
-      "saveFailed": "Couldn't save: {{error}}"
+      "saveFailed": "Couldn't save: {{error}}",
+      "title": "Input"
     },
     "usage": {
-      "refresh": "Refresh"
+      "refresh": "Refresh usage",
+      "fetched": "Fetched {{when}}",
+      "unavailable": "Usage can't be shown here"
     },
     "memory": {
-      "botEnabled": "Turn on bots",
+      "botEnabled": "Use bots",
       "botOffNote": "Bots are off, so memory is unavailable.",
       "botOffLink": "Turn bots on in Settings › General",
       "enableTitle": "Turn on bots?",
@@ -454,7 +477,9 @@
       "row": {
         "sdkNone": "Not fetched",
         "sdkReady": "Fetched",
-        "openInstall": "Open the official install guide"
+        "openInstall": "Open the official install guide",
+        "missing": "Not installed",
+        "waitingInstall": "Waiting for installation"
       },
       "claudeSdk": {
         "terms": "Anthropic's terms apply to the SDK",
@@ -465,7 +490,9 @@
         "progressLabel": "Claude Agent SDK download progress",
         "failed": "Couldn't download",
         "failedWith": "Couldn't download: {{error}}"
-      }
+      },
+      "recheckOne": "Check status again",
+      "recheckOf": "Check {{agent}} status again"
     },
     "updates": {
       "loading": "Loading…",
@@ -480,36 +507,34 @@
       "blockers": "Conversations holding the update",
       "blockerUntitled": "Untitled conversation",
       "switchNow": "Switch now",
-      "channel": "Release channel",
+      "channel": "Update channel",
       "channelStable": "Stable",
       "channelBeta": "Beta",
-      "experimental": "Experimental",
-      "alpha": "Get alpha versions",
       "alphaConfirm": {
         "title": "Get alpha versions?",
         "unstable": "Alpha versions include unfinished screens and may be unstable.",
-        "leave": "If you turn this off later, Pleiad moves to a beta or stable version once one newer than your alpha is released. It never goes back to an older version.",
+        "leave": "If you switch channels, you’ll move to the next release newer than your current alpha. You won’t go back to an earlier version.",
         "data": "When Pleiad moves to a newer beta or stable version, your data carries over as is.",
         "report": "If you find a problem, please let us know.",
         "accept": "Get alpha versions"
       },
-      "releaseNotes": "Release notes",
+      "releaseNotes": "What’s new",
       "docs": "User guide",
-      "mcpTitle": "Use Pleiad from other AI tools",
-      "mcpMigration": "If you already registered Pleiad, replace that entry with the new config copied here. The old entry uses an executable inside the install folder and can block updates.",
+      "mcpMigration": "Replace any config you registered before with the one copied here. The old config can get in the way of updates",
       "copyMcpJson": "Copy MCP config",
       "copyMcpClaude": "Copy claude mcp add",
       "copied": "Copied",
       "copyFailed": "Couldn't copy",
       "resident": {
         "launchAtLogin": "Start at login",
-        "launchAtLoginNote": "Starts without opening the window",
+        "launchAtLoginNote": "Pleiad starts without opening a window.",
         "launchAtLoginBlockedWin": "It is turned off in Windows Settings or the Startup tab of Task Manager. Turn it on there and Pleiad will start.",
         "launchAtLoginBlockedMac": "Allow it in System Settings under Login Items and Pleiad will start.",
-        "sleep": "Sleep",
-        "sleepWorking": "Prevent only while working",
-        "sleepOff": "Do not prevent"
-      }
+        "sleep": "Prevent sleep while working"
+      },
+      "channelAlpha": "Alpha",
+      "channelHelp": "Beta gives you early access to the next stable release. Alpha includes unfinished features and may be unstable.",
+      "license": "License"
     },
     "notify": {
       "pc": {
@@ -517,19 +542,18 @@
         "done": "When a task finishes",
         "reply": "When a reply is needed (approval or question)",
         "failed": "When a task fails",
-        "viewing": "Not shown while you're viewing that conversation.",
+        "viewing": "Notifications are hidden while you’re viewing that conversation.",
         "switch": "This PC: {{label}}"
       },
       "phone": {
         "title": "Phones",
-        "empty": "No phones are paired. Add one in Settings › Remote access.",
-        "lastSent": "Last sent {{when}}",
+        "empty": "No phones connected yet.",
+        "lastSent": "Last notification at {{when}}",
         "never": "Nothing sent yet",
-        "on": "On",
-        "off": "Off",
-        "offOnPhone": "Off on the phone",
+        "offOnPhone": "Notifications are off on this phone.",
         "noRelay": "Not connected to the relay. Phones won't be notified until it is.",
-        "switch": "{{name}}: notifications"
+        "switch": "{{name}}: notifications",
+        "add": "Add a phone"
       }
     },
       "plus": {
@@ -1066,7 +1090,7 @@
       "general": "appearance language input app",
       "about": "about pleiad update version",
       "voice": "calls speech dictation",
-      "connections": "agent settings account sign in cli",
+      "connections": "agent settings account sign in cli executable path",
       "usage": "tokens cost quota limits",
       "chat": "chat defaults",
       "access": "approval allow",
@@ -1148,7 +1172,7 @@
     "bgSpoken": "Background: {{items}}. Open the list",
     "bgEndedSpoken": "Background: {{n}} completed. Open the list"
   },
-  "conn": {"toggle": "Connections", "count": "Connections {{n}}", "needFix": "⚠ Connections needing attention {{n}}", "cliLogin": "CLI login", "isDefault": "· Default for new chats", "makeDefault": "Make default", "login": "Sign in", "relogin": "Sign in again", "logout": "Sign out", "logoutGuide": "To sign out, run this command in a terminal", "logoutElsewhere": "To sign out, use the {{agent}} CLI (Pleiad can't sign you out)", "check": "Check connection", "edit": "Edit", "delete": "Delete", "cancel": "Cancel", "official": "Official", "officialAs": "Official · {{email}}", "signedIn": "Official · Signed in", "signedOut": "Official · ⚠ Not signed in", "expired": "Official · ⚠ Sign-in has expired", "pending": "Official · Waiting for sign-in", "compatLine": "{{kind}} · {{host}} · {{check}}", "add": "+ Add connection", "kindTitle": "Connection type", "kindOfficial": "Official", "kindCompat": "Compatible ({{kind}})", "officialPreset": "Official account", "officialHint": "Sign in to {{agent}} and add", "envKey": "⚠ The ANTHROPIC_API_KEY environment variable is set, so every connection uses that key.", "logoutConfirm": {"antigravity": "Sign out of Antigravity? This also signs out the Antigravity app and agy in the terminal on this PC."}, "confirmDelete": "Delete “{{name}}”? Chats using this connection can't send until you pick another.", "keyAlsoDeleted": "The saved key is deleted too.", "loggedInNote": "Signed in. You can pick this connection in the composer.", "defaultFailed": "Couldn't make it the default: {{error}}", "subSignedOut": "⚠ Not signed in", "subFailed": "{{kind}} · ⚠ Check failed", "endpointDefault": "Connection default"},
+  "conn": {"toggle": "{{agent}} connections", "count": "Connections {{n}}", "needFix": "Connections needing attention {{n}}", "cliLogin": "CLI login", "isDefault": "Default", "makeDefault": "Make default", "login": "Sign in", "relogin": "Sign in again", "logout": "Sign out", "logoutGuide": "To sign out, run this command in a terminal", "logoutElsewhere": "To sign out, use the {{agent}} CLI (Pleiad can't sign you out)", "check": "Check connection", "edit": "Edit", "delete": "Delete", "cancel": "Cancel", "official": "Official", "officialAs": "Official · {{email}}", "signedIn": "Signed in", "signedOut": "Not signed in", "expired": "Sign-in has expired", "pending": "Waiting for sign-in", "add": "Add connection", "kindTitle": "Connection type", "kindOfficial": "Official", "kindCompat": "Compatible ({{kind}})", "officialPreset": "Official account", "officialHint": "Sign in to {{agent}} and add", "envKey": "The ANTHROPIC_API_KEY environment variable is set, so every connection uses that key", "logoutConfirm": {"antigravity": "Sign out of Antigravity? This also signs out the Antigravity app and agy in the terminal on this PC."}, "confirmDelete": "Delete “{{name}}”? Chats using this connection can't send until you pick another.", "keyAlsoDeleted": "The saved key is deleted too.", "loggedInNote": "Signed in. You can pick this connection in the composer.", "defaultFailed": "Couldn't make it the default: {{error}}", "subSignedOut": "⚠ Not signed in", "subFailed": "{{kind}} · ⚠ Check failed", "endpointDefault": "Connection default"},
   "compat": {
     "kind": {
       "anthropic": "Anthropic-compatible",
@@ -1207,8 +1231,8 @@
     "loading": "Loading…",
     "check": {
       "never": "Not checked",
-      "ok": "✓ Checked ({{when}})",
-      "failed": "⚠ Check failed: {{error}} ({{when}})"
+      "ok": "Checked ({{when}})",
+      "failed": "Check failed: {{error}} ({{when}})"
     },
     "action": {
       "cancel": "Cancel"
@@ -1928,8 +1952,8 @@
       "removed": "Deleted the settings for {{name}}",
       "confirmBody": "This deletes {{what}} in {{name}}.",
       "confirmJoin": " and ",
-      "revertAll": "Return to {{from}}…",
-      "removeAll": "Delete settings…",
+      "revertAll": "Return to {{from}}",
+      "removeAll": "Delete settings",
       "confirmRevert": "Return",
       "confirmRemove": "Delete",
       "confirmChanged_one": "{{count}} change",
@@ -1968,7 +1992,6 @@
       "ariaState": "{{name}} ({{state}})"
     },
     "matrix": {
-      "tokensTotal": "~{{n}} tokens",
       "agentsAria": "Agents using {{name}}",
       "agentAria": "Use {{name}} in {{agent}}",
       "askAria": "Confirm providing {{name}} to {{to}} too",
@@ -1995,8 +2018,6 @@
     "repairedDocAgents": "Repaired. The broken file is kept as {{file}}",
     "ply": {
       "title": "Pleiad's instructions",
-      "scope": "Shared by all locations · {{tokens}} tokens",
-      "scopePlain": "Shared by all locations",
       "unavailable": "Couldn't read Pleiad's instructions",
       "add": "Add instruction",
       "heavy": "These are added every turn, so long ones use more of your quota.",
@@ -2043,14 +2064,14 @@
     "accounts": {
       "status": {
         "nologin": "Not logged in · Use \"Sign in\" on the connection",
-        "off": "Off · Logged in to claude.ai",
+        "off": "Off",
         "stopped": "On · Stopped · {{why}}",
         "unusable": "Unavailable · {{why}}",
-        "readFailed": "On · Couldn't read the connector list",
-        "reading": "On · Loading connectors…",
-        "none": "On · No connectors on claude.ai",
-        "on": "On · {{n}} available",
-        "onAuth": "On · {{n}} available · {{auth}} need auth",
+        "readFailed": "Couldn't read the connector list",
+        "reading": "Loading connectors…",
+        "none": "No connectors on claude.ai",
+        "on": "{{n}} available",
+        "onAuth": "{{n}} available · {{auth}} need authorization",
         "login": "Can't read the claude.ai login",
         "version": "Unverified Claude Code version",
         "platform": "Not available on this OS yet",
@@ -2133,7 +2154,7 @@
     },
     "choice": {
       "aria": "Choose the definition for {{name}}",
-      "lead": "Which definition should be used? (If you don't choose, the one found first)"
+      "lead": "{{n}} Skills share this name. Use"
     },
     "fact": {
       "transport": "Connection",
@@ -2169,8 +2190,8 @@
     },
     "advanced": {
       "summary": "Advanced sign-in settings",
-      "desc": "Client ID metadata document URL (optional). If you enter the https URL of a published document, supported services use it instead of app registration. You can leave it empty.",
-      "aria": "Client ID metadata document URL"
+      "desc": "Services that support it use this instead of registering an app. You can leave it empty.",
+      "aria": "Client ID document URL"
     },
     "sheet": {
       "editTitle": "Edit {{name}}",
@@ -4095,9 +4116,9 @@
       "expired": "Your sign-in has expired",
       "notSubscribed": "Not subscribed",
       "failed": "Could not retrieve usage",
-      "retry": "Retry",
+      "retry": "Try again",
       "loginHelp": "View sign-in instructions",
-      "goLink": "View Go ↗",
+      "goLink": "View Go",
       "stale": "Value from {{when}}",
       "others": "Other connections {{count}}"
     },
@@ -4107,11 +4128,10 @@
     "retryWait": "Waiting to retry",
     "percentUnknown": "Usage and remaining: unknown",
     "percent": "{{used}}% used · {{remaining}}% left",
-    "plan": "Plan: {{plan}}",
     "meter": "{{label}} usage",
-    "resetsAt": "Resets: {{when}}",
+    "resetsAt": "Resets {{when}}",
     "resetsUnknown": "Reset time: unknown",
-        "staleValue": "Couldn't read it, so this shows the value from {{when}}.",
+        "staleValue": "Couldn't fetch. Showing the value from {{when}}",
     "held": {
       "until": "{{slot}}: stopped by a short-term rate limit. Expected to reset at {{time}}",
       "unknown": "{{slot}}: stopped by a usage limit. The reset time is unknown, so automatic delegation routing will not pick it until {{time}}",
@@ -4131,31 +4151,30 @@
         "seven_day_overage_included": "weekly (including extra usage)",
         "overage": "extra usage"
       },
-      "note": "Even if daily and weekly usage is low, automatic delegation routing will not pick it during this time."
+      "note": "Until then, automatic delegation won't pick it"
     },
     "local": {
       "title": "Usage in Pleiad",
       "period": "Period",
-      "input": "Input tokens",
-      "output": "Output tokens",
+      "input": "Input",
+      "output": "Output",
       "cost": "Est. cost",
-      "fiveHour": "Last 5 hours",
-      "sevenDay": "Last 7 days",
+      "fiveHour": "5 hours",
+      "sevenDay": "7 days",
       "none": "No records",
       "partial": " (partial)",
       "measured_one": "Measured {{measured}} of {{count}} completed run",
       "measured_other": "Measured {{measured}} of {{count}} completed runs",
-      "noteSince": "Recorded since {{when}}. Only runs completed in Pleiad after this feature was added. Input includes cache. Estimated cost is the agent's estimate, not your subscription bill.",
-      "noteEmpty": "No usage yet. Only runs completed in Pleiad after this feature was added. Input includes cache. Estimated cost is the agent's estimate, not your subscription bill."
+      "noteSince": "Totals for runs completed in Pleiad since {{when}}; input includes cache. Estimated cost is not your bill, and it isn't reliable for compatible endpoints.",
+      "noteEmpty": "Totals for runs completed in Pleiad; input includes cache. Estimated cost is not your bill, and it isn't reliable for compatible endpoints.",
+      "agent": "Agent"
     },
-    "endpoint": "Connection {{name}}",
-    "endpointLocal": "Usage can't be shown (local).",
-    "endpointRemote": "Usage can't be shown. Check your balance in the {{name}} dashboard.",
-    "endpointCost": "Estimated costs for compatible endpoints aren't reliable (unit prices are unknown).",
+    "endpointLocal": "Usage can't be shown here (it runs on this PC)",
+    "endpointRemote": "Usage can't be shown here. Check the {{host}} dashboard",
     "waiting": "Waiting for agents to connect. Refresh after they connect.",
     "loading": "Loading…",
     "checkedAt": "Last fetched: {{when}}",
-    "failed": "Couldn't fetch. Check the connection and refresh.",
+    "failed": "Couldn't fetch. Check the connection",
     "header": {
       "close": "Close",
       "otherAgents": "Other agents",
@@ -4224,6 +4243,7 @@
       "installing": "Preparing to apply the update…",
       "saving": "Saving conversations and drafts…",
       "downloading": "Downloading…",
+      "downloadingTarget": "Downloading {{target}}",
       "downloadingPercent": "Downloading · {{percent}}%"
     },
     "hint": {
@@ -4260,7 +4280,6 @@
       "hint": "Pleiad switches automatically once the running work finishes. To switch sooner, press Switch now."
     },
     "lastChecked": "Last checked: {{when}}",
-    "retry": "Retry",
     "settingsHasUpdate": "Settings · update available",
     "updated": "Updated to Pleiad {{version}}",
     "promptReady": "Pleiad {{target}} is ready to install",
@@ -4603,16 +4622,15 @@
     "dropFailed": "Couldn't read the folder ({{error}})"
   },
   "secrets": {
-    "lead": "Saving something here does not hand it to anything. It is used only where you choose.",
-    "empty": "No secrets yet",
+    "empty": "None yet",
     "broken": "Cannot read the secrets and variables file (secrets.json). Fix or move the file.",
     "unencrypted": {
-      "heading": "Secrets are stored unencrypted",
-      "noKeyring": "No OS keyring was found, so keys, passwords and tokens are saved in a file only you can read.",
-      "noElectron": "Pleiad is not running as the desktop app, so keys, passwords and tokens are saved in a file only you can read.",
-      "unavailable": "The OS keystore can't be used, so keys, passwords and tokens are saved in a file only you can read.",
-      "fixKeyring": "Install GNOME Keyring or KWallet and reopen Pleiad to encrypt what is already saved too.",
-      "fixDesktop": "Open it in Pleiad Desktop to encrypt what is already saved too."
+      "heading": "Stored unencrypted.",
+      "noKeyring": "No OS keyring was found, so they are in a file only you can read.",
+      "noElectron": "Pleiad is not running as the desktop app, so they are in a file only you can read.",
+      "unavailable": "The OS keystore can't be used, so they are in a file only you can read.",
+      "fixKeyring": "Install GNOME Keyring or KWallet and reopen Pleiad to encrypt what is already saved too",
+      "fixDesktop": "Open it in Pleiad Desktop to encrypt what is already saved too"
     },
     "scope": {
       "none": "Don't pass",
@@ -4624,8 +4642,8 @@
     },
     "uses": {
       "scope": "Folders",
-      "lastUse": "Last entered",
-      "lastUseAt": "{{when}} · {{site}}",
+      "lastUse": "last used {{when}}",
+      "lastUseAt": "last used {{when}} ({{site}})",
       "sitesOn": "Use for autofill on the site",
       "sitesEmpty": "Enter a site",
       "scopeHint": "Only items with a name are passed as environment variables."
@@ -4638,21 +4656,25 @@
       "value": "Enter a value"
     },
     "row": {
-      "scope": "Passed to: {{scope}}",
-      "inherited": "Inherited from the account",
       "overridden": "Overridden on this PC",
       "overrides": "Overrides the account on this PC",
       "overridesValue": "Overrides the account on this PC (account: {{value}})",
       "envName": "Variable: {{name}}",
       "label": "Display name: {{name}}",
-      "noEnv": "Not passed"
+      "noEnv": "Not passed",
+      "secret": "Secret",
+      "usedBy": "Used by",
+      "unchecked": "Not checked",
+      "checked": "Checked ({{when}})",
+      "rejected": "This key doesn't work (checked {{when}})",
+      "unreachable": "Couldn't reach the provider ({{when}})"
     },
     "valueHidden": "Value is not shown",
     "layer": {
       "label": "Store in",
       "account": "Account",
       "host": "This PC",
-      "apiKeyHostOnly": "API keys are stored on this PC only. They can't be kept in the account."
+      "apiKeyHostOnly": "API keys are stored on \"This PC\" only"
     },
     "release": {
       "title": "Stop overriding",
@@ -4693,7 +4715,9 @@
       "title": "Add a secret or variable",
       "kind": "Type",
       "submit": "Add",
-      "done": "Added {{name}}."
+      "done": "Added {{name}}.",
+      "apiKeyAria": "Add an API key",
+      "loginAria": "Add a site login"
     },
     "fields": {
       "label": "Display name",
@@ -4726,15 +4750,16 @@
       "sitesEffect": "the AI can no longer enter it"
     },
     "card": {
-      "username": "Username {{name}}",
       "byAi": "Added by AI"
     },
     "actions": {
       "edit": "Edit",
-      "editAria": "Edit · {{name}}"
+      "editAria": "Edit · {{name}}",
+      "editInAccount": "Edit in Account",
+      "editInAccountAria": "Edit in Account · {{name}}"
     },
     "import": {
-      "open": "Import",
+      "open": "Import .env",
       "title": "Import .env",
       "text": "Contents",
       "preview": "To import",
@@ -4752,14 +4777,21 @@
       "overwrite": "Overwrite existing names",
       "layer": "Store in: {{layer}}",
       "done": "Imported ({{created}} new · {{updated}} overwritten · {{skipped}} skipped)."
+    },
+    "sections": {
+      "values": "Secrets and variables",
+      "valuesHelp": "Saving something here does not hand it to anything. Only items with a folder chosen are passed.",
+      "apiKeys": "API keys",
+      "logins": "Site logins",
+      "loginsHelp": "Agents can only fill these into fields. They can't read the values."
     }
   },
   "apiKeys": {
     "call": {
       "title": "Key for call replies and dictation",
-      "missing": "No key is available for bot replies in calls.",
-      "limit": "Plus monthly limit reached. The bot can’t reply in calls until {{date}}.",
-      "choose": "Choose a key",
+      "missing": "Your bot needs an AI to reply on calls.",
+      "limit": "You’ve reached your monthly Pleiad Plus limit. Your bot can’t reply on calls until {{date}}.",
+      "choose": "Choose AI",
       "nextMonth": "next month"
     },
     "unnamed": "Unnamed key",
@@ -4870,8 +4902,7 @@
       "keyFailed": "Check failed: the key was not accepted",
       "error": "Check failed: {{error}}",
       "openEndpoint": "Open connection",
-      "openSettings": "Open settings",
-      "close": "Close"
+      "openSettings": "Open settings"
     },
     "delete": {
       "withUses": "Delete the {{name}} key? These places will stop working.",
@@ -4881,10 +4912,10 @@
       "doneWithUses": "Deleted the {{name}} key. Choose a key again for the places that used it ({{uses}})."
     },
     "guide": {
-      "title": "There are {{count}} {{name}} keys",
+      "title": "There are {{count}} {{name}} keys. Merge them into one?",
       "body": "The move found {{name}} keys with different values. Merging them means replacing or deleting only once.",
-      "merge": "Merge…",
-      "keep": "Leave as is",
+      "merge": "Merge",
+      "keep": "Keep them",
       "kept": "Left as is. This notice won't appear again.",
       "pick": "Key to keep",
       "usedBy": "Used by: {{uses}}",
@@ -4930,7 +4961,7 @@
       "register": "Register a key…",
       "toPerplexity": "OpenRouter (Perplexity)",
       "what": {
-        "call": "bot instructions, recent posts, and the call transcript",
+        "call": "bot settings, recent posts, excerpts from relevant memories, and call transcripts",
         "screen": "the captured screen",
         "delegation": "the request text and the kind of work"
       }
@@ -5341,23 +5372,19 @@
     "agentManaged": "{{agent}} compacts automatically when needed",
     "agentAutoManaged": "Managed automatically by {{agent}}",
     "agentEnabled": "{{agent}} auto compaction",
-    "ruleExcludedTitle": "Excluded",
-    "ruleExcluded": "Delegated child conversations (they are rarely resumed after returning their result), active turns, pending approval, and failed or interrupted turns",
-    "ruleSkipTitle": "Skipped",
-    "ruleSkip": "If more than 8 minutes late, the reservation is dropped without compacting",
-    "ruleOnceTitle": "Frequency",
-    "ruleOnce": "Once after each successful turn (your messages and turns that receive a delegated result). The next message, manual compaction, deleting an unsent conversation, changing its backend, making it ineligible in settings, or Cancel clears the reservation",
     "settingFailed": "Could not save auto compaction settings: {{error}}",
     "otherConversationFailed": "Could not complete compaction for “{{title}}”: {{error}}",
-    "autoEnabled": "Automatically compact idle conversations",
-    "perAgent": "Auto compaction by agent",
-    "fixedValues": "The auto-compaction line (Context) can be chosen per conversation or candidate under Context in the model picker. If you have not chosen one, the current value (150k tokens) still applies. The room before delegated children are compacted (100k tokens) and the wait after you leave (50 min for Claude Code, 25 min for the others) are fixed and cannot be changed",
-    "saveFailed": "Could not save auto compaction settings: {{error}}"
+    "autoEnabled": "Compact automatically",
+    "saveFailed": "Could not save auto compaction settings: {{error}}",
+    "section": "Long conversations",
+    "autoHelp": "Summarizes conversations you haven't used for a while, so continuing them uses less.",
+    "whileRebuild": "Not used while “Rebuild from records” below is on",
+    "agents": "Agents to compact"
   },
   "contextRebuild": {
-    "name": "Rebuild context from records at conversation boundaries, without summarizing",
-    "hostOnly": "This setting belongs to this PC. Choose This PC to change it.",
-    "description": "Applies to every conversation. Instead of a summary, hands over your messages, an index, and recent exchanges. While it is on, idle conversations are not compacted automatically. The change applies from the next boundary",
+    "name": "Rebuild from records instead of summarizing",
+    "hostOnly": "Change this under This PC",
+    "description": "Hands over your messages and recent exchanges instead of a summary. While it's on, conversations aren't compacted automatically.",
     "done": "Rebuilt context from records",
     "recovered": "The previous Claude conversation was no longer available, so the record was carried into a new conversation",
     "failed": "Could not rebuild, so resumed from the previous context",
@@ -5495,7 +5522,7 @@
       "plugin": "Plugin",
       "managed": "Managed",
       "compat": "Compatibility sources",
-      "addUser": "Add to user scope"
+      "addUser": "Add to an agent's settings"
     },
     "state": {
       "claude": "Registered · No per-hook off switch",
@@ -5928,19 +5955,18 @@
       "saved": "Saved",
       "failed": "Could not save: {{error}}",
       "polishDictation": "Clean up dictated text",
-      "polishDictationHint": "When you stop speaking, fixes mishearings, filler words and self-corrections. Your dictated text, recent messages in that conversation and names your bots remember are sent to OpenRouter.",
-      "polishDictationNoKey": "Choose a key to use this.",
-      "callPages": "Keep ended calls as pages",
+      "polishDictationHint": "your transcript, recent messages and conversation title, channel and folder names, bot names, and names your bot remembers",
+      "polishDictationNoKey": "Choose an AI to use this feature.",
+      "callPages": "Keep call records",
       "callPagesHint": "Save transcripts in “This PC › Call records”. When this PC hosts the call, also post a recap in the thread.",
       "callSummary": "Post a recap of ended calls in the thread",
       "callSummaryHint": "When a call ends, post its recap in that thread.",
       "models": {
-        "engine": "Text to speech",
-        "standard": "Supertonic 3 (default)",
-        "download": "Qwen3-TTS 1.7B (about 2.3 GB on first use)",
-        "extra": "The Supertonic 3 fallback needs another {{mb}} MB.",
+        "engine": "Playback quality",
+        "standard": "Standard (Supertonic 3)",
+        "extra": "High quality also downloads about {{mb}} MB for Supertonic 3 as a fallback.",
         "progress": "Downloading {{model}} · {{percent}}%",
-        "fallback": "Using Supertonic 3 for now.",
+        "fallback": "Using standard playback for now.",
         "unavailable": "No compatible GPU found. Check your drivers.",
         "recheck": "Check again",
         "space": "Free up disk space and try again.",
@@ -5949,20 +5975,25 @@
         "network": "Download failed. Check your connection.",
         "fallbackFailed": "Supertonic 3 is unavailable. Check your connection and disk space. You can still read the transcript.",
         "startFailed": "Could not prepare Qwen3-TTS.",
-        "tts": "Speech · Supertonic 3 · BigScience OpenRAIL-M",
+        "ttsHelp": "Standard uses Supertonic 3. High uses Qwen3-TTS 1.7B on your GPU.",
+        "tts": "Playback models:",
         "restrictions": "Use restrictions (Attachment A)",
-        "sttEngine": "Speech recognition model",
-        "sttStandard": "Standard (Nano)",
-        "sttHigh": "High accuracy (2B, GPU)",
-        "sttDownload": "High accuracy (2B, GPU) (about {{size}} on first use)",
-        "sttFallback": "Using the standard model (Nano) for now.",
+        "sttEngine": "Recognition accuracy",
+        "sttHelp": "Standard uses Nano. High uses the 2B model on your GPU.",
+        "sttStandard": "Standard",
+        "sttFallback": "Using standard recognition for now.",
         "sttStartFailed": "Could not prepare the high-accuracy (2B) model.",
         "voice": "Voice",
-        "language": "Listening and speech language",
+        "language": "Language",
         "auto": "Auto (the display language)",
         "ja": "Japanese",
-        "en": "English"
-      }
+        "en": "English",
+        "high": "High",
+        "highDownload": "High (~{{size}} on first use)"
+      },
+      "modelSection": "Speech recognition and playback",
+      "callSection": "Calls and dictation",
+      "polishHelp": "Corrects transcription errors and removes fillers and false starts."
     }
   },
   "storage": {
@@ -6709,15 +6740,12 @@
   "cliSelection": {
     "aria": "{{agent}} executable",
     "pathAria": "{{agent}} executable path",
-    "auto": "Auto (newest stable version)",
-    "custom": "Choose a path",
-    "change": "Change",
-    "others": "{{count}} more",
-    "inUse": "In use",
+    "auto": "Auto",
+    "custom": "Choose a path…",
     "pendingBadge": "Switch pending",
-    "missingRow": "⚠ Executable not found",
-    "missing": "⚠ Not found",
-    "unreadable": "⚠ Version unreadable",
+    "missingRow": "Executable not found",
+    "missing": "Not found",
+    "unreadable": "Version unreadable",
     "newer": "Newer version {{version}} is available",
     "update": "Update",
     "updating": "Updating…",
@@ -6729,7 +6757,7 @@
     "confirm": "Interrupt {{count}} running conversations and switch?",
     "cancel": "Cancel",
     "confirmGo": "Switch",
-    "envOverride": "{{env}} takes precedence. It cannot be changed here",
+    "envOverride": "Set by {{env}}, so it cannot be changed here",
     "checkingAria": "Checking the path",
     "switchingAria": "Switching",
     "pendingAria": "It will switch when the running conversations finish",
@@ -6743,13 +6771,23 @@
       "claude-local": "Claude local",
       "winget": "WinGet",
       "homebrew": "Homebrew",
+      "install-dir": "Standard location",
       "usr-local-bin": "/usr/local/bin",
       "other": "Other"
     },
     "alpha": "alpha",
     "beta": "beta",
     "pre": "prerelease",
-    "rec": "Recommended"
+    "executable": "Executable",
+    "autoVersion": "Auto · {{version}}",
+    "autoNote": "Recommended. Picks the newest stable version",
+    "customPath": "Chosen path",
+    "reselect": "Choose again",
+    "missingPath": "{{path}} was not found",
+    "insteadPath": "Using {{path}} for now",
+    "inUse": "In use",
+    "pendingTitle": "Waiting to switch to {{version}}",
+    "pendingNote": "Switches when {{count}} running conversations finish"
   },
   "preview": {
     "headOnly": "Showing only the beginning.",

@@ -15,16 +15,16 @@ type DeviceTime = { name?: string; at?: string };
 
 function ApprovalLines({ wait }: { wait: Wait }) {
   const names = Array.isArray(wait.approvers) ? wait.approvers : [];
-  if (wait.deniedAt) return <><p className="rm-warn">{t('settings.plus.syncJoinDenied')}</p><p className="rm-sub">{t('settings.plus.syncJoinDeniedHint')}</p></>;
+  if (wait.deniedAt) return <><p className="rm-warn">{t('settings.plus.syncJoinDenied')}</p><p className="setting-note">{t('settings.plus.syncJoinDeniedHint')}</p></>;
   if (wait.code) {
     const code = syncCodeText(wait.code);
     return <>
-      <p className="rm-sub">{names.length > 1 ? t('settings.plus.syncApproveOnAny', { names: pcNames(names) })
+      <p className="setting-note">{names.length > 1 ? t('settings.plus.syncApproveOnAny', { names: pcNames(names) })
         : t('settings.plus.syncApproveOn', { name: pcName(names[0]) })}</p>
       <p className="rm-ccode sync-code" aria-label={`${t('settings.plus.syncCode')} ${code}`}>{code}</p>
     </>;
   }
-  return names.length ? <p className="rm-sub">{t('settings.plus.syncWaitApprovalHint', { names: pcNames(names) })}</p> : null;
+  return names.length ? <p className="setting-note">{t('settings.plus.syncWaitApprovalHint', { names: pcNames(names) })}</p> : null;
 }
 
 function syncState(view: Partial<SyncView>, now: Date) {
@@ -46,11 +46,11 @@ function syncState(view: Partial<SyncView>, now: Date) {
       if (wait?.kind === 'approval') message = <ApprovalLines wait={wait} />;
       else if (wait?.kind === 'restarted') {
         const name = pcName(wait.byName);
-        message = <><p className="rm-warn">{t('settings.plus.syncRestarted', { name })}</p><p className="rm-sub">{t('settings.plus.syncRestartedHint')}</p></>;
+        message = <><p className="rm-warn">{t('settings.plus.syncRestarted', { name })}</p><p className="setting-note">{t('settings.plus.syncRestartedHint')}</p></>;
         action = <Button className="btn" data-fk="syncAcceptRestart" disabled={busy}
           onClick={() => onAcceptRestart?.(wait.keyId)}>{t('settings.plus.syncAcceptRestart', { name })}</Button>;
       } else if (wait?.kind === 'preparing' && wait.relogin) {
-        message = <p className="rm-sub">{t('settings.plus.syncPreparingRelogin')}</p>;
+        message = <p className="setting-note">{t('settings.plus.syncPreparingRelogin')}</p>;
         if (onLogin) action = <Button className="btn btn-primary" data-fk="syncRelogin" disabled={busy} onClick={onLogin}>{t('settings.plus.syncRelogin')}</Button>;
       }
       break;
@@ -85,14 +85,14 @@ export function PlusSync({ view, now = new Date() }: { view: Partial<SyncView>; 
         <Switch aria-label={switchLabel} checked={enabled === true} disabled={busy}
           data-fk="syncToggle" onClick={() => onToggle?.(!enabled)} />
       </SettingRow>
-      {view.message && <p className="rm-err">{view.message}</p>}
+      {view.message && <p className="setting-error">{view.message}</p>}
       {enabled && <>
         <div className="sync-live" aria-live="polite">
           {message}
           {alert && <><p className="rm-warn">{t('settings.plus.syncRecoveryAlert', { name: pcName(alert.requestedByName) })}</p>
-            <p className="rm-sub">{t('settings.plus.syncRecoveryAlertHint', { time: syncTimeText(alert.readyAt, { now }) })}</p></>}
-          {recoveryNote && <p className={recoveryNote === 'stopped' ? 'rm-sub' : 'rm-warn'}>{t(`settings.plus.syncRecoveryNote.${recoveryNote}`)}</p>}
-          {shared.map((to, index) => <p className="rm-sub" key={index}>{t('settings.plus.syncSharedTo', { name: pcName(to.name), time: syncTimeText(to.at, { now }) })}</p>)}
+            <p className="setting-note">{t('settings.plus.syncRecoveryAlertHint', { time: syncTimeText(alert.readyAt, { now }) })}</p></>}
+          {recoveryNote && <p className={recoveryNote === 'stopped' ? 'setting-note' : 'rm-warn'}>{t(`settings.plus.syncRecoveryNote.${recoveryNote}`)}</p>}
+          {shared.map((to, index) => <p className="setting-note" key={index}>{t('settings.plus.syncSharedTo', { name: pcName(to.name), time: syncTimeText(to.at, { now }) })}</p>)}
         </div>
         {alert && <div className="rm-acts">
           <Button className="btn" data-fk="syncRecoveryStop" disabled={busy} onClick={onRecoveryStop}>{t('settings.plus.syncRecoveryStop')}</Button>

@@ -5,6 +5,7 @@ import { AppFrame, type AppFrameProps, type FrameOutlets, type FrameSectionProps
 import { createInputSettings, createNotificationSettings } from '../../web/ui/data/desktop-settings.mjs';
 import { createSettingsConnection } from '../../web/ui/data/settings-connection.mjs';
 import { createSecretStorageWatch } from '../../web/ui/data/secret-storage-watch.mjs';
+import { watchSettingTabs } from '../../web/ui/frame/desktopSettings';
 import { createBrowserSettings } from '../../web/ui/data/browser-settings.mjs';
 import { createDeviceSettings } from '../../web/ui/data/device-settings.mjs';
 import { configurePreviewConfirmation, confirmedPreview, receivePreviewViolation, releaseConfirmedPreview } from '../../web/preview-confirm.mjs';
@@ -253,7 +254,7 @@ test('the agent settings route attaches the requested agent and rechecks without
   update({ route: { area: 'settings', path: ['connections', 'agents', 'codex'] } });
   const button = await screen.findByRole('button', { name: 'settings.agents.recheck' }, { timeout: 5000 });
   expect(openAgent).toHaveBeenCalledWith('codex');
-  expect(document.querySelector('#authSec [data-agent="codex"] .agent-meta')?.textContent).toBe('codex');
+  expect(document.querySelector('#authSec [data-agent="codex"] .agent-path')?.textContent).toBe('codex');
   fireEvent.click(button);
   expect(await screen.findByText('Check failed')).toBeDefined();
   update({ route: { area: 'chats', path: [] } });
@@ -310,6 +311,16 @@ test.each([
   if (!fix) expect(status.querySelectorAll('p')).toHaveLength(2);
   const nav = screen.getByRole('button', { name: 'settings.nav.secretsUnencrypted' });
   expect(nav.textContent).toContain('⚠');
+});
+
+test('the frame is told to redraw when the storage state arrives after the settings page opened', async () => {
+  const request = vi.fn(async () => ({ keys: [], storage: { encrypted: false, backend: 'plain', cause: 'noKeyring' } }));
+  const storage = createSecretStorageWatch({ request, subscribe: () => () => {} });
+  const changed = vi.fn();
+  const stop = watchSettingTabs({ apiKeys: { request, subscribe: () => () => {}, storage } }, changed);
+  expect(changed).not.toHaveBeenCalled();
+  await waitFor(() => expect(changed).toHaveBeenCalledOnce());
+  stop();
 });
 
 test('the storage watch reads again when the host connects after the first try failed', async () => {
@@ -1354,7 +1365,7 @@ test('input reads changes while closed, shows rejected writes, and keeps one set
     await act(() => reject(Object.assign(new Error('server rejected write'), { commandRejected: true })));
     expect(control.getAttribute('aria-checked')).toBe('false');
     const panel = screen.getByRole('region', { name: 'settings.nav.general' });
-    expect(within(panel).getByRole('status').textContent).toBe('settings.input.saveFailed');
+    expect(within(panel).getByRole('alert').textContent).toBe('settings.input.saveFailed');
   } finally {
     input.dispose();
     host.connection.dispose();

@@ -17,8 +17,12 @@ export function frontmatter(text: unknown): { meta: [string, string][]; body: st
   return { meta, body: src.slice(match[0].length) };
 }
 
-export const shortPath = (path: string) => String(path ?? '')
-  .replace(/^[A-Za-z]:[\\/]Users[\\/][^\\/]+/, '~').replace(/^\/(?:Users|home)\/[^/]+/, '~');
+/** 場所を短く見せる（ホームの下なら ~/…）。全体は、開いた中の title とコピーで分かる */
+export function shortPath(path: string) {
+  const full = String(path ?? '');
+  const home = /^(?:[A-Za-z]:[\\/]Users|\/(?:Users|home))[\\/][^\\/]+/.exec(full)?.[0];
+  return home ? `~${full.slice(home.length).replace(/\\/g, '/')}` : full;
+}
 
 /** 中身の確認（行を押すと下に開く）。パスとコピー、Skill は frontmatter の表、本文 */
 export function DocPeek({ kind, path, content, nested }: { kind: string; path: string; content?: string | null; nested?: boolean }) {
