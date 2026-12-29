@@ -19,8 +19,9 @@ app.on('browser-window-created', (_event, win) => {
   win.focus = win.moveTop = win.restore = () => {};
   win.isVisible = () => true;
   win.isMinimized = () => false;
-  win.webContents.setBackgroundThrottling(false);
 });
+// 窓の中の view（別ホストのページ）も、隠れている扱いで描くのを止めない
+app.on('web-contents-created', (_event, contents) => contents.setBackgroundThrottling(false));
 
 const say = value => console.log(JSON.stringify(value));
 function assert(ok, message) { if (!ok) throw new Error(message); say({ ok: message }); }
@@ -65,6 +66,66 @@ async function shot(name) {
   }
 }
 
+/** 別窓にあるファイルのページ（手元は窓の iframe、別ホストは view の本体） */
+const filePage = file => webContents.getAllWebContents().filter(contents => !contents.isDestroyed() && contents !== main.webContents)
+  .flatMap(contents => contents.mainFrame.framesInSubtree).find(frame => frame.url.includes('/file?') && frame.url.includes(file));
+const trayRows = () => js('[...document.querySelectorAll("#commentTray .pv-c-row")].map(row => (row.classList.contains("ink") ? "ink " : "") + (row.innerText + [...row.querySelectorAll("textarea, input")].map(el => el.value).join("")).trim())');
+/** 別窓のページでコメントと書き込みをし、主の画面の束から送る */
+async function commentInWindow(label) {
+  const page = await waitFor(() => filePage(`${label}-report.html`), `${label}: file page`);
+  const on = code => page.executeJavaScript(code, true);
+  const tool = async (key, name) => {
+    await waitFor(() => on(`document.querySelector('.pv-tools button[aria-label="${name}"]')?.disabled === false`), `${label}: ${name} enabled`);
+    await waitFor(() => on(`(() => { const stage = document.querySelector('.pv-stage'), button = document.querySelector('.pv-tools button[aria-label="${name}"]'); if (button.getAttribute('aria-pressed') === 'true') return true; stage.focus(); stage.dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', bubbles: true, cancelable: true })); return false; })()`), `${label}: ${name} chosen`);
+  };
+  // 窓は人の画面に出していないので、OS の入力でなくページの中の事件で押す
+  const drag = points => on(`(() => { const stage = document.querySelector('.pv-stage'), box = stage.getBoundingClientRect(), points = ${JSON.stringify(points)};
+    const target = document.elementFromPoint(box.x + points[0][0], box.y + points[0][1]) ?? stage;
+    const fire = (type, [x, y]) => target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, isPrimary: true, button: type === 'pointermove' ? -1 : 0, buttons: type === 'pointerup' ? 0 : 1, clientX: box.x + x, clientY: box.y + y }));
+    fire('pointerdown', points[0]); for (const point of points.slice(1)) fire('pointermove', point); fire('pointerup', points.at(-1)); })()`);
+  await waitFor(() => on(`Boolean(document.querySelector('.pv-world.ready'))`), `${label}: page laid out`);
+  await tool('c', 'コメント');
+  await drag([[120, 70]]);
+  await waitFor(() => on(`(() => { const field = document.querySelector('.pv-cnote input'); if (!field) return false;
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value').set.call(field, 'ここを直す'); field.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`), `${label}: comment field`);
+  await waitFor(async () => (await trayRows()).some(row => row.includes('ここを直す')), `${label}: comment in the tray`);
+  assert(true, `${label}: 別窓で付けたコメントが、主の画面の束に入る`);
+  await tool('r', '四角');
+  await drag([[60, 60], [140, 90], [220, 110]]);
+  await waitFor(async () => (await trayRows()).length === 2, `${label}: ink in the tray`);
+  assert((await trayRows()).filter(row => row.startsWith('ink')).length === 1, `${label}: 別窓の書き込みも、主の画面の束に入る`);
+  await shot(`17-comment-${label}`);
+  await js(`(() => { const box = document.querySelector('#prompt'); box.focus(); document.execCommand('insertText', false, '直してください'); })()`);
+  await click('#send');
+  await waitFor(async () => (await trayRows()).length === 0, `${label}: tray cleared`);
+  const sent = await waitFor(() => js(`(() => { const text = document.querySelector('#log').innerText, at = text.lastIndexOf('直してください'); return at >= 0 && { comment: text.slice(at - 400).includes('ここを直す') }; })()`), `${label}: sent`);
+  assert(sent.comment, `${label}: 送った文に、別窓のコメントが入る`);
+  await waitFor(async () => (await on(`document.querySelector('.pv-clist-btn .n')?.innerText ?? ''`)) === '', `${label}: page cleared`);
+  assert(true, `${label}: 送ると、別窓のページの束も空になる`);
+  // 印を焼き込んだ画像は別窓のページが作る（主の画面が頼み、PNG の中身がページから戻る）
+  await waitFor(() => js(`[...document.querySelectorAll('#log img')].some(image => image.alt.startsWith('${label}-report') && image.naturalWidth > 100)`), `${label}: marked picture in the sent message`);
+  assert(true, `${label}: 書き込みを焼き込んだ画像が、送った発言に付く`);
+}
+/** 出していない窓の view は 1 枚も描かれず、ページの大きさ合わせが進まない。画面の写しを取り続けて描かせる */
+async function paintHidden(contents) {
+  contents.setBackgroundThrottling(true); contents.setBackgroundThrottling(false);   // 出ている扱いに入れ直す（読み込みで戻っている）
+  contents.debugger.attach('1.3');
+  contents.debugger.on('message', (_event, method, params) => { if (method === 'Page.screencastFrame') contents.debugger.sendCommand('Page.screencastFrameAck', { sessionId: params.sessionId }).catch(() => {}); });
+  await contents.debugger.sendCommand('Page.enable');
+  await contents.debugger.sendCommand('Page.startScreencast', { format: 'jpeg', quality: 10 });
+}
+/** 窓でそのタブを選び、⋮ の「右パネルに入れる」を押す */
+async function intoPanel(tab, find, text) {
+  const win = await waitFor(async () => { for (const w of BrowserWindow.getAllWindows()) if (isPreview(w) && (await w.webContents.executeJavaScript('[...document.querySelectorAll("[role=tab]")].map(e => e.textContent)')).includes(tab)) return w; return null; }, `${tab} in a window`);
+  await win.webContents.executeJavaScript(`[...document.querySelectorAll('[role=tab]')].find(e => e.textContent === ${JSON.stringify(tab)}).click(); document.querySelector('.pw-tools button:last-child').click();`, true);
+  await waitFor(() => win.webContents.executeJavaScript(`(() => { const item = [...document.querySelectorAll('button, [role=menuitem]')].find(e => e.textContent.includes('右パネルに入れる')); item?.click(); return Boolean(item); })()`, true), `${tab}: menu`);
+  await waitFor(async () => {
+    if (!await js(`[...document.querySelectorAll('.bu-tab')].some(e => e.textContent.includes(${JSON.stringify(tab)}))`)) return false;
+    for (const frame of main.webContents.mainFrame.framesInSubtree) if (frame.url.includes(find) && (await frame.executeJavaScript('document.body?.innerText ?? ""').catch(() => '')).includes(text)) return true;
+    return false;
+  }, `${tab} in the panel`);
+}
+
 async function run() {
   await app.whenReady();
   await waitFor(() => { main = BrowserWindow.getAllWindows().find(win => /^http:\/\/127\.0\.0\.1:/.test(win.webContents.getURL()) && !/preview-window/.test(win.webContents.getURL())); return main; }, 'main window');
@@ -107,6 +168,8 @@ async function run() {
       assert(html.contents.getURL() === top, 'far: 手元の origin へは移れない');
       assert(!BrowserWindow.getAllWindows().some(win => win !== main && !isPreview(win) && win.webContents.getURL().startsWith(new URL(top).origin)), 'far: リモートの窓は開いていない');
     }
+    if (name === 'far') await paintHidden(html.contents);
+    await commentInWindow(name);
     // 提示カード
     await js(`document.querySelector('#log .present .present-hover-tools:not(.visualize-tools) button')?.click()`);
     await waitFor(() => pageWith(`CARD ${host.label}`), `${name}: card in a window`);
@@ -141,6 +204,11 @@ async function run() {
       assert(bounds.y > 0 && bounds.width === width && bounds.y + bounds.height === height, 'far: ページはタブの列の下いっぱいに置かれる');
     }
     await shot(`19-saved-${name}`);
+    await intoPanel(`${name}-photo.png`, `${name}-photo.png`, '');
+    assert(true, `${name}: 窓の「右パネルに入れる」で、画像のタブが右パネルへ移る`);
+    await intoPanel(`${name}-chart.html`, '/viz/', `CHART ${name}`);
+    assert(true, `${name}: 窓の「右パネルに入れる」で、可視化のタブが右パネルへ移る`);
+    await shot(`17-panel-${name}`);
   }
 
   // 登録を外すと、そのホストのタブだけ閉じる
