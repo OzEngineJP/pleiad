@@ -473,8 +473,6 @@ function createPreviewWindows(deps) {
     const w = tab ? ownerWindow(ownerOfTab(tab)) : null;
     if (!tab || !w) return false;
     const message = receiveOf(src, tab);
-    // 主の画面の右パネルは、別ホストのページをファイルの簡易表示でしか出せない。パスの分からないページ（HTML の隔離の URL・可視化）は窓に残す
-    if (message.kind !== 'chrome' && message.hostId && !L.filePathOf(message.url)) { notice(MAIN, 'host-page'); return false; }
     removeTab(src, id);
     if (!src.tabs.length) src.win.close();
     w.webContents.send('pleiad:preview-receive', message);
@@ -810,6 +808,35 @@ function createPreviewWindows(deps) {
       if (!target) return;
       if (relayed.request.type === 'file-menu') found.entry.menuAsks.set(owner, Math.min(MENUS_MAX, (found.entry.menuAsks.get(owner) ?? 0) + 1));
       sendOwner(owner, 'pleiad:preview-page-request', { windowId: found.entry.id, ...relayed, ...(owner === MAIN ? { hostId: tab.hostId } : {}) });
+    });
+    // 主の画面から開いた別ホストのページと、主の画面の間のコメント類の写し合い（desktop/preview-view-preload.cjs・web/host-page-frame.mjs）。
+    // 同じホストの view どうしは自分たちの BroadcastChannel で届くので、ホストごとに 1 つの view だけを通す（2 つ通すと知らせが回り続ける）
+    const carriers = new Map();   // hostId -> 通している view の webContents
+    const carries = (contents, hostId) => {
+      const tab = contents && !contents.isDestroyed?.() ? viewOf(contents)?.tab : null, ctx = tab?.hostPage && tab.hostId === hostId ? hostPages.context(hostId) : null;
+      return Boolean(ctx) && originOf(contents.getURL()) === ctx.origin;
+    };
+    const carrierOf = hostId => {
+      const now = carriers.get(hostId);
+      if (carries(now, hostId)) return now;
+      for (const entry of entries.values()) if (alive(entry)) for (const view of entry.views.values()) if (carries(view.webContents, hostId)) { carriers.set(hostId, view.webContents); return view.webContents; }
+      carriers.delete(hostId);
+      return null;
+    };
+    ipcMain.on('pleiad:preview-view-channel', (event, message) => {
+      const tab = event?.sender ? viewOf(event.sender)?.tab : null;
+      if (!tab?.hostPage || !event.senderFrame || event.senderFrame !== event.sender.mainFrame || carrierOf(tab.hostId) !== event.sender) return;
+      if (typeof message?.channel === 'string') sendOwner(MAIN, 'pleiad:preview-host-channel', { hostId: tab.hostId, channel: message.channel, data: message.data });
+    });
+    ipcMain.on('pleiad:preview-host-channel', (event, message) => {
+      if (ownerOf(event) !== MAIN) return;
+      if (message?.hostId === undefined) {   // 主の画面が読み込まれた。開いたままの窓があるホストを知らせる
+        for (const hostId of new Set([...entries.values()].flatMap(entry => entry.tabs.filter(tab => tab.hostPage).map(tab => tab.hostId)))) {
+          if (carrierOf(hostId)) sendOwner(MAIN, 'pleiad:preview-host-channel', { hostId, channel: 'pleiad.preview', data: { type: 'session-wanted' } });
+        }
+        return;
+      }
+      carrierOf(message.hostId)?.send('pleiad:preview-view-channel', { channel: message.channel, data: message.data });
     });
     // 窓の画面がメニューを出した・閉じた（view を隠す・戻す）
     ipcMain.on('pleiad:preview-overlay', (event, on) => {

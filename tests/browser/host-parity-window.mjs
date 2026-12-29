@@ -11,7 +11,7 @@ import path from 'node:path';
 import { chromium } from 'playwright-core';
 import { startDesktopHosts } from '../lib/desktop-hosts.mjs';
 import { seedPageHost } from '../lib/host-page-fixture.mjs';
-import { startMultiHostScreenFixture, multiHostInitScript } from '../lib/multi-host-screen.mjs';
+import { startMultiHostScreenFixture } from '../lib/multi-host-screen.mjs';
 import { waitUntil } from '../lib/child-modal-rig.mjs';
 
 const WAIT = { timeout: 20_000 }; // wait: 2 台のサーバーと画面の起動をまたぐ上限
@@ -47,7 +47,7 @@ try {
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.message));
   await desktop.attach(page);
-  await page.addInitScript(`${multiHostInitScript(fixture)}
+  await page.addInitScript(`try { localStorage.setItem('pleiad-side', JSON.stringify({ filter: { host: null } })); } catch {}
     window.__opened = [];
     window.plyDesktop.previewWindows = { open: async request => { window.__opened.push(...request.tabs); return true; }, panelStrip() {} };`);
   await page.goto(fixture.url);

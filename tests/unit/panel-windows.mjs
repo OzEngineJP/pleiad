@@ -321,10 +321,10 @@ export default async function(t) {
     const H = 'h'.repeat(26), OWN = 'o'.repeat(26), origin = 'http://127.0.0.1:7499';
     const hostOf = id => (id === 'far' ? H : null);
     const tab = (url, sessionId) => ({ local: true, url, title: 'A', sessionId });
-    assert.deepEqual(windowTab(tab(`${origin}/_pleiad/s/far/file?path=a.md#L2`, 'far'), label, { hostOf, origin }),
+    assert.deepEqual(windowTab(tab(`${origin}/_pleiad/s/far/file?path=a.md#L2`, 'far'), label, { hostOf, originOf: () => origin }),
       { url: '/_pleiad/s/far/file?path=a.md#L2', title: 'A', sessionId: 'far', hostId: H }, '行き先は言わず、パスとホストだけを渡す');
-    assert.equal(windowTab(tab('http://vabc.localhost:41501/viz/x/i.html', 'far'), label, { hostOf, origin }).url, 'http://vabc.localhost:41501/viz/x/i.html');
-    assert.deepEqual(windowTab(tab(`${origin}/_pleiad/s/near/file?path=a.md`, 'near'), label, { hostOf, origin }),
+    assert.equal(windowTab(tab('http://vabc.localhost:41501/viz/x/i.html', 'far'), label, { hostOf, originOf: () => origin }).url, 'http://vabc.localhost:41501/viz/x/i.html');
+    assert.deepEqual(windowTab(tab(`${origin}/_pleiad/s/near/file?path=a.md`, 'near'), label, { hostOf, originOf: () => origin }),
       { url: `${origin}/_pleiad/s/near/file?path=a.md`, title: 'A', sessionId: 'near' }, '手元の会話は今までの形のまま');
     t.ok('別ホストの会話のページは、ホストとパスだけを窓へ渡す', true);
 

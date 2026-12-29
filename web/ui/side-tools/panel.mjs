@@ -13,6 +13,7 @@ import { noHost, isOtherHost, ownHostId, ownHostIdOrNull, parsePlaceKey } from '
 import { renderMermaidSource } from '../../md-mermaid-browser.mjs';
 import { desktopBridge } from '../../shell-bridge.mjs';
 import { createPreviewSessionRelay } from '../../panel-windows.mjs';
+import { connectHostWindows, createHostPageChannels, createHostPages } from '../../host-page-frame.mjs';
 
 /**
  * Own the right panel shared by the main conversation and the work dialog.
@@ -99,9 +100,15 @@ export function mountConversationSideTools({
   });
   const handlePageRequest = (message, scope) => signal.aborted ? false : dispatchPageRequest(message, scope);
   const fail = error => notify(error?.message || t('tabs:address.failed'));
-  // ページの origin を開けるのは画面を配ったホストだけ（ほかの PC のプロキシは iframe では 403）。開けない会話はパネル内のプレビューへ落とす
-  const browserCapsFor = id => pageCapsForHost(getCapabilities(id)?.browserUnify, hostOfSession(id));
-  const pagesFor = id => !isOtherHost(hostOfSession(id));
+  // 別ホストのページは、main がそのホストの行き先を返せる画面（PC 版）でだけ右パネルに出せる。出せない会話はパネル内のプレビューへ落とす
+  const otherHostOf = id => { const host = hostOfSessionOrNull(hostOfSession, id); return host ? (isOtherHost(host) ? host : null) : undefined; };
+  const hostPages = createHostPages({ hostOf: otherHostOf });
+  // 別ホストのページ（右パネル・窓）と、この画面のコメント・書き込みの写し合い
+  const hostChannels = createHostPageChannels({ hostOf: otherHostOf });
+  const offHostWindows = connectHostWindows(desktopBridge(globalThis)?.previewWindows, hostChannels);
+  signal.addEventListener('abort', () => { offHostWindows(); hostChannels.dispose(); }, { once: true });
+  const browserCapsFor = id => pageCapsForHost(getCapabilities(id)?.browserUnify, hostOfSession(id), hostPages.available);
+  const pagesFor = id => hostPages.available || !isOtherHost(hostOfSession(id));
   const active = id => !signal.aborted && (child?.sessionId ?? currentSession()) === id;
   const browserActive = id => !signal.aborted && (child?.sessionId ?? visibleSession()) === id;
 
@@ -156,12 +163,11 @@ export function mountConversationSideTools({
           request: async (command, args) => request(command, { ...args, hostId: hostId ?? ownHostId() }),
         }).browser,
         ...browserOptions.unify, operations: operations.browser, preview, currentSession: visibleSession, heldChrome: heldSessions, commentScope,
-        workingDirectory, showMenu, notify, osActions, chrome: () => chrome,
+        workingDirectory, showMenu, notify, osActions: osActionsFor, chrome: () => chrome,
         windows, controlStore, holderStore, deviceOperating: id => deviceOperating.has(id),
         pagesFor,
-        // 窓へ渡すタブに付けるホスト（自分のホストの会話は null）と、窓から戻った別ホストのファイルの出し方（右パネルの簡易表示）
-        otherHostOf: id => { const host = hostOfSessionOrNull(hostOfSession, id); return host ? (isOtherHost(host) ? host : null) : undefined; },
-        receiveHostFile,
+        // 会話が別ホストのものなら、そのホスト（自分のホストの会話は null）と、そのページの行き先
+        otherHostOf, hostPages, hostChannels,
         ownIsolatedPort: () => ownCapabilities()?.browserUnify?.isolated ?? null,
         onPageRequest: handlePageRequest, sessionWatchOwnedByConversation: true,
         canReissueSession: id => id === visibleSession() || id === child?.sessionId,
@@ -238,15 +244,6 @@ export function mountConversationSideTools({
       return browser;
     }).catch(error => { browserLoad = null; throw error; });
     return browserLoad;
-  }
-
-  /** 窓の「右パネルに入れる」で戻ってきた別ホストのファイル。今の会話なら簡易表示で開き、ほかの会話なら、その会話へ戻ったときに出す */
-  function receiveHostFile({ path, sessionId: id, hostId }) {
-    if (signal.aborted || !id || hostOfSessionOrNull(hostOfSession, id) !== hostId) return;
-    const ref = { path, line: null };
-    if (!active(id)) { rememberPanelState({ kind: 'file', ref, sessionId: id }); return; }
-    mountFor(id);
-    void preview.open(ref, null, { panel: true, sessionId: id });
   }
 
   async function openPage(input) {

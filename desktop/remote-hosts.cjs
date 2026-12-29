@@ -615,6 +615,16 @@ function createRemoteHosts(deps) {
         return { ok: true, hostId, url: px.url, token: px.token, status: publicStatus(px.status, connectedAt.get(hostId) ?? null) };
       } catch (e) { return connectionFail(e); }
     });
+    // 主の窓の右パネルに出す、このホストのページの行き先と、1 回きりの券（core/remote/host-pages.mjs）。
+    // 主の窓が口を開いているホストだけ。枠に入れてよい親は、頼んだ窓が今出している origin から main が決める
+    ipcMain.handle('pleiad:host-page-ticket', async (event, hostId) => {
+      trust.check(event, ['local']);
+      if (!HOST_ID.test(String(hostId)) || !embeddedSenders.get(event.sender)?.hosts.has(hostId)) return null;
+      const proxy = await (await device()).proxy(hostId);
+      if (proxy?.status?.state !== 'connected') return null;
+      const pages = proxy.openPages(new URL(event.sender.getURL()).origin);
+      return pages && { origin: pages.origin, ticket: pages.issue() };
+    });
     ipcMain.handle('pleiad:host-connection-close', async (event, hostId) => {
       trust.check(event, ['local']);
       try {
