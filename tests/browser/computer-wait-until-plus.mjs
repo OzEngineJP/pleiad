@@ -55,13 +55,10 @@ try {
   }
 
   await page.goto(url, { waitUntil: 'load' });
-  await page.waitForTimeout(1500);
 
-  // ---- ログイン（設定 › Pleiad Plus）。案内の窓が遅れて開き直すことがあるので、設定が開くまで閉じて押す
-  for (let i = 0; i < 20 && !(await page.evaluate(() => document.body.classList.contains('settings'))); i++) {
-    await page.evaluate(() => { document.getElementById('onboardingDialog')?.close(); document.getElementById('settings')?.click(); });
-    await page.waitForTimeout(300);
-  }
+  // ---- ログイン（設定 › Pleiad Plus）。窓を close() するだけだと会話に戻ったときに案内が開き直す。
+  await page.locator('#onboardingDismiss').click();
+  await page.locator('#settings').click();
   await page.waitForSelector('#settingsView', { state: 'visible' });
   const openPage = async id => {
     if (id === 'plus') await page.locator('#settings-category-account').click();
@@ -92,8 +89,10 @@ try {
   // ---- 設定 › 操作の権限: 3 行のラジオ
   await openPage('browser');
   const operationAccess = (await page.locator('#browserTab').innerText()).trim();
-  await page.waitForSelector('#browserPanel [role=radiogroup]');
   const group = page.locator('#browserPanel [role=radiogroup]').first();
+  // キー一覧の取得前にも、無効な OpenRouter と「使わない」の 2 行は表示される。
+  const plusRadio = group.getByRole('radio', { name: /Pleiad Plus/, disabled: false });
+  await plusRadio.waitFor();
   const names = async () => (await group.locator('[role=radio] .rm-nm').allInnerTexts());
   ok('3 行のラジオ: Pleiad Plus / OpenRouter / 使わない', JSON.stringify(await names()) === JSON.stringify(['Pleiad Plus', 'OpenRouter', '使わない']), JSON.stringify(await names()));
   ok('最初は「使わない」を選んでいる', (await group.locator('[role=radio][aria-checked=true] .rm-nm').innerText()) === '使わない');
@@ -101,7 +100,7 @@ try {
   await shots('settings-none', '#browserPanel');
 
   // Pleiad Plus を選ぶ（クリック）
-  await group.locator('[role=radio]:has-text("Pleiad Plus")').click();
+  await plusRadio.click();
   await page.waitForFunction(() => document.querySelector('#browserPanel [role=radio][aria-checked=true] .rm-nm')?.textContent === 'Pleiad Plus');
   ok('Pleiad Plus を選べる（メールが 2 行目に出る）', (await computerText()).includes('user@example.com'));
   await shots('settings-plus', '#browserPanel');
@@ -111,7 +110,7 @@ try {
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => document.querySelector('#browserPanel [role=radio][aria-checked=true] .rm-nm')?.textContent === '使わない');
   ok('キーボード（Enter）で「使わない」を選べる', true);
-  await group.locator('[role=radio]:has-text("Pleiad Plus")').focus();
+  await plusRadio.focus();
   await page.keyboard.press('Space');
   await page.waitForFunction(() => document.querySelector('#browserPanel [role=radio][aria-checked=true] .rm-nm')?.textContent === 'Pleiad Plus');
   ok('キーボード（Space）で Pleiad Plus を選べる', true);
@@ -149,8 +148,6 @@ try {
   // ---- 会話の行の「未確認」（render.mjs を直に呼んで #thread に置く）
   await page.locator('#backToChat').click();
   await page.waitForFunction(() => !document.body.classList.contains('settings'));
-  // 設定から戻ると案内の窓（fake のエージェントしか無いため）が開き直す。幕が画像に写らないよう、この確かめの間だけ畳んで隠す
-  await page.addStyleTag({ content: '#onboardingDialog{display:none !important}' });
   await page.evaluate(async () => {
     const { renderToolCall, applyToolResult } = await import('/render.mjs');
     const { createThreadPresentation } = await import('/generated/react.mjs');
@@ -177,9 +174,7 @@ try {
   await openSettings.scrollIntoViewIfNeeded();
   await shots('thread-unverified', '#thread');
   // リンクで設定 › 操作の権限 が開く
-  // 案内の窓の gate（fake のエージェントしか無い）が会話を inert にしているので、実際の押下は dispatchEvent で届ける
-  await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
-  await openSettings.dispatchEvent('click');
+  await openSettings.click();
   await group.waitFor();
   ok('「未確認」のリンクで操作の権限のキー選択が開く', true);
 } catch (e) {
