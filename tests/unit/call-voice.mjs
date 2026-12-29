@@ -89,7 +89,7 @@ async function testSecretContext(t) {
       prompts.push(prompt);
       if (prompt.startsWith('Extract recent')) return 'context';
       if (prompt.startsWith('Summarize')) return 'summary';
-      return '[[task: job]]';
+      return `[[task: job ${MEMORY_TOKEN}]]`;
     });
     const room = { kind: 'channel', channelId: 'channel-1' };
     const ref = { version: 6, channelId: room.channelId, room, callId: 'call-1' };
@@ -114,7 +114,7 @@ async function testSecretContext(t) {
       endBots() {},
     };
     const host = { botEnablement: { allowed: async () => true }, internalCall() {} };
-    const postText = 'p'.repeat(30) + MEMORY_TOKEN + ' tail\n' + 'p'.repeat(939) + POST_TOKEN + ' tail';
+    const postText = 'p'.repeat(990) + POST_TOKEN + ' tail\n' + MEMORY_TOKEN;
     const channels = {
       get: async () => ({ id: room.channelId, kind: 'channel', members: ['owl'] }),
       lastBot: async () => null,
@@ -143,20 +143,22 @@ async function testSecretContext(t) {
     const contextPrompt = prompts.find((prompt) => prompt.startsWith('Extract recent'));
     t.ok('通話に入る準備で投稿と記憶の引用を送る', contextReady);
     t.ok('通話に入る準備の文脈は切る前に秘密の値を伏せる',
-      Boolean(contextPrompt) && !contextPrompt.includes(POST_HEAD) && !contextPrompt.includes(MEMORY_HEAD) && contextPrompt.includes('***'),
+      Boolean(contextPrompt) && !contextPrompt.includes(POST_HEAD) && !contextPrompt.includes(MEMORY_HEAD) && contextPrompt.includes('"quotes":["***"]') && contextPrompt.includes('pp***'),
       String(contextPrompt?.length));
 
     await turns.onHumanFinal({
       callId: ref.callId,
-      row: { id: 'h1', rev: 1, at: 1001, phase: 'final', text: 'Owl?',
+      row: { id: 'h1', rev: 1, at: 1001, phase: 'final', text: 'Owl? ' + 'v'.repeat(3980) + POST_TOKEN,
         speaker: { kind: 'person', id: 'owner', name: 'A', avatarVersion: null } },
     });
+    const live = prompts.find(prompt => prompt.includes('Owl? '));
+    t.ok('通話の返事に添える発言の秘密の値を伏せる', live?.includes('vv***') && !live.includes(POST_HEAD));
     host.callTaskState(['item-1'], 'done', 'r'.repeat(5990) + REPLY_TOKEN + ' tail');
     const summaryReady = await waitFor(() => prompts.some((prompt) => prompt.startsWith('Summarize')), 2000);
     const summaryPrompt = prompts.find((prompt) => prompt.startsWith('Summarize'));
     t.ok('終わった依頼の返事を要約へ送る', summaryReady);
     t.ok('返事の要約は切る前に秘密の値を伏せる',
-      Boolean(summaryPrompt) && !summaryPrompt.includes(REPLY_HEAD) && summaryPrompt.includes('***'), String(summaryPrompt?.length));
+      Boolean(summaryPrompt) && !summaryPrompt.includes(MEMORY_HEAD) && !summaryPrompt.includes(REPLY_HEAD) && summaryPrompt.includes('***'), String(summaryPrompt?.length));
     turns.end(ref.callId);
   } finally {
     setBeforeCut(null);
