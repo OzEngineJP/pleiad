@@ -10161,10 +10161,11 @@ function validateManagedOpInput(id, input) {
   if (id === 'endpoints.list' || id.startsWith('context.') || id.startsWith('hooks.')) assertOpBackendAllowed(input.agent);
 }
 
-// 起きている時にしか組めない設定の値は、画面へ返した答えを覚える。止まっているクラウドの読み手が時刻を付けて返す（core/settings-last.mjs）
+// 起きている時にしか組めない設定の値は、画面へ返した答えを覚える。止まっているクラウドの読み手が時刻を付けて返す（core/settings-last.mjs）。
+// 読むのはクラウドの読み手だけなので、PC のホストは覚えない
 const settingsLast = createSettingsLast(store.dataDir, { log: (line, fields) => console.error(`  ${line} ${JSON.stringify(fields)}`) });
 function rememberSettingsRead(op, args, result) {
-  if (REMEMBERED_OPS.includes(op)) void settingsLast.record(stoppedSettingKey(op, args), result);
+  if (BOOT_ENV.PLEIAD_KIND === 'cloud' && REMEMBERED_OPS.includes(op)) void settingsLast.record(stoppedSettingKey(op, args), result);
 }
 
 /** 委譲のタスクの操作（ctx.delegation。core/ops/delegation.mjs）。所で狭めるのは関所（core/ops/workspace-scope.mjs） */

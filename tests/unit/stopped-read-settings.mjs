@@ -236,6 +236,18 @@ export default async function (t) {
       if (diff) differences.push(`${key} ${diff}`);
     }
     t.ok(`起きている時の答えと同じ（${Object.keys(reply.entries).length} 件）`, differences.length === 0, `\n${differences.slice(0, 12).join('\n')}\n(${differences.length})`);
+    await stop();
+
+    // PC のホスト（クラウドの指定が無い）は、同じ op を読んでも覚えない
+    const pc = path.join(home, 'pc');
+    server = await startServer({ dataDir: pc, env: { HOME: pc, USERPROFILE: pc, PLEIAD_DATA: pc, PLEIAD_BACKENDS: 'pleiad-agent' } });
+    client = await open(server);
+    await invoke('voice.status');
+    await invoke('delegation.routing');
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await stop();
+    t.ok('最後の値のファイルを作るのはクラウドのホストだけ',
+      fs.existsSync(path.join(home, 'settings-last.json')) && !fs.existsSync(path.join(pc, 'settings-last.json')));
   } finally {
     await stop();
     fs.rmSync(home, { recursive: true, force: true });
