@@ -168,6 +168,17 @@ export function createMainControls(ports) {
     return ports.endpointViewOf(bid, ports.endpoint);
   }
 
+  /**
+   * モデルの一覧の終わりに出す「更新があります」（選んでいるエージェントの CLI が古いときだけ）。状態は覚えてあるものを読むだけで、
+   * 読みに行くのは面を開いたとき（openModel）。ほかのホストの会話では、更新はそのホストの Pleiad でするので押し先が無い（open が null）
+   */
+  function cliUpdateNotice(host, bid) {
+    if (host) return ports.hostAgents.cliOutdatedOn(host, bid) ? { host: place.mainHostName, open: null } : null;
+    const source = ports.cliSelection?.(bid);
+    if (!source?.status?.newerVersion) return null;
+    return { host: source.hostName, open: () => { void ports.settingsConnection.openSettings('setup', [bid, 'update']); } };
+  }
+
   function vocabCwd(s, choice = null) {
     if (s) return choice?.cwd ?? pendingChoice(s)?.cwd ?? s.nextSettings?.cwd ?? s.cwd ?? '';
     if (ports.current && composerHost()) return '';
@@ -543,6 +554,7 @@ export function createMainControls(ports) {
           },
           agentHint: null,
           models: modelsReady ? ports.models : {}, modelsPending: !modelsReady && !cloudStopped && (Boolean(host) || !ports.plusHost?.status?.freshCloud), model: ports.model,
+          cliUpdate: cliUpdateNotice(host, bid),
           // 安全装置で切り替わったモデル（選んだモデルの札に「⇄ X」を添える）
           switched: ports.switched && ports.switched.sessionId === ports.current && !ports.answeredByChosen(ports.switched.model) ? { label: modelDisplayName(ports.models ?? {}, ports.switched.model) } : null,
           efforts: effortsReady ? ports.efforts : {}, effortsPending: !effortsReady && !cloudStopped, effort: ports.effort, effortDisabled: !effortsReady || ports.effortDisabled,
@@ -629,6 +641,10 @@ export function createMainControls(ports) {
         openModel: () => {
           const { session, backend, account, endpoint, hostId } = composerSelection();
           ports.revalidateVocab(backend, endpoint ? '' : account, vocabCwd(session), hostId);
+          // 実行ファイルの版。ホストは覚えた版と公開中の版で答える（開くたびに CLI を起こしたり、取りに行ったりしない）
+          if (capsOn(hostId, backend).cliSelection && !ports.runtime?.conversationOnly) {
+            if (hostId) ports.hostAgents.readCli(hostId, backend); else void ports.cliSelection?.(backend)?.refresh();
+          }
           // 使用量・アカウントの登録は手元のもの（ほかのホストでは出さないので取りに行かない）
           if (hostId) return;
           ports.usageSource.load(backend).catch(() => {});
