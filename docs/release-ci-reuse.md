@@ -11,7 +11,7 @@
 - 全統合試験 1 本で同時に使う実行機は最大 9 台（test 5 台、browser と ui・windows-installers の枠を順に渡す）。マージキューの同時に組む数（max_entries_to_build）を 2 にすると、全統合試験は最大 2 本まで並び、同時に使う実行機は最大 18 台になる。
 - 自動の先行版は `Evaluation release gate`（main への push・先行版終了時の dispatch・予備の 15 分ごとの cron・手動で起動）が、merge queue で緑になった main の最新の版を選んで `Evaluation release` を起こす。最短の間隔は 30 分（変数 `PLEIAD_BETA_INTERVAL_MINUTES`、0 で間隔なし）。同じ版や走っている間はすぐ終え、走っている間に入った新しい緑の版は先行版の終了時（成功時は `rearm`、失敗・取り消しでやり直さずに終わるときは `evaluation-release-retry`）からゲートを起こし直して拾う。前の先行版が終わっていて間隔だけ未経過のときは、上限（35 分）以内の残りを ubuntu-latest 1 台で待って再判定し、待ちの間に入った版もまとめて拾う（concurrency で待ちは重ならない）。出荷物に変更があれば自動で起動する（止めるのは `PLEIAD_AUTO_BETA=off`）。「既に起こした版」は、前の自動の先行版が実際に出した版（dispatch の入力の sha）で比べる。`Evaluation release` の `run-name`（`Evaluation release <入力の sha>`）に載せ、判定（`releasedShaOf`）が display_title から読む。run の `head_sha` は dispatch した時の main の先端で、出した版と違うことがある（ゲートが版を決めてから dispatch するまでに main が進むと、head_sha だけが新しい版になり、その新しい版が取り残される）ので使わない。
 - 生成物（元から作り直した結果を、置いてあるファイルと比べる検査。デザイントークン・モバイルのアイコン・操作の一覧・指示文の写しなど）は、PR と merge queue（`test.yml` の `decision-ledger`）で毎回確かめる。新しい生成物の検査を足したら、その suite を `decision-ledger` の `Check generated files are in sync` の suite 名に足し、suite に `export const traits = ['snapshot']`（本文が `UPDATE_*` や `.generated.*` を指していれば自動）を付ける。
-- 緑の版は、merge_group の `test.yml` の run が成功し、最新の attempt の job が全統合試験の組と `test-summary` まで成功した実行で決まる（`scripts/verified-main.mjs`）。先行版は main の最新の緑の版からだけ出し、公開では試験を流し直さずこの結果を使う。
+- 緑の版は、merge_group の `test.yml` の run が成功し、最新の attempt の job が全統合試験の組と `test-summary` まで成功した実行で決まる（`scripts/verified-main.mjs`）。単体試験の matrix は、現在の形または直前の形のどちらかについて全 shard の job 名がそろって成功したときだけ緑にする（一部だけや未知の形は緑にしない。matrix を変えるときは、切り替わり前の形を残す）。先行版は main の最新の緑の版からだけ出し、公開では試験を流し直さずこの結果を使う。
 
 ## 公開が止まったとき
 

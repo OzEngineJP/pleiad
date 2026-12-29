@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
+import { TEST_JOB_MATRIXES } from '../../scripts/verified-main.mjs';
 
 export const name = 'release-ci-gate';
 export const title = '配布する commit の全統合試験と署名・公開の条件';
@@ -97,21 +98,29 @@ export default async function (t) {
     t.ok('test.yml の npm test の脚は、落ちた suite だけを 1 回流し直す（--retry-failed 1）', testSteps.some(r => /^node tests\/run\.mjs.*--retry-failed 1/.test(r)), testSteps.join(' | '));
     t.ok('test.yml の npm test の脚は、自分の shard だけを走らせる（--shard matrix.shard/matrix.shards）', testSteps.some(r => /^node tests\/run\.mjs .*--shard \$\{\{ matrix\.shard \}\}\/\$\{\{ matrix\.shards \}\}/.test(r)), testSteps.join(' | '));
     const linux = testYml.jobs.test.steps.find(step => step.if === "runner.os == 'Linux'")?.run ?? '';
-    t.ok('Linux は各版で全試験を2組に分け、Node.js 24 の後半だけ日本時間で流す',
-      groups.has('ubuntu-latest / node 22.16') && groups.has('ubuntu-latest / node 24')
+    const linux24 = groups.get('ubuntu-latest / node 24') ?? [];
+    const timingUpload = testYml.jobs.test.steps.find(step => step.name === 'Upload test timings')?.with?.path ?? '';
+    t.ok('Linux は Node.js 24 の 2 台で全試験を 4 組に分け、偶数の 2 組だけ日本時間で流す',
+      !groups.has('ubuntu-latest / node 22.16') && linux24.length === 2
+      && linux24.every(m => m.shards === 2)
       && linux.includes('parallel_shards ${{ matrix.shard }} ${{ matrix.shards }} 2')
       && linux.includes('--retry-failed 1 --shard "$1/$2"')
-      && linux.includes(`'\${{ matrix.node }}' == 24 && "$1" == 2 ]]; then export TZ=Asia/Tokyo`));
+      && linux.includes("matrix.node }}' == 24 ]] && (( $1 % 2 == 0 )); then export TZ=Asia/Tokyo")
+      && !linux.includes('--covered-by')
+      && [1, 2, 3, 4].every(n => timingUpload.includes(`temporary/test-timings-${n}.json`)), JSON.stringify({ linux24, timingUpload }));
+    const workflowTestNames = testYml.jobs.test.strategy.matrix.include.map(m => `test (${m.os}, ${m.node}, ${m.shard}/${m.shards})`).sort();
+    t.ok('verified-main が今の test matrix の job 名をそのまま確かめる',
+      JSON.stringify(workflowTestNames) === JSON.stringify([...TEST_JOB_MATRIXES[0].names].sort()), workflowTestNames.join(' | '));
     const lintBase = testYml.env.PLEIAD_TEST_UI_LINT_BASE;
     t.ok('PR の lint はマージ結果の第 1 親と比べ、before は push だけで使う',
       !lintBase.includes('pull_request.base.sha') && lintBase.includes("github.event_name == 'push' && github.event.before")
       && lintBase.endsWith("|| 'HEAD^1' }}"), lintBase);
     const prSteps = testYml.jobs['test-pr'].steps.map(step => step.run).filter(Boolean);
     const web = JSON.parse(await fs.readFile(path.join(ROOT, 'package.json'), 'utf8')).scripts['test:web'];
-    t.ok('PR と Linux の Node.js 22 だけが、比較元を渡した画面検査に 2 本を任せる',
+    t.ok('画面検査の 2 本は ui が流し、PR は別手順の分だけを --covered-by pr で外す',
       web.includes('node tests/run.mjs react-ui-lint react-stage1-sync')
       && ui.steps.some(s => s.run === 'npm run test:web' && s.env?.PLEIAD_TEST_UI_LINT_BASE)
-      && linux.includes(" --shard \"$1/$2\" ${{ matrix.node == '22.16' && '--covered-by ui' || '' }}")
+      && !linux.includes('--covered-by')
       && !testSteps.some(r => r.startsWith('node tests/run.mjs') && r.includes('--covered-by'))
       && prSteps.some(r => r.includes('--shard 1/6') && r.includes('--covered-by pr'))
       && ['wait-text-lint', 'data-writes'].every(n => prSteps.includes('node tests/run.mjs --jobs 1 ' + n)));

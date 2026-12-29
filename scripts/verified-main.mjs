@@ -11,7 +11,8 @@
 //                                                                      間隔だけ未経過で残りが MAX_WAIT_MINUTES 以内なら、明けるまで待って再判定する
 //
 // 緑の印は「test.yml が merge_group（main 向けのマージキュー）で流した run が成功し、最新の attempt の job が
-// 全統合試験の組（decision-ledger・ui・test・browser・safe-storage・windows-installers）と test-summary まで全部成功した」こと。
+// 全統合試験の組（decision-ledger・ui・complete な test matrix・browser・safe-storage・windows-installers）と test-summary まで全部成功した」こと。
+// test matrix は現在の形と直前の形のどちらか全部がそろうことだけを認める（一部だけや未知の形は緑にしない）。
 // merge_group の head_sha はマージ方法 MERGE で main に入るマージコミットそのもの。queue がこの run を通してから main に入れる。
 // マージ前の速い検査だけだった頃の merge_group の run は重い job が skipped なので、ここでは緑の印にしない。
 // 間隔の変数は PLEIAD_BETA_INTERVAL_MINUTES（既定 30。0 で間隔なし）。docs/release-ci-reuse.md。
@@ -39,6 +40,39 @@ export const REQUIRED_JOBS = [
   { label: 'safe-storage', test: (name) => name.startsWith('safe-storage (') },
   { label: 'windows-installers', test: (name) => name === 'windows-installers' },
 ];
+/**
+ * merge_group の test matrix の形。先頭が今の形。matrix を変えるときは、切り替わりの前の版も
+ * 「試験済み」と判定できるよう、前の形を残す（緩めず、形ごとに shard の名前を全部そろえる）。
+ */
+export const TEST_JOB_MATRIXES = [
+  {
+    label: 'linux-node24-2x2-windows-node22.16-3x3',
+    names: [
+      'test (ubuntu-latest, 24, 1/2)',
+      'test (ubuntu-latest, 24, 2/2)',
+      'test (windows-latest, 22.16, 1/3)',
+      'test (windows-latest, 22.16, 2/3)',
+      'test (windows-latest, 22.16, 3/3)',
+    ],
+  },
+  {
+    label: 'linux-node22.16+node24-windows-node22.16-3x3',
+    names: [
+      'test (ubuntu-latest, 22.16, 1/1)',
+      'test (ubuntu-latest, 24, 1/1)',
+      'test (windows-latest, 22.16, 1/3)',
+      'test (windows-latest, 22.16, 2/3)',
+      'test (windows-latest, 22.16, 3/3)',
+    ],
+  },
+];
+const sorted = (names) => [...names].sort();
+const sameNames = (a, b) => a.length === b.length && sorted(a).join('\n') === sorted(b).join('\n');
+/** jobs の test matrix が、現在または切り替わり前の complete な形ならその定義。一部だけ・知らない形なら null */
+export function testJobMatrixOf(names) {
+  const testNames = names.filter((name) => name.startsWith('test ('));
+  return TEST_JOB_MATRIXES.find((matrix) => sameNames(testNames, matrix.names)) ?? null;
+}
 const BRANCH = 'main';
 const SHA_RE = /^[0-9a-f]{40}$/;
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -63,6 +97,7 @@ export function isVerifiedRun({ repo, run, jobs }) {
   if (!Array.isArray(jobs)) return false;
   const own = jobs.filter((job) => job.run_id === run.id && job.run_attempt === run.run_attempt);
   if (!own.length) return false;
+  if (!testJobMatrixOf(own.map((job) => String(job.name ?? '')))) return false;
   return REQUIRED_JOBS.every(({ test }) => {
     const matches = own.filter((job) => test(String(job.name ?? '')));
     return matches.length > 0 && matches.every((job) => job.status === 'completed' && job.conclusion === 'success');
