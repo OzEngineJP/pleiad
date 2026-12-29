@@ -8,6 +8,7 @@ import { Button } from '../components/Button';
 import { ShownButton } from '../components/Shown';
 import { Input } from '../components/Input';
 import { ConnConfirm, DefaultBadge } from './ConnCard';
+import { WarnMark } from '../patterns/WarnMark';
 import { createSpring } from '../../motion.mjs';
 import { t } from '../../i18n.mjs';
 
@@ -184,7 +185,7 @@ export function ClaudeAccountsPanel({ store }: { store: Store }) {
                   }} />
               </div>
               <Slot name={`err:${key}`}>{e ? <p className="mp-state" id={`mpe-${key}`} role="alert">{e}</p> : null}</Slot>
-              <div className={`mp-fold${isOpen || dr ? '' : ' open'}`}><div className="mp-fold-in mp-sum"><small className={want ? 'warn' : undefined}>{summary}</small></div></div>
+              <div className={`mp-fold${isOpen || dr ? '' : ' open'}`}><div className="mp-fold-in mp-sum"><small className={want ? 'warn' : undefined}>{want ? <WarnMark /> : null}{summary}</small></div></div>
             </div>
             <div className={`mp-card-actions${confirming ? ' away' : ''}`}>
               <span className={`mp-hfold${fix ? ' open' : ''}`}><span>{shown ? <Button className="btn btn-quiet" data-fix={`${id}:${shown.kind}`} tabIndex={fix ? undefined : -1} onClick={() => store.fix(id)}>{shown.label}</Button> : null}</span></span>

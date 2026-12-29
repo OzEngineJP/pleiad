@@ -35,6 +35,8 @@ export const ITEM_SHOWS = Object.freeze({
   // 暗号化していない警告の「デスクトップで開くと暗号化される」。クラウドではできない
   'secrets.desktopEncryption': PC_HOST,
   'secrets.list': ANYWHERE,
+  // エージェントの実行ファイルの場所。選べるのは、選び方を持つエージェントだけ
+  'agents.executable': ANYWHERE,
   // PC のアプリのページの行
   'general.sleep': DESKTOP_SCREEN,
   'remote.connection': DESKTOP_SCREEN,

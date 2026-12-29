@@ -363,15 +363,15 @@
     },
     "chatDefaults": {
       "pickFolder": "フォルダーを選ぶと、そのフォルダーで開く会話の既定値を決められます",
-      "agentAndModel": "エージェントとモデル",
       "agent": "エージェント",
       "connection": "接続先",
-      "connectionDefault": "既定の接続先",
       "model": "モデル",
       "effort": "推論の深さ",
       "mode": "動作モード",
       "useDefault": "エージェントの既定",
-      "saveFailed": "保存できませんでした：{{error}}"
+      "saveFailed": "保存できませんでした：{{error}}",
+      "title": "新しいチャット",
+      "hostEndpoint": "この PC の既定は「{{name}}」で、そちらが先に使われます。変えるには「この PC」を選びます"
     },
     "input": {
       "historyRecall": {
@@ -388,7 +388,9 @@
       "saveFailed": "保存できませんでした: {{error}}"
     },
     "usage": {
-      "refresh": "更新"
+      "refresh": "使用量を更新",
+      "fetched": "{{when}} に取得",
+      "unavailable": "ここには出せません"
     },
     "memory": {
       "botEnabled": "bot をオンにする",
@@ -472,7 +474,9 @@
       "row": {
         "sdkNone": "未取得",
         "sdkReady": "取得済み",
-        "openInstall": "公式の入れ方を開く"
+        "openInstall": "公式の入れ方を開く",
+        "missing": "入っていません",
+        "waitingInstall": "インストールを待っています"
       },
       "claudeSdk": {
         "terms": "SDK には Anthropic の規約が適用されます",
@@ -483,7 +487,9 @@
         "progressLabel": "Claude Agent SDK の取得の進み",
         "failed": "取得できませんでした",
         "failedWith": "取得できませんでした: {{error}}"
-      }
+      },
+      "recheckOne": "状態を確かめ直す",
+      "recheckOf": "{{agent}} の状態を確かめ直す"
     },
     "updates": {
       "loading": "読み込み中…",
@@ -1076,7 +1082,7 @@
       "general": "外観と言語 入力 アプリ",
       "about": "Pleiad について アップデート 更新",
       "voice": "通話 読み上げ 聞き取り",
-      "connections": "エージェント設定 アカウント ログイン CLI",
+      "connections": "エージェント設定 アカウント ログイン CLI 実行ファイル",
       "usage": "トークン 費用 コスト 使用枠",
       "chat": "チャットの既定値 会話の既定",
       "access": "承認 許可",
@@ -1153,7 +1159,7 @@
     "bgSpoken": "バックグラウンド: {{items}}。一覧を開く",
     "bgEndedSpoken": "バックグラウンド: 完了 {{n}}。一覧を開く"
   },
-  "conn": {"toggle": "接続先", "count": "接続先 {{n}}", "needFix": "⚠ 対応が要る接続先 {{n}}", "cliLogin": "CLI のログイン", "isDefault": "· 新しい会話の既定", "makeDefault": "既定にする", "login": "ログインする", "relogin": "ログインし直す", "logout": "ログアウト", "logoutGuide": "外すには、端末で次のコマンドを実行します", "logoutElsewhere": "外すには、{{agent}} の CLI 側でログアウトします（Pleiad からは外せません）", "check": "接続を確認", "edit": "編集", "delete": "削除", "cancel": "やめる", "official": "公式", "officialAs": "公式 · {{email}}", "signedIn": "公式 · ログイン済み", "signedOut": "公式 · ⚠ ログインしていません", "expired": "公式 · ⚠ ログインが切れています", "pending": "公式 · ログインを待っています", "compatLine": "{{kind}} · {{host}} · {{check}}", "add": "＋ 接続先を追加", "kindTitle": "接続先の種類", "kindOfficial": "公式", "kindCompat": "互換（{{kind}}）", "officialPreset": "公式のアカウント", "officialHint": "{{agent}} にログインして足す", "envKey": "⚠ 環境変数 ANTHROPIC_API_KEY があるため、どの接続先でもそのキーが使われます。", "logoutConfirm": {"antigravity": "Antigravity からログアウトしますか？この PC の Antigravity のアプリと、端末の agy もログアウトします。"}, "confirmDelete": "「{{name}}」を削除しますか？この接続先を選んでいる会話は、選び直すまで送れません。", "keyAlsoDeleted": "保存したキーも消えます。", "loggedInNote": "ログインしました。入力欄でこの接続先を選べます。", "defaultFailed": "既定にできませんでした: {{error}}", "subSignedOut": "⚠ ログインしていません", "subFailed": "{{kind}} · ⚠ 確認に失敗", "endpointDefault": "接続先の既定"},
+  "conn": {"toggle": "{{agent}} の接続先", "count": "接続先 {{n}}", "needFix": "直しが要る接続先 {{n}}", "cliLogin": "CLI のログイン", "isDefault": "既定", "makeDefault": "既定にする", "login": "ログイン", "relogin": "ログインし直す", "logout": "ログアウト", "logoutGuide": "外すには、端末で次のコマンドを実行します", "logoutElsewhere": "外すには、{{agent}} の CLI 側でログアウトします（Pleiad からは外せません）", "check": "接続を確認", "edit": "編集", "delete": "削除", "cancel": "やめる", "official": "公式", "officialAs": "公式 · {{email}}", "signedIn": "ログイン済み", "signedOut": "ログインしていません", "expired": "ログインが切れています", "pending": "ログインを待っています", "add": "接続先を追加", "kindTitle": "接続先の種類", "kindOfficial": "公式", "kindCompat": "互換（{{kind}}）", "officialPreset": "公式のアカウント", "officialHint": "{{agent}} にログインして足す", "envKey": "環境変数 ANTHROPIC_API_KEY があるため、どの接続先を選んでも、そのキーが使われます", "logoutConfirm": {"antigravity": "Antigravity からログアウトしますか？この PC の Antigravity のアプリと、端末の agy もログアウトします。"}, "confirmDelete": "「{{name}}」を削除しますか？この接続先を選んでいる会話は、選び直すまで送れません。", "keyAlsoDeleted": "保存したキーも消えます。", "loggedInNote": "ログインしました。入力欄でこの接続先を選べます。", "defaultFailed": "既定にできませんでした: {{error}}", "subSignedOut": "⚠ ログインしていません", "subFailed": "{{kind}} · ⚠ 確認に失敗", "endpointDefault": "接続先の既定"},
   "compat": {
     "kind": {
       "anthropic": "Anthropic 互換",
@@ -1212,8 +1218,8 @@
     "loading": "読み込んでいます…",
     "check": {
       "never": "未確認",
-      "ok": "✓ 確認済み（{{when}}）",
-      "failed": "⚠ 確認に失敗: {{error}}（{{when}}）"
+      "ok": "確認済み（{{when}}）",
+      "failed": "確認に失敗: {{error}}（{{when}}）"
     },
     "action": {
       "cancel": "やめる"
@@ -4013,11 +4019,11 @@
       "unavailable": "この接続先の使用量は表示できません。",
       "noLogin": "ログインしていません",
       "expired": "ログインが切れています",
-      "notSubscribed": "未契約",
+      "notSubscribed": "契約していません",
       "failed": "取得できませんでした",
-      "retry": "再試行",
+      "retry": "もう一度",
       "loginHelp": "ログイン方法を見る",
-      "goLink": "Go を確認 ↗",
+      "goLink": "Go を見る",
       "stale": "{{when}}の値",
       "others": "ほかの接続先 {{count}}"
     },
@@ -4027,11 +4033,10 @@
     "retryWait": "再試行待ち",
     "percentUnknown": "使用率・残量: 不明",
     "percent": "使用 {{used}}% · 残り {{remaining}}%",
-    "plan": "プラン: {{plan}}",
     "meter": "{{label}}の使用率",
-    "resetsAt": "リセット: {{when}}",
+    "resetsAt": "{{when}} に戻る",
     "resetsUnknown": "リセット日時: 不明",
-        "staleValue": "読めなかったため、{{when}}の値を出しています。",
+        "staleValue": "取得できませんでした。{{when}} の値です",
     "held": {
       "until": "{{slot}}: 短い間隔の上限で止まっています。{{time}} に解除の見込みです",
       "unknown": "{{slot}}: 上限で止まっています。解除の時刻は分からないため、{{time}} まで委譲の自動の振り分けで選びません",
@@ -4051,30 +4056,29 @@
         "seven_day_overage_included": "週次（追加の使用量を含む）",
         "overage": "追加の使用量"
       },
-      "note": "日次・週次の使用率が低くても、この間は委譲の自動の振り分けがここを選びません。"
+      "note": "それまで、委譲の自動の選択では選びません"
     },
     "local": {
       "title": "Pleiad での使用実績",
       "period": "期間",
-      "input": "入力 tokens",
-      "output": "出力 tokens",
+      "input": "入力",
+      "output": "出力",
       "cost": "参考費用",
-      "fiveHour": "直近5時間",
-      "sevenDay": "直近7日間",
+      "fiveHour": "5 時間",
+      "sevenDay": "7 日間",
       "none": "記録なし",
       "partial": "（一部）",
       "measured_other": "{{count}} 回の完了した実行のうち {{measured}} 回を計測",
-      "noteSince": "記録開始: {{when}}。この機能の導入後に Pleiad で完了した実行のみ。入力はキャッシュを含みます。参考費用はエージェントの推計で、サブスクの請求額ではありません。",
-      "noteEmpty": "まだ使用実績がありません。この機能の導入後に Pleiad で完了した実行のみ。入力はキャッシュを含みます。参考費用はエージェントの推計で、サブスクの請求額ではありません。"
+      "noteSince": "{{when}} から Pleiad で終わった作業の合計で、入力はキャッシュを含みます。参考費用は推計で請求額ではなく、互換の接続先の分は当てになりません。",
+      "noteEmpty": "Pleiad で終わった作業の合計で、入力はキャッシュを含みます。参考費用は推計で請求額ではなく、互換の接続先の分は当てになりません。",
+      "agent": "エージェント"
     },
-    "endpoint": "接続先 {{name}}",
-    "endpointLocal": "使用量は表示できません（ローカル）。",
-    "endpointRemote": "使用量は表示できません。残高は {{name}} の管理画面で確認してください。",
-    "endpointCost": "互換の接続先の分の参考費用は当てになりません（単価が不明）。",
+    "endpointLocal": "ここには出せません（この PC の中で動いています）",
+    "endpointRemote": "ここには出せません。{{host}} の管理画面で確認してください",
     "waiting": "エージェントの接続を待っています。接続後に更新してください。",
     "loading": "取得中…",
     "checkedAt": "最終取得: {{when}}",
-    "failed": "取得できませんでした。接続を確認して更新してください。",
+    "failed": "取得できませんでした。接続を確認してください",
     "header": {
       "close": "閉じる",
       "otherAgents": "ほかのエージェント",
@@ -5242,23 +5246,19 @@
     "agentManaged": "{{agent}} が必要に応じて自動で圧縮します",
     "agentAutoManaged": "{{agent}} が自動で管理",
     "agentEnabled": "{{agent}} の自動圧縮",
-    "ruleExcludedTitle": "対象外",
-    "ruleExcluded": "委譲の子の会話（結果を返した後はほとんど再開されないため）、実行中、承認待ち、失敗・中断したターン",
-    "ruleSkipTitle": "見送り",
-    "ruleSkip": "予定から 8 分を超えたら実行せず、予告を消します",
-    "ruleOnceTitle": "回数",
-    "ruleOnce": "正常に終わったターンごとに 1 回（あなたの送信と、委譲の結果を受け取ったターン）。次の送信、手動圧縮、未送信会話の削除、バックエンド切替、対象外への設定変更、キャンセルで予約を取り消します",
     "settingFailed": "自動圧縮の設定を保存できませんでした: {{error}}",
     "otherConversationFailed": "「{{title}}」の圧縮操作を完了できませんでした: {{error}}",
-    "autoEnabled": "放置した会話を自動で圧縮する",
-    "perAgent": "エージェント別の自動圧縮",
-    "fixedValues": "自動圧縮の線（コンテキスト）は、会話・候補ごとにモデルの選択の「コンテキスト」で選べます。選んでいなければ今までの値（対象にする大きさ 15 万トークン）のままです。委譲の子の圧縮までの空き（10 万トークン）、離れてからの待ち時間（Claude Code は 50 分、ほかは 25 分）は固定で、変えられません",
-    "saveFailed": "自動圧縮の設定を保存できませんでした：{{error}}"
+    "autoEnabled": "自動で圧縮する",
+    "saveFailed": "自動圧縮の設定を保存できませんでした：{{error}}",
+    "section": "長い会話",
+    "autoHelp": "しばらく使っていない会話を短くまとめ、続きの使用量を減らします。",
+    "whileRebuild": "下の「記録から組み立て直す」がオンの間は使いません",
+    "agents": "圧縮するエージェント"
   },
   "contextRebuild": {
-    "name": "会話の区切りで、要約せず記録から組み立て直す",
-    "hostOnly": "この PC の設定です。「この PC」を選ぶと変えられます",
-    "description": "すべての会話に効きます。要約の代わりに、あなたの発言・索引・直近のやりとりを渡します。オンの間は、放置した会話の自動の圧縮はしません。入切は次の区切りから効きます",
+    "name": "要約せず、記録から組み立て直す",
+    "hostOnly": "「この PC」で変えます",
+    "description": "要約の代わりに、あなたの発言と直近のやりとりを渡します。オンの間、自動の圧縮はしません。",
     "done": "記録から組み立て直しました",
     "recovered": "前の Claude の会話は残っていなかったため、これまでの記録を引き継いで新しい会話で続けています",
     "failed": "組み立て直せなかったため、前の続きから再開しました",
@@ -6609,15 +6609,12 @@
   "cliSelection": {
     "aria": "{{agent}} の実行ファイル",
     "pathAria": "{{agent}} の実行ファイルのパス",
-    "auto": "自動（一番新しい安定版）",
-    "custom": "パスを指定",
-    "change": "変更",
-    "others": "ほか {{count}} 件",
-    "inUse": "使用中",
+    "auto": "自動",
+    "custom": "パスを指定…",
     "pendingBadge": "切り替え待ち",
-    "missingRow": "⚠ 実行ファイルが見つかりません",
-    "missing": "⚠ 見つかりません",
-    "unreadable": "⚠ 版を読めません",
+    "missingRow": "実行ファイルが見つかりません",
+    "missing": "見つかりません",
+    "unreadable": "版を読めません",
     "newer": "新しい版 {{version}} があります",
     "update": "更新",
     "updating": "更新しています…",
@@ -6629,7 +6626,7 @@
     "confirm": "実行中の会話 {{count}} 件を中断して切り替えますか？",
     "cancel": "やめる",
     "confirmGo": "切り替える",
-    "envOverride": "環境変数 {{env}} が優先されています。画面では選べません",
+    "envOverride": "環境変数 {{env}} で決まっているため、ここでは選べません",
     "checkingAria": "パスを確かめています",
     "switchingAria": "切り替えています",
     "pendingAria": "実行中の会話が終わると切り替わります",
@@ -6643,13 +6640,23 @@
       "claude-local": "Claude のローカル",
       "winget": "WinGet",
       "homebrew": "Homebrew",
+      "install-dir": "標準の置き場",
       "usr-local-bin": "/usr/local/bin",
       "other": "ほか"
     },
     "alpha": "α版",
     "beta": "β版",
     "pre": "プレリリース",
-    "rec": "おすすめ"
+    "executable": "実行ファイル",
+    "autoVersion": "自動 · {{version}}",
+    "autoNote": "おすすめ。一番新しい安定版を選びます",
+    "customPath": "指定したパス",
+    "reselect": "選び直す",
+    "missingPath": "{{path}} が見つかりません",
+    "insteadPath": "今は {{path}} を使っています",
+    "inUse": "使用中",
+    "pendingTitle": "{{version}} への切り替え待ち",
+    "pendingNote": "動いている会話 {{count}} 件が終わると替わります"
   },
   "preview": {
     "headOnly": "先頭だけ表示しています。",

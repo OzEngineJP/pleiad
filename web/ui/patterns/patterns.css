@@ -148,6 +148,20 @@
     padding-inline: 4px;
   }
 
+  .setting-row-wide > .setting-row-actions > .cx-ags {
+    flex: 1;
+    grid-auto-columns: minmax(0, 40px);
+  }
+
+  .setting-row-wide > .setting-row-actions > .cx-ags > .cx-ag {
+    width: 100%;
+  }
+
+  .setting-row-actions > :is(.btn:not(.btn-icon), .ak-selbtn),
+  .setting-row-actions > .seg > * {
+    min-height: 40px;
+  }
+
   .setting-row-reset.btn-icon {
     width: 40px;
     height: 40px;
@@ -200,6 +214,26 @@
   }
 }
 
+/* ---- WarnMark ---- */
+.warn-mark {
+  width: 14px;
+  height: 14px;
+  margin-right: 5px;
+  vertical-align: -2px;
+}
+
+.warn-mark circle {
+  fill: currentColor;
+  stroke: none;
+}
+
+.warn-mark path {
+  fill: none;
+  stroke: var(--surface-paper);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+
 /* ---- SettingSection ---- */
 .setting-section {
   margin-top: 18px;
@@ -243,6 +277,20 @@
   .setting-section-head > h4 {
     font-size: var(--fs-meta);
   }
+}
+
+/* 節の中の設定の保存に失敗したときの一行 */
+.setting-error {
+  margin: 0;
+  font-size: var(--fs-s);
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--ink-strong);
+  overflow-wrap: anywhere;
+}
+
+.setting-error:empty {
+  display: none;
 }
 
 /* ---- AiChoiceRow ---- */

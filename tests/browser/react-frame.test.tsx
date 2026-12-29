@@ -254,7 +254,7 @@ test('the agent settings route attaches the requested agent and rechecks without
   update({ route: { area: 'settings', path: ['connections', 'agents', 'codex'] } });
   const button = await screen.findByRole('button', { name: 'settings.agents.recheck' }, { timeout: 5000 });
   expect(openAgent).toHaveBeenCalledWith('codex');
-  expect(document.querySelector('#authSec [data-agent="codex"] .agent-meta')?.textContent).toBe('codex');
+  expect(document.querySelector('#authSec [data-agent="codex"] .agent-path')?.textContent).toBe('codex');
   fireEvent.click(button);
   expect(await screen.findByText('Check failed')).toBeDefined();
   update({ route: { area: 'chats', path: [] } });

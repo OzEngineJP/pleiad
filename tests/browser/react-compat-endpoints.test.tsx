@@ -280,8 +280,8 @@ test('the panel renders nothing while closed and one card per compat endpoint of
   expect(panel.tagName).toBe('SECTION');
   expect(panel.classList.contains('mp-panel')).toBe(true);
   expect(panel.querySelectorAll('.mp-card.mp-acct.cc[data-endpoint]')).toHaveLength(1);
-  expect(card().querySelector('.mp-ln.warn')).not.toBeNull();
-  expect(card().querySelector('.mp-ln.warn')?.textContent).toMatch(/^conn\.compatLine$|openrouter\.ai/);
+  expect(card().querySelector('.mp-ln > .warn')?.textContent).toBe('compat.check.failed');
+  expect(card().querySelector('.mp-ln')?.textContent).toContain('openrouter.ai');
   expect(panel.querySelector('p.mp-state[role=status]')).not.toBeNull();
   await act(async () => { e.store.close(); });
   expect(document.querySelector('#compatEndpointsPanel')).toBeNull();

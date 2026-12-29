@@ -111,9 +111,7 @@ try {
     const cc = document.querySelector(`${sel} [data-conn="cli"]`);
     const guide = cc.querySelector('.conn-guide');
     return { actions: [...cc.querySelectorAll('.mp-card-actions button')].map(b => b.textContent.trim()),
-      // 状態の行（.mp-ln）が「公式 · <アカウント>」で、警告（.warn: 未ログイン・期限切れ）でも待ち（ログインを待っています）でもない
       status: cc.querySelector('.mp-head .mp-ln')?.textContent ?? null,
-      signedIn: (ln => Boolean(ln) && !ln.classList.contains('warn') && /^公式 · /.test(ln.textContent) && !/待っています/.test(ln.textContent))(cc.querySelector('.mp-head .mp-ln')),
       logoutButtons: cc.querySelectorAll('[data-act="logout"]').length,
       guide: guide ? { text: guide.textContent.trim(), code: guide.querySelector('code')?.textContent ?? null,
         copy: [...guide.querySelectorAll('button')].map(b => b.textContent.trim()), mono: guide.querySelector('code') ? getComputedStyle(guide.querySelector('code')).fontFamily : null } : null };
@@ -180,7 +178,7 @@ try {
         const nameOf = cc => { const st = cc.querySelector('.mp-name strong').cloneNode(true); st.querySelector('.def')?.remove(); return st.textContent.trim(); };
         const cards = [...panel.querySelectorAll('.cc')].filter(cc => cc.offsetParent !== null);
         return { kids, names: cards.map(nameOf), defaults: cards.filter(cc => cc.querySelector('.def')).map(nameOf),
-          head: c.querySelector('.ar2-h .arow-s')?.textContent.trim(), headActs: [...c.querySelectorAll('.ar2-a > button')].map(b => b.textContent.trim()),
+          head: c.querySelector('.agent-row [data-part="state"]')?.textContent.trim(), headActs: [...c.querySelectorAll('.agent-row-actions > button')].map(b => b.dataset.act ?? b.className.match(/connect/)?.[0]),
           h4: panel.querySelectorAll('h4').length, cli: [...panel.querySelector('[data-conn="cli"]').querySelectorAll('.mp-card-actions button')].map(b => b.textContent.trim()) };
       }, card(id));
       let s = await shape();
@@ -188,8 +186,8 @@ try {
       check(s.kids.filter(k => k.startsWith('sec:')).join() === expect[id].map(x => `sec:${x}`).join(), `${id}: アカウント → 互換の順`, s.kids);
       check(s.names[0] === 'CLI のログイン', `${id}: CLI のログインの名前`, s.names);
       check(s.h4 === 0, `${id}: 面に見出しを置かない`);
-      check(/^(接続先 \d+|⚠ 対応が要る接続先 \d+)$/.test(s.head), `${id}: 頭の行は接続先の数`, s.head);
-      check(s.headActs.join() === '状態を確認,接続先', `${id}: 頭の行のボタンは［状態を確認］［接続先］だけ`, s.headActs);
+      check(/^(接続先 \d+|直しが要る接続先 \d+)$/.test(s.head), `${id}: 頭の行は接続先の数`, s.head);
+      check(s.headActs.join() === 'check,connect', `${id}: 頭の行のボタンは、確かめ直すと開くだけ`, s.headActs);
       check(s.defaults.join() === 'CLI のログイン', `${id}: 既定の印は CLI のログインの 1 か所`, s.defaults);
       check(!s.cli.includes('既定にする'), `${id}: CLI のログインのカードに［既定にする］は無い（既定なので）`, s.cli);
       // Antigravity は明示の確認（［状態を再確認］）でログイン済みと分かってから［ログアウト］を出す（受け身の確認は agy を起こさない）
@@ -210,7 +208,7 @@ try {
       // アカウントを 1 つ足して既定にする → 印が移り、CLI のログインに［既定にする］が出る
       // （Claude はログインが済んだアカウントだけが一覧に載るので、前から登録してある「仕事」を使う）
       if (id === 'claude') {
-        check(s.names.includes('仕事') && /^(接続先 2|⚠ 対応が要る接続先 \d+)$/.test(s.head), `${id}: 登録したアカウントが数に入る`, { names: s.names, head: s.head });
+        check(s.names.includes('仕事') && /^(接続先 2|直しが要る接続先 \d+)$/.test(s.head), `${id}: 登録したアカウントが数に入る`, { names: s.names, head: s.head });
       } else {
         await page.locator(`${card(id)} [data-add]`).click();
         if (expect[id].includes('endpoints')) await page.locator(`${card(id)} [data-kind="official"]`).click();
@@ -220,7 +218,7 @@ try {
         await page.waitForTimeout(600);
         const before = s.head;
         s = await shape();
-        check(s.head !== before && /^(接続先 2|⚠ 対応が要る接続先 \d+)$/.test(s.head), `${id}: 足すと数が増える`, { before, after: s.head });
+        check(s.head !== before && /^(接続先 2|直しが要る接続先 \d+)$/.test(s.head), `${id}: 足すと数が増える`, { before, after: s.head });
       }
       const work = page.locator(`${card(id)} .conn-sec[data-sec="accounts"] .cc`).filter({ hasText: '仕事' }).first();
       const make = work.getByRole('button', { name: '既定にする' });
@@ -330,7 +328,7 @@ try {
       };
       const cliState = () => page.evaluate(sel => {
         const c = document.querySelector(sel);
-        return { status: c.querySelector('.mp-ln')?.textContent.trim() ?? '', warn: Boolean(c.querySelector('.mp-ln.warn')),
+        return { status: c.querySelector('.mp-ln')?.textContent.trim() ?? '', warn: Boolean(c.querySelector('.mp-ln > .warn')),
           acts: [...c.querySelectorAll('.mp-head .mp-card-actions button')].map(b => b.textContent.trim()),
           away: c.querySelector('.mp-head .mp-card-actions')?.classList.contains('away') ?? false,
           confirm: c.querySelector('.mp-confirm')?.querySelector('p')?.textContent.trim() ?? null,
@@ -344,7 +342,7 @@ try {
       await recheck(page);
       await page.waitForSelector(`${cli} [data-act="logout"]`, { timeout: 15000 });
       let st = await cliState();
-      check(st.acts.includes('ログアウト') && !st.warn && st.status.startsWith('公式'), `${id}: ログイン済みの CLI のログインに［ログアウト］が出る（Codex と同じ位置・名前）`, st);
+      check(st.acts.includes('ログアウト') && !st.warn && st.status === 'Google アカウント', `${id}: ログイン済みの CLI のログインに［ログアウト］が出る（Codex と同じ位置・名前）`, st);
       const accountCards = await page.evaluate(sel => [...document.querySelectorAll(`${sel} .conn-sec[data-sec="accounts"] .cc`)].map(c => [...c.querySelectorAll('.mp-card-actions button')].map(b => b.textContent.trim())), card(id));
       check(accountCards.every(a => !a.includes('ログアウト')), `${id}: 2 つ目以降のアカウントに［ログアウト］は足さない（［削除］のまま）`, accountCards);
       await shoot('s01');
@@ -392,15 +390,15 @@ try {
       await shoot('s05');
       fs.rmSync(agyLogoutFail, { force: true });
 
-      // ---- 外す: 「⚠ ログインしていません」と［ログインする］
+      // ---- 外す: 「ログインしていません」と［ログイン］
       await page.locator(`${cli} [data-act="logout"]`).click();
       await page.locator(`${cli} .mp-confirm [data-confirm="yes"]`).click();
       await page.waitForSelector(`${cli} [data-act="login"]`, { timeout: 15000 });
       st = await cliState();
       check(!fs.existsSync(agyAuth), `${id}: ［ログアウト］で agy の資格情報が消える（身代わり）`);
-      check(st.status.includes('⚠ ログインしていません') && st.warn && st.acts.includes('ログインする') && !st.acts.includes('ログアウト'), `${id}: 外した後は「⚠ ログインしていません」と［ログインする］`, st);
+      check(st.status.includes('ログインしていません') && st.acts.includes('ログイン') && !st.acts.includes('ログアウト'), `${id}: 外した後は「ログインしていません」と［ログイン］`, st);
       check(st.alert === null, `${id}: 前の失敗の一文は消える`, st.alert);
-      check(await on(`${cli} [data-act="login"]`), `${id}: 外したら［ログインする］へ焦点が行く`);
+      check(await on(`${cli} [data-act="login"]`), `${id}: 外したら［ログイン］へ焦点が行く`);
       await shoot('s04');
 
       // ---- 入り直す: ブラウザーでのログイン（端末のコマンド・［コピー］は出さない）→ 済むとログイン済み
@@ -415,7 +413,7 @@ try {
     }]);
   }
   // 接続先の一覧を持たない Devin の頭の行。ログイン済みにしてから見る（受動の確認では未確認のことがあるので［状態を確認］を押す）
-  scenes.push(['devin: 頭の行は今までどおり［ログアウト］［状態を確認］', async page => {
+  scenes.push(['devin: 頭の行から［ログアウト］と確かめ直しができる', async page => {
     const id = 'devin';
     const sel = card(id);
     const ok = () => page.evaluate(s => document.querySelector(`${s} [data-row]`)?.dataset.sig?.startsWith('ok/'), sel);
@@ -426,11 +424,11 @@ try {
     check(await ok(), `${id}: ログイン済みになる`);
     const head = await page.evaluate(s => {
       const c = document.querySelector(s);
-      return { acts: [...c.querySelectorAll('.ar2-a > button')].map(b => b.textContent.trim()), connect: c.querySelectorAll('.connect').length,
+      return { acts: [...c.querySelectorAll('.agent-row-actions > button')].map(b => b.textContent.trim() || b.dataset.act || 'open'), panel: c.querySelectorAll('.conn-panel').length,
         guide: c.querySelectorAll('.conn-guide').length };
     }, sel);
-    check(head.connect === 0, `${id}: 接続先の一覧は持たない（頭の行のカード）`, head);
-    check(canLogout[id] && head.acts.join() === 'ログアウト,状態を確認' && head.guide === 0, `${id}: 外せるエージェントの頭の行は今までどおり［ログアウト］［状態を確認］（案内は出さない）`, head);
+    check(head.panel === 0, `${id}: 接続先の一覧は持たない（開くと実行ファイルだけ）`, head);
+    check(canLogout[id] && head.acts.join() === 'ログアウト,check,open' && head.guide === 0, `${id}: 外せるエージェントの頭の行は［ログアウト］・確かめ直す・開く（案内は出さない）`, head);
   }]);
   // Claude・Codex・Grok の［ログアウト］は確かめ無しのまま（すぐ外れる）。外した後は戻さないので、場面の最後に置く
   scenes.push(['claude・codex・grok: ［ログアウト］は確かめ無しのまま', async page => {
