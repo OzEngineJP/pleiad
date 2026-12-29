@@ -41,7 +41,7 @@ export const REMOTE_TASK_FIELDS = Object.freeze([
   { wire: 'taskId' },                  // 写しの鍵（写しの項目ではない）
   { wire: 'requesterSessionId' },      // 端末自身の会話（写しには載せない）
   { wire: 'notification' },            // 通知の状態は端末側で決める（写さない）
-  { wire: 'createdAt' }, { wire: 'updatedAt' },   // 写しは自分の時刻を持つ
+  { wire: 'createdAt' }, { wire: 'updatedAt', mirror: 'hostUpdatedAt' },   // 写しの時刻とは別に、結果の照合に使う
   { wire: 'title', plain: true },
   { wire: 'status', mirror: 'hostWaiting' },      // 'waiting' の見せかけ → 写しの hostWaiting
   { wire: 'rawStatus', mirror: 'status' },        // 便りの rawStatus（無ければ status）が写しの status

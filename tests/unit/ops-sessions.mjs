@@ -4,13 +4,16 @@
 //   - sessions.setTitle / setStatus: AI は sessionId を省けば自分の会話・人間は省けない・見つからない会話
 //   - settings.*: human-only は agent に出ない・値の既定・危険度の riskOf（広げる向きだけ guarded）
 //   - delegation.*: 本文を載せない一覧・offset で読む結果
-import { registry } from '../../core/ops/index.mjs';
+import { registry, createRegistry, defineOp } from '../../core/ops/index.mjs';
 import { OpError } from '../../core/ops/registry.mjs';
+import { setBeforeCut } from '../../web/before-cut.mjs';
 import { MESSAGE_BODY_MAX, LIST_DEFAULT, LIST_MAX, READ_CHARS_DEFAULT, READ_CHARS_MAX, READ_SIDE_MAX, READ_TOTAL_MAX, decodeCursor, listRowOf, pageSessions, readWindow } from '../../core/ops/sessions.mjs';
 import { settings } from '../../core/ops/settings.mjs';
 import { isAutomatedOrigin } from '../../core/external-origin.mjs';
 import { passesFilters } from '../../core/session-search.mjs';
 import { taskRow } from '../../core/ops/delegation.mjs';
+import { skillList } from '../../core/context-scan.mjs';
+import { createSecretMasker } from '../../core/secret-mask.mjs';
 
 export const name = 'ops-sessions';
 export const title = '操作の一覧（会話・設定・委譲）: 一覧のページ送り・本文の範囲と上限・題と状態・設定の見え方';
@@ -93,6 +96,15 @@ export default async function (t) {
   const big = readWindow(msgs(30, () => ({ text: 'x'.repeat(8000) })), { messageId: 'm0', after: 20, maxChars: 8000 });
   const total = big.messages.reduce((n, m) => n + m.text.length, 0);
   t.ok('返り全体の本文は 40000 字まで。超えた分は返さず hasMoreAfter で知らせる', total <= READ_TOTAL_MAX && big.messages.length === 5 && big.hasMoreAfter === true && big.to === 4, `${total} 字・${big.messages.length} 件`);
+  const aggregateSecret = 'x'.repeat(8) + '-aggregate-' + 'a'.repeat(24);
+  const aggregateMasker = createSecretMasker();
+  aggregateMasker.set([aggregateSecret]);
+  const aggregateMessages = [
+    ...Array.from({ length: 5 }, (_, i) => ({ uuid: `a${i}`, role: 'assistant', text: 'q'.repeat(7000), at: null })),
+    { uuid: 'a5', role: 'assistant', text: 'q'.repeat(4990) + aggregateSecret + ' tail more', at: null },
+  ];
+  const aggregateCut = JSON.stringify(readWindow(aggregateMessages, { messageId: 'a5', before: 5, after: 0, maxChars: 8000, masker: aggregateMasker }));
+  t.ok('合計の上限で切る前にも伏せ、値の前半・後半を残さない', aggregateCut.includes('*** tail m') && !aggregateCut.includes(aggregateSecret.slice(0, 8)) && !aggregateCut.includes(aggregateSecret.slice(-8)), aggregateCut.slice(-200));
 
   // ---- invoke: 偽の依存（会話の本体はサーバーが渡す）
   const human = { by: 'human', via: 'ui', local: true };
@@ -159,6 +171,120 @@ export default async function (t) {
   const ro = await registry.invoke(agent('me'), 'sessions.setTitle', { title: 'x' }, { ...deps, modeOf: async () => ({ scope: 'readonly', autonomy: 'ask' }) });
   t.ok('読み取り専用の会話の AI は題を変えられない（READ_ONLY_MODE）。読むのは通る', ro.code === 'READ_ONLY_MODE'
     && (await registry.invoke(agent('me'), 'sessions.list', {}, { ...deps, modeOf: async () => ({ scope: 'readonly', autonomy: 'ask' }) })).ok);
+
+  // ---- 共通の返り口と、会話の文を切る操作
+  const value = 'fabricated-value-for-reading-tests';
+  const mask = createSecretMasker();
+  mask.set([value]);
+  const heading = { title: value };
+  const front = 'm'.repeat(80) + value + ' end';
+  const workDeps = { ...deps, secretMaskForActor: async () => mask,
+    sessions: { ...sessionsDep, list: async () => [row('a', heading)], get: async () => ({ row: row('a', heading) }),
+      read: async () => [{ role: 'assistant', text: front }] },
+    sessionWork: {
+      background: async () => ({ task: { output: 'start' + value + 'o'.repeat(80), command: 'x'.repeat(101) } }),
+      backgroundTasks: async () => [{ ...heading, command: value }],
+      subagents: async () => [{ agentId: 'sub', description: value }],
+      readSubagent: async () => ({ agentId: 'sub', sessionId: 'a', prompt: front, messages: [{ role: 'assistant', text: front }] }),
+    },
+    channels: { get: async () => heading, threadIndex: async () => ({ threads: [heading] }), read: async () => ({ posts: [{ text: value }] }) },
+    delegation: { get: () => ({ taskId: 't', result: value }), instructions: () => ({ taskId: 't', instructions: [{ text: 'i'.repeat(990) + value }] }) },
+    conversations: { outbox: async () => [{ args: { text: 'p'.repeat(480) + value } }, { args: { prompt: 'p'.repeat(499) + value } }] },
+  };
+  const readAsAgent = (id, args) => registry.invoke(agent('me'), id, args, workDeps).then(r => r.result);
+  const fresh = createRegistry({ ops: [defineOp({ ...readOp, id: 'example.read', summary: 'agent:ops.example.read.summary',
+    handler: () => ({ nested: [heading] }) })] });
+  {
+    const failing = error => fresh.invoke(agent('me'), 'example.read', { sessionId: 'a' },
+      { ...workDeps, narrow: () => { throw error; } });
+    const expected = new OpError('INVALID', value);
+    const broken = createRegistry({ ops: [defineOp({ ...readOp, handler: () => { throw expected; } })] });
+    const reject = p => broken.invoke(p, 'sessions.read', { sessionId: 'a' }, workDeps);
+    t.ok('操作の失敗にも読み手の伏せ字を適用する', (await reject(agent('me'))).error === '***' && (await reject(human)).error === value);
+    t.ok('操作の範囲を決めるときの文も伏せる', (await failing(expected)).error === '***');
+    const risky = createRegistry({ ops: [defineOp({ ...readOp, riskOf: () => { throw expected; }, confirm: () => '' })] });
+    const risk = await risky.invoke(agent('me'), 'sessions.read', { sessionId: 'a' }, workDeps);
+    t.ok('危険度の判定にも同じ伏せ字を適用する', risk.error === '***');
+    const unexpected = Object.assign(new TypeError(value), { code: 'TEST' });
+    const crash = createRegistry({ ops: [defineOp({ ...readOp, handler: () => { throw unexpected; } })] });
+    const caught = await crash.invoke(agent('me'), 'sessions.read', { sessionId: 'a' }, workDeps).catch(e => e);
+    t.ok('例外の型と発生場所を保つ', caught instanceof TypeError && caught.code === 'TEST' && caught.message === '***'
+      && caught.stack.includes('ops-sessions.mjs') && unexpected.message === value);
+
+    const prefix = 'x'.repeat(85), suffix = 'z'.repeat(7985);
+    const body = prefix + value, shownBody = prefix + '***';
+    const ctx = { principal: agent('me'), actor: agent('me'), secretMask: mask,
+      git: { diff: () => ({ diff: { hunks: [{ header: body }] } }) },
+      context: { session: () => ({ report: { entries: [{ content: body }] } }), pleiadSkills: () => ({ body }),
+        diff: () => ({ files: [{ before: body, after: body + prefix }] }) },
+      agents: { list: () => [{ description: prefix + body }], modes: () => ({ modes: { a: { note: prefix + body } } }) },
+    };
+    const handle = (id, args = {}) => registry.get(id).handler(ctx, { maxChars: 100, ...args });
+    const shell = output => registry.get('shell.run').handler(
+      { ...ctx, shell: { run: () => ({ runId: 'r' }), wait: () => output } }, { command: 'test' });
+    const invalid = await registry.getSetting('effort').normalize(ctx, 'q'.repeat(25) + value).catch(e => e);
+    t.ok('設定の入力を説明する文も伏せる', invalid instanceof OpError && invalid.message.includes('***'));
+    const streams = await shell({ stdout: value + suffix, stderr: 'passed-example' + value + suffix });
+    t.ok('シェルの出力は伏せた後の末尾を返す', streams.stdout === '***' + suffix && streams.stderr === ('passed-example***' + suffix).slice(-8000) && streams.truncated);
+    const small = await shell({ stdout: value + suffix, stderr: 'passed-example' });
+    t.ok('シェルの字数は読み手に見える文で数える', !small.truncated && small.stderr === 'passed-example');
+    const limited = await shell({ stdout: prefix + value.slice(0, 12), truncated: true });
+    t.ok('シェルの出力上限も反映する', limited.truncated && limited.stdout === shownBody);
+    const { diff } = await handle('git.diff', { path: 'example' });
+    t.ok('差分の字数は伏せた後に数える', diff.patch === shownBody && !diff.truncated);
+    const part = value.slice(0, 12);
+    ctx.git.commit = ({ hash }) => ({ commit: { body: prefix + part, bodyTruncated: hash === 'long' } });
+    t.ok('コミット本文の上限と読み手の範囲', (await handle('git.commit', { hash: 'long' })).commit.body === shownBody
+      && (await handle('git.commit', { hash: 'short' })).commit.body === prefix + part);
+    const lead = 'w'.repeat(600 - part.length);
+    const side = { segments: [{ text: lead + part.slice(0, 5), common: true }, { text: part.slice(5) + '…', common: false }] };
+    ctx.context.findings = () => ({ duplicates: [{ sides: [side] }], missing: [] });
+    const findings = await handle('context.findings', { cwd: '.', backend: 'fake' });
+    t.ok('指示ファイルの引用の省略記号を保つ', findings.duplicates[0].sides[0].segments.map(s => s.text).join('') === lead + '***…'
+      && side.segments[1].text === part.slice(5) + '…');
+    ctx.context.skills = (_dir, _agent, options) => skillList({ entries: [
+      { kind: 'skill', status: 'candidate', name: 'example', content: 's'.repeat(105) + value },
+    ] }, options?.masker);
+    const skills = await handle('context.skills', { cwd: '.', backend: 'fake' });
+    t.ok('スキルの説明の字数は伏せた後に数える', skills.skills[0].description === 's'.repeat(105) + '***');
+    ctx.sessions = { get: () => ({ row: row('a'), history: [{ field: 'setting', to: { value: prefix + part + '…' } }] }) };
+    const changes = await handle('sessions.get', { sessionId: 'a' });
+    t.ok('設定の変更履歴の省略記号を保つ', changes.changes[0].to.value === shownBody + '…');
+    const entry = (await handle('context.session')).report.entries[0];
+    const skill = await handle('context.pleiadSkills');
+    const file = (await handle('context.diff')).files[0];
+    t.ok('文脈の本文とスキルの字数', entry.content === shownBody && !entry.truncated && skill.body === shownBody && !skill.truncated);
+    t.ok('文脈の変更前と変更後の字数', file.before === shownBody && file.after === (shownBody + prefix).slice(0, 100) && file.truncated);
+    t.ok('エージェントの説明と選択肢の注記', (await handle('agents.list')).agents[0].description === prefix + shownBody
+      && (await handle('agents.modes')).modes[0].note === prefix + shownBody);
+  }
+  const sample = p => fresh.invoke(p, 'example.read', { sessionId: 'a' }, workDeps);
+  t.ok('新しい読み取りにも共通の伏せ字を適用し、画面は送信時に任せる',
+    (await sample(agent('me'))).result.nested[0].title === '***' && (await sample(human)).result.nested[0].title === value);
+  for (const [id, args] of [
+    ['sessions.list', {}], ['sessions.get', { sessionId: 'a' }], ['sessions.subagents', { sessionId: 'a' }],
+    ['channels.get', { channelId: 'c' }], ['channels.threads', {}], ['delegation.status', { taskId: 't' }],
+  ]) {
+    const shown = JSON.stringify(await readAsAgent(id, args));
+    t.ok(id + ' に共通の伏せ字を適用する', shown?.includes('***') && !shown.includes(value), shown);
+  }
+  const backgroundList = await readAsAgent('sessions.background', { sessionId: 'a' });
+  t.ok('裏の作業一覧の題とコマンド', backgroundList.tasks[0].title === '***' && backgroundList.tasks[0].command === '***');
+  const bg = await readAsAgent('sessions.background', { sessionId: 'a', taskId: 'b1', maxChars: 100 });
+  t.ok('裏の作業の出力は伏せた後の末尾を返す', bg.task.output === 'start***' + 'o'.repeat(80) && bg.task.command.length === 100 && bg.task.truncated);
+  const sub = await readAsAgent('sessions.readSubagent', { sessionId: 'a', agentId: 'sub', maxChars: 100 });
+  const expected = 'm'.repeat(80) + '*** end';
+  t.ok('子の依頼と発言は伏せた後の字数で返す', sub.prompt === expected && sub.messages[0].text === expected && !sub.messages[0].truncated);
+  const pending = await readAsAgent('sessions.listMessages', { sessionId: 'a' });
+  t.ok('送信待ちの本文は伏せた後の字数で返す', pending.messages[0].text === 'p'.repeat(480) + '***' && !pending.messages[0].truncated
+    && pending.messages[1].text === 'p'.repeat(499) + '*' && pending.messages[1].truncated);
+  const instructions = await readAsAgent('delegation.instructions', { taskId: 't' });
+  t.ok('委譲の指示は伏せた後の字数で返す', instructions.instructions[0].text === 'i'.repeat(990) + '***' && !instructions.instructions[0].truncated);
+  setBeforeCut(text => mask.json(text));
+  try {
+    const voice = await registry.invoke(human, 'sessions.read', { sessionId: 'a', maxChars: 100 }, workDeps);
+    t.ok('音声入力の会話は読み取り時に伏せる', voice.result.messages[0].text === expected);
+  } finally { setBeforeCut(null); }
 
   // ---- 設定
   const prefs = { chromeIdleCloseMinutes: 37, memoryLearnAt: '03:30', agentSitePermissions: [{ origin: 'https://a.example', mode: 'always', token: 'SECRET-X' }], mode: 'bypass' };

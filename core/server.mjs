@@ -4080,12 +4080,12 @@ async function readTurnSecrets(turn) {
   if (!turn.secretsEnabled) return { vars: {}, unreadable: [], transient: [], failed: null };
   return readScopedSecrets(turn.info.sessionId, turn.info.cwd, false);
 }
-async function readScopedSecrets(sessionId, cwd, withLogins) {
+async function readScopedSecrets(sessionId, cwd, withLogins, { cachedOnly = false } = {}) {
   try {
     const gen = secretsGen;
     const only = await sharedSecretsOnly(sessionId);
     if (secretsGen !== gen) throw new Error('SECRETS_CHANGED');
-    return await secretsReader.read(cwd, { only, withLogins });
+    return await secretsReader.read(cwd, { only, withLogins, cachedOnly });
   } catch {
     console.error('  secrets: NOT_PASSED SECRETS_READ_FAILED');
     return { vars: {}, unreadable: [], transient: [], failed: 'SECRETS_READ_FAILED' };
@@ -6844,8 +6844,8 @@ function makeEmit(turn) {
         && (turn.backend.subagentTools ?? []).includes(event.name)) {
       // 依頼文の全体とモデルも覚える。依頼文は会話を読む画面の最初の発言に、モデルは記録にモデルが無い子の一覧の表示に使う
       turn.taskHints.set(event.id, {
-        label: String(event.input?.description ?? event.input?.prompt ?? "").slice(0, 120),
-        prompt: typeof event.input?.prompt === "string" ? event.input.prompt.slice(0, 20_000) : null,
+        label: beforeCut(String(event.input?.description ?? event.input?.prompt ?? "")).slice(0, 120),
+        prompt: typeof event.input?.prompt === "string" ? (event.input.prompt.length > 20_000 ? beforeCut(event.input.prompt).slice(0, 20_000) : event.input.prompt) : null,
         model: typeof event.input?.model === "string" && event.input.model ? event.input.model : null,
       });
     }
@@ -7574,16 +7574,16 @@ async function createStatusGroup(status, actor, workspaceId = null) {
  * 人が探すときに、外で作った会話を古い方まで全部読み込み始め、読み込めていない分が残る間は部分結果にする（core/session-list.mjs の searchWithExternal）。
  * 起動の 3 秒後の裏の索引づくりはこれを呼ばない（数万件の外の会話を起動直後に読み足さない）。workspaceId: そのワークスペースの会話だけ（省けば全部）
  */
-const searchSessionsIn = (input, workspaceId) => searchWithExternal({
-  view: sessionView, ready: startSessionView, search: () => sessionSearch.search(input, { workspaceId }),
+const searchSessionsIn = (input, workspaceId, { maskValues } = {}) => searchWithExternal({
+  view: sessionView, ready: startSessionView, search: () => sessionSearch.search(input, { workspaceId, maskValues }),
 }, input, workspaceId);
 
 // 操作の一覧（core/ops/）の handler へ渡す、サーバーの状態への口
 const opsApp = {
-  searchSessions: (input) => searchSessionsIn(input),
+  searchSessions: (input, options) => searchSessionsIn(input, undefined, options),
   // 一時チャットの流れ（sessions.roots）: bot の会話・委譲の子・未送信を除いた会話を新しい順に。頭は検索の写しから（会話の本文を読み直さない）
   // workspaceId（2 つ目）は opsAppIn が渡す（そのワークスペースの会話だけ）
-  sessionRoots: async ({ before, limit = ROOTS_DEFAULT } = {}, workspaceId = undefined) => {
+  sessionRoots: async ({ before, limit = ROOTS_DEFAULT } = {}, masker = secretMasker, workspaceId = undefined) => {
     const rows = (await sessionList({ limit: 500, track: false, workspaceId })).filter((r) => !r.bot && !r.delegation && !r.unsent && Number.isFinite(r.lastModified))
       .filter((r) => !before || r.lastModified < before).sort((a, b) => b.lastModified - a.lastModified);
     const page = rows.slice(0, Math.min(limit, ROOTS_MAX));
@@ -7591,7 +7591,7 @@ const opsApp = {
       roots: await Promise.all(page.map(async (r) => {
         const o = await sessionSearch.outline(r.id);
         return { sessionId: r.id, title: r.title && r.title !== '(no title)' ? r.title : '', lastModified: r.lastModified, createdAt: r.createdAt ?? null,
-          first: o?.first ? { uuid: o.first.uuid, at: o.first.at ?? null, text: beforeCut(o.first.text).slice(0, ROOT_TEXT_MAX) } : null, count: o?.count ?? null };
+          first: o?.first ? { uuid: o.first.uuid, at: o.first.at ?? null, text: masker.json(o.first.text).slice(0, ROOT_TEXT_MAX) } : null, count: o?.count ?? null };
       })),
       nextBefore: rows.length > page.length ? page.at(-1).lastModified : null,
     };
@@ -7634,8 +7634,8 @@ const opsApp = {
 /** そのワークスペースに狭めた opsApp（core/ops/workspace-scope.mjs の narrow が ctx.app に重ねる）。undefined は狭めない */
 const opsAppIn = (workspaceId) => workspaceId === undefined ? opsApp : {
   ...opsApp,
-  searchSessions: (input) => searchSessionsIn(input, workspaceId),
-  sessionRoots: (input) => opsApp.sessionRoots(input, workspaceId),
+  searchSessions: (input, options) => searchSessionsIn(input, workspaceId, options),
+  sessionRoots: (input, masker) => opsApp.sessionRoots(input, masker, workspaceId),
   sentMessages: (input) => opsApp.sentMessages(input, workspaceId),
   running: (input) => opsApp.running(input, workspaceId),
 };
@@ -8266,7 +8266,7 @@ async function suggestWritableTitleOf(args) {
   const gist = messages
     .filter((m) => m.text)
     .slice(0, 6)
-    .map((m) => m.role === "user" ? agentT(lng, 'title.request', { text: textForTitleModel(m.text).slice(0, 600) }) : agentT(lng, 'title.response', { text: m.text.slice(0, 600) }))
+    .map((m) => m.role === "user" ? agentT(lng, 'title.request', { text: textForTitleModel(beforeCut(m.text)).slice(0, 600) }) : agentT(lng, 'title.response', { text: beforeCut(m.text).slice(0, 600) }))
     .join(NL + NL);
   if (!gist) throw new Error(t('title.noContent'));
 
@@ -8299,7 +8299,7 @@ async function suggestWritableTitleOf(args) {
   }
 
   // JSON なら title を、文なら前置き・見出し・注釈の行を外した題の行を選ぶ（前後の鉤括弧・クオートも落とす。core/title-pick.mjs）
-  title = parseTitleReply(title);
+  title = parseTitleReply(beforeCut(title));
   if (!title) throw new Error(t('title.empty'));
   return { title };
 }
@@ -9641,7 +9641,7 @@ const opsContext = {
   // 入力欄の「/」の候補。コンテキストの画面と同じ探索・名前×エージェントの表に従い、有効なスキルだけを返す
   // progress: 渡すと読めた分から知らせる（入力欄の「/」の progressive。skills-progressive.mjs）。progress({ read, total, list }) の list は、その時点の候補の並びを作る関数
   // signal: 止められる（progress と一緒に渡す。止まると SCAN_ABORTED で落ちる）
-  skills: async (cwd, backend = null, { progress = null, signal = null } = {}) => {
+  skills: async (cwd, backend = null, { progress = null, signal = null, masker } = {}) => {
     const target = cwd ?? process.cwd();
     const [effective, rawConfig, docAgents] = await Promise.all([
       contextSettings.get(target),
@@ -9652,14 +9652,14 @@ const opsContext = {
     const agent = backend && DOC_AGENT_IDS.includes(backend) ? backend : null;
     // 候補の並びは Skills だけを使うので、進みを知らせるときは Skills だけを探す
     const watch = (render) => (progress ? { progress: (p) => progress({ read: p.read, total: p.total, list: () => render(p) }), only: ['skill'], signal } : {});
-    if (!sourceState.touched && !agent) return skillList(await scanContext(effective, { ...SCAN_OPTIONS, ...watch((p) => skillList({ entries: p.entries })) }));
+    if (!sourceState.touched && !agent) return skillList(await scanContext(effective, { ...SCAN_OPTIONS, ...watch((p) => skillList({ entries: p.entries })) }), masker);
     const stopped = progress ? await hooksAgents.devinImportsStopped(effective.cwd) : null;
     const render = (entries, home, devinImportsStopped) => {
       const matrix = buildDocMatrix({ kind: 'skill', entries, legacyConfig: rawConfig, docAgentsConfig: docAgents, cwd: effective.cwd, home, devinImportsStopped });
       const chosen = matrix.rows
         .filter((row) => (agent ? Boolean(row.cells[agent]?.on) : row.anyOn))
         .map((row) => ({ ...row.chosen, status: 'candidate' }));
-      return skillList({ home, entries: chosen });
+      return skillList({ home, entries: chosen }, masker);
     };
     const [scan, devinImportsStopped] = await Promise.all([
       scanContext({ cwd: effective.cwd, plan: docScanPlan(effective.plan, 'skill') },
@@ -9980,12 +9980,12 @@ const opsSessionWork = {
       ...(await subagentStateOf(backend, sessionId, id)) })));
     return { total: ids.length, children };
   },
-  subagents: async (sessionId) => {
+  subagents: async (sessionId, masker) => {
     const backend = await resolveBackendForSession(sessionId);
     if (!backend?.listSubagents) return [];
     const ids = await backend.listSubagents(sessionId).catch(() => []);
     return Promise.all(ids.map(async (id) => ({ agentId: id, origin: backend.getSubagentOrigin ? await backend.getSubagentOrigin(sessionId, id).catch(() => null) : null,
-      description: await subagentHeading(backend, sessionId, id),
+      description: await subagentHeading(backend, sessionId, id, masker),
       ...(await subagentStateOf(backend, sessionId, id)) })));
   },
 };
@@ -10004,11 +10004,11 @@ async function recordedSubagentCall(sessionId, toolId) {
   return null;
 }
 /** サブエージェントの見出し: 最初の発言の最初の行（120 字まで。読めなければ null） */
-async function subagentHeading(backend, sessionId, id) {
+async function subagentHeading(backend, sessionId, id, masker = secretMasker) {
   if (typeof backend.getSubagentMessages !== 'function') return null;
   const msgs = await backend.getSubagentMessages(sessionId, id, { limit: 5 }).catch(() => []);
   const said = msgs.map((m) => m.text).find(Boolean);
-  return said ? String(said).split(/\r?\n/).find(Boolean)?.slice(0, 120) ?? null : null;
+  return said ? masker.json(String(said)).split(/\r?\n/).find(Boolean)?.slice(0, 120) ?? null : null;
 }
 /** サブエージェントの状態（取れないエージェントは null） */
 async function subagentStateOf(backend, sessionId, id) {
@@ -10297,6 +10297,35 @@ function opsDelegation() {
 }
 
 /**
+ * 会話の記録を読む操作の返り用の伏せ口。読んでいる会話に環境変数として渡している値はその会話のシェルで読めるので伏せず、
+ * 渡していない値だけを伏せる。会話が分からない・渡す値を決められないときは全部伏せる。
+ * 値そのものは返さず、作った masker の中にだけ持つ。
+ */
+async function secretMaskForActor(actor) {
+  let all;
+  try { all = await secrets.maskValues(); }
+  catch { return secretMasker; } // 台帳を読めないときは、送信に使う直近の一覧を全件伏せる
+  let hide = all;
+  if (actor?.by === 'agent' && actor.sessionId) {
+    const row = await store.get(actor.sessionId).catch(() => null);
+    // 秘密情報を受け取れるエージェントの会話だけ、渡している値を残す。それ以外（受け取れない・場所や値を決められない）は全部伏せる
+    const turn = runtime.turns.get(actor.sessionId);
+    const canReceive = turn ? turn.secretsEnabled : row?.backend && getBackend(row.backend)?.capabilities?.secrets;
+    const cwd = turn ? turn.info.cwd : row?.cwd;
+    if (cwd && canReceive) {
+      const read = await readScopedSecrets(actor.sessionId, cwd, false, { cachedOnly: true });
+      if (!read.failed) {
+        const passed = new Set(Object.values(read.vars ?? {}).filter((value) => typeof value === 'string'));
+        hide = all.filter((value) => !passed.has(value));
+      }
+    }
+  }
+  const masker = createSecretMasker();
+  masker.set(hide);
+  return masker;
+}
+
+/**
  * 操作の一覧（registry.invoke）へ渡す依存。locale は呼び出し元の言語（会話の言語・PC の言語）。
  * modeOf は束縛された会話の承認モード（引けなければ undefined。policy は弱い側に倒す）。audit は書く操作の記録（by: 'agent'・via・sessionId）
  */
@@ -10416,6 +10445,8 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
     secrets: secretsOps,
     // 組織ワークスペースの会話のターンが一覧で見てよい秘密情報・API キーの絞り（絞らないなら null）
     sharedSecretsOnly: (sessionId) => sharedSecretsOnly(sessionId),
+    // 会話の記録を読む操作の返り用の伏せ口（読んでいる会話に渡している値は伏せない）
+    secretMaskForActor,
     compactionSettings: () => compactionSettings,
     statuses: fixed ? opsStatusesFor(workspaceId) : opsStatuses,
     worktrees: opsWorktrees,
@@ -12190,6 +12221,7 @@ const heldWaitingSessions = new Set(heldShellJobs.filter(item => item.held.unset
   .filter(id => !interruptedAtStart.has(id) && !adopting.some(a => a.ctx.sessionId === id)));
 let delegatedQueueReady = false;
 agentTasks = await createAgentTasks({
+  resultMasker: secretMasker,
   resumeQueued: Boolean(hostedPort && BOOT_ENV.PLEIAD_QUEUED_RESUME_VERSION && BOOT_ENV.PLEIAD_QUEUED_RESUME_VERSION === APP_VERSION),
   canStart: () => delegatedQueueReady && !updateGate.locked,
   dataDir: store.dataDir,

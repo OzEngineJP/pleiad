@@ -89,16 +89,20 @@ export function createSecretsReader({ secrets, generation, waitMs, log = () => {
    * cwd の会話に渡すもの。{ vars, entries, unreadable（値なし・復号不可）, transient（一時的な失敗）,
    * failed（全部を読めなかったときの理由。そのとき vars は空）, logins }。投げない
    */
-  async function read(cwd, { only = null, withLogins = false } = {}) {
+  async function read(cwd, { only = null, withLogins = false, cachedOnly = false } = {}) {
     const gen = generation(), order = ++sequence;
     if (only) only = new Set(only);
     const key = JSON.stringify([cwd, only ? [...only].sort() : null]);
+    // 伏せ字の判定ではターン用の読みを開始・待機しない。読めなかった名前は vars に含まれない。
+    const cached = current(key);
+    if (cachedOnly) return cached
+      ? { vars: cached.vars, failed: null }
+      : { vars: {}, failed: 'SECRETS_UNAVAILABLE' };
+    const complete = cached?.missed.size === 0;
     let timer;
     const late = new Promise((resolve) => { timer = setTimeout(() => resolve({ error: coded('SECRETS_TIMEOUT') }), waitMs); });
     const within = (promise) => Promise.race([promise.then(value => ({ value }), error => ({ error })), late]);
     try {
-      const cached = current(key);
-      const complete = cached?.missed.size === 0;
       const env = share(key, gen, async () => {
         // 前回分を返す呼び出しではファイル操作の開始も次の周に回す。
         if (complete) await new Promise(resolve => setImmediate(resolve));
