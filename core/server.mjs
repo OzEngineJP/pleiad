@@ -133,7 +133,7 @@ import { scanContext, skillList } from './context-scan.mjs';
 import { defaultCommandCwd } from './host-shell.mjs';
 import { createSkillRuns } from './skills-progressive.mjs';
 import { acceptsPleiadContext, attachDocPolicy, followSettings, managed, nativeContextReport, nativeEquivalentTurn, pinChanges, pinnedChanges, resolveRuntime, unstoppedMcp } from './context-runtime.mjs';
-import { AGENTS as INSTRUCTION_AGENTS, changeAccountInstructions, changeHostInstructions, layerInstructions, moveInstruction, normalizeAccountInstructions, normalizePleiadInstructions, migrateRetiredDefaultInstructionsFile, screenState, turnInstructions, widenLegacyAgents, withAdded } from './pleiad-instructions.mjs';
+import { changeAccountInstructions, changeHostInstructions, instructionAgent, layerInstructions, moveInstruction, normalizeAccountInstructions, normalizePleiadInstructions, migrateRetiredDefaultInstructionsFile, screenState, turnInstructions, widenLegacyAgents, withAdded } from './pleiad-instructions.mjs';
 import { createLayerFiles } from './pleiad-account.mjs';
 import { createPleiadSkills, skillsItem } from './pleiad-skills.mjs';
 import { DEFAULT_OWNERS, normalizeKind, pathKey, pruneInherited, scanDirectory, setKindValue } from './context-settings.mjs';
@@ -151,6 +151,7 @@ import { createSecretStore, defaultCipher } from './secret-store.mjs';
 import { createApiKeys, ApiKeyError, USES as API_KEY_USES } from './api-keys.mjs';
 import { createSecrets, SecretsError, ENV_NAME as SECRET_ENV_NAME, reservedEnvName, normalizeSite, normalizeFolder, normalizeScope } from './secrets.mjs';
 import { createSecretMasker, createStreamMasker } from './secret-mask.mjs';
+import { setBeforeCut, beforeCutChanged, beforeCut } from '../web/before-cut.mjs';
 import { createSecretsReader, readIfChanged } from './secrets-turn.mjs';
 import { shellSecretsNotice, turnSecretsPrompt } from './secrets-prompt.mjs';
 import { sweepClaudeEnvFiles } from './claude-env-file.mjs';
@@ -325,6 +326,8 @@ const OPERATION_ACCESS_PREFS = new Set(['browserAccess', 'confirmAgentSites', 'c
 const BOOT_ENV = takeBootEnv(process.env);
 // 画面・リモートへ送る前に、秘密情報の値と一致する部分を伏せる（core/secret-mask.mjs）。emitGlobal・sendTo が使うので、どの出来事より先に作る
 const secretMasker = createSecretMasker();
+// 送る時の伏せ字は値の全体しか見つけないので、文字列を切る側には切る直前に伏せさせる（web/before-cut.mjs）
+setBeforeCut(text => secretMasker.json(text));
 let waitingInputs = new WeakMap();
 // 持ち越した切れ端を先に出すのは、画面の流れに並ぶ出来事（streamEvents）と `!` の行の出来事の前だけ。
 // ターンの途中に別の仕組みが出す状態の知らせ（圧縮の予約など）で出すと、値の書き出しが伏せられずに画面へ出る
@@ -1106,6 +1109,7 @@ function refreshSecretMask() {
   maskRefresh = maskRefresh.then(() => secrets.maskValues()).then(values => {
     secretMasker.set(values);
     waitingInputs = new WeakMap();
+    beforeCutChanged();
     touchRows();
   }).catch(e => console.error('  secrets: 伏せる値を読めなかった:', String(e?.code ?? e?.message ?? e)));
   return maskRefresh;
@@ -1372,6 +1376,7 @@ const remoteAgentPort = createAgentPort({
   hostName: () => remote.hostInfo()?.hostName ?? os.hostname(),
   invoke: call => remoteAgentInvoke(call),
   view: call => remoteAgentView(call),
+  mask: body => secretMasker.json(body),
   activeTasks: deviceId => remoteAgentStats(deviceId).active,
   // send が、終わったタスクを起こし直す（動いている数を増やす）か
   wakes: (device, requester, args) => {
@@ -2782,12 +2787,14 @@ function remoteTaskEvent(row) {
   const attempts = row.routing?.attempts ?? [];
   const limitSwitches = row.routing?.limitSwitches ?? attempts.flatMap(attempt => attempt.continuedTo
     ? [{ ...attempt.continuedTo, ...(attempt.reason ? { reason: attempt.reason } : {}) }] : []);
+  // ページに分けて送る長い結果は、分ける前に伏せる（続きの位置も伏せた後の字数で数える。agent-tasks の view と同じ）
+  const result = String(row.result ?? ''), shown = result.length > RESULT_PAGE ? beforeCut(result) : result;
   return {
     taskId: row.taskId, requesterSessionId: parsed?.sessionId ?? null, title: row.title ?? null,
     status: waiting ? 'waiting' : row.status, rawStatus: row.status, notification: row.notification ?? null,
     backend: row.backend ?? null, model: row.model ?? null, effort: row.effort ?? null, mode: row.mode ?? null, cwd: row.cwd ?? null,
     sessionId: row.sessionId ?? null, createdAt: row.createdAt ?? null, updatedAt: row.updatedAt ?? null,
-    error: row.error ? String(row.error).slice(0, 500) : null, instructionRevision: row.instructionRevision ?? 0,
+    error: row.error ? beforeCut(String(row.error)).slice(0, 500) : null, instructionRevision: row.instructionRevision ?? 0,
     limit: row.limit ? { resetsAt: row.limit.resetsAt ?? null, window: row.limit.window ?? null, backend: row.limit.backend ?? null, model: row.limit.model ?? null } : null,
     // ログイン切れで子が失敗したときの記録（どの接続先か。backend・account（id）・name（表示名））。無ければ null
     loginExpired: row.loginExpired ?? null,
@@ -2795,7 +2802,7 @@ function remoteTaskEvent(row) {
     // 中継点の写しの行は件数を hostPendingMessages に持つので、入れ子（A→B→C）でも末端の待機件数が届く
     pendingMessages: row.pendingMessages ?? row.hostPendingMessages ?? (row.instructions ?? []).filter(x => x.state === 'queued').length,
     // 結果は終わったときだけ最初のページを載せる。続きは端末が status の offset で読む
-    result: REMOTE_ACTIVE.has(row.status) ? '' : String(row.result ?? '').slice(0, RESULT_PAGE), resultLength: row.resultLength ?? String(row.result ?? '').length,
+    result: REMOTE_ACTIVE.has(row.status) ? '' : shown.slice(0, RESULT_PAGE), resultLength: shown === result ? row.resultLength ?? result.length : shown.length,
     worktree: row.worktree ? { id: row.worktree.id, branch: row.worktree.branch, path: row.worktree.path, origin: row.worktree.origin } : null,
     // 子を任されたときの、依頼元の会話の「子にも許可」のホスト（無ければ null = 一覧の制限なし）
     childHosts: Array.isArray(row.requester?.childHosts) ? row.requester.childHosts : null,
@@ -2803,7 +2810,7 @@ function remoteTaskEvent(row) {
       ...(limitSwitches.length ? { limitSwitches } : {}) } : null,
     ...(telemetry ? { telemetry: { version: 1, ...telemetry, lockWaiting: computerLock.snapshot().some(s => s.sessionId === row.sessionId && s.state === 'waiting'),
       background: background ? { since: background.since, tasks: background.tasks.slice(0, 8),
-        reply: String(execution?.streamed ?? '').slice(0, BACKGROUND_REPLY_MAX) } : null } } : {}),
+        reply: beforeCut(String(execution?.streamed ?? '')).slice(0, BACKGROUND_REPLY_MAX) } : null } } : {}),
   };
 }
 
@@ -2958,7 +2965,7 @@ function remoteViewRecorded(entry) {
 function remoteDescendantEvent(row, parentTaskId) {
   const ev = remoteTaskEvent(row);
   const first = String(row.task ?? '').split('\n').find(line => line.trim())?.trim().replace(/\s+/g, ' ') ?? '';
-  return { taskId: ev.taskId, parentTaskId, sessionId: ev.sessionId, title: ev.title ? String(ev.title).slice(0, 200) : (first.slice(0, 80) || null), status: ev.status, rawStatus: ev.rawStatus,
+  return { taskId: ev.taskId, parentTaskId, sessionId: ev.sessionId, title: ev.title ? beforeCut(String(ev.title)).slice(0, 200) : (beforeCut(first).slice(0, 80) || null), status: ev.status, rawStatus: ev.rawStatus,
     backend: ev.backend, model: ev.model, effort: ev.effort, createdAt: ev.createdAt, updatedAt: ev.updatedAt, error: ev.error };
 }
 /**
@@ -2986,7 +2993,8 @@ async function remoteAgentView({ device, taskId, cursor }) {
   const taskBySession = new Map([...tree.filter(r => r.sessionId).map(r => [r.sessionId, r.taskId]), ...subs.map(r => [r.sessionId, r.taskId])]);
   // 子孫の要約は、走っているもの・新しいものを優先して 40 件まで。省いた件数も返す
   const picked = pickDescendants(subs, { isLive: r => REMOTE_ACTIVE.has(r.status) });
-  return viewAnswer(all, cursor, {
+  // 端末は受け取った（伏せた後の）発言で続きの位置の署名を作る。絞る前に伏せて、ホストも同じ形で照合する
+  return viewAnswer(secretMasker.deep(all), cursor, {
     // 根の親は仮の親（remote:<deviceId>:…）なので null になる
     task: remoteDescendantEvent(row, taskBySession.get(row.parentSessionId) ?? null),
     sessionId: sessionId ?? null,
@@ -3963,7 +3971,7 @@ function pleiadShellOffered(sessionId) {
 }
 /** pleiad_shell のジョブの裏の一覧（会話の裏の処理。kind: shell。終わりは deliverJobEnd が会話へ届けるので waitable）。保持役の子は held。listed: start・裏へ移った run・少し待っている run */
 const shellBackground = sessionId => shellBridge.jobs(sessionId).filter(j => j.running && j.listed)
-  .map(j => ({ id: j.jobId, kind: 'shell', label: String(j.command).slice(0, 200), source: 'pleiad_shell', waitable: true, ...(j.held ? { held: true } : {}) }));
+  .map(j => ({ id: j.jobId, kind: 'shell', label: beforeCut(String(j.command)).slice(0, 200), source: 'pleiad_shell', waitable: true, ...(j.held ? { held: true } : {}) }));
 /** 終わりの知らせを子（または会話）へ届けている最中のジョブ。委譲の結果を、届け終わる前に確定しないための印 */
 // held: 人の送信待ち（保留・失敗・結果不明）が残っていて、人が決めるまで渡せない知らせ。委譲の子の完了は、これを待たない（待つと、人が触れるまで子が完了しない）
 const shellEndPending = new Map();   // sessionId -> Map<jobId, { held: boolean }>
@@ -4027,7 +4035,7 @@ async function deliverJobEnd(sessionId, job, tail, starter = undefined) {
     : job.stopped && job.stoppedBy === 'human' ? agentT(lng, 'shell.statusStoppedByHuman')
     : job.stopped ? agentT(lng, 'shell.statusStopped')
     : agentT(lng, 'shell.statusExit', { code: job.exitCode ?? '?' });
-  const prompt = agentT(lng, 'shell.jobDone', { jobId: job.jobId, command: redactForPeer(job.command, 200), status, tail: redactForPeer(String(tail ?? '').slice(-2000), 2000) || agentT(lng, 'shell.noOutput') });
+  const prompt = agentT(lng, 'shell.jobDone', { jobId: job.jobId, command: redactForPeer(job.command, 200), status, tail: redactForPeer(beforeCut(String(tail ?? '')).slice(-2000), 2000) || agentT(lng, 'shell.noOutput') });
   for (;;) {
     // ジョブを始めた会話が置き換えられていれば、そのときどきの今の会話へ届ける（委譲の完了の知らせと同じ）。
     // ジョブの控え（shellEndPending・shellBridge）は、始めた会話の id で引く
@@ -5221,6 +5229,7 @@ async function sessionList({ limit = 100, track = true, includeInternal = false,
  * 一覧は workspaceRoots に足さない（検索が読むだけで、ファイルの許可を広げない）。
  */
 const sessionSearch = createHostSessionSearch({
+  maskValues: () => secretMasker.values,
   file: path.join(store.dataDir, SEARCH_INDEX_FILE),
   listSessions: () => sessionList({ limit: 500, track: false }),
   resolveBackend: resolveBackendForSession,
@@ -7574,7 +7583,7 @@ const opsApp = {
       roots: await Promise.all(page.map(async (r) => {
         const o = await sessionSearch.outline(r.id);
         return { sessionId: r.id, title: r.title && r.title !== '(no title)' ? r.title : '', lastModified: r.lastModified, createdAt: r.createdAt ?? null,
-          first: o?.first ? { uuid: o.first.uuid, at: o.first.at ?? null, text: o.first.text.slice(0, ROOT_TEXT_MAX) } : null, count: o?.count ?? null };
+          first: o?.first ? { uuid: o.first.uuid, at: o.first.at ?? null, text: beforeCut(o.first.text).slice(0, ROOT_TEXT_MAX) } : null, count: o?.count ?? null };
       })),
       nextBefore: rows.length > page.length ? page.at(-1).lastModified : null,
     };
@@ -13249,7 +13258,7 @@ async function prepareTurn(args, hooks, compactionRevision) {
   const instructed = turnInstructions({ list: effectiveInstructions(), locale: agentLocale, routing: routingSettingsCache.enabled,
     child: Boolean(sessionId && (await store.get(sessionId)).delegation), supported: Boolean(backend.capabilities?.plyInstructions),
     canDelegate: canDelegate(backend.modes()[permissionMode]), bridge: Boolean(backend.capabilities?.plyAgents),
-    agent: INSTRUCTION_AGENTS.includes(backend.id) ? backend.id : null, cwd: cwd === undefined ? undefined : placeDirs });
+    agent: instructionAgent(backend.id), cwd: cwd === undefined ? undefined : placeDirs });
   // Pleiad の Skills（core/pleiad-skills.mjs）。入っていて、この作業場所に渡すものの名前・説明・SKILL.md の場所を、指示と同じ口
   // （contextRecord.added → pleiad_agents の instructions の後ろ / addedInstructions）で渡す。受け取れるのは plyInstructions の能力を持つエージェントだけ
   const skillsAdded = backend.capabilities?.plyInstructions ? skillsItem({ skills: await pleiadSkills.catalog(placeDirs).catch(() => []), locale: agentLocale }) : null;

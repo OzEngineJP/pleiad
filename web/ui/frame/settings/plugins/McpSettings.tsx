@@ -136,6 +136,12 @@ export function McpSettings({ source }: { source: PluginsSource }) {
   const saved = async () => { await reload(); return t('context.saved'); };
   const toggleRow = (row: Row) => {
     if (row.rowLocked || (!row.rowChangeableOn && row.rowRestore === null)) return;
+    // 列のどれも持っていない名前を行のスイッチで初めてつなぐとき（クラウドのホストの、ほかのエージェントの設定の定義）は、マスと同じように確かめる
+    const unowned = row.group === 'agent' && row.kind === 'config' && !(row.origins ?? []).some(a => matrix.agents.includes(a));
+    if (unowned && !row.rowChangeableOn && row.rowRestore === 'default' && !confirmed.current.has(row.key)) {
+      setAsk({ key: row.key, agent: matrix.agents[0] });
+      return;
+    }
     return status.run(async () => {
       await source.request('setMcpRow', { name: row.key, on: !row.rowChangeableOn, ...where });
       return saved();

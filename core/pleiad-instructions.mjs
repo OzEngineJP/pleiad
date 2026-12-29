@@ -14,6 +14,7 @@ import { z } from 'zod';
 import { agentT, t } from './i18n.mjs';
 import { estimateTokens } from '../web/token-estimate.mjs';
 import { DEFAULT_AGENT_IDS, agentOf } from './backends/agents.mjs';
+import { managedBackendIds } from './backends/host-policy.mjs';
 import { placesMatch } from './pleiad-account.mjs';
 import { normalizeScope } from './secrets.mjs';
 
@@ -24,6 +25,14 @@ export const LEGACY_AGENTS = ['claude', 'codex'];
 // 項目で選べるエージェント = 本番のエージェント全部（既定の有効一覧。試験用の fake は入らない）。
 // 保存済みの項目の agents は広げない: 前の版の ['claude','codex'] は「当時の全部」か「その 2 つだけ」か判別できないので、そのまま残す
 export const AGENTS = [...DEFAULT_AGENT_IDS];
+// クラウドのホストで選べるエージェントは Pleiad Agent だけ（PC は null）。項目の agents は PC のエージェントの組のまま保存し（知らない id を
+// 混ぜると、前の版の PC がアカウントの項目を読み落とす）、Pleiad Agent に入れるかは pleiadAgent の欄に持つ。欄が無い項目は、
+// 今までどおり全部の PC のエージェントに入れるものだけを入れる。欄を付けた項目は、その値に従う
+const CLOUD_AGENT = managedBackendIds?.[0] ?? null;
+const coversAll = agents => AGENTS.every(a => agents.includes(a));
+const forCloudAgent = item => item.pleiadAgent !== undefined ? item.pleiadAgent === true : coversAll(item.agents);
+/** このターンの指示を絞るエージェントの id。選べないエージェント（試験用の fake・PC の Pleiad Agent）は null（絞らない） */
+export const instructionAgent = id => (AGENTS.includes(id) || id === CLOUD_AGENT ? id : null);
 const MAX_ITEMS = 50, MAX_BODY = 32 * 1024, MAX_NAME = 80;
 
 
@@ -38,6 +47,7 @@ const storedSchema = z.object({
   target: z.enum(TARGETS).optional(),
   agents: agentsSchema.optional(),
   places: placesSchema.optional(),
+  pleiadAgent: z.boolean().optional(),
   // この PC が「入れる・切る」を自分で選んだ印（アカウントの層に同じ項目があるとき、アカウントの値を継がない）。前の版は読み捨てる
   pin: z.boolean().optional(),
 });
@@ -104,7 +114,7 @@ export function resolvePleiadInstructions(list, locale) {
   // 札（層を重ねる前の、本文を持たない項目）は、重ねてから渡す。重ねずに来たものは項目にしない
   const items = list.filter(item => !isStub(item)).map(item => {
     // places は渡す場所（無ければ全部）、layer は層を重ねたときの出どころ（画面の表示用。無ければ付けない）
-    const extra = { places: item.places ?? 'all', ...(item.layer ? { layer: item.layer } : {}) };
+    const extra = { places: item.places ?? 'all', ...(item.layer ? { layer: item.layer } : {}), ...(item.pleiadAgent !== undefined ? { pleiadAgent: item.pleiadAgent } : {}) };
     return { id: item.id, tag: 'custom', modified: false, name: item.name, body: item.body, target: item.target, agents: [...item.agents], on: item.on, ...extra };
   });
   return items;
@@ -141,7 +151,7 @@ export function turnInstructions({ list, locale, child, routing, supported, canD
     const skip = reason => ({ ...base, inserted: false, reason });
     if (!item.on) return skip('off');
     if ((item.target === 'parent' && child) || (item.target === 'child' && !child)) return skip('target');
-    if (agent && (AGENTS.includes(agent) ? !item.agents.includes(agent) : !AGENTS.every(a => item.agents.includes(a)))) return skip('agent');
+    if (agent && !(agent === CLOUD_AGENT ? forCloudAgent(item) : AGENTS.includes(agent) ? item.agents.includes(agent) : coversAll(item.agents))) return skip('agent');
     if (cwd !== undefined && !placesMatch(item.places, cwd)) return skip('place');
     return { ...base, inserted: true, text: itemText(locale, item) };
   });
@@ -162,15 +172,34 @@ export const NAME_SLOT = '\u0001';
 export function screenState(list, locale, { routing = true } = {}) {
   const items = resolvePleiadInstructions(list, locale).map(item => ({ ...item, tokens: estimateTokens(itemText(locale, item)) }));
   const total = items.filter(i => i.on).reduce((n, i) => n + i.tokens, 0);
-  // agents は画面の選ぶ一覧（エージェントの記述の短い名前。製品名なので訳さない）
-  return { items, total, routing, heading: agentT(locale, 'guide.heading', { name: NAME_SLOT }),
-    agents: AGENTS.map(id => ({ id, label: agentOf(id)?.shortLabel ?? id })) };
+  // agents は画面の選ぶ一覧（エージェントの記述の短い名前。製品名なので訳さない）。クラウドのホストは、項目の agents も Pleiad Agent の入る・入らないにする
+  const shown = CLOUD_AGENT ? items.map(({ pleiadAgent, ...item }) => ({ ...item, agents: forCloudAgent({ ...item, pleiadAgent }) ? [CLOUD_AGENT] : [] })) : items;
+  return { items: shown, total, routing, heading: agentT(locale, 'guide.heading', { name: NAME_SLOT }),
+    agents: (CLOUD_AGENT ? [CLOUD_AGENT] : AGENTS).map(id => ({ id, label: agentOf(id)?.shortLabel ?? id })) };
+}
+
+/**
+ * クラウドのホストの画面・AI からの変更を、保存の形の変更にする。current は今の（層を重ねた）項目で、足すときは無い。
+ *   save         agents の Pleiad Agent は pleiadAgent にする。PC の id が無ければ PC の組は今のまま（新しい項目は全部）
+ *   toggleAgent  pleiadAgent を変える（項目そのものの入り切りや、PC のエージェントの組は変えない）
+ */
+function cloudAction(args, current) {
+  if (!CLOUD_AGENT) return args;
+  if (args?.action === 'save' && Array.isArray(args.agents)) {
+    const picked = AGENTS.filter(x => args.agents.includes(x));
+    const agents = picked.length ? picked : current?.agents ?? [...AGENTS];
+    return { ...args, agents: [...agents], pleiadAgent: args.agents.includes(CLOUD_AGENT) };
+  }
+  if (args?.action === 'toggleAgent' && args.agent === CLOUD_AGENT && current) {
+    return { action: 'pleiadAgent', id: args.id, on: args.on };
+  }
+  return args;
 }
 
 const saveSchema = z.object({
   action: z.literal('save'), id: z.string().optional(),
   name: z.string().trim().min(1).max(MAX_NAME), body: z.string().trim().min(1).max(MAX_BODY),
-  target: z.enum(TARGETS), agents: agentsSchema, places: placesSchema.optional(),
+  target: z.enum(TARGETS), agents: agentsSchema, places: placesSchema.optional(), pleiadAgent: z.boolean().optional(),
 }).strict();
 const actionSchema = z.discriminatedUnion('action', [
   saveSchema,
@@ -178,6 +207,8 @@ const actionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('places'), id: z.string(), places: placesSchema.nullable() }).strict(),
   z.object({ action: z.literal('toggle'), id: z.string(), on: z.boolean() }).strict(),
   z.object({ action: z.literal('toggleAgent'), id: z.string(), agent: z.enum(AGENTS), on: z.boolean() }).strict(),
+  // クラウドのホストの Pleiad Agent の入る・入らない（cloudAction が作る）
+  z.object({ action: z.literal('pleiadAgent'), id: z.string(), on: z.boolean() }).strict(),
   z.object({ action: z.literal('delete'), id: z.string() }).strict(),
   z.object({ action: z.literal('reset'), id: z.string() }).strict(),
   // revert は、その層の上書きを外して上の層（この PC ならアカウント、アカウントなら既定）を受け継ぐ
@@ -205,7 +236,7 @@ function toggledAgents(curOn, curAgents, agent, on) {
  *   toggle      { id, on } / toggleAgent { id, agent, on } / delete { id }（自分で足したものだけ）/ reset { id }（既定の項目だけ）/ order { ids }（保存した項目の並べ替え）
  */
 export function changePleiadInstructions(list, args, locale) {
-  const parsed = actionSchema.safeParse(args ?? {});
+  const parsed = actionSchema.safeParse(cloudAction(args ?? {}, list.find(item => item.id === args?.id)));
   if (!parsed.success) throw new Error(t('plyInstructions.invalid'));
   const a = parsed.data, next = list.map(item => ({ ...item }));
   const at = id => { const i = next.findIndex(item => item.id === id); if (i < 0) throw new Error(t('plyInstructions.notFound')); return i; };
@@ -215,6 +246,7 @@ export function changePleiadInstructions(list, args, locale) {
   if (a.action === 'save') {
     const value = { name: a.name, body: a.body, target: a.target, agents: AGENTS.filter(x => a.agents.includes(x)) };
     if (a.places !== undefined) value.places = normalizeScope(a.places);
+    if (a.pleiadAgent !== undefined) value.pleiadAgent = a.pleiadAgent;
     if (!a.id) {
       if (next.length >= MAX_ITEMS) throw new Error(t('plyInstructions.tooMany', { count: MAX_ITEMS }));
       next.push({ id: `u-${crypto.randomBytes(6).toString('hex')}`, on: true, ...value });
@@ -222,6 +254,11 @@ export function changePleiadInstructions(list, args, locale) {
       applySave(at(a.id), value);
     }
   } else if (a.action === 'toggle') next[at(a.id)].on = a.on;
+  else if (a.action === 'pleiadAgent') {
+    const i = at(a.id);
+    next[i].pleiadAgent = a.on;
+    if (a.on) next[i].on = true;
+  }
   else if (a.action === 'places') {
     const item = next[at(a.id)];
     if (a.places === null) delete item.places; else item.places = normalizeScope(a.places);
@@ -271,7 +308,7 @@ export function normalizeAccountInstructions(raw) {
   return out;
 }
 
-const hasOwnValue = item => CONTENT_FIELDS.some(f => item[f] !== undefined) || item.places !== undefined;
+const hasOwnValue = item => CONTENT_FIELDS.some(f => item[f] !== undefined) || item.places !== undefined || item.pleiadAgent !== undefined;
 /** アカウントの層が既定の項目を既定から変えているか（自分で足した項目は項目そのものなので変えたことにしない） */
 const accountChanged = () => false;
 // 旧版の ToDo はこの PC にしか本文がないことがある。アカウントだけで指示が成り立つときに限り、上書きを外せる。
@@ -287,7 +324,7 @@ export function layerInstructions(host, account) {
   const hostById = new Map(host.map(i => [i.id, i]));
   const compose = (h, a) => {
     const item = { id: (h ?? a).id }, from = {};
-    for (const f of [...CONTENT_FIELDS, 'places']) {
+    for (const f of [...CONTENT_FIELDS, 'places', 'pleiadAgent']) {
       if (h?.[f] !== undefined) { item[f] = h[f]; from[f] = 'host'; }
       else if (a?.[f] !== undefined) { item[f] = a[f]; from[f] = 'account'; }
       else from[f] = 'default';
@@ -329,7 +366,7 @@ const sameField = (field, x, y) => (field === 'body' ? String(x).trim() === Stri
  *   - 名前は辞書の訳で固定しない（変えたときだけ持つ）。「入れる・切る」が変わるときだけ on を書き、アカウントの層に同じ既定の項目があれば pin を付ける
  */
 function overrideFields(list, account, args, locale, accItem) {
-  const parsed = actionSchema.safeParse(args);
+  const parsed = actionSchema.safeParse(cloudAction(args, layerInstructions(list, account).find(i => i.id === args.id)));
   if (!parsed.success) throw new Error(t('plyInstructions.invalid'));
   const a = parsed.data, at = list.findIndex(i => i.id === a.id);
   if (at < 0) throw new Error(t('plyInstructions.notFound'));
@@ -341,6 +378,10 @@ function overrideFields(list, account, args, locale, accItem) {
   if (a.action === 'save') {
     value = { name: a.name, body: a.body, target: a.target, agents: AGENTS.filter(x => a.agents.includes(x)) };
     if (a.places !== undefined) { h.places = normalizeScope(a.places); tidyPlaces(h, accItem); }
+    if (a.pleiadAgent !== undefined) value.pleiadAgent = a.pleiadAgent;
+  } else if (a.action === 'pleiadAgent') {
+    value = { pleiadAgent: a.on };
+    if (a.on) nextOn = true;
   } else {
     const r = toggledAgents(eff.on, effField('agents'), a.agent, a.on);
     value = { agents: AGENTS.filter(x => r.agents.includes(x)) };
@@ -374,7 +415,8 @@ export function changeHostInstructions(host, account, args, locale) {
   }
   // 内容を変える（save・toggleAgent）は、重ねた値と違う欄だけをこの PC の層に書く（全部の欄を写すと、アカウントで後から変えた値がこの PC に付いてこない）
   if (id && accItem && (args.action === 'save' || args.action === 'toggleAgent')) {
-    return overrideFields(list, account, args, locale, accItem);
+    a = cloudAction(args, layerInstructions(list, account).find(i => i.id === id));
+    if (a.action === 'save' || a.action === 'toggleAgent' || a.action === 'pleiadAgent') return overrideFields(list, account, args, locale, accItem);
   }
   if (args?.action === 'revert' || args?.action === 'reset') {
     if (!actionSchema.safeParse(args).success) throw new Error(t('plyInstructions.invalid'));
@@ -428,7 +470,7 @@ export function moveInstruction(host, account, { id, to, leaveAccount } = {}) {
   if (!eff) throw new Error(t('plyInstructions.notFound'));
   const { layer, ...value } = eff;
   const full = {};
-  for (const f of [...CONTENT_FIELDS, 'on', 'places']) if (value[f] !== undefined) full[f] = value[f];
+  for (const f of [...CONTENT_FIELDS, 'on', 'places', 'pleiadAgent']) if (value[f] !== undefined) full[f] = value[f];
   const item = { id, ...full };
   if (to === 'account') {
     const own = host.find(i => i.id === id);

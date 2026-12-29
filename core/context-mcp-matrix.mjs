@@ -80,7 +80,9 @@ export function mcpRowMeta(row, agents, restore = null) {
   const was = (restore ?? []).filter(a => toggles.includes(a));
   // 記録が無いときの戻し先（既定）。鍵つきのオンが 1 つでもある行では使わない（指示・Skills と同じ。初めから鍵だけの行は、止めたい意図と逆になるので、
   // ほかのエージェントへ新しく配らない。押せない行にして、マスを 1 つずつ押してもらう）
-  const defaults = lockedOn.length ? [] : toggles.filter(a => row.group === 'ply' || row.origins.includes(a));
+  // 列のどれも持っていない名前（クラウドのホストの、ほかのエージェントの設定の定義）は、列がそのまま戻し先
+  const unowned = row.origins.length > 0 && !row.origins.some(a => agents.includes(a));
+  const defaults = lockedOn.length ? [] : toggles.filter(a => row.group === 'ply' || unowned || row.origins.includes(a));
   const restoreAgents = rowChangeableOn ? [] : was.length ? was : defaults;
   const rowRestore = rowChangeableOn ? null : was.length ? 'was' : defaults.length ? 'default' : null;
   return {
@@ -119,10 +121,12 @@ export function planMcpRowPress(row, agents, restore, on) {
  *   installed   { <agent>: bool }（そのエージェントを使えるか。使えないエージェントのアイコンは出さない）
  *   workspace   null（全体の設定）| { <agent>: [名前] }（場所ごとの設定で、その場所の作業場所の設定に定義がある名前）
  *   restore     { <名前>: [agent] }（行のスイッチでオフにする前の組。core/context-mcp-was.mjs。無ければ {}）
+ *   columns     null（native の全部を列にする）| [id]（列にするエージェント。クラウドのホスト。ほかは行の出どころだけに使う）
  * 行には mcpRowMeta の rowMixed・rowFixed・rowChangeableOn・rowNextOn・rowRestore・rowLocked を付ける
  */
-export function buildMcpMatrix({ kind, registered = [], native = {}, plugins = [], connectors = null, reading = false, needsAuth = [], installed = {}, workspace = null, restore = {} }) {
-  const agents = Object.keys(native).filter(id => installed[id] !== false).sort((a, b) => orderOf(a) - orderOf(b));
+export function buildMcpMatrix({ kind, registered = [], native = {}, plugins = [], connectors = null, reading = false, needsAuth = [], installed = {}, workspace = null, restore = {}, columns = null }) {
+  const known = Object.keys(native).filter(id => installed[id] !== false).sort((a, b) => orderOf(a) - orderOf(b));
+  const agents = columns ? known.filter(id => columns.includes(id)) : known;
   const info = { registered: registered.map(r => r.name), native: Object.fromEntries(Object.keys(native).map(a => [a, native[a].map(s => s.name)])) };
   const rules = kind.agents ?? mcpAgentsFromLegacy(kind, mcpLegacyInfo({ kind, registered, native, plugins, connectors }));
   const disabledIn = (a, name) => native[a]?.some(s => s.name === name && s.disabled) === true;
@@ -139,7 +143,7 @@ export function buildMcpMatrix({ kind, registered = [], native = {}, plugins = [
   for (const name of names) {
     const reg = registered.find(r => r.name === name) ?? null;
     // 自身の設定で無効の定義は「そのエージェントが持っていない」扱い（画面も実行時も同じ規則。ロゴも出さない）
-    const origins = agents.filter(a => info.native[a].includes(name) && !disabledIn(a, name));
+    const origins = known.filter(a => info.native[a].includes(name) && !disabledIn(a, name));
     const cells = {};
     for (const a of agents) {
       const own = origins.includes(a);
@@ -190,7 +194,7 @@ export function buildMcpMatrix({ kind, registered = [], native = {}, plugins = [
   return {
     agents, rows,
     // 列の表示名（行の鍵の吹き出しの `{{agent}}` 用。画面のエージェントの一覧に無い列でも、内部の id を出さない）
-    labels: agentShortNames(agents),
+    labels: agentShortNames(known),
     locked: rows.some(r => agents.some(a => r.cells[a].mode === 'locked')),
     // null（未読）で読み取り中なら reading、読み取りが終わって読めなかったなら none（読めた 0 件と区別するのは保存側）
     connectors: !claudeHere ? 'none' : connectors === null ? (reading ? 'reading' : 'none') : connectors.length ? 'ready' : 'none',
