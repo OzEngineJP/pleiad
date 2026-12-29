@@ -7,9 +7,7 @@ import { SettingResetButton, SettingRow } from '../../patterns/SettingRow';
 import { browserAccessOf, browserSitesOf } from '../../../operation-access.mjs';
 import { profileKey, noteOf, browserLabel, validProfileRef, profileLabel, NOTE_MAX } from '../../../chrome-profile-model.mjs';
 import { blockedPreviewOrigins, onBlockedPreviewOrigins } from '../../../preview-confirm.mjs';
-import type { createDeviceSettings } from '../../data/device-settings.mjs';
 import { ChromeConnection, type ChromeAction, type ChromeState } from './ChromeConnection';
-import { ComputerSettings } from './ComputerSettings';
 import type { Translate } from '../types';
 import './operation-access.css';
 
@@ -50,7 +48,6 @@ export interface BrowserSettingsOptions {
     command: (action: ChromeAction) => Promise<unknown>;
   };
   getAgentLabel: (id: string) => string;
-  computer?: ReturnType<typeof createDeviceSettings>['computer'];
 }
 
 const DEFAULT_IDLE_MINUTES = 1440;
@@ -294,7 +291,7 @@ function ChromeProfiles({ prefs, profiles, save, reset, t }: {
   </div>;
 }
 
-export function BrowserSettings({ available, source, computer, focusConfirmation, focusProfile, t }: BrowserSettingsOptions & {
+export function BrowserSettings({ available, source, focusConfirmation, focusProfile, t }: BrowserSettingsOptions & {
   focusConfirmation?: boolean; focusProfile?: boolean; t: Translate;
 }) {
   const { prefs, chromeCapability, chromeWaiting, hostRevision } = useSyncExternalStore(source.subscribe, source.getSnapshot);
@@ -472,7 +469,6 @@ export function BrowserSettings({ available, source, computer, focusConfirmation
         onChange: next => { setSiteInput(next); setSiteError(''); },
       }}
     />}
-    {computer && <ComputerSettings source={computer} t={t} />}
     {error && <p className="oa-error" role="status">{error}</p>}
   </>;
 }

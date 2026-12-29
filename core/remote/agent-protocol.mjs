@@ -1,14 +1,15 @@
 // 端末の AI からの委譲の口 /agent の取り決め（docs/specs/remote-relay.md）。ホスト（agent-port.mjs）と端末（agent-link.mjs・
 // ローカルのサーバーの core/remote-delegation.mjs）が同じ定数と検査を使う。純粋な部品だけ。
 import crypto from 'node:crypto';
+import { MAX_ACTIVE_REMOTE_TASKS } from '../execution-limits.mjs';
 
 /** 口の path。接続口が自分で受ける（forward.mjs はローカルのサーバーへ通さない） */
 export const AGENT_PATH = '/agent';
 export const AGENT_PROTO = 1;
 /** AI の依頼として口に出す操作は、委譲の 6 つと、接続先の使用枠の読み出し（usage。読むだけ）の 7 つだけ（任意の操作を呼ぶ道は無い） */
 export const AGENT_OPS = Object.freeze(['delegate', 'status', 'wait', 'send', 'cancel', 'list', 'usage']);
-/** 端末ごとの上限: 動いているタスク・delegate と send の頻度・1 つの便りの大きさ・同時の依頼 */
-export const AGENT_LIMITS = Object.freeze({ active: 8, perMinute: 20, messageBytes: 256 * 1024, pending: 32, portsPerDevice: 4, pendingPerDevice: 64, viewsPerConn: 4 });
+/** 端末ごとの上限: 動いているタスク・1 つの便りの大きさ・同時の依頼と読み出し・接続数 */
+export const AGENT_LIMITS = Object.freeze({ active: MAX_ACTIVE_REMOTE_TASKS, messageBytes: 256 * 1024, pending: 32, portsPerDevice: 4, pendingPerDevice: 64, viewsPerConn: 4 });
 /** 完了した便りに載せる結果の長さ（pleiad_task_status の 1 ページと同じ） */
 export const RESULT_PAGE = 16_000;
 /** 端末: 委譲を送る直前、線が張り直し・ハンドシェイクの最中なら待つ上限（ホストが居ない host-offline は待たずに失敗する） */

@@ -74,7 +74,7 @@ export function AutoCompactionSettings({ source, t }: {
         const agent = value[backend.id];
         if (backend.idleCompaction !== backend.id || !agent || typeof agent !== 'object') return null;
         const params = { agent: backend.label };
-        return <SettingRow item="compaction.auto" key={backend.id} label={backend.label}
+        return <SettingRow item="compaction.auto" unlisted key={backend.id} label={backend.label}
           reset={resetOf(backend.id)} locked={rebuilding}
           toggle={{ checked: enabledOf(agent), name: t('compaction.agentEnabled', params),
             onChange: () => void run(() => scope.set('compaction.auto', { [backend.id]: { enabled: !enabledOf(agent) } })) }} />;

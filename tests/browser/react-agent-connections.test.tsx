@@ -56,8 +56,8 @@ function fakeConnections(backends: Backend[], auth: Record<string, Auth>, extra:
   return { source, state, notify, actions, calls, listeners, conn };
 }
 
-function mount(source: AgentConnectionsSource, props: { agent?: string } = {}) {
-  return render(<SetupSettings options={{ connections: source, recheck: async () => {} }} agent={props.agent} t={t} />);
+function mount(source: AgentConnectionsSource, props: { agent?: string; toUpdate?: boolean } = {}) {
+  return render(<SetupSettings options={{ connections: source, recheck: async () => {} }} agent={props.agent} toUpdate={props.toUpdate} t={t} />);
 }
 
 const row = (id: string) => document.querySelector(`#authSec .agent-card[data-agent="${id}"]`) as HTMLElement;
@@ -290,7 +290,7 @@ test('Claude and Codex share the executable picker, with one common namespace an
         status: status(path, envName), error: '',
         refresh: async () => status(path, envName), select,
         probe: async () => ({ path, exists: true, version: '2.1.328' }),
-        switchNow: async () => status(path, envName),
+        switchNow: async () => status(path, envName), update: async () => {},
       },
     };
   };
@@ -318,4 +318,99 @@ test('Claude and Codex share the executable picker, with one common namespace an
   fireEvent.click(radios[2]);
   expect(claudeCli.select).toHaveBeenCalledWith('/bin/claude.2');
   expect(codexCli.select).not.toHaveBeenCalled();
+});
+
+function outdatedClaude(update: Record<string, unknown> | null, more: Record<string, unknown> = {}, cli: Record<string, unknown> = {}) {
+  const path = '/bin/claude';
+  const view = {
+    status: {
+      mode: 'auto', selected: null, envCommand: null, envName: 'PLEIAD_CLAUDE_BIN', newerVersion: '2.1.352',
+      automatic: { path, version: '2.1.123' }, effective: { path, version: '2.1.123' }, candidates: [{ path, version: '2.1.123', source: 'path' }],
+      runningExecutable: null, runningConversations: 0, pending: null, switching: false, selectable: true, update, ...more,
+    },
+    error: '', refresh: vi.fn(async () => {}), select: vi.fn(), probe: vi.fn(), switchNow: vi.fn(), update: vi.fn(async () => {}), ...cli,
+  };
+  const fake = fakeConnections([{ id: 'claude', label: 'Claude Code', shortLabel: 'Claude', capabilities: { cliSelection: true, accounts: true } }],
+    { claude: { installed: true, supported: true, loggedIn: true } }, { source: { cliSelection: () => view as any } });
+  return { ...fake, view };
+}
+const updateButton = () => row('claude').querySelector('[data-act="update"]') as HTMLButtonElement | null;
+
+test('an outdated CLI can be updated from the version line; arriving from the model list focuses the button without opening the connections', () => {
+  const { source, view, conn } = outdatedClaude({ state: 'ready', command: null });
+  mount(source, { agent: 'claude', toUpdate: true });
+  expect(document.activeElement).toBe(updateButton());
+  expect(conn.revealAgentConns).not.toHaveBeenCalled();
+  expect(row('claude').querySelector('.ar2-cmd')).toBeNull();
+  fireEvent.click(updateButton()!);
+  expect(view.update).toHaveBeenCalledWith();
+});
+
+test('while updating, the line shows the running mark instead of the button and the other controls stay usable', () => {
+  const { source, view, notify } = outdatedClaude({ state: 'running', command: null });
+  mount(source);
+  const card = row('claude');
+  expect(card.querySelector('.agent-meta [role="status"]')?.textContent).toBe('cliSelection.updating {"agent":"Claude","env":"PLEIAD_CLAUDE_BIN"}');
+  expect(card.querySelector('.agent-meta .run')).toBeTruthy();
+  expect(card.textContent).not.toContain('cliSelection.newer');
+  expect(updateButton()).toBeNull();
+  expect((card.querySelector('.bin-more') as HTMLButtonElement).disabled).toBe(false);
+  view.status = { ...view.status, newerVersion: null, update: null, effective: { path: '/bin/claude', version: '2.1.358' } } as any;
+  act(notify);
+  expect(card.querySelector('.ver')?.textContent).toBe('2.1.358');
+  expect(card.querySelector('.agent-meta.flash')).toBeTruthy();
+  expect(card.querySelector('.agent-meta .hint')).toBeNull();
+});
+
+test('a failed update keeps the button and offers a command to copy; the reason is only permission or not', async () => {
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  const { source, view, notify } = outdatedClaude({ state: 'failed', command: 'claude update' });
+  mount(source);
+  const card = row('claude');
+  expect(within(card).getByRole('alert').textContent).toContain('cliSelection.updateFailed');
+  expect(updateButton()).toBeTruthy();
+  fireEvent.click(card.querySelector('[data-act="copy"]')!);
+  await waitFor(() => expect(card.querySelector('[data-act="copy"]')?.textContent).toBe('settings.agents.commandCopied'));
+  expect(writeText).toHaveBeenCalledWith('claude update');
+  view.status = { ...view.status, update: { state: 'denied', command: null } } as any;
+  act(notify);
+  expect(within(card).getByRole('alert').textContent).toContain('cliSelection.updateDenied');
+  expect(card.querySelector('.ar2-cmd')).toBeNull();
+});
+
+test('an installation Pleiad cannot update shows only the command, and one without a known way shows neither', () => {
+  const { source, view, notify } = outdatedClaude({ state: 'manual', command: 'brew upgrade claude-code' });
+  mount(source);
+  const card = row('claude');
+  expect(updateButton()).toBeNull();
+  expect(card.querySelector('.ar2-cmd code')?.textContent).toBe('brew upgrade claude-code');
+  expect(within(card).queryByRole('alert')).toBeNull();
+  view.status = { ...view.status, update: null } as any;
+  act(notify);
+  expect(card.querySelector('.ar2-cmd')).toBeNull();
+  expect(card.textContent).toContain('cliSelection.newer');
+});
+
+test('the version line names the PC only when the screen looks at another PC', () => {
+  const near = outdatedClaude({ state: 'ready', command: null });
+  mount(near.source);
+  expect(row('claude').querySelector('.bin-host')).toBeNull();
+  cleanup();
+  const far = outdatedClaude({ state: 'ready', command: null }, {}, { hostName: 'Study PC' });
+  mount(far.source);
+  expect(row('claude').querySelector('.bin-host')?.textContent).toBe('Study PC');
+});
+
+test('after an in-place update that waits for running conversations, the new version is shown as waiting, not in use', () => {
+  const path = '/bin/claude';
+  const { source } = outdatedClaude(null, {
+    newerVersion: null, automatic: { path, version: '2.1.358' }, effective: { path, version: '2.1.358' }, candidates: [{ path, version: '2.1.358', source: 'path' }],
+    runningExecutable: { path, version: '2.1.123' }, runningConversations: 1, pending: { path: null, automatic: true },
+  });
+  mount(source);
+  fireEvent.click(row('claude').querySelector('.bin-more')!);
+  const candidate = row('claude').querySelector(`input[value="${path}"]`)!.closest('label')!;
+  expect(candidate.textContent).toContain('cliSelection.pendingBadge');
+  expect(candidate.textContent).not.toContain('cliSelection.inUse');
 });

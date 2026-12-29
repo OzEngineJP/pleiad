@@ -3,14 +3,12 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { LOCAL_STT_2B, LOCAL_STT_NANO, normalizeVoiceSettings } from '../../core/voice/settings.mjs';
+import { LOCAL_STT_2B, LOCAL_STT_NANO, normalizeVoiceSettings, QWEN_VOICES } from '../../core/voice/settings.mjs';
 import { VoiceSettings } from '../../web/ui/frame/settings/VoiceSettings';
 import { UpdateSettings } from '../../web/ui/frame/settings/UpdateSettings';
 import { createUpdateSettings } from '../../web/ui/data/update-settings.mjs';
 import { inputPrefs } from '../../web/composer/input-prefs.mjs';
 import { GeneralSettings } from '../../web/ui/frame/settings/GeneralSettings';
-import { settingsGroups } from '../../web/frame-settings.mjs';
-import { desktopSettingsEntries } from '../../web/ui/frame/desktopSettings';
 
 // 実物の日本語辞書で引く。無い鍵は例外にして、鍵のまま画面に出る不具合を見逃さない
 type Dictionary = { [key: string]: Dictionary | string };
@@ -63,6 +61,18 @@ test('shows both downloads before selecting high quality playback', async () => 
   render(<VoiceSettings source={{ keys, unavailable: undefined, read, save: vi.fn(), onChange: () => () => {} }} t={translate} />);
   expect(await screen.findByRole('option', { name: /2.3 GB/ })).toBeDefined();
   expect(screen.getByText(/代読用.*121 MB/)).toBeDefined();
+});
+
+test('voice settings offer the cloud call voices and save them apart from the PC voice', async () => {
+  const save = vi.fn(async () => ({}));
+  const read = async () => ({ settings: normalizeVoiceSettings({ cloudVoice: 'sohee', ttsVoice: 'F2' }),
+    tts: { supported: false, phase: 'idle', preparing: false, cloud: true } });
+  render(<VoiceSettings source={{ keys, unavailable: undefined, read, save, onChange: () => () => {} }} t={translate} />);
+  const voice = await screen.findByRole('combobox', { name: '声' }) as HTMLSelectElement;
+  expect(voice.value).toBe('sohee');
+  expect([...voice.options].map(option => option.value)).toEqual([...QWEN_VOICES]);
+  fireEvent.change(voice, { target: { value: 'aiden' } });
+  await waitFor(() => expect(save).toHaveBeenCalledWith({ cloudVoice: 'aiden' }));
 });
 
 test('voice settings allow switching back to Supertonic when the GPU becomes unavailable', async () => {
@@ -189,10 +199,7 @@ test('input suggestions and history recall default to on and turn off only when 
   expect(inputPrefs({ composerSuggestions: false })).toEqual({ historyRecall: true, suggestions: false });
 });
 
-test('the "This PC" section is gone: hosts start at remote and the general page has no bot power switch', async () => {
-  const hosts = settingsGroups.find(([id]) => id === 'hosts');
-  expect(hosts?.[2].map(([id]) => id)).toEqual(['remote', 'memory']);
-  expect(desktopSettingsEntries({}, key => key).some(entry => entry.id === 'general')).toBe(false);
+test('the sleep choice is on the general page, and the bot power switch is not part of it', async () => {
   const snapshot = { resident: { available: true, keepRunning: true, sleep: 'off' }, login: null };
   const source = {
     subscribe: () => () => {},

@@ -4,11 +4,12 @@
 
    名前は 3 種類:
      設定のキー（'computerUse'・'account'）  欄は core/ops の defineSetting の shows
-     'page.<ページの ID>'                    欄は web/frame-settings.mjs の settingsGroups の行
+     'page.<ページの ID>'・'page.<ページの ID>/<タブの ID>'
+                                             欄は web/frame-settings.mjs の settingsGroups の行とタブ
      それ以外（'voice.localModels'）         値を持たない行と、1 つの設定の中の欄。下の ITEM_SHOWS
 
    行は <SettingRow item="名前">（web/ui/patterns/SettingRow.tsx）で指すと、出ない行は部品が消す。指していない行は
-   tests/lint-setting-shows.mjs が落とす。行でないもの（注記・ボタン・節）は useShows()（web/ui/patterns/useShows.ts）で分ける。 */
+   tests/unit/react-ui-lint.mjs が落とす。行でないもの（注記・ボタン・節）は useShows()（web/ui/patterns/useShows.ts）で分ける。 */
 import { SETTING_SHOWS } from './setting-shows.generated.mjs';
 import { ANYWHERE, CLOUD_HOST, DESKTOP_PC, DESKTOP_SCREEN, PC_HOST } from './shows-rule.mjs';
 import { settingsPages } from './frame-settings.mjs';
@@ -46,7 +47,7 @@ export const ITEM_SHOWS = Object.freeze({
 const RULES = new Map([
   ...Object.entries(SETTING_SHOWS),
   ...Object.entries(ITEM_SHOWS),
-  ...settingsPages.map(([id, , , , rule]) => [`page.${id}`, rule]),
+  ...settingsPages.flatMap(([id, , , , rule, tabs]) => [[`page.${id}`, rule], ...(tabs ?? []).map(([tab, , own]) => [`page.${id}/${tab}`, own])]),
 ]);
 
 /** 名前の欄。無ければ undefined */

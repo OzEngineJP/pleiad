@@ -41,15 +41,11 @@ try {
   for (let i = 0; i < 100; i++) {
     const shown = await page.evaluate(() => {
       document.getElementById('delegationTab')?.click();
-      return Boolean(document.querySelector('#delegationPanel .rt-advanced'));
+      return Boolean(document.querySelector('#delegationPanel .rt-cand-row'));
     });
     if (shown) break;
     await wait(100);
   }
-  await page.waitForSelector('#delegationPanel .rt-advanced', { state: 'attached' });
-  // 詳細が折りたたみのとき（main の画面）だけ開く。React の画面は最初から開いている
-  const fold = page.locator('#delegationPanel details.rt-advanced:not([open]) > summary');
-  if (await fold.count()) await fold.click();
   await page.locator('#delegationPanel .rt-cand-row').first().waitFor();
   await page.waitForTimeout(800);
 

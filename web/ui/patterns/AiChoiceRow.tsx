@@ -111,11 +111,11 @@ export function AiChoiceRow({ item, label, help, what, to = 'OpenRouter', value,
   const running = useRef(false);
   if (!shows(item)) return null;
 
-  const viaPlus = value === 'plus';
-  const selected = !viaPlus && value ? keys?.find(key => key.id === value) : undefined;
-  // 移行の保留中・一覧を読めていない間は、どのキーかは分からないまま使っている
-  const unknownKey = !viaPlus && !selected && (Boolean(value) && keys === null || Boolean(deferred?.inUse));
   const showPlus = Boolean(plus && plusRowVisible(plus));
+  const viaPlus = value === 'plus' && (!plus || showPlus);   // Plus そのものが無い・止めてあるときは、選んでいないのと同じ
+  const selected = value && value !== 'plus' ? keys?.find(key => key.id === value) : undefined;
+  // 移行の保留中・一覧を読めていない間は、どのキーかは分からないまま使っている
+  const unknownKey = !viaPlus && !selected && (Boolean(value) && value !== 'plus' && keys === null || Boolean(deferred?.inUse));
   const problem = viaPlus ? plusProblem(plus) : null;
 
   async function run(action: () => Promise<unknown>) {

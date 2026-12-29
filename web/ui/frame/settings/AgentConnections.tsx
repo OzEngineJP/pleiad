@@ -28,11 +28,14 @@ type CliSelectionStatus = {
   runningExecutable?: CliExecutable | CliExecutable[] | null; executableUpdate?: { available: boolean; unknown?: boolean } | null;
   runningConversations: number; pending: { path: string | null; automatic: boolean } | null;
   switching: boolean; selectable: boolean;
+  /** 版の更新。無ければ何も出さない（古くない・環境変数で固定・更新の仕方が分からない） */
+  update?: { state: 'ready' | 'running' | 'denied' | 'failed' | 'manual'; command: string | null } | null;
 };
 type CliSelectionSource = {
-  readonly status: CliSelectionStatus | null; readonly error: string;
+  readonly status: CliSelectionStatus | null; readonly error: string; readonly hostName?: string;
   refresh: () => Promise<unknown>; select: (path: string | null) => Promise<CliSelectionStatus>;
   probe: (path: string) => Promise<CliExecutable & { exists?: boolean }>; switchNow: () => Promise<CliSelectionStatus>;
+  update: () => Promise<void>;
 };
 type RowAgent = { id: string; label: string; capabilities?: Record<string, any>; installUrl?: string; installCommand?: string };
 type Step = { id: string; step: 'body' | 'sdk' } | null;
@@ -225,6 +228,7 @@ function AgentRow({ backend, st, near, hasConns, open, source, t }: {
 }
 
 const CODEX_FLASH_MS = 700; // wait: 版の入れ替わりを色の変化で見せる（CSS の agent-row-flash と同じ長さ）
+const COPIED_MS = 2_000; // wait: 「コピーしました」を読める長さ（ほかのコマンドの行と同じ）
 const CUSTOM_PROBE_MS = 600; // wait: パスの入力が止まってから確かめる
 
 function sameExePath(a?: string | null, b?: string | null) {
@@ -250,8 +254,24 @@ function preTag(version: string | undefined, tr: (key: string, values?: Record<s
   return lower.includes('alpha') ? tr('alpha') : lower.includes('beta') ? tr('beta') : tr('pre');
 }
 
-/** エージェントの実行ファイルの行と、候補を選ぶ折り畳み（恒久策 E。自動の選び方は恒久策 D） */
-function CliSelectionSection({ st, cli, backend, t }: { st: Auth; cli: CliSelectionSource; backend: Backend; t: Translate }) {
+/** 人が打つコマンドと［コピー］ */
+function CommandLine({ command, t }: { command: string; t: Translate }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), COPIED_MS);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return <div className="ar2-cmd">
+    <code>{command}</code>
+    <Button type="button" className="btn" data-act="copy" onClick={() => { void navigator.clipboard.writeText(command).then(() => setCopied(true), () => {}); }}>
+      {copied ? t('settings.agents.commandCopied') : t('settings.agents.copyCommand')}
+    </Button>
+  </div>;
+}
+
+/** エージェントの実行ファイルの行と、候補を選ぶ折り畳み（恒久策 E。自動の選び方は恒久策 D）。toUpdate は［更新］へ焦点を置く（モデルの一覧から来たとき） */
+function CliSelectionSection({ st, cli, backend, toUpdate, t }: { st: Auth; cli: CliSelectionSource; backend: Backend; toUpdate: boolean; t: Translate }) {
   // i18n-dynamic: ui:cliSelection.
   const status = cli.status ?? null;
   const agentName = backend.shortLabel ?? backend.label;
@@ -286,6 +306,19 @@ function CliSelectionSection({ st, cli, backend, t }: { st: Auth; cli: CliSelect
     }
     previousEffective.current = effectiveKey;
   }, [effectiveKey]);
+
+  const update = status?.update ?? null;
+  const updating = update?.state === 'running';
+  const updateFailed = update?.state === 'denied' || update?.state === 'failed';
+  const canUpdate = update?.state === 'ready' || updateFailed;
+  const updateButton = useRef<HTMLButtonElement>(null);
+  const arrived = useRef(false);
+  // 状態が後から届いても、［更新］が出たところで 1 回だけ焦点を置く
+  useEffect(() => {
+    if (!toUpdate || arrived.current || !updateButton.current) return;
+    arrived.current = true;
+    updateButton.current.focus({ preventScroll: true });
+  }, [toUpdate, canUpdate]);
 
   const candidates = status?.candidates ?? [];
   const selectedListed = status?.selected ? candidates.find(row => sameExePath(row.path, status.selected)) : null;
@@ -339,29 +372,36 @@ function CliSelectionSection({ st, cli, backend, t }: { st: Auth; cli: CliSelect
   const probeChecking = probe?.state === 'checking';
 
   function candidateTags(row: CliExecutable) {
+    // 自動の切り替え待ちは、自動で選ばれている行の版がまだ動いていない（同じパスのまま中身が新しくなったときも）
+    const waiting = pendingMatches(row.path) || (pendingMatches('auto') && sameExePath(row.path, status?.automatic?.path));
     return <>
       {row.prerelease && <span className="tag pre">{preTag(row.version, tr)}</span>}
-      {pendingMatches(row.path) && <span className="tag rec">{tr('pendingBadge')}</span>}
-      {sameExePath(row.path, eff?.path) && !pendingMatches(row.path) && <span className="st">{tr('inUse')}</span>}
+      {waiting && <span className="tag rec">{tr('pendingBadge')}</span>}
+      {sameExePath(row.path, eff?.path) && !waiting && <span className="st">{tr('inUse')}</span>}
     </>;
   }
 
   return <>
     <div className={`agent-meta${flash ? ' flash' : ''}`}>
-      {status?.switching && <RunningMark title={tr('switchingAria')} />}
-      {!status?.switching && status?.pending && <SatMark count={running} label={tr('pendingAria')} />}
+      {(status?.switching || updating) && <RunningMark title={status?.switching ? tr('switchingAria') : tr('updatingAria')} />}
+      {!status?.switching && !updating && status?.pending && <SatMark count={running} label={tr('pendingAria')} />}
       <span className="pi">
         {version && <span className="ver">{version}</span>}
         {version && <span className="sep arr">·</span>}
+        {cli.hostName && <span className="bin-host"><svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h13l-3-3M20 16H7l3 3" /></svg><span>{cli.hostName}</span></span>}
         <span className="path" title={eff?.path || displayPath}>{displayPath}</span>
       </span>
       {warnMissing && <span className="warn">{tr('missingRow')}</span>}
       {!warnMissing && status?.unreadableSelected && <span className="warn">{tr('unreadable')}</span>}
-      {showNewer && <span className="hint">{tr('newer', { version: status?.newerVersion ?? '' })}</span>}
+      {updating ? <span className="hint" role="status">{tr('updating')}</span>
+        : showNewer && <span className="hint">{tr('newer', { version: status?.newerVersion ?? '' })}</span>}
       {runningDiff && <span className="hint">{tr('runningDiff', { version: runningExe?.version ?? '' })}</span>}
+      {canUpdate && <Button ref={updateButton} type="button" className="btn bin-more" data-act="update" onClick={() => void cli.update()}>{tr('update')}</Button>}
       {status && <Button type="button" className="btn bin-more" aria-expanded={open} disabled={!status.selectable && !open}
         onClick={() => setOpen(value => !value)}>{open ? tr('change') : tr('others', { count: more })}</Button>}
     </div>
+    {updateFailed && <div className="auth-note" role="alert">{tr(update?.state === 'denied' ? 'updateDenied' : 'updateFailed')}</div>}
+    {update?.command && <CommandLine command={update.command} t={t} />}
     {status && <div className="bin-fold"><div className={`mp-fold${open ? ' open' : ''}`}><div className="mp-fold-in">
       {!status.selectable && <p className="mp-note">{tr('envOverride')}</p>}
       {cli.error && <p className="mp-state" role="alert">{cli.error}</p>}
@@ -438,8 +478,8 @@ function statusText(st: Auth, t: Translate) {
  * 開け閉めする接続先の一覧（CLI のログイン・アカウント・互換の接続先）を並べる。
  * 一覧の中身は ConnectionPanels（状態は web/ui/data/connections/ の controller と store）。開け閉めはカードごとに Shown（hidden と薄れ）で切り替え、木は作り直さない
  */
-export function AgentConnections({ source, agent, live, t }: {
-  source: AgentConnectionsSource; agent?: string; live: (text: string) => void; t: Translate;
+export function AgentConnections({ source, agent, toUpdate = false, live, t }: {
+  source: AgentConnectionsSource; agent?: string; toUpdate?: boolean; live: (text: string) => void; t: Translate;
 }) {
   const sec = useRef<HTMLDivElement>(null);
   const keep = useRef<{ sel: string; agent: string } | null>(null);
@@ -485,12 +525,12 @@ export function AgentConnections({ source, agent, live, t }: {
     }
   }, [version, source, t]);
 
-  // 外から開く（入力欄の「接続先を管理…」など）。最初に描いた後に、そのエージェントの一覧を開く
+  // 外から開く（入力欄の「接続先を管理…」など）。最初に描いた後に、そのエージェントの一覧を開く（版の更新へ来たときは行へ寄せるだけ）
   useLayoutEffect(() => {
     if (!agent || !sec.current) return;
-    source.conn.revealAgentConns(agent);
+    if (!toUpdate) source.conn.revealAgentConns(agent);
     cardNodes.current.get(agent)?.scrollIntoView?.({ block: 'nearest' });
-  }, [agent, source]);
+  }, [agent, toUpdate, source]);
   useLayoutEffect(() => () => source.conn.closeAgentConns(), [source]);
 
   return <Shown id="authSec" ref={sec} shown={targets.length > 0}>
@@ -509,7 +549,7 @@ export function AgentConnections({ source, agent, live, t }: {
           ref={node => { if (node) cardNodes.current.set(b.id, node); else cardNodes.current.delete(b.id); }}>
           <AgentRow backend={b} st={st} near={plan.near} hasConns={hasConns} open={open} source={source} t={t} />
           {cli
-            ? <CliSelectionSection st={st} cli={cli} backend={b} t={t} />
+            ? <CliSelectionSection st={st} cli={cli} backend={b} toUpdate={toUpdate && agent === b.id} t={t} />
             : (accountMeta || st.cliPath) && <div className="agent-meta">
               {accountMeta && <span className="acct">{st.account}</span>}
               {accountMeta && st.cliPath && <span className="sep">·</span>}

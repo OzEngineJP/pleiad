@@ -10,9 +10,6 @@
       }
     },
     "settings": {
-      "scopeTitle": {
-        "host": "クラウドの{{name}}"
-      },
       "plugins": {
         "fromHost": "クラウドの設定",
         "pcWide": "クラウド全体の設定です。フォルダーごとには変えられません",
@@ -26,9 +23,6 @@
         "skillLayer": {
           "host": "クラウド"
         }
-      },
-      "nav": {
-        "remote": "クラウドへの接続"
       },
       "shell": {
         "hostNote": "クラウドの設定です。エージェントごとに決めます"
@@ -44,18 +38,13 @@
           "switch": "クラウド：{{label}}"
         },
         "phone": {
-          "empty": "ペアリングしたスマホはありません。ホストと端末 › クラウドへの接続で追加します。"
+          "empty": "ペアリングしたスマホはありません。設定 › リモート接続で追加します。"
         }
       },
       "plus": {
         "syncWhatItem": {
           "settings": "設定（アカウント全体の値。クラウド・フォルダーだけの値は除く）"
         }
-      }
-    },
-    "app": {
-      "frame": {
-        "settingsAccountGroup": "アカウントとクラウド"
       }
     },
     "secrets": {
@@ -226,20 +215,6 @@
       },
       "title": "表示"
     },
-    "category": {
-      "general": "一般",
-      "agents": "エージェント",
-      "plugins": "プラグイン",
-      "secrets": "秘密情報と変数",
-      "hosts": "ホストと端末",
-      "account": "アカウント",
-      "workspace": "ワークスペース"
-    },
-    "scopeTitle": {
-      "account": "アカウントの{{name}}",
-      "host": "この PC の{{name}}",
-      "folder": "フォルダーの{{name}}"
-    },
     "plugins": {
       "noFolder": "設定するフォルダーがありません",
       "fromHost": "この PC の設定",
@@ -321,31 +296,21 @@
       "openInPlus": "Pleiad Plus で管理"
     },
     "nav": {
-      "chatDefaults": "チャットの既定値",
       "connections": "接続先",
-      "apiKeys": "秘密情報と変数",
-      "apiKeysUnencrypted": "秘密情報と変数（暗号化せずに保存しています）",
-      "usage": "使用量",
-      "appearance": "外観と言語",
-      "sync": "データの保存先",
-      "input": "入力",
-      "instructions": "指示",
-      "skills": "Skills",
-      "mcp": "外部 MCP",
-      "hooks": "Hooks",
-      "services": "外部サービス",
-      "context": "プラグイン",
       "notify": "通知",
-      "voice": "通話",
-      "remote": "この PC への接続",
-      "plus": "Pleiad Plus",      "about": "Pleiad について",
+      "voice": "音声",
+      "remote": "リモート接続",
+      "about": "バージョン情報",
       "delegation": "委譲",
-      "memory": "bot",
-      "autoCompaction": "自動圧縮",
-      "browser": "ブラウザー",
-      "computer": "コンピューターの操作",
-      "operationAccess": "操作の権限",
-      "sharing": "共有"
+      "general": "一般",
+      "chat": "チャット",
+      "access": "操作の権限",
+      "plugins": "プラグイン",
+      "secrets": "秘密情報と変数",
+      "secretsUnencrypted": "秘密情報と変数（暗号化せずに保存しています）",
+      "profile": "プロフィール",
+      "links": "連携",
+      "data": "データの保存先"
     },
     "sharing": {
       "consent": "メンバーにこの PC を使ってもらう",
@@ -406,7 +371,7 @@
     "memory": {
       "botEnabled": "bot を使う",
       "botOffNote": "bot がオフなので、記憶は使えません。",
-      "botOffLink": "設定 › ホストと端末 › bot で bot をオンにする",
+      "botOffLink": "設定 › 一般で bot をオンにする",
       "enableTitle": "bot をオンにしますか？",
       "enableTitleHost": "{{host}}で bot をオンにしますか？",
       "enable": "オンにする",
@@ -1069,6 +1034,69 @@
         "native": "この PC では画面を操作する部品を読み込めませんでした。Pleiad を入れ直すと直ることがあります。"
       },
       "saveFailed": "保存できませんでした: {{error}}"
+    },
+    "group": {
+      "app": "Pleiad",
+      "agents": "エージェント",
+      "account": "アカウント",
+      "workspace": "ワークスペース"
+    },
+    "tab": {
+      "agents": "エージェント",
+      "usage": "使用量",
+      "candidates": "候補",
+      "kinds": "作業の種類",
+      "detail": "詳細",
+      "browser": "ブラウザー",
+      "computer": "コンピューター",
+      "shell": "シェル",
+      "instructions": "指示",
+      "skills": "Skills",
+      "mcp": "外部 MCP",
+      "hooks": "Hooks",
+      "outside": "外の AI から使う",
+      "allow": "この PC につなぐ",
+      "hosts": "ほかの PC",
+      "share": "組織と共有"
+    },
+    "search": {
+      "clear": "検索をやめる",
+      "count": "{{count}} 件見つかりました",
+      "none": "「{{query}}」は見つかりません"
+    },
+    "searchWords": {
+      "general": "外観と言語 入力 アプリ",
+      "about": "Pleiad について アップデート 更新",
+      "voice": "通話 読み上げ 聞き取り",
+      "connections": "エージェント設定 アカウント ログイン CLI",
+      "usage": "トークン 費用 コスト 使用枠",
+      "chat": "チャットの既定値 会話の既定",
+      "access": "承認 許可",
+      "computer": "コンピューターの操作 画面の操作",
+      "browser": "Chrome ブラウザーの操作",
+      "plugins": "コンテキスト",
+      "instructions": "CLAUDE.md AGENTS.md 読み込んでいる設定ファイル",
+      "mcp": "外部サービス OAuth ログインの詳細設定",
+      "outside": "外部サービス MCP の設定",
+      "secrets": "API キー 環境変数 トークン パスワード",
+      "profile": "Pleiad Plus アカウント",
+      "remote": "ホストと端末 この PC への接続 スマホ",
+      "allow": "ペアリング スマホ 端末",
+      "share": "共有 チーム",
+      "data": "同期 バックアップ 移す",
+      "workspace": "組織 メンバー 請求 課金 ストレージ",
+      "theme": "テーマ 外観 ダークモード ライト",
+      "language": "日本語 英語 English",
+      "sleep": "スリープ 電源",
+      "launch": "自動起動 スタートアップ",
+      "channel": "α 版 β 版 アルファ ベータ 試験的な機能 配布チャネル",
+      "releaseNotes": "リリースノート 更新履歴",
+      "compaction": "自動圧縮 コンテキスト compact",
+      "ai": "OpenRouter 判定 キー",
+      "screenWait": "wait_until 決定モデル",
+      "routing": "ルーティング 自動選択",
+      "pairing": "ペアリング ホストと端末 この PC への接続",
+      "sync": "設定同期 同期 ほかの PC"
     }
   },
   "time": {
@@ -1623,7 +1651,7 @@
     "remote": {
       "title": "{{host}} の会話です",
       "hint": "スキルの選び方・フック・MCP のログイン・プラグインの設定は {{host}} のもので、この PC からは変えられません。変えるときは {{host}} の画面を開いてください。",
-      "open": "設定 › リモートで {{host}} を開く",
+      "open": "設定 › リモート接続で {{host}} を開く",
       "otherPc": "ほかの PC"
     },
     "guarded": {
@@ -2956,12 +2984,12 @@
     },
     "account": {
       "chooseAgain": "選び直してください",
-      "noTokenWarning": "接続先「{{name}}」はログインしていません。設定 › エージェント設定の接続先からログインしてください"
+      "noTokenWarning": "接続先「{{name}}」はログインしていません。設定 › 接続先からログインしてください"
     },
     "endpoint": {
       "deleted": "削除された接続先",
       "deletedWarning": "選択中の接続先は削除されています。モデルのチップの面で接続先を選び直してください",
-      "failedWarning": "接続先「{{name}}」は前回の確認に失敗しています。設定 › エージェント設定の「接続先」で確認し直してください",
+      "failedWarning": "接続先「{{name}}」は前回の確認に失敗しています。設定 › 接続先で確認し直してください",
       "noWebSearch": "この接続先（{{name}}）では Web 検索を使えません。",
       "details": "接続先の詳細",
       "failedNote": "⚠ 確認に失敗"
@@ -3194,7 +3222,6 @@
       "readOnlyPage": "読み取り専用",
       "viewCode": "ソースを表示",
       "searchSettings": "設定を検索",
-      "settingsAccountGroup": "アカウントとこの PC",
       "consumption": "使用状況と請求",
       "storage": "ストレージ",
       "organization": "組織",
@@ -3242,7 +3269,7 @@
       "back": "ホストの一覧へ",
       "revoked": { "title": "この端末はホストで取り消されました", "body": "ホストの一覧に戻ると、承認を頼み直せます。" },
       "reapprove": { "title": "ホストでもう一度の許可が要ります", "body": "ホストの一覧に戻ってこの PC を選び、PC の画面で許可してください。" },
-      "removed": { "title": "この PC は Pleiad Plus のアカウントから外されています", "body": "その PC の 設定 › Pleiad Plus で「この PC を登録し直す」を押すと、またつなげます。" },
+      "removed": { "title": "この PC は Pleiad Plus のアカウントから外されています", "body": "その PC の 設定 › プロフィールで「この PC を登録し直す」を押すと、またつなげます。" },
       "blocked": { "title": "このアカウントでは公式の中継を使えません", "body": "Pleiad Plus のアカウントの状態を確かめてください。" },
       "limit": { "title": "このアカウントの上限に達しています", "body": "使っていない端末や PC を外すと、またつなげます。" },
       "update": { "title": "この版の Pleiad では公式の中継を使えません", "body": "Pleiad を更新してください。" },
@@ -3770,7 +3797,7 @@
         "updateRequired": "アップデートが必要です",
         "error": "つながりません",
         "noTransport": "ここからはまだ使えません",
-        "reapproveTip": "もう一度の許可が要ります · 設定 › ほかの PC へ から許可を頼めます",
+        "reapproveTip": "もう一度の許可が要ります · 設定 › リモート接続 › ほかの PC から許可を頼めます",
         "notInWorkspace": "このワークスペースにつないでいません",
         "pcNotAllowed": "この組織は個人の PC の利用を許可していません"
       }
@@ -3816,6 +3843,12 @@
       "other": "ほかのモデル",
       "notListed": "一覧にありません。Enter でこの ID をそのまま使います。",
       "noList": "一覧がありません。ID を入力してください。",
+      "cliUpdate": {
+        "title": "{{agent}} の更新があります",
+        "note": "更新すると、最新のモデルが選べます",
+        "noteOn": "{{host}} で更新すると、最新のモデルが選べます",
+        "elsewhere": "{{host}} の Pleiad で {{agent}} を更新すると、最新のモデルが選べます。"
+      },
       "cloudStopped": "クラウドが止まっています · 送ると起動します。起動したあとで、エージェントとモデルを選べます",
       "cloudStoppedChip": "クラウド停止",
       "chipTitle": "{{label}}（エージェント・モデル・エフォート。次のターンから適用）",
@@ -4316,9 +4349,9 @@
       "thread": "#{{channel}} › {{thread}}",
       "channel": "#{{channel}}",
       "chat": "チャット › {{title}}",
-      "remote": "設定 › リモート",
-      "sync": "設定 › Pleiad Plus",
-      "memory": "設定 › bot › 記憶のエージェント"
+      "remote": "設定 › リモート接続",
+      "sync": "設定 › プロフィール",
+      "memory": "設定 › 一般"
     },
     "outcome": {
       "allowed": "承認済み",
@@ -4975,7 +5008,7 @@
       "pace": "{{name}} {{window}} {{pace}} 倍",
       "noCandidates": "試す候補がありません。設定 › 委譲で候補を追加してください。",
       "tried_other": "試した候補 {{count}} 件",
-      "openAgents": "エージェント設定を開く",
+      "openAgents": "接続先を開く",
       "openDelegation": "委譲の設定を開く",
       "openUsage": "使用量を開く"
     },
@@ -5032,7 +5065,7 @@
       "accountLogin": "CLI のログイン",
       "accountLoginSame": "CLI のログイン（{{name}}）",
       "relogin": "ログインし直す",
-      "reloginLabel": "{{account}} にログインし直す（設定 › エージェント設定）",
+      "reloginLabel": "{{account}} にログインし直す（設定 › 接続先）",
       "endpointNoUsage": "使用量は読めない",
       "recheck": "確認し直す",
       "recheckLabel": "{{name}} を確認し直す",
@@ -6561,6 +6594,11 @@
     "missing": "⚠ 見つかりません",
     "unreadable": "⚠ 版を読めません",
     "newer": "新しい版 {{version}} があります",
+    "update": "更新",
+    "updating": "更新しています…",
+    "updatingAria": "更新しています",
+    "updateFailed": "更新できませんでした",
+    "updateDenied": "権限が無いため、更新できませんでした",
     "runningDiff": "選んだ版と動いている版が違います（動いている版 {{version}}）",
     "switchNow": "今すぐ切り替える",
     "confirm": "実行中の会話 {{count}} 件を中断して切り替えますか？",

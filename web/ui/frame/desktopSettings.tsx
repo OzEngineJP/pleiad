@@ -1,5 +1,8 @@
-import { lazy, Suspense } from 'react';
-import type { SettingsEntry, Translate } from './types';
+import type { ComponentType } from 'react';
+import { shows } from '../../setting-shows.mjs';
+import { inMobileShell } from '../../remote-shell.mjs';
+import { remoteBridge } from '../../shell-bridge.mjs';
+import type { FrameSectionProps, SettingsEntry, Translate } from './types';
 import type { createInputSettings, createNotificationSettings } from '../data/desktop-settings.mjs';
 import type { UsageSettingsOptions } from './settings/UsageSettings';
 import type { BrowserSettingsOptions } from './settings/BrowserSettings';
@@ -17,11 +20,9 @@ import type { SettingsScopeSource } from './settings-scope';
 import type { ChatDefaultsSource } from './settings/ChatDefaultsSettings';
 import type { SharingSettingsSource } from './settings/SharingSettings';
 
-const PlaceStatus = lazy(() => import('./settings/plugins/PlaceStatus').then(module => ({ default: module.PlaceStatus })));
-
 export interface DesktopSettingsSources {
   location?: import('../data-location/location').DataLocation;
-  /** 範囲つきの設定の読み書き。あれば、範囲を持つ項目の見出しが範囲を切り替える帯になる */
+  /** 範囲つきの設定の読み書き。あれば、範囲を持つページの見出しに範囲の切り替えが出る */
   scope?: SettingsScopeSource;
   input?: ReturnType<typeof createInputSettings>;
   notifications?: ReturnType<typeof createNotificationSettings>;
@@ -38,197 +39,153 @@ export interface DesktopSettingsSources {
   autoCompaction?: ReturnType<typeof createAutoCompactionSettings>;
   chatDefaults?: ChatDefaultsSource;
   delegation?: DelegationSettingsSource;
-  /** 設定 › ホストと端末 › 共有（PC の同意と、組織ワークスペースごとの作業フォルダー・秘密情報） */
+  /** 設定 › リモート接続 › 組織と共有（PC の同意と、組織ワークスペースごとの作業フォルダー・秘密情報） */
   sharing?: SharingSettingsSource;
 }
 
+/** この PC を組織に使ってもらう設定（同意・ワークスペースの一覧・ワークスペースの設定への行）が 1 つでもあるか */
+function shareable({ remote, sharing }: DesktopSettingsSources) {
+  if (sharing?.visible()) return true;
+  const state = remote?.getSnapshot();
+  const host = state?.plusStatus?.signedIn ? state.plusStatus.host : undefined;
+  return Boolean(state?.hostScreen && ((host?.state === 'registered' && host.hostId) || remote?.workspaceHosts?.available()));
+}
+
+/** ほかの PC につなぐ操作があるか（PC のアプリの一覧・スマホのアプリの追加） */
+const reachesOthers = ({ remote }: DesktopSettingsSources) =>
+  Boolean(remote?.hasOtherPcs || (inMobileShell() && typeof remoteBridge(window)?.openPair === 'function'));
+
+/** シェルの実行方法を選べるエージェントがあるか */
+const shellChoices = ({ setup }: DesktopSettingsSources) =>
+  shows('shellTool') && Boolean(setup?.shell?.agents().some(agent => agent.capabilities?.nativeShellOff));
+
+/**
+ * PC のアプリ・ブラウザー版が持つ設定のページ（1 つの項目 = 左の列の 1 行）。並び・名前・タブは web/frame-settings.mjs。
+ * 本文は、開いたタブ（tab）と道筋の残り（path）を受け取る 1 つの部品で、開いたときに読み込む
+ */
 export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Translate): SettingsEntry[] {
   const entries: SettingsEntry[] = [];
-  const { input, notifications, usage, browser, plus, context, apiKeys, remote, setup } = sources;
-  if (plus) entries.push({
-    id: 'plus', group: 'plus', get label() { return t('settings.nav.plus'); },
-    loadBody: async () => {
+  const { input, notifications, usage, browser, plus, context, apiKeys, remote, setup, location, device, updates, memory, sharing,
+    chatDefaults, autoCompaction, delegation, scope } = sources;
+  // i18n-dynamic: settings.nav.
+  const page = (id: string, loadBody: () => Promise<ComponentType<FrameSectionProps>>, more: Partial<SettingsEntry> = {}) =>
+    entries.push(Object.defineProperties({ id, group: 'application', loadBody } as SettingsEntry,
+      { label: { enumerable: true, get: () => t(`settings.nav.${id}`) }, ...Object.getOwnPropertyDescriptors(more) }));
+
+  if (device || input || memory) page('general', async () => {
+    const [{ AppearanceSettings }, { InputSettings }, { GeneralSettings }, { MemorySettings }] = await Promise.all([
+      import('./settings/AppearanceSettings'), import('./settings/InputSettings'), import('./settings/GeneralSettings'), import('./settings/MemorySettings'),
+    ]);
+    return () => <>
+      {device && <AppearanceSettings source={device.appearance} t={t} />}
+      {input && <InputSettings source={input} t={t} />}
+      {device && <GeneralSettings source={device.general} t={t} />}
+      {memory && <MemorySettings source={memory} t={t} />}
+    </>;
+  });
+  if (notifications) page('notify', async () => {
+    const { NotificationSettings } = await import('./settings/NotificationSettings');
+    return () => <NotificationSettings source={notifications} t={t} />;
+  });
+  if (device) page('voice', async () => {
+    const { VoiceSettings } = await import('./settings/VoiceSettings');
+    return ({ path }) => <VoiceSettings source={device.voice} t={t} focusReply={path[0] === 'reply'} />;
+  });
+  if (updates) page('about', async () => {
+    const { UpdateSettings } = await import('./settings/UpdateSettings');
+    return () => <UpdateSettings source={updates} t={t} />;
+  });
+  if (setup || usage) page('connections', async () => {
+    const [{ SetupSettings }, { UsageSettings }] = await Promise.all([import('./settings/SetupSettings'), import('./settings/UsageSettings')]);
+    return ({ tab, path }) => tab === 'usage'
+      ? usage && <UsageSettings {...usage} t={t} />
+      : setup && <SetupSettings options={setup} agent={path[0]} toUpdate={path[1] === 'update'} t={t} />;
+  }, { tabVisible: tab => Boolean(tab === 'usage' ? usage : setup) });
+  if (chatDefaults || autoCompaction) page('chat', async () => {
+    const [{ ChatDefaultsSettings }, { AutoCompactionSettings }, { useSettingScope }] = await Promise.all([
+      import('./settings/ChatDefaultsSettings'), import('./settings/AutoCompactionSettings'), import('./settings-scope'),
+    ]);
+    return () => {
+      const place = useSettingScope();
+      return <>
+        {chatDefaults && <ChatDefaultsSettings source={chatDefaults} t={t} />}
+        {/* 自動の圧縮は、フォルダーごとには持てない */}
+        {autoCompaction && place?.scope !== 'folder' && <AutoCompactionSettings source={autoCompaction} t={t} />}
+      </>;
+    };
+  }, scope ? { scopes: ['account', 'host', 'folder'] } : {});
+  if (delegation) page('delegation', async () => {
+    const { DelegationSettings } = await import('./settings/DelegationSettings');
+    return ({ tab, navigate }) => <DelegationSettings source={delegation} tab={tab} openTab={next => navigate([next])} t={t} />;
+    // 委譲の候補は、この PC のエージェントと、この PC に登録した接続先を指す。アカウントの範囲では持たない
+  }, scope ? { scopes: ['host', 'folder'] } : {});
+  if (browser || device || setup?.shell) page('access', async () => {
+    const [{ BrowserSettings }, { ComputerSettings }, { ShellToolSettings }] = await Promise.all([
+      import('./settings/BrowserSettings'), import('./settings/ComputerSettings'), import('./settings/ShellToolSettings'),
+    ]);
+    return ({ tab, path }) => <>
+      {tab === 'browser' && browser && <BrowserSettings {...browser} focusConfirmation={path[0] === 'confirmation'} focusProfile={path[0] === 'profile'} t={t} />}
+      {tab === 'computer' && device && <ComputerSettings source={device.computer} t={t} />}
+      {tab === 'shell' && setup?.shell && <ShellToolSettings source={setup.shell} t={t} />}
+    </>;
+  }, { tabVisible: tab => tab === 'browser' ? Boolean(browser) : tab === 'computer' ? Boolean(device) && shows('computerUse') : shellChoices(sources) });
+  if (context) page('plugins', async () => {
+    const [{ InstructionsSettings }, { SkillsSettings }, { McpSettings }, { HooksSettings }, { ExternalCli, LoginSetting }, { PluginsPlace }] = await Promise.all([
+      import('./settings/plugins/InstructionsSettings'), import('./settings/plugins/SkillsSettings'), import('./settings/plugins/McpSettings'),
+      import('./settings/plugins/HooksSettings'), import('./settings/plugins/ServicesSettings'), import('./settings/plugins/PlaceStatus'),
+    ]);
+    return ({ tab }) => <>
+      <PluginsPlace source={context} />
+      {tab === 'instructions' && <InstructionsSettings source={context} />}
+      {tab === 'skills' && <SkillsSettings source={context} />}
+      {tab === 'mcp' && <><McpSettings source={context} /><LoginSetting source={context} /></>}
+      {tab === 'hooks' && <HooksSettings source={context} />}
+      {tab === 'outside' && <ExternalCli source={context} />}
+    </>;
+  }, { scopes: ['account', 'host', 'folder'] });
+  if (apiKeys) page('secrets', async () => {
+    const { SecretsSettings } = await import('./settings/SecretsSettings');
+    return () => <SecretsSettings options={apiKeys} t={t} />;
+  }, {
+    scopes: ['account', 'host'],
+    get warning() { return apiKeys.storage?.getSnapshot()?.encrypted === false; },
+    get warningLabel() { return t('settings.nav.secretsUnencrypted'); },
+  });
+  if (plus) {
+    page('profile', async () => {
       const { PlusSettings } = await import('./settings/PlusSettings');
       return () => <PlusSettings {...plus} t={t} />;
-    },
-  }, {
-    id: 'workspace', group: 'organization', requiresPlus: true, get label() { return t('settings.category.workspace'); },
-    loadBody: async () => {
+    }, { group: 'plus' });
+    page('workspace', async () => {
       const { PlusWorkspaceSettings } = await import('./settings/PlusSettings');
       return () => <PlusWorkspaceSettings {...plus} t={t} />;
-    },
-  });
-  if (remote) entries.push({
-    id: 'remote', group: 'application', get label() { return t('settings.nav.remote'); },
-    loadBody: async () => {
-      const { RemoteSettings } = await import('./settings/RemoteSettings');
-      const { GeneralSettings } = await import('./settings/GeneralSettings');
-      const deviceSource = sources.device;
-      return ({ path }) => <>
-        <RemoteSettings source={remote} t={t} focusWorkspace={path[0] === 'workspaces' ? path[1] : undefined} />
-        {deviceSource && <GeneralSettings source={deviceSource.general} t={t} />}
-      </>;
-    },
-  });
-  if (notifications) entries.push({
-    id: 'notify', group: 'application', get label() { return t('settings.nav.notify'); },
-    loadBody: async () => {
-      const { NotificationSettings } = await import('./settings/NotificationSettings');
-      return () => <NotificationSettings source={notifications} t={t} />;
-    },
-  });
-  const location = sources.location;
-  if (location) entries.push({
-    id: 'sync', group: 'application', get label() { return t('settings.nav.sync'); },
-    loadBody: async () => {
-      const { DataLocationSettings } = await import('../data-location/DataLocationSettings');
-      return () => <DataLocationSettings location={location} />;
-    },
-  });
-  if (setup) entries.push({
-    id: 'setup', group: 'application', get label() { return t('settings.nav.connections'); },
-    loadBody: async () => {
-      const { SetupSettings } = await import('./settings/SetupSettings');
-      return ({ path }) => <SetupSettings options={setup} usage={usage} agent={path[0]} t={t} />;
-    },
-  });
-  if (apiKeys) entries.push({
-    id: 'apiKeys', group: 'application', get label() { return t('settings.nav.apiKeys'); }, scopes: ['account', 'host'],
-    get warning() { return apiKeys.storage?.getSnapshot()?.encrypted === false; },
-    get warningLabel() { return t('settings.nav.apiKeysUnencrypted'); },
-    loadBody: async () => {
-      const { SecretsSettings } = await import('./settings/SecretsSettings');
-      return () => <SecretsSettings options={apiKeys} t={t} />;
-    },
-  });
-  if (input) entries.push({
-    id: 'input', group: 'application', get label() { return t('settings.nav.input'); },
-    loadBody: async () => {
-      const { InputSettings } = await import('./settings/InputSettings');
-      return () => <InputSettings source={input} t={t} />;
-    },
-  });
-  // 帯の右: フォルダーの範囲の「変更 n 件・戻す」。4 画面で同じもの（帯は 1 つ）
-  const bandActions = context ? ({ scope, folder }: { scope: string; folder?: string }) => scope === 'folder' && folder
-    ? <Suspense fallback={null}><PlaceStatus source={context} folder={folder} /></Suspense> : null : undefined;
-  if (context) entries.push({
-    id: 'instructions', group: 'application', get label() { return t('settings.nav.instructions'); }, scopes: ['account', 'host', 'folder'], bandActions,
-    loadBody: async () => {
-      const { InstructionsSettings } = await import('./settings/plugins/InstructionsSettings');
-      return () => <InstructionsSettings source={context} />;
-    },
-  }, {
-    id: 'skills', group: 'application', get label() { return t('settings.nav.skills'); }, scopes: ['account', 'host', 'folder'], bandActions,
-    loadBody: async () => {
-      const { SkillsSettings } = await import('./settings/plugins/SkillsSettings');
-      return () => <SkillsSettings source={context} />;
-    },
-  }, {
-    id: 'mcp', group: 'application', get label() { return t('settings.nav.mcp'); }, scopes: ['account', 'host', 'folder'], bandActions,
-    loadBody: async () => {
-      const { McpSettings } = await import('./settings/plugins/McpSettings');
-      return () => <McpSettings source={context} />;
-    },
-  }, {
-    id: 'hooks', group: 'application', get label() { return t('settings.nav.hooks'); }, scopes: ['account', 'host', 'folder'], bandActions,
-    loadBody: async () => {
-      const { HooksSettings } = await import('./settings/plugins/HooksSettings');
-      return () => <HooksSettings source={context} />;
-    },
-  }, {
-    id: 'services', group: 'application', get label() { return t('settings.nav.services'); },
-    loadBody: async () => {
-      const { ServicesSettings } = await import('./settings/plugins/ServicesSettings');
-      return () => <ServicesSettings source={context} />;
-    },
-  });
-  const { device, updates } = sources;
-  if (browser || device) entries.push({
-    id: 'browser', group: 'application', get label() { return t('settings.nav.operationAccess'); },
-    loadBody: async () => {
-      if (browser) {
-        const { BrowserSettings } = await import('./settings/BrowserSettings');
-        return ({ path }) => <BrowserSettings {...browser} computer={device?.computer} focusConfirmation={path[0] === 'confirmation'} focusProfile={path[0] === 'profile'} t={t} />;
-      }
-      const { ComputerSettings } = await import('./settings/ComputerSettings');
-      return () => <ComputerSettings source={device!.computer} t={t} />;
-    },
-  });
-  if (device) entries.push({
-    id: 'appearance', group: 'application', get label() { return t('settings.nav.appearance'); },
-    loadBody: async () => {
-      const { AppearanceSettings } = await import('./settings/AppearanceSettings');
-      return () => <AppearanceSettings source={device.appearance} t={t} />;
-    },
-  }, {
-    id: 'voice', group: 'application', get label() { return t('settings.nav.voice'); },
-    loadBody: async () => {
-      const { VoiceSettings } = await import('./settings/VoiceSettings');
-      return ({ path }) => <VoiceSettings source={device.voice} t={t} focusReply={path[0] === 'reply'} />;
-    },
-  });
-  if (updates) entries.push({
-    id: 'updates', group: 'application', get label() { return t('settings.nav.about'); },
-    loadBody: async () => {
-      const { UpdateSettings } = await import('./settings/UpdateSettings');
-      return () => <UpdateSettings source={updates} t={t} />;
-    },
-  });
-  if (sources.memory) {
-    const source = sources.memory;
-    entries.push({
-      id: 'memory', group: 'application', get label() { return t('settings.nav.memory'); },
-      loadBody: async () => {
-        const { MemorySettings } = await import('./settings/MemorySettings');
-        return () => <MemorySettings source={source} t={t} />;
-      },
-    });
+    }, { group: 'organization', requiresPlus: true, get label() { return t('settings.group.workspace'); } });
   }
-  if (sources.sharing) {
-    const source = sources.sharing;
-    entries.push({
-      // PC だけ（組織のクラウドには同意も絞りも無い）。出す・出さないは読んだ中身で決まる
-      id: 'sharing', group: 'hosts', get label() { return t('settings.nav.sharing'); },
-      get visible() { return source.visible(); },
-      loadBody: async () => {
-        const { SharingSettings } = await import('./settings/SharingSettings');
-        return () => <SharingSettings source={source} t={t} />;
-      },
-    });
-  }
-  if (sources.chatDefaults) {
-    const source = sources.chatDefaults;
-    entries.push({
-      id: 'chatDefaults', group: 'application', get label() { return t('settings.nav.chatDefaults'); },
-      ...(sources.scope ? { scopes: ['account', 'host', 'folder'] as const } : {}),
-      loadBody: async () => {
-        const { ChatDefaultsSettings } = await import('./settings/ChatDefaultsSettings');
-        return () => <ChatDefaultsSettings source={source} t={t} />;
-      },
-    });
-  }
-  if (sources.autoCompaction) {
-    const source = sources.autoCompaction;
-    entries.push({
-      id: 'autoCompaction', group: 'application', get label() { return t('settings.nav.autoCompaction'); },
-      ...(sources.scope ? { scopes: ['account', 'host'] as const } : {}),
-      loadBody: async () => {
-        const { AutoCompactionSettings } = await import('./settings/AutoCompactionSettings');
-        return () => <AutoCompactionSettings source={source} t={t} />;
-      },
-    });
-  }
-  if (sources.delegation) {
-    const source = sources.delegation;
-    entries.push({
-      id: 'delegation', group: 'application', get label() { return t('settings.nav.delegation'); },
-      // 委譲の候補は、この PC のエージェントと、この PC に登録した接続先を指す。アカウントの範囲では持たない
-      ...(sources.scope ? { scopes: ['host', 'folder'] as const } : {}),
-      loadBody: async () => {
-        const { DelegationSettings } = await import('./settings/DelegationSettings');
-        return () => <DelegationSettings source={source} t={t} />;
-      },
-    });
-  }
+  if (remote) page('remote', async () => {
+    const [{ RemoteSettings }, { SharingSettings }] = await Promise.all([import('./settings/RemoteSettings'), import('./settings/SharingSettings')]);
+    return ({ tab, path }) => <>
+      {tab === 'share' && sharing?.visible() && <SharingSettings source={sharing} t={t} />}
+      <RemoteSettings source={remote} tab={tab} t={t} focusWorkspace={path[0] === 'workspaces' ? path[1] : undefined} />
+    </>;
+  }, { tabVisible: tab => tab === 'share' ? shareable(sources) : tab === 'hosts' ? reachesOthers(sources) : true });
+  if (location) page('data', async () => {
+    const { DataLocationSettings } = await import('../data-location/DataLocationSettings');
+    return () => <DataLocationSettings location={location} />;
+  });
   return entries;
+}
+
+/** 読んだ中身で出す・出さないが決まるタブが変わったら知らせる（つないだ状態・エージェントの一覧・同意）。戻り値で止める */
+export function watchSettingTabs(sources: DesktopSettingsSources, changed: () => void) {
+  const now = () => [shareable(sources), reachesOthers(sources), shellChoices(sources), Boolean(sources.sharing?.visible())].join();
+  let last = now();
+  const check = () => {
+    const next = now();
+    if (next === last) return;
+    last = next;
+    changed();
+  };
+  const stops = [sources.sharing?.subscribe(check), sources.remote?.subscribe(check), sources.remote?.workspaceHosts?.subscribe(check),
+    sources.setup?.connections.subscribe(check)];
+  return () => { for (const stop of stops) stop?.(); };
 }

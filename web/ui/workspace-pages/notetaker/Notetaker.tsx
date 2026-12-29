@@ -376,7 +376,7 @@ export function Notetaker({ attrs, write, owner }: { attrs: Attrs; write?: (patc
         {!readOnly && <div className="nt-acts">
           {retry && <Button className="btn btn-quiet" onClick={() => void controller.current?.summarize()}>{t(base + 'retry')}</Button>}
           {(retry || known === 'limited') && <Button className="btn btn-quiet" onClick={e => setPicker(e.currentTarget)}>{t(base + 'changeModel')}</Button>}
-          {known === 'unavailable' && <Button className="btn btn-quiet" onClick={() => void summaryComposer.settingsConnection.openSettings('setup', [])}>{t(base + 'connections')}</Button>}
+          {known === 'unavailable' && <Button className="btn btn-quiet" onClick={() => void summaryComposer.settingsConnection.openSettings('connections')}>{t(base + 'connections')}</Button>}
         </div>}</div>;
     }
     if (!a.summary && call) return <p className="nt-empty">{t(`${base}call.summaryEmpty`)}</p>;

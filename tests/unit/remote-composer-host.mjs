@@ -162,6 +162,37 @@ export default async function (t) {
     t.ok('読めなくても戻る', listed === 2 && agents.listOn('hostfzzzzzzzzzzzzzxxxxxxx2') === null);
   }
 
+  // ---- ほかのホストの CLI が古いか: モデルの面を開いたときに裏で読み、変わったときだけ描き直す
+  {
+    const host = 'hostgzzzzzzzzzzzzzzxxxxxxx3';
+    let newerVersion = '2.0.0', known = true, changes = 0;
+    const asked = [];
+    const agents = createHostAgents({
+      onChange: () => { changes++; },
+      request: async (command, args) => {
+        if (command === 'backends') return [{ id: 'codex', label: 'Codex' }];
+        if (command === 'prefs') return {};
+        if (command !== 'cliSelectionStatus') return { supported: false };
+        asked.push(args);
+        if (!known) throw new Error('unknown command');
+        return { newerVersion };
+      },
+    });
+    agents.readCli(host, 'codex'); await agents.load(host); await settle();
+    t.ok('一覧を読んでいないホストには聞かない。読むまでは古いと言わない', asked.length === 0 && !agents.cliOutdatedOn(host, 'codex'));
+    const before = changes;
+    agents.readCli(host, 'codex'); await settle();
+    t.ok('そのホストへ聞き、古ければ 1 回だけ描き直す', agents.cliOutdatedOn(host, 'codex') && changes === before + 1 && asked[0].hostId === host && asked[0].backend === 'codex');
+    agents.readCli(host, 'codex'); await settle();
+    t.ok('答えが同じなら描き直さない', changes === before + 1);
+    known = false;
+    agents.readCli(host, 'codex'); await settle();
+    t.ok('読めなければ前の答えのまま', agents.cliOutdatedOn(host, 'codex') && changes === before + 1);
+    known = true; newerVersion = null;
+    agents.readCli(host, 'codex'); await settle();
+    t.ok('そのホストで更新したら消える。手元は扱わない', !agents.cliOutdatedOn(host, 'codex') && !agents.cliOutdatedOn('', 'codex'));
+  }
+
   // ---- 止まったクラウドの一覧（Pleiad エージェント 1 件）は、起きたら本物の答えに入れ替わる（30 秒の読み直し待ちを残さない）
   {
     const host = 'hostdzzzzzzzzzzzzzzxxxxxxx';

@@ -227,9 +227,9 @@ export function createDelegateCards(dependencies) {
     card.projectTool.delegateRouteLine(slot, { label: routeLabel, automatic: true, failed: true });
     // 入力と返り値（エージェント向けのエラー文）は、成功・固定のカードと同じ「入力・出力（JSON）」の折りたたみの奥へ
     const open = (reason) => {
-      if (reason === 'unavailable') return { label: t('routing.failure.openAgents'), run: () => { if ($('onboardingDialog').open) $('onboardingDialog').close(); dependencies.onboarding.open('setup'); } };
+      if (reason === 'unavailable') return { label: t('routing.failure.openAgents'), run: () => { if ($('onboardingDialog').open) $('onboardingDialog').close(); dependencies.onboarding.open('connections/agents'); } };
       if (reason === 'model_unknown' || reason === 'model_rejected') return { label: t('routing.failure.openDelegation'), run: () => { void dependencies.settingsConnection.openSettings('delegation'); } };
-      if (['quota_full', 'quota_high', 'pace_high', 'pace_unknown'].includes(reason)) return { label: t('routing.failure.openUsage'), run: () => { void dependencies.settingsConnection.openSettings('setup', ['usage']); } };
+      if (['quota_full', 'quota_high', 'pace_high', 'pace_unknown'].includes(reason)) return { label: t('routing.failure.openUsage'), run: () => { void dependencies.settingsConnection.openSettings('connections', ['usage']); } };
       return null;
     };
     const host = el('div', 'support-host');

@@ -83,7 +83,7 @@ export function AccountMenu({ plus, translate: t, onNavigate, onExternal, accoun
   }, [effectiveConnected, selfUid, shown, src, imageActions]);
   // 操作の行にはすべてアイコンを付ける（メールの見出しはメニューの title で、行ではない）。共通の Menu の icon に React の svg を渡す
   const items: MenuItem[] = [];
-  const openSettings = { label: t('app.settings'), icon: <GearIcon />, onClick: () => onNavigate({ area: 'settings', path: [accountEntry ?? 'plus'] }) };
+  const openSettings = { label: t('app.settings'), icon: <GearIcon />, onClick: () => onNavigate({ area: 'settings', path: [accountEntry ?? 'profile'] }) };
   if (hasMobileBridge) {
     if (effectiveConnected && mobileState) {
       if (plus.operator) items.push({ label: t('app.frame.operator'), icon: <OperatorIcon />,
