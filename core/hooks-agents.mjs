@@ -936,6 +936,20 @@ export function createHooksAgents({ dataDir, hooksConfig, plyHooks, targets = UN
     return { state: agentsFromLegacy({ config: inv.config, rows: inv.rows, platform, now: now() }), adopted: false };
   }
 
+  /**
+   * 新しい Hook の登録を足す（save が登録する）。移行前の旧の担当の式は、任せるだと登録を渡す先すべてで off にするので、足したばかりの
+   * 登録も止まる。移行していなければ足す前の状態を写して保存する（前からある定義・登録は変わらず、新しい登録は選んだ渡す先でオン）。
+   * 登録できなければ何も写さない
+   */
+  const addRegistration = save => run(async () => {
+    if (await exists()) return save();
+    const { state } = await current();
+    state.seen = nextSeen(state, await inventory({ turn: true }), []);
+    const result = await save();
+    await write(state);
+    return result;
+  });
+
   /** 一覧の材料。移行していなくても、移行したらこうなる形を返す（押した時点で写す） */
   async function view({ cwd = null, trust = true } = {}) {
     const { state: stored, adopted } = await current();
@@ -1396,5 +1410,5 @@ export function createHooksAgents({ dataDir, hooksConfig, plyHooks, targets = UN
     });
   }
 
-  return { file, exists, read, current, inventory, view, matrix, setAgent, setRow, setGroup, setPlace, revertRow, removePlace, reset, repair, turnPlan, forTurn, hooksForTurn, devinImportsStopped, importsStoppedFor };
+  return { file, exists, read, current, inventory, view, matrix, addRegistration, setAgent, setRow, setGroup, setPlace, revertRow, removePlace, reset, repair, turnPlan, forTurn, hooksForTurn, devinImportsStopped, importsStoppedFor };
 }

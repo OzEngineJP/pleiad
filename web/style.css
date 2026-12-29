@@ -38,7 +38,6 @@
 .onboarding-browse .clistbox{display:flex;flex-direction:column;gap:1px}
 .onboarding-actions{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:24px}
 #agentControls .head{margin-top:20px}
-#agentControls .auth-note{padding:0 0 12px;margin-top:-6px}
 #agentControls .auth-url{overflow-wrap:anywhere}
 #setupError,#onboardingError{font-size:var(--fs-s)}
 @media(max-width:520px){.onboarding-dialog{padding:16px}.onboarding-actions{flex-direction:column-reverse;align-items:stretch}}
@@ -406,6 +405,9 @@ button.conn-lost:hover{color:var(--ink)}
 .agent-meta .tag{font-size:var(--fs-xs)}
 .agent-meta.flash{animation:agent-row-flash var(--dur-slow) var(--ease-organic)}
 .agent-meta .pi{display:inline-flex;align-items:baseline;gap:6px;min-width:0}
+.agent-meta .pi .bin-host{display:inline-flex;align-items:center;gap:4px;align-self:center;min-width:0;max-width:14em;color:var(--ink-blue)}
+.agent-meta .pi .bin-host svg{width:13px;height:13px;flex:none}
+.agent-meta .pi .bin-host span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (max-width:700px){
   .agent-meta .pi{order:9;flex-basis:100%}
   .agent-meta .pi>.sep{display:none}
@@ -441,7 +443,8 @@ button.conn-lost:hover{color:var(--ink)}
 .conn-sec .mp-panel{margin-top:0;padding:0;background:transparent;border-radius:0}
 /* 「状態を再確認」は一覧の右端に寄せる */
 #refreshAgents{display:flex;width:fit-content;margin:14px 0 0 auto}
-.agent-card > .auth-note{margin:6px 0 0 28px;padding:0}
+.agent-card > .auth-note{margin:4px 0 0 28px;padding:0}
+.agent-card > .ar2-cmd{margin:6px 0 2px 28px}
 .auth-links{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:4px 0 0 22px}
 .auth-links .btn{font-size:var(--fs-s);padding:3px 8px;color:var(--ink-blue)}
 .auth-links code{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--ink);background:var(--surface-2);border-radius:6px;padding:2px 8px;margin-right:4px;overflow-wrap:anywhere}

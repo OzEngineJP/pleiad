@@ -153,6 +153,36 @@ async function rememberMcpRow(ctx, place, name, list) {
   try { await ctx.context.mcpRestore?.set(place, name, list?.length ? list : null); } catch { /* 覚えだけ */ }
 }
 
+/**
+ * 追加した外部 MCP の登録を、全体の設定でどのエージェントにもつなぐ状態にする（mcp.save の追加から。追加の画面の文言どおり）。
+ * 担当の 2 択のままの「エージェントに任せる」は登録をどのエージェントにも渡さないので、今の登録の見え方を名前 × エージェントの設定へ写し、
+ * 追加した名前だけは外さない（前からある登録は変わらない）。同じ名前に残っていた外し方（消した登録の分など）も引き継がない。
+ */
+export async function connectRegisteredMcp(ctx, name) {
+  const view = await ctx.context.view(null);
+  const kind = view.defaults.kinds.mcp.value;
+  const save = (place, value) => ctx.context.set({ place, kind: 'mcp', value }, ctx.actor);
+  if (kind.agents) {
+    if (!kind.agents.off?.[name]) return;
+    const { [name]: _removed, ...off } = kind.agents.off;
+    await save(null, { ...kind, agents: { ...kind.agents, off } });
+  } else if (kind.owner === 'ply') {
+    if (kind.disabled?.includes(name)) await save(null, { ...kind, disabled: kind.disabled.filter((n) => n !== name) });
+  } else {
+    const [known, list] = await Promise.all([ctx.context.agentMcp(null), ctx.mcp.list()]);
+    const registered = (list.servers ?? []).filter((s) => s.name !== name);
+    const agents = mcpAgentsFromLegacy(kind, mcpLegacyInfo({ kind, registered, native: known.agents ?? {} }));
+    delete agents.off[name];
+    const { disabled: _disabled, ...rest } = kind;
+    // 場所で「Pleiad がそろえる」にしている所は、担当の 2 択のまま残す（全体の名前ごとの設定を受け継ぐと、そこで渡していた登録が外れる）
+    const places = (view.places ?? []).filter((p) => p.kinds.mcp.override && p.kinds.mcp.value.owner === 'ply' && !p.kinds.mcp.value.agents)
+      .sort((a, b) => a.path.length - b.path.length);
+    await save(null, { ...rest, agents });
+    // 消えたフォルダーの設定は保存できない（そこで始まる会話も無い）
+    for (const p of places) await save(p.path, p.kinds.mcp.value).catch(() => {});
+  }
+}
+
 export const contextOps = [
   defineOp({
     whenStopped: 'unavailable',

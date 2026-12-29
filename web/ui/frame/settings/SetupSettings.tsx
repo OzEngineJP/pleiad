@@ -11,8 +11,8 @@ export interface SetupSettingsOptions {
   shell?: ShellToolSource;
 }
 
-/** 設定 › 接続先 › エージェント。agent は、開いたときに広げて示すエージェント */
-export function SetupSettings({ options, agent, t }: { options: SetupSettingsOptions; agent?: string; t: Translate }) {
+/** 設定 › 接続先 › エージェント。agent は、開いたときに広げて示すエージェント。toUpdate は、その行の［更新］へ焦点を置く */
+export function SetupSettings({ options, agent, toUpdate, t }: { options: SetupSettingsOptions; agent?: string; toUpdate?: boolean; t: Translate }) {
   const checking = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -35,7 +35,7 @@ export function SetupSettings({ options, agent, t }: { options: SetupSettingsOpt
 
   return <div id="settingsAgentSlot">
     <div id="agentControls">
-      <AgentConnections source={options.connections} agent={agent} live={setLive} t={t} />
+      <AgentConnections source={options.connections} agent={agent} toUpdate={toUpdate} live={setLive} t={t} />
       <p id="authLive" className="visually-hidden" role="status" aria-live="polite">{live}</p>
       <Button className="btn" id="refreshAgents" disabled={busy} onClick={() => void recheck()}>
         {t('settings.agents.recheck')}

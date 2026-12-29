@@ -71,6 +71,7 @@ export function wireComposer() {
     setShellMode(active, mode) { app.mainComposer.setShellMode(active, mode); },
     get composerWait() { return app.composerWait; },
     get connChoices() { return app.connChoices; },
+    cliSelection: (id) => app.clientSettings?.cliSelectionSettings(id),
     get connStatus() { return app.connStatus; },
     get connectorsFailure() { return app.connectorsFailure; },
     get controls() { return app.controls; },

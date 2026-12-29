@@ -46,7 +46,7 @@ export default function (t) {
   for (const [old, current] of [
     ['appearance', 'general'], ['input', 'general'], ['memory', 'general'], ['updates', 'about'],
     ['chatDefaults', 'chat'], ['autoCompaction', 'chat'],
-    ['setup', 'connections/agents'], ['setup/claude', 'connections/agents/claude'], ['setup/usage', 'connections/usage'], ['usage', 'connections/usage'],
+    ['setup', 'connections/agents'], ['setup/claude', 'connections/agents/claude'], ['setup/claude/update', 'connections/agents/claude/update'], ['setup/usage', 'connections/usage'], ['usage', 'connections/usage'],
     ['browser', 'access/browser'], ['computer', 'access/computer'],
     ['instructions', 'plugins/instructions'], ['skills', 'plugins/skills'], ['mcp', 'plugins/mcp'], ['hooks', 'plugins/hooks'], ['services', 'plugins/outside'],
     ['mcp/folder/work', 'plugins/mcp/folder/work'],

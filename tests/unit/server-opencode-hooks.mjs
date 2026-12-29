@@ -32,7 +32,7 @@ export default async function (t) {
     await save({ name: 'after', event: 'PostToolUse', matcher: 'Bash|Edit', command: `node ${after}` });
     await save({ name: 'prompt', event: 'UserPromptSubmit', matcher: '', command: `node ${prompt}` });
     await save({ name: 'stop', event: 'Stop', matcher: '', command: `node ${stop}` });
-    await c.cmd('setHooksOwner', { place: null, value: { owner: 'ply', disabled: [] }, revision: (await c.cmd('plyHooks', {})).revision });
+    // 登録だけで渡る（一覧のスイッチや担当の切り替えは要らない）
 
     const first = await c.runTurn({ backend: 'opencode', cwd: ROOT, prompt: 'tool please', mode: 'full' }, { ms: 60_000 });
     const sid = first.sessionId;

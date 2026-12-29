@@ -1,6 +1,7 @@
 import { readPlaceStatus } from '../data-location/status.mjs';
 import { ownHostIdOrNull } from '../../host-ref.mjs';
 import { desktopBridge, remoteBridge } from '../../shell-bridge.mjs';
+import { remoteHostDisplay } from '../../remote-shell.mjs';
 import { setupOnboarding } from '../../onboarding.mjs';
 import { folderBrowser } from '../../composer-controls.mjs';
 import { t } from '../../i18n.mjs';
@@ -60,7 +61,7 @@ export function createClientSettings(dependencies) {
     refreshAuth, syncRunState, transport, savedTheme, applyTheme, botEnablement,
     setDrawer, controls, syncStripVisible, capsOf,
     agentAccounts, openAgentConns, cwdOptions, showMenu, subscribeBrands, channelActions, routingNames,
-    loadVocab, authListeners, rowAgent, checkAuthNow, focusTargets, openPlusPage,
+    loadVocab, forgetVocab, authListeners, rowAgent, checkAuthNow, focusTargets, openPlusPage,
     labelOf, plusBrowser, plusHosts, reloadBackends, openConversation
   } = dependencies;
   let settingsTransport, settingsConnection, deviceSettings, autoCompactionSettings, memorySettings,
@@ -74,11 +75,15 @@ export function createClientSettings(dependencies) {
     let source = cliSelectionSources.get(backendId);
     if (source) return source;
     let status = null, error = '', inflight = null;
-    const tell = () => { for (const listener of authListeners) listener(); };
+    // 入力欄のモデルの一覧の終わりの行（web/composer/main-controls.mjs の cliUpdateNotice）も同じ状態を読む
+    const tell = () => { for (const listener of authListeners) listener(); controls.paint(); };
+    const exes = (s) => JSON.stringify([s?.effective, s?.runningExecutable].flat().map(exe => exe && [exe.path, exe.version]));
     const fail = err => { error = String(err?.message ?? err ?? ''); tell(); throw err; };
     source = {
       get status() { return status; },
       get error() { return error; },
+      /** この画面が別の PC の Pleiad を見ているときの、その PC の名前。同じ PC なら '' */
+      get hostName() { return remoteBridge(window) || plusBrowser ? remoteHostDisplay(remoteBridge(window), runtime.hostName) : ''; },
       refresh() {
         if (inflight) return inflight;
         inflight = requestHost('cliSelectionStatus', { backend: backendId }).then(result => { status = result; error = ''; }).catch(err => { error = String(err?.message ?? err ?? ''); }).finally(() => { inflight = null; tell(); });
@@ -93,7 +98,17 @@ export function createClientSettings(dependencies) {
         error = '';
         try { status = await requestHost('cliSelectionSwitchNow', { backend: backendId }); tell(); return status; } catch (err) { fail(err); }
       },
-      event(ev) { if (ev.status) { status = ev.status; error = ''; tell(); } },
+      // 失敗の分類も途中の状態も status で届く。返事を受け取れなかったとき（接続が切れた）は、今の状態を読み直す
+      async update() {
+        try { status = await requestHost('cliUpdate', { backend: backendId }); error = ''; tell(); } catch { await source.refresh(); }
+      },
+      event(ev) {
+        if (!ev.status) return;
+        // 使う実行ファイルが入れ替わった。選べるモデルは版で変わるので、覚えた一覧を捨てて引き直す
+        const replaced = status && exes(status) !== exes(ev.status);
+        status = ev.status; error = ''; tell();
+        if (replaced) forgetVocab(backendId);
+      },
     };
     cliSelectionSources.set(backendId, source);
     return source;
@@ -505,6 +520,6 @@ export function createClientSettings(dependencies) {
     onboarding, openMemorySettings, loginMemory, openSettings, preferencesEvent,
     settingsChangeEvent, accountSettingsEvent, usageEvent, reconnectSettings, startSettings, startUsage,
     startSettingsSources, startDesktopSources, browserLocation,
-    registerSettings
+    registerSettings, cliSelectionSettings
   };
 }

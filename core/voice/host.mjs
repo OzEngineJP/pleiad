@@ -102,8 +102,10 @@ export function createVoiceHost({ dataDir, cloud = null, summaryHost, getPrefs, 
       return fallback ? duringInstall : qwen;
     },
   };
+  // クラウドの声は、文ごとに保存してある値を読む（クラウドは聞き取り・読み上げの部品を持たず、下の settings は追わない）
+  const cloudVoice = async () => normalizeVoiceSettings((await getPrefs())?.voice).cloudVoice;
   const chatClients = cloud
-    ? actor => ({ ...voiceClients, ttsModel: CLOUD_TTS_MODEL, generate: createCloudTts({ connection: cloud, actor, fetch: fetchImpl }) })
+    ? actor => ({ ...voiceClients, ttsModel: CLOUD_TTS_MODEL, generate: createCloudTts({ connection: cloud, actor, voice: cloudVoice, fetch: fetchImpl }) })
     : () => voiceClients;
 
   // 設定保存と通話開始が重なっても、代読用を先に用意する。
@@ -373,6 +375,8 @@ export function createVoiceHost({ dataDir, cloud = null, summaryHost, getPrefs, 
           percent: state?.percent, reason: gpu?.reason ?? state?.reason,
           downloadBytes: model?.downloadBytes ?? 0,
           fallbackBytes: supported ? voiceClients.generate?.downloadBytes?.() ?? 0 : 0,
+          // クラウドのホストの通話は声の候補と保存先が違う（画面の「声」が分ける）
+          ...(cloud ? { cloud: true } : {}),
         },
         // 聞き取りの 2B（GPU のある PC だけ）。読めないあいだは標準の Nano で聞き取る（activeModel は今実際に読んでいる方）
         stt: {

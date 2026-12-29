@@ -99,7 +99,7 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
     const [{ SetupSettings }, { UsageSettings }] = await Promise.all([import('./settings/SetupSettings'), import('./settings/UsageSettings')]);
     return ({ tab, path }) => tab === 'usage'
       ? usage && <UsageSettings {...usage} t={t} />
-      : setup && <SetupSettings options={setup} agent={path[0]} t={t} />;
+      : setup && <SetupSettings options={setup} agent={path[0]} toUpdate={path[1] === 'update'} t={t} />;
   }, { tabVisible: tab => Boolean(tab === 'usage' ? usage : setup) });
   if (chatDefaults || autoCompaction) page('chat', async () => {
     const [{ ChatDefaultsSettings }, { AutoCompactionSettings }, { useSettingScope }] = await Promise.all([
