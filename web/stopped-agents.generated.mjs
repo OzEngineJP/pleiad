@@ -7,7 +7,7 @@ export const STOPPED_CLOUD_AGENTS = [
     "description": "",
     "defaultConnectionLabel": "Pleiad Plus",
     "managedConnection": true,
-    "shortLabel": null,
+    "shortLabel": "Pleiad Agent",
     "brand": {
       "logo": "pleiad-icon.svg",
       "mark": true
