@@ -77,16 +77,16 @@ test('failed wake rolls back and the same row can retry after remount', async ()
 
 test('failed addition keeps the draft in memory only and never exposes the payload or server details', async () => {
   const { connection, complete, send } = fixture();
-  const args = { op: 'secrets.save', args: { name: 'example', value: 'private draft' } };
-  send.mockRejectedValueOnce(new Error('private draft'));
+  const marker = crypto.randomUUID();
+  const args = { op: 'secrets.save', args: { name: 'example', value: marker } };
+  send.mockRejectedValueOnce(new Error(marker));
   const saving = connection.forSection('apiKeys')('invoke', args);
   complete('ready');
   await waitFor(() => expect(connection.getSnapshot().jobs[0]?.error).toBeTruthy());
-  expect(JSON.stringify(connection.getSnapshot())).not.toContain('private draft');
+  expect(JSON.stringify(connection.getSnapshot()).includes(marker)).toBe(false);
   connection.getSnapshot().jobs[0].retry();
   await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
-  expect(send.mock.calls[1][1]).toEqual(args);
-  await expect(saving).resolves.toEqual(args);
+  expect(send.mock.calls[1][1] === args && await saving === args).toBe(true);
 });
 
 test('a missing own host in the real router is translated at the settings boundary', async () => {
@@ -95,6 +95,18 @@ test('a missing own host in the real router is translated at the settings bounda
   const connection = createStoppedSettings({ host: null, settle: vi.fn(), send: router.requestHost });
   await expect(connection.forSection('notify')('notifyStatus')).rejects.not.toThrow(/NO_HOST|notifyStatus/);
   expect(connection.getSnapshot().reads.get('notify').missing).toBe(true);
+});
+
+test('stopped imports and MCP registrations never copy credentials into pending rows', async () => {
+  const { connection, complete } = fixture();
+  const value = crypto.randomUUID();
+  const importing = connection.forSection('apiKeys')('invoke', { op: 'secrets.import', args: { entries: [{ name: 'EXAMPLE', value, secret: true }] } });
+  const mcp = connection.forSection('mcp')('savePlyMcp', { name: 'example', mode: 'add', value: { token: value } });
+  const snapshot = connection.getSnapshot();
+  expect(snapshot.jobs.length).toBe(2);
+  expect(JSON.stringify(snapshot).includes(value)).toBe(false);
+  complete('ready');
+  await Promise.all([importing, mcp]);
 });
 
 test('dated and unavailable reads stay asleep until an explicit refresh', async () => {

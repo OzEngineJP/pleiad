@@ -1,3 +1,4 @@
+import { useHostView } from '../../SettingsHost';
 import { remoteBridge } from '../../../../shell-bridge.mjs';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { t, fmt } from '../../../../i18n.mjs';
@@ -98,6 +99,7 @@ function OriginMarks({ row }: { row: Row }) {
 export function McpSettings({ source }: { source: PluginsSource }) {
   const { stopped } = useSettingChanges();
   // 「ブラウザでログイン」を出すか。出さない所では、登録済みの行は残してボタンを出さず、編集と追加はトークンから
+  const selected = useHostView();
   const browserLogin = useShows()('mcp.browserLogin');
   const place = usePluginPlace();
   useBrands(source);
@@ -182,7 +184,7 @@ export function McpSettings({ source }: { source: PluginsSource }) {
     const from = parentOf(row.key);
     await source.request('setContextSettings', { place: place.folder, cwd: place.folder, kind: 'mcp', revertRows: [row.key] });
     await reload();
-    return t('context.scope.reverted', { from: inheritedFrom(from) });
+    return t('context.scope.reverted', { from: inheritedFrom(from, place.hostName) });
   });
   const login = (name: string) => {
     if (remoteWindow()) { note(name, { text: t('remote.loginOnHost') }); return Promise.resolve(false); }
@@ -252,7 +254,7 @@ export function McpSettings({ source }: { source: PluginsSource }) {
       else await reload();
       status.say(t('context.saved'));
       return null;
-    } catch (e) { return (e as Error).message; }
+    } catch { return t('stopped.rejected'); }
   };
 
   const registered = new Map((registry?.servers ?? []).map(s => [s.name, s]));
@@ -376,7 +378,8 @@ export function McpSettings({ source }: { source: PluginsSource }) {
   const ownCount = agentRows.length + accounts.length;
   return <>
     <SettingSection title={t('settings.plugins.mcpTitle')} help={t('settings.plugins.help.mcp')}>
-      {host ? null : <p className="cx-sub">{t('settings.plugins.mcpPcWide')}</p>}
+      {!host && <p className="cx-sub">{selected.remote ? t('settingsHost.mcpEdit', { name: selected.name }) : t('settings.plugins.mcpPcWide')}</p>}
+      {host && selected.remote && !browserLogin && <p className="cx-sub">{t('settingsHost.mcpLogin', { name: selected.name })}</p>}
       <div className="cx-list" role="group" aria-label={t('settings.tab.mcp')}>
         {rows.map(renderRow)}
         {!rows.length && !draft && <p className="cx-empty">{t('settings.plugins.mcpEmpty')}</p>}

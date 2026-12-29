@@ -569,7 +569,7 @@ export function createClientSettings(dependencies) {
       // 範囲を切り替える帯: 範囲つきの読み書き（settings.get・settings.set・settings.reset）と、フォルダーの候補（最近の会話の場所）
       scope: {
         hosts: settingsHosts({ connection: settingsConnection, dependencies, own: ownHostIdOrNull, cloud: plusBrowser, admit: desktopBridge(window)?.hosts?.admit,
-          openConnections, cliSelectionSettings, createRemoteSettings, createBrowserSettings,
+          createSecretStorageWatch, openConnections, cliSelectionSettings, createRemoteSettings, createBrowserSettings,
           createDeviceSettings, createNotificationSettings, createDelegationPageOperations, createAutoCompactionSettings,
           delegation: delegationSettings, chat: chatDefaults }),
         stopped: settingsConnection.stopped, invoke: settingsConnection.operations.invoke, subscribe: settingsConnection.subscribe, recentFolders: () => cwdOptions(),

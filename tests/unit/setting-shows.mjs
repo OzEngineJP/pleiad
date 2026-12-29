@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { generateSettingShows } from '../../scripts/generate-setting-shows.mjs';
 import { SETTING_SHOWS } from '../../web/setting-shows.generated.mjs';
 import { validShows } from '../../web/shows-rule.mjs';
+import { settingsPageList } from '../../web/settings-pages.mjs';
 import { settingsPages } from '../../web/frame-settings.mjs';
 import { defineSetting } from '../../core/ops/registry.mjs';
 import { registry } from '../../core/ops/index.mjs';
@@ -19,14 +20,20 @@ export default async function (t) {
   const pc = { screen: 'desktop', host: 'pc' };
   for (const [item, command] of [['notify.addPhone', 'remotePairingStart'], ['ai.plusLogin', 'plusLogin'],
     ['remote.manage', 'setRemoteSettings'], ['remote.pair', 'remotePairingStart'], ['remote.connection', 'remoteRevoke'],
-    ['notify.phones', 'setNotifyDevice'], ['voice', 'invoke']]) {
+    ['notify.phones', 'setNotifyDevice'], ['voice', 'invoke'], ['secrets.list', 'setApiKey'], ['page.plugins/mcp', 'savePlyMcp'],
+    ['page.plugins/instructions', 'setPlyInstructions'], ['page.plugins/outside', 'invoke']]) {
     t.ok(item + ' の遠隔操作はサーバーの許可と一致する', shows(item, pc) &&
       shows(item, { ...pc, remote: true }) === !HOST_ONLY_COMMANDS.has(command)
       && (!HOST_ONLY_COMMANDS.has(command) || nearbyOnly.get(item) === command));
   }
   const hostId = 'b'.repeat(26);
+  for (const cloud of [true, false]) {
+    const hosts = { own: () => 'a', list: () => [{ id: hostId, cloud }] };
+    const [plugins] = settingsPageList({ settings: [], t: id => id, hosts, hostId }, 'plugins');
+    t.ok('外の AI から使うタブは選んだ PC だけで表示する ' + cloud, plugins.tabs.some(tab => tab.id === 'outside') === !cloud);
+  }
   for (const [page] of settingsPages) {
-    const supported = ['general', 'notify', 'voice', 'chat', 'delegation', 'access', 'connections', 'remote'].includes(page);
+    const supported = ['general', 'notify', 'voice', 'chat', 'delegation', 'access', 'connections', 'remote', 'plugins', 'secrets'].includes(page);
     t.ok(page + ' の宛先を対応済みのページだけ替える',
       settingsDestination(page, 'host', hostId, 'a').id === (supported ? hostId : 'a')
       && settingsDestination(page, 'account', hostId, 'a').id === 'a');
@@ -34,11 +41,11 @@ export default async function (t) {
   for (const tab of ['allow', 'hosts', 'share']) {
     t.ok('リモート接続 ' + tab, settingsDestination('remote', 'host', hostId, 'a', tab).id === (tab === 'allow' ? hostId : 'a'));
   }
-  for (const item of ['agents.cli', 'agents.install', 'chrome.manage', 'computer.addApp']) {
+  for (const item of ['mcp.browserLogin', 'agents.cli', 'agents.install', 'chrome.manage', 'computer.addApp']) {
     t.ok(item + ' はその PC でだけ操作できる', shows(item, pc) && !shows(item, { ...pc, remote: true }));
   }
   for (const [page, tab, section, row] of [['access', 'shell', 'setup', 'shellTool.fake'],
-    ['access', '', 'browser'], ['connections', '', 'setup'], ['chat', '', 'chatDefaults']]) {
+    ['access', '', 'browser'], ['connections', '', 'setup'], ['chat', '', 'chatDefaults'], ['plugins', 'outside', 'services'], ['plugins', 'hooks', 'hooks'], ['secrets', '', 'apiKeys']]) {
     t.ok(page + tab + ' の写しと待ちの戻り先', saveSection(page, tab) === section &&
       savePath(section, row).join('/') === [page, tab].filter(Boolean).join('/'));
   }

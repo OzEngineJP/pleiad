@@ -92,7 +92,7 @@ export function placeLine(cwd, places) {
 // i18n-dynamic: sessionContext.added.reason.
 // i18n-dynamic: sessionContext.amount.part.
 // i18n-dynamic: sessionContext.findings.scope.
-export function setupSessionContext({ operations, preview, session, info, refreshInfo, openSettings, labelOf, mountChanges, mountAmount, mountPlace, mountInstructions, isRunning = () => false, budget = () => DEFAULT_BUDGET, askReview = null, openAccount = null, remoteHost = () => null, openRemote = null, host = () => null, signal = undefined }) {
+export function setupSessionContext({ operations, preview, session, info, refreshInfo, openSettings, labelOf, mountChanges, mountAmount, mountPlace, mountInstructions, isRunning = () => false, budget = () => DEFAULT_BUDGET, askReview = null, openAccount = null, remoteHost = () => null, host = () => null, signal = undefined }) {
   // ほかの PC の会話なら、その PC の名前（手元の会話は null）。この面の設定の保存・フックの編集・MCP のログイン・アカウントの入り直しは
   // 手元の PC のものを書き換えるので閉じ、その PC の画面で開くよう案内する。設定の窓も手元の PC の設定なので、向こうのフォルダーで開かず
   // 設定 › リモート（その PC の「開く」）へ向ける
@@ -100,7 +100,6 @@ export function setupSessionContext({ operations, preview, session, info, refres
   // 会話の id で聞かない補助の読み取り（指示・作業場所の設定・エージェント側の MCP など）は、開いている会話のホストへ聞く。覚えの鍵にも入れる
   const hostNow = () => host() ?? null;
   const backendsKey = () => `${hostNow()}|backends`;
-  const openSettingsHere = target => (remote() && openRemote ? openRemote() : openSettings(target));
   const logins = new Map();     // MCP 名 -> ログインの進み具合（ブラウザで続けてください… / ログインしました）
   const agentCache = new Map(); // cwd -> agentMcp の結果
   const backendCache = new Map(); // backends の能力。会話の担当の選択に使う
@@ -137,7 +136,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
   const backendLabel = () => labelOf(session()?.backend) || t('sessionContext.agent');
   const cwdOf = data => data?.report?.cwd ?? session()?.cwd ?? null;
   /** 設定のプラグインのその画面を、この会話のフォルダーの範囲で開く（MCP・コネクターは MCP の画面、指示は指示の画面） */
-  const openPage = (page, data) => openSettingsHere({ page, folder: cwdOf(data) });
+  const openPage = (page, data) => openSettings({ page, folder: cwdOf(data) });
   const here = () => place.view?.places?.find(p => p.current) ?? null;
 
   // 結果と取得状態を別々に保つ。再取得や失敗でも、前回届いた部分を空にしない。
@@ -248,10 +247,10 @@ export function setupSessionContext({ operations, preview, session, info, refres
     n.append(el('p', 'cx-strong', title), el('p', 'cx-sub', hint));
     return n;
   }
-  /** ほかの PC の会話の案内。設定を変えるのはその PC の画面で（設定 › リモートのその PC の「開く」） */
+  /** 会話のホストのプラグインを開く */
   function remoteNotice(name) {
     const n = noticeBox(t('sessionContext.remote.title', { host: name }), t('sessionContext.remote.hint', { host: name }), 'scx-remote');
-    if (openRemote) n.append(button(t('sessionContext.remote.open', { host: name }), 'btn lnk', () => openRemote()));
+    n.append(button(t('sessionContext.remote.open', { host: name }), 'btn lnk', () => openSettings(null)));
     return n;
   }
   function kindBox(label, who, isManaged) {
@@ -381,7 +380,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
         : place.loading ? (known ? 'sessionContext.state.settingsRefreshing' : 'sessionContext.state.settingsLoading') : 'sessionContext.state.settingsUnknown'),
       pending: place.loading, error: place.error, retry: place.error ? () => { place.stale = true; refresh(); } : null,
     } : null;
-    const props = { cwd, summary: known ? placeLine(cwd, place.scopes) : null, status, openSettings: openSettingsHere, translate: t };
+    const props = { cwd, summary: known ? placeLine(cwd, place.scopes) : null, status, openSettings, translate: t };
     if (placeContent) placeContent.view.update(props);
     else {
       const host = el('section', 'scx-place');

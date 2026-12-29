@@ -6,11 +6,13 @@ import { createRoutingModelsOf } from '../../composer-vocab.mjs';
 
 // シェルは接続先と保存の節を共有するので、待ちの行名で戻り先を区別する。
 const sections = [
+  ['secrets', '', 'apiKeys'], ['plugins', 'outside', 'services'],
+  ...['skills', 'mcp', 'hooks', 'instructions'].map(tab => ['plugins', tab, tab]),
   ['chat', '', 'chatDefaults'], ['chat', '', 'autoCompaction'],
   ['access', 'shell', 'setup', 'shellTool.'], ['access', '', 'browser'], ['connections', '', 'setup'],
 ];
 export function saveSection(page, tab = '') {
-  return sections.find(([id, name]) => id === page && (!name || tab === name))?.[2] ?? page;
+  return sections.find(([id, name]) => id === page && (!name || tab === name))?.[2] ?? (page === 'plugins' ? 'instructions' : page);
 }
 export function savePath(section, row = '') {
   const match = sections.find(([, , id, prefix]) => id === section && (!prefix || row.startsWith(prefix)));
@@ -19,17 +21,18 @@ export function savePath(section, row = '') {
 
 // ここにないページ・アカウントの範囲は、選択を覚えていても画面の既定の接続を使う。
 const pages = new Map([
+  ['plugins', 'scope'], ['secrets', 'scope'],
   ['connections', 'heading'], ['access', 'heading'], ['remote', 'heading'],
   ['general', 'section'], ['notify', 'section'], ['voice', 'heading'], ['chat', 'scope'], ['delegation', 'scope'],
 ]);
 /** @param {string} [tab] */
 export function settingsDestination(page, scope, selected, own, tab = undefined) {
-  const position = pages.get(page);
+  const position = page === 'plugins' && tab === 'outside' && !scope ? 'heading' : pages.get(page);
   return { position, id: position && !(page === 'remote' && tab && tab !== 'allow') && scope !== 'account' && selected ? selected : own };
 }
 
 export function settingsHosts({ connection, dependencies, own, cloud, admit, createDeviceSettings, createNotificationSettings,
-  openConnections, cliSelectionSettings, createRemoteSettings, createBrowserSettings,
+  createSecretStorageWatch, openConnections, cliSelectionSettings, createRemoteSettings, createBrowserSettings,
   createDelegationPageOperations, createAutoCompactionSettings, delegation, chat }) {
   function list() {
     const { hostConnections, state, plusHost } = dependencies;
@@ -50,8 +53,20 @@ export function settingsHosts({ connection, dependencies, own, cloud, admit, cre
     const request = stopped.forSection(section);
     const transport = { request, subscribe: target.subscribe };
     const subscribe = listener => target.subscribe(frame => { if (frame.kind === 'event') listener(frame.event); });
-    const scope = { hostName: list().find(row => row.id === hostId)?.name, stopped, subscribe, invoke: target.invoke };
+    const recentFolders = () => dependencies.cwdOptions(dependencies.hostRows?.rows(hostId) ?? []);
+    const scope = { recentFolders, listFolders: path => request('listDirs', { path, hostId }), hostName: list().find(row => row.id === hostId)?.name, stopped, subscribe, invoke: target.invoke };
     const bound = { ...scope, operations: createSettingsOperations(request), openSettings: connection.openSettings };
+    const openPage = (id, path = []) => connection.openSettings(id, path, { hostId });
+    if (page === 'plugins') return { scope, context: {
+      request, requestFor: stopped.forSection, subscribe, subscribeBrands: dependencies.subscribeBrands,
+      openDelegation: () => openPage('delegation'),
+    } };
+    if (page === 'secrets') {
+      const storage = createSecretStorageWatch(transport);
+      return { scope, apiKeys: { storage, request, subscribe, openPage,
+        openEndpoints: id => openPage('connections', ['agents', id]), recentFolders: () => recentFolders().map(item => item.value) },
+        dispose: storage.dispose };
+    }
     if (page === 'remote') {
       const remote = createRemoteSettings({ request, selected: true, onSelfRemoved: target.removed, revoked: () => target.revoked });
       const off = subscribe(remote.event);

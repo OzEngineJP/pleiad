@@ -174,9 +174,10 @@ export async function startMultiHostProxy({ local, remoteHosts }) {
             try {
               const frame = JSON.parse(String(data));
               if (frame.kind === 'command') {
-                const call = { command: frame.command, args: frame.args };
+                const sensitive = frame.command === 'invoke' && ['secrets.save', 'secrets.import'].includes(frame.args?.op);
+                const call = { command: frame.command, args: sensitive ? { op: frame.args.op } : frame.args };
                 (key === 'local' ? calls.local : calls.remote).push(call);
-                const result = answer?.(key, call);
+                const result = answer?.(key, { command: frame.command, args: frame.args });
                 if (result === 'drop-reply') return;
                 if (result !== undefined) {
                   browser.send(JSON.stringify({ kind: 'response', id: frame.id, ok: true, result }));

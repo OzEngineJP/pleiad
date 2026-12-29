@@ -57,6 +57,7 @@ export function wireSettings() {
     get updatesUi() { return app.updatesUi; }, set updatesUi(value) { app.updatesUi = value; }, setDrawer: app.setDrawer,
     controls: app.controls, syncStripVisible: app.syncStripVisible, capsOf: app.capsOf, agentAccounts: app.agentAccounts, openAgentConns: app.openAgentConns, get connChoices() { return app.connChoices; },
     get notifyPc() { return app.notifyPc; }, set notifyPc(value) { app.notifyPc = value; }, cwdOptions: app.cwdOptions,
+    get hostRows() { return app.hostRows; },
     showMenu: app.showMenu, subscribeBrands: app.subscribeBrands, channelActions: app.channelActions, routingNames: app.routingNames, loadVocab: app.loadVocab, forgetVocab: app.forgetVocab, authListeners: app.authListeners, rowAgent: app.rowAgent,
     checkAuthNow: app.checkAuthNow, focusTargets: app.focusTargets, openPlusPage: () => app.openPlusPage(), labelOf: app.labelOf, reloadBackends: app.reloadBackends, plusBrowser: app.plusBrowser,
     openConversation: (...args) => app.openConversation(...args),

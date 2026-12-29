@@ -26,11 +26,16 @@ try {
   // 端末の一覧と取り消し、スマホと Plus の停止中の写しを代理で置き換える。
   const marker = crypto.randomUUID().replaceAll('-', '');
   await remote.client.cmd('setApiKey', { provider: 'openrouter', key: marker, label: 'Test' });
+  const value = crypto.randomUUID();
+  const received = [];
   const muted = new Set();
   const removed = [];
   let devices, selectedEndpoint;
   proxy.answerWith((id, { command, args }) => {
+    if (JSON.stringify(args ?? {}).includes(value)) received.push([id, args.op]);
     if (id === remote.hostId) {
+      if (command === 'mcpMatrix') return { agents: [], rows: [] };
+      if (command === 'listDirs') return { path: args.path || '/work', dirs: args.path ? [] : ['site'] };
       if (command === 'invoke' && args.op === 'browser.listProfiles') return {
         profiles: [{ browser: 'chrome', dir: 'Profile 1', name: '業務用', note: '', allowed: true }],
       };
@@ -84,9 +89,10 @@ try {
     ];
     const page = await browser.newPage({ viewport: { width, height: 900 }, colorScheme: theme, locale: 'ja-JP' });
     page.setDefaultTimeout(10000); // wait: ホストの設定の描画
+    page.on('console', msg => { if (msg.text().includes(value)) errors.push('console'); });
     page.on('pageerror', e => errors.push(e.name));
     page.on('websocket', socket => socket.on('framereceived', ({ payload }) => {
-      if (String(payload).includes(marker)) errors.push('unexpected key in reply');
+      if (String(payload).includes(marker) || String(payload).includes(value)) errors.push('unexpected key in reply');
     }));
     await page.addInitScript(multiHostInitScript(fixture) + `
       const bridge = window.plyDesktop.hostConnections;
@@ -114,7 +120,7 @@ try {
     const go = async (name, host) => {
       await page.evaluate(hash => { location.hash = hash; }, '#pleiad/settings/' + (host ? 'host/' + host.hostId + '/' : '') + name);
       await lane.locator('[data-page="' + name.split('/')[0] + '"]').waitFor({ state: 'attached' });
-      if (host && !name.startsWith('plugins')) await button.filter({ hasText: host.name }).waitFor();
+      if (host) await button.filter({ hasText: host.name }).waitFor();
     };
     async function shot(name) {
       assert.ok(!(await lane.innerHTML()).includes(marker));
@@ -270,9 +276,72 @@ try {
         await shot('05-使用量');
       }
     }
+    await go('plugins/instructions', remote);
+    await lane.locator('.cx-add').first().waitFor();
     if (exercise) {
-      await go('plugins/instructions', remote);
-      assert.equal(await button.count(), 0);
+      const before = proxy.mark();
+      await lane.locator('.cx-add').first().click();
+      const form = lane.locator('.ply-form');
+      await form.locator('input').first().fill('報告の書き方');
+      await form.locator('textarea').fill('結果を先に書く');
+      await form.locator('button[type=submit]').click();
+      await form.waitFor({ state: 'detached' });
+      const writes = c => c.command === 'setPlyInstructions';
+      assert.ok(proxy.since(before).remote.some(writes) && !proxy.since(before).local.some(writes));
+    }
+    await shot('07-プラグイン');
+    await go('plugins/mcp/folder/' + encodeURIComponent('/work/site'), remote);
+    await lane.getByText('追加・編集・削除は「会社の PC」でします').waitFor();
+    await shot('08-フォルダー');
+    if (exercise) {
+      await lane.locator('.scope-btn').click();
+      await page.getByRole('option', { name: /別のフォルダーを選ぶ/ }).click();
+      await page.locator('.scope-header-bar-popover .tbtn').filter({ hasText: 'フォルダーを選ぶ' }).click();
+      await page.locator('dialog .cbrowse').getByText('site', { exact: true }).click();
+      await page.locator('dialog .cbrowse .crumb').filter({ hasText: '/work/site' }).waitFor();
+      await page.locator('dialog .cbrowse .btn-primary').click();
+      await button.click();
+      await lane.getByText('ブラウザーでのログインは、会社の PC の前で行います').waitFor();
+      await go('plugins/skills', remote);
+      await lane.locator('.cx-add').first().waitFor();
+      await go('plugins/hooks', remote);
+      await lane.locator('.cx-add').first().waitFor();
+      await go('plugins/outside', remote);
+      await lane.locator('.plg-copy').first().waitFor();
+    }
+    await go('secrets', remote);
+    const add = lane.locator('.secrets-add').first();
+    await add.click();
+    const dialog = page.locator('dialog.secrets-dialog, dialog .secrets-dialog').first();
+    const save = page.getByRole('button', { name: remote.name + ' に保存' });
+    await save.waitFor();
+    await shot('09-秘密情報の追加');
+    if (exercise) {
+      const mark = proxy.mark();
+      const password = dialog.locator('input[type=password]');
+      await password.fill(value);
+      await go('secrets');
+      await dialog.waitFor({ state: 'detached' });
+      await add.click();
+      assert.ok(!(await password.inputValue()));
+      await go('secrets', remote);
+      await dialog.waitFor({ state: 'detached' });
+      await add.click();
+      await dialog.locator('input[type=text]').first().fill('EXAMPLE_TOKEN');
+      await password.fill(value);
+      await save.click();
+      await dialog.waitFor({ state: 'detached' });
+      await lane.getByText('EXAMPLE_TOKEN', { exact: true }).first().waitFor();
+      await lane.locator('.secrets-head:not(.secrets-add)').first().click();
+      await dialog.locator('input[type=file]').setInputFiles({ name: '.env', mimeType: 'text/plain', buffer: Buffer.from('EXAMPLE_API_KEY=' + value) });
+      await dialog.getByText('EXAMPLE_API_KEY', { exact: true }).waitFor();
+      await dialog.locator('.btn-primary').click();
+      await dialog.waitFor({ state: 'detached' });
+      assert.deepEqual(received, [[remote.hostId, 'secrets.save'], [remote.hostId, 'secrets.import']]);
+      assert.ok(!JSON.stringify(proxy.since(mark)).includes(value));
+      assert.ok(!JSON.stringify(await page.context().storageState({ indexedDB: true })).includes(value));
+      assert.ok(!await page.evaluate(v => [document.documentElement.outerHTML, JSON.stringify(sessionStorage),
+        ...Array.from(document.querySelectorAll('input,textarea'), item => item.value)].some(part => part.includes(v)), value));
       await go('general', remote);
       await bot.waitFor();
       await proxy.whileDisconnected(remote.hostId, async () => {

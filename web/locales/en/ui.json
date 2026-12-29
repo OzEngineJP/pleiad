@@ -1,5 +1,12 @@
 {
   "settingsHost": {
+    "fromHost": "Settings on {{name}}",
+    "overrides": "Overrides the account on {{name}}",
+    "save": "Save to {{name}}",
+    "mcpEdit": "Add, edit or remove items under “{{name}}”",
+    "mcpLogin": "Sign in with a browser on {{name}}",
+    "env": "Choose a .env file on this device",
+    "fileError": "Could not read the file",
     "connect": "Connect to {{name}}",
     "relay": "Change access and relay settings on {{name}}",
     "self": "This PC",
@@ -1719,8 +1726,8 @@
     "notStarted": "This conversation hasn't started yet. What Pleiad provides is recorded here on the first send.",
     "remote": {
       "title": "This conversation is on {{host}}",
-      "hint": "Skill choices, hooks, MCP sign-ins and plugin settings belong to {{host}} and can't be changed from this PC. To change them, open {{host}}'s screen.",
-      "open": "Open {{host}} in Settings › Remote access",
+      "hint": "Change plugins in Settings. Sign in with a browser on {{host}}.",
+      "open": "Open plugins on {{host}}",
       "otherPc": "another PC"
     },
     "guarded": {

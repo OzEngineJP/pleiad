@@ -20,7 +20,7 @@ export const nearbyOnly = new Map([
 ]);
 
 // サーバーで許されていても、OS の操作や手元のブラウザーを使う入口は対象の PC だけに置く。
-const atDevice = new Set(['agents.cli', 'agents.install', 'chrome.manage', 'computer.addApp']);
+const atDevice = new Set(['mcp.browserLogin', 'agents.cli', 'agents.install', 'chrome.manage', 'computer.addApp']);
 export const ITEM_SHOWS = Object.freeze({
   'remote.manage': ANYWHERE, 'remote.pair': ANYWHERE, 'agents.cli': ANYWHERE,
   'agents.install': ANYWHERE, 'chrome.manage': ANYWHERE, 'computer.addApp': ANYWHERE,

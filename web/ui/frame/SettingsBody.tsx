@@ -1,3 +1,5 @@
+import { Dialog } from '../components/Dialog';
+import { FolderBrowser } from '../composer/WorkspacePlacePop';
 import { HostView, useSettingsHost } from './SettingsHost';
 import { SelectedHostKind } from '../patterns/useShows';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -47,7 +49,7 @@ export function SettingsBody({ hostId, place, plus, plusSections, scopeSource, t
   const [choice, setChoice] = useState<ScopeChoice>({});
   const choose = (next: ScopeChoice) => setChoice(prev => ({ ...prev, ...next }));
   const page = place?.page;
-  const scopes = page?.scopes;
+  const scopes = page?.id === 'plugins' && place?.tab === 'outside' && (scopeSource?.hosts?.list().length ?? 0) > 1 ? undefined : page?.scopes;
   const host = useSettingsHost(page ? scopeSource?.hosts : undefined, page?.id ?? '', place?.tab, scopes && scopeOfPage(scopes, choice), hostId, onNavigate,
     () => choose({ scope: 'host' }));
   const source = host.remote ? host.sources?.scope : scopeSource;
@@ -57,6 +59,19 @@ export function SettingsBody({ hostId, place, plus, plusSections, scopeSource, t
     setOwner(hostId);
     setChoice({});
   }
+  const [picker, setPicker] = useState<{ finish(path: string | null): void }>();
+  const [error, setError] = useState('');
+  const selected = useMemo(() => {
+    const sources = host.sources;
+    if (!sources?.scope?.listFolders) return sources;
+    const chooseFolder = () => new Promise<string | null>(resolve => {
+      setError('');
+      setPicker({ finish(path) { setPicker(undefined); resolve(path); } });
+    });
+    return { ...sources, scope: { ...sources.scope, chooseFolder },
+      apiKeys: sources.apiKeys && { ...sources.apiKeys, chooseFolder } };
+  }, [host.sources]);
+  useLayoutEffect(() => () => setPicker(undefined), [selected]);
   const mixed = host.position === 'section';
   // 右の欄などから「フォルダーの範囲で」開かれたとき（道筋の残りが ['folder', 符号化したパス]）、範囲をそのフォルダーに合わせる（開かれるたびに 1 度）
   const asked = place?.rest[0] === 'folder' ? place.rest[1] : undefined;
@@ -129,7 +144,7 @@ export function SettingsBody({ hostId, place, plus, plusSections, scopeSource, t
   </div>;
   const main = <div className="settings-page-body" inert={!mixed && host.frozen || undefined} id={page.panel} ref={body} data-page={page.id} data-tab={tab}
     {...(tabbed ? { role: 'tabpanel', 'aria-labelledby': `${page.panel}-tab-${tab}` } : { role: 'region', 'aria-labelledby': 'settingsTitle' })}>
-    <HostView.Provider value={host}>
+    <HostView.Provider value={{ ...host, sources: selected }}>
       <SelectedHostKind.Provider value={host.kind}>
         {(mixed || !host.blocked) && content()}
       </SelectedHostKind.Provider>
@@ -139,8 +154,13 @@ export function SettingsBody({ hostId, place, plus, plusSections, scopeSource, t
     <SettingsSectionJumpContext.Provider value={jump}>
       <SettingsPageSlotsContext.Provider value={slots}>
         <div className="settings-lane" ref={lane}>
+          {picker && source?.listFolders && <Dialog label={host.name ?? ''} onClose={() => picker.finish(null)}>
+            <h2>{host.name}</h2>
+            {error && <p role="alert">{error}</p>}
+            <FolderBrowser start="" listFolders={source.listFolders} onChoose={picker.finish} onError={setError} />
+          </Dialog>}
           {scopes
-            ? <ScopedSection key={host.id} scopes={scopes} source={source} hostButton={host.button} folders={folders} choice={choice} onChoose={choose} head={head}>{main}</ScopedSection>
+            ? <ScopedSection key={host.id} scopes={scopes} source={selected?.scope ?? source} hostButton={host.button} folders={folders} choice={choice} onChoose={choose} head={head}>{main}</ScopedSection>
             : <>{head()}{main}</>}
         </div>
       </SettingsPageSlotsContext.Provider>

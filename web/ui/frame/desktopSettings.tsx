@@ -1,5 +1,5 @@
 import { useHostView } from './SettingsHost';
-import { useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
+import { useMemo, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
 import { shows } from '../../setting-shows.mjs';
 import { SettingSaves } from '../patterns/SettingSave';
 import { inMobileShell } from '../../remote-shell.mjs';
@@ -78,7 +78,6 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
 
   // 1 ページに、保存の口（requestFor の名前）が違う本文が並ぶ。クラウドが止まっているときの待ち・失敗・取り直すは、口ごとに出す
   const saves = (id: string, body: ReactNode, source = scope) => <SettingSaves connection={source?.stopped} id={id}>{body}</SettingSaves>;
-  const pluginSource = (section: string): PluginsSource => context?.requestFor ? { ...context, request: context.requestFor(section) } : context!;
 
   if (device || input || memory) page('general', async () => {
     const [{ AppearanceSettings }, { InputSettings }, { GeneralSettings }, { MemorySettings }] = await Promise.all([
@@ -176,23 +175,30 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
       import('./settings/plugins/InstructionsSettings'), import('./settings/plugins/SkillsSettings'), import('./settings/plugins/McpSettings'),
       import('./settings/plugins/HooksSettings'), import('./settings/plugins/ServicesSettings'), import('./settings/plugins/PlaceStatus'),
     ]);
-    // 口はタブごとに 1 つ。描くたびに作り直すと、本文が読み直し続ける
-    const at = {
-      instructions: pluginSource('instructions'), skills: pluginSource('skills'), mcp: pluginSource('mcp'),
-      hooks: pluginSource('hooks'), services: pluginSource('services'),
+    return ({ tab }) => {
+      const { sources } = useHostView();
+      const active = sources?.context ?? context;
+      const at = useMemo(() => {
+        const source = (section: string) => active.requestFor ? { ...active, request: active.requestFor(section) } : active;
+        return { instructions: source('instructions'), skills: source('skills'), mcp: source('mcp'),
+          hooks: source('hooks'), services: source('services') };
+      }, [active]);
+      const plugin = (id: keyof typeof at, body: ReactNode) => saves(id, <><PluginsPlace source={at[id]} />{body}</>, sources?.scope);
+      return <>
+        {tab === 'instructions' && plugin('instructions', <InstructionsSettings source={at.instructions} />)}
+        {tab === 'skills' && plugin('skills', <SkillsSettings source={at.skills} />)}
+        {tab === 'mcp' && plugin('mcp', <McpSettings source={at.mcp} />)}
+        {tab === 'hooks' && plugin('hooks', <HooksSettings source={at.hooks} />)}
+        {tab === 'outside' && plugin('services', <ExternalCli source={at.services} />)}
+      </>;
     };
-    const plugin = (id: keyof typeof at, body: ReactNode) => saves(id, <><PluginsPlace source={at[id]} />{body}</>);
-    return ({ tab }) => <>
-      {tab === 'instructions' && plugin('instructions', <InstructionsSettings source={at.instructions} />)}
-      {tab === 'skills' && plugin('skills', <SkillsSettings source={at.skills} />)}
-      {tab === 'mcp' && plugin('mcp', <McpSettings source={at.mcp} />)}
-      {tab === 'hooks' && plugin('hooks', <HooksSettings source={at.hooks} />)}
-      {tab === 'outside' && plugin('services', <ExternalCli source={at.services} />)}
-    </>;
   }, { scopes: ['account', 'host', 'folder'] });
   if (apiKeys) page('secrets', async () => {
     const { SecretsSettings } = await import('./settings/SecretsSettings');
-    return () => saves('apiKeys', <SecretsSettings options={apiKeys} t={t} />);
+    return () => {
+      const { sources } = useHostView();
+      return saves('apiKeys', <SecretsSettings options={sources?.apiKeys ?? apiKeys} t={t} />, sources?.scope);
+    };
   }, {
     scopes: ['account', 'host'],
     get warning() { return apiKeys.storage?.getSnapshot()?.encrypted === false; },

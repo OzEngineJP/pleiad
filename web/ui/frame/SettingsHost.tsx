@@ -103,7 +103,7 @@ export function useSettingsHost(hosts: SettingsHosts | undefined, page: string, 
   const button = position && (rows.length > 1 || selected !== own) ?
     <HostButton watch={watch} key="host" rows={rows} row={row} remote={selected !== own} choose={id => select(id)} scope={scope} onScope={onScope} /> : null;
   const blocked = remote && !frozen && (!ready || !current?.sources);
-  const name = row.name;
+  const name = scope === 'account' ? rows.find(item => item.id === own)?.name ?? t('pattern.scope.host') : row.name;
   const denied = !!target && state === 'no-access' || state === 'approval-required';
   const stopped = state === 'cloud-stopped';
   const snapshot = target?.pending.getSnapshot();

@@ -193,7 +193,7 @@ export function AppFrame(props: AppFrameProps) {
   const label = area?.label ?? t('app.settings');
   // 出す・出さないは、画面とホストの種類でも決まる。種類が分かった・変わったら描き直す
   useShows();
-  const pages = settingsPageList({ settings, plus: props.plus, t });
+  const pages = settingsPageList({ settings, plus: props.plus, t, hosts: (props.settingsScope ?? props.desktopSettings?.scope)?.hosts, hostId: route.area === 'settings' ? route.hostId : undefined });
   const found = route.area === 'settings' ? settingsPlace(route.path, pages) : undefined;
   const place = found && !found.page.hidden ? found : undefined;
   // 左の列で押したもの。n は同じものを押し直したときにも効かせるための通し番号

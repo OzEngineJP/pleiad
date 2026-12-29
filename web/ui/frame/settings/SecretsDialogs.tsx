@@ -1,4 +1,5 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useHostView } from '../SettingsHost';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from '../../components/Button';
 import { Checkbox } from '../../components/Checkbox';
 import { Input, Select, Textarea } from '../../components/Input';
@@ -89,6 +90,7 @@ export function ItemDialog({ mode, initial, initialError, rowId, rows, keys, rec
   onDelete?: () => void;
   onClose: () => void;
 }) {
+  const host = useHostView();
   const shows = useShows();
   const [draft, setDraft] = useState(initial);
   const [error, setError] = useState(initialError ?? '');
@@ -103,7 +105,7 @@ export function ItemDialog({ mode, initial, initialError, rowId, rows, keys, rec
     if (problem) { setError(problem); return; }
     setBusy(true);
     try { await onSubmit(draft); }
-    catch (e) { setError((e as Error)?.message ?? String(e)); }
+    catch { setError(t('stopped.rejected')); }
     finally { setBusy(false); }
   };
   const valueLabel = apiKey ? t('apiKeys.add.key') : login ? t('secrets.fields.password') : t('secrets.fields.value');
@@ -123,7 +125,7 @@ export function ItemDialog({ mode, initial, initialError, rowId, rows, keys, rec
       }} />
   </Field>;
   return <ConfirmDialog className="secrets-dialog" title={editing ? t('secrets.edit.title') : t('secrets.add.title')}
-    confirmLabel={editing ? t('secrets.edit.save') : t('secrets.add.submit')} confirmDisabled={busy}
+    confirmLabel={host.button && draft.layer === 'host' ? t('settingsHost.save', { name: host.name ?? '' }) : editing ? t('secrets.edit.save') : t('secrets.add.submit')} confirmDisabled={busy}
     onConfirm={() => void submit()} onClose={onClose} error={error}>
     {login
       ? <Field label={t('secrets.fields.label')}>
@@ -188,7 +190,7 @@ export function ItemDialog({ mode, initial, initialError, rowId, rows, keys, rec
       <Select value={apiKey ? 'host' : draft.layer} disabled={apiKey}
         onChange={event => patch({ layer: event.currentTarget.value as Layer })}>
         <option value="account">{layerName('account', t)}</option>
-        <option value="host">{layerName('host', t)}</option>
+        <option value="host">{host.button ? host.name : layerName('host', t)}</option>
       </Select>
     </Field>
     {login && envNameField}
@@ -217,6 +219,9 @@ export function ImportDialog({ layer, rows, recent, chooseFolder, t, onImport, o
   onImport: (entries: { name: string; value: string; secret: boolean }[], scope: Scope, overwrite: boolean) => Promise<void>;
   onClose: () => void;
 }) {
+  const host = useHostView();
+  const reading = useRef(0);
+  const [fileText, setFileText] = useState('');
   const [text, setText] = useState('');
   const [scope, setScope] = useState('all');
   const [overwrite, setOverwrite] = useState(false);
@@ -228,7 +233,7 @@ export function ImportDialog({ layer, rows, recent, chooseFolder, t, onImport, o
     const existing = new Map(rows.filter(row => row.layer === layer && row.env && sameScope(row.env.scope, chosen))
       .map(row => [row.env!.name.toUpperCase(), row.kind]));
     const keyNames = new Set(rows.filter(row => row.kind === 'apiKey' && row.env).map(row => row.env!.name.toUpperCase()));
-    const parsed = parseDotenv(text) as { entries: { name: string; value: string }[]; malformed: string[] };
+    const parsed = parseDotenv(fileText || text) as { entries: { name: string; value: string }[]; malformed: string[] };
     return {
       malformed: parsed.malformed,
       items: parsed.entries.map((entry): ImportRow => {
@@ -239,20 +244,37 @@ export function ImportDialog({ layer, rows, recent, chooseFolder, t, onImport, o
         return { ...entry, status, secret: was === 'secret' ? true : secret[entry.name] ?? looksSecret(entry.name), locked: was === 'secret' };
       }),
     };
-  }, [text, scope, overwrite, secret, rows, layer]);
+  }, [fileText, text, scope, overwrite, secret, rows, layer]);
   const going = items.filter(item => item.status === 'new' || item.status === 'overwrite');
   const submit = async () => {
     if (!going.length) return;
     setBusy(true);
     try { await onImport(going.map(item => ({ name: item.name, value: item.value, secret: item.secret })), scopeOfKey(scope), overwrite); }
-    catch (e) { setError((e as Error)?.message ?? String(e)); setBusy(false); }
+    catch { setError(t('stopped.rejected')); setBusy(false); }
   };
   return <ConfirmDialog className="secrets-dialog secrets-import" title={t('secrets.import.title')}
     confirmLabel={t('secrets.import.submit', { count: going.length })} confirmDisabled={busy || !going.length}
     onConfirm={() => void submit()} onClose={onClose} error={error}>
+    {host.button && <Field label={t('settingsHost.env')}>
+      <input type="file" onChange={async event => {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = '';
+        if (!file) return;
+        const version = ++reading.current;
+        setText('');
+        setFileText('');
+        setError('');
+        try {
+          const content = await file.text();
+          if (version === reading.current) setFileText(content);
+        } catch {
+          if (version === reading.current) setError(t('settingsHost.fileError'));
+        }
+      }} />
+    </Field>}
     <Field label={t('secrets.import.text')}>
       <Textarea rows={6} spellCheck={false} autoComplete="off" placeholder={'NODE_ENV=development\nAPI_TOKEN=…'}
-        value={text} onChange={event => { setText(event.currentTarget.value); setError(''); }} />
+        value={text} onChange={event => { reading.current++; setFileText(''); setText(event.currentTarget.value); setError(''); }} />
     </Field>
     {items.length > 0 && <table className="secrets-import-table" aria-label={t('secrets.import.preview')}>
       <tbody>
@@ -273,7 +295,7 @@ export function ImportDialog({ layer, rows, recent, chooseFolder, t, onImport, o
       <Checkbox checked={overwrite} onChange={event => setOverwrite(event.currentTarget.checked)} />
       <span>{t('secrets.import.overwrite')}</span>
     </label>
-    <p className="secrets-note">{t('secrets.import.layer', { layer: layerName(layer, t) })}</p>
+    <p className="secrets-note">{t('secrets.import.layer', { layer: host.button && layer === 'host' ? host.name ?? '' : layerName(layer, t) })}</p>
     <ScopeField label={t('secrets.uses.scope')} value={scope} onChange={setScope} rows={rows} recent={recent}
       chooseFolder={chooseFolder} t={t} />
   </ConfirmDialog>;

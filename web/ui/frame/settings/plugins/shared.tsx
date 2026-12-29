@@ -52,6 +52,7 @@ export function usePluginPlace() {
   const folder = isFolder ? scope?.folder : undefined;
   return {
     /** 帯で選んだ範囲（account / host / folder） */
+    hostName: scope?.hostName,
     scope: scope?.scope ?? 'host',
     /** 選べる範囲（上から）。行の ↺ を「親の値に戻す」か「既定値に戻す」かにする（scopedReset） */
     scopes: scope?.scopes ?? PLUGIN_SCOPES,
@@ -304,8 +305,8 @@ export function ChangedMark({ reset }: { reset?: SettingReset }) {
 }
 
 /** 受け継ぎ元の名前（戻した後の知らせ） */
-export function inheritedFrom(from: string | null | undefined): string {
-  return from ? t('context.scope.fromParent', { name: baseName(from) }) : t('settings.plugins.fromHost');
+export function inheritedFrom(from: string | null | undefined, hostName?: string): string {
+  return from ? t('context.scope.fromParent', { name: baseName(from) }) : hostName ? t('settingsHost.fromHost', { name: hostName }) : t('settings.plugins.fromHost');
 }
 
 /** 行の下の段に出す受け継ぎ元。親のフォルダーから受け継いだときだけ出す（この PC からの分は、一覧の上の「この PC の設定」の 1 行で分かる） */

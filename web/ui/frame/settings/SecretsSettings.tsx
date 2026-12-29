@@ -1,3 +1,4 @@
+import { useHostView } from '../SettingsHost';
 // 設定 › 秘密情報と変数。人が預けた値を「秘密情報と変数」「API キー」「サイトのログイン」の 3 つの節に並べる。
 // 保存先は「アカウント」（ほかの PC にも渡る）と「この PC」。同じ名前が両方にあれば、この PC のものが勝つ（上書き）。
 // 値は画面に出さない（変数の値だけは出す）。入力欄に打った値は送って捨てる。状態はホストが持つ（secrets.list・apiKeys.list）。
@@ -79,8 +80,10 @@ const errorText = (e: unknown) => (e as Error)?.message ?? String(e);
 
 export function SecretsSettings({ options, t }: { options: SecretsSettingsOptions; t: Translate }) {
   const shows = useShows();
+  const host = useHostView();
   const band = useSettingScope();
   const layer: Layer = layerOf(band?.scope ?? 'host');
+  const atHost = (title: string) => host.button && layer === 'host' ? title + ' · ' + host.name : title;
   const { request, subscribe, openEndpoints, openPage, recentFolders, chooseFolder } = options;
   const watch = options.storage ?? noStorage;
   const storage = useSyncExternalStore(watch.subscribe, watch.getSnapshot);
@@ -196,7 +199,7 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
     const fresh = await load();
     const info = fresh?.keys.find(key => key.id === id);
     const name = info?.label || providerLabel(draft.provider);
-    if (row || !stopped) close();
+    if (!stopped) close();
     if (row) {
       if (value) await runChecks(id, t('apiKeys.replace.done', { name }), fresh);
       else say(t('secrets.edit.saved', { name }));
@@ -225,13 +228,13 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
       await invoke('secrets.save', args);
       await load();
     }
-    if (row || !stopped) close();
+    if (!stopped) close();
     say(row ? t('secrets.edit.saved', { name }) : t('secrets.add.done', { name }));
   }
 
   /** アカウントからこの PC へ移すときは、ほかの PC から消えることを確かめてから送り直す */
   async function submitItem(draft: Draft, row: Row | undefined) {
-    if (!row && stopped) close();
+    if (stopped) close();
     try { await saveItem(draft, row); }
     catch (e) {
       if ((e as { code?: string })?.code === 'LEAVES_ACCOUNT' && row) { setDialog({ type: 'leave', row, draft }); return; }
@@ -245,14 +248,15 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
     leavingRef.current = true;
     setLeaving(true);
     try { await saveItem(draft, row, true); }
-    catch (e) { if (alive.current) setDialog({ type: 'edit', row, draft, error: errorText(e) }); }
+    catch { if (alive.current) setDialog({ type: 'edit', row, draft, error: t('stopped.rejected') }); }
     finally { leavingRef.current = false; if (alive.current) setLeaving(false); }
   }
 
   async function importEntries(entries: { name: string; value: string; secret: boolean }[], scope: Scope, overwrite: boolean) {
+    if (stopped) close();
     const r = await invoke('secrets.import', { entries, scope, overwrite, layer });
     await load();
-    close();
+    if (!stopped) close();
     say(t('secrets.import.done', { created: r.created.length, updated: r.updated.length, skipped: r.skipped.length }));
   }
 
@@ -378,7 +382,7 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
     if (row.by === 'ai') parts.push(t('secrets.card.byAi'));
     if (state === 'own' && row.overrides?.length) {
       const value = accountValue(row);
-      parts.push(value === undefined ? t('secrets.row.overrides') : t('secrets.row.overridesValue', { value }));
+      parts.push(host.remote ? t('settingsHost.overrides', { name: host.name ?? '' }) : value === undefined ? t('secrets.row.overrides') : t('secrets.row.overridesValue', { value }));
     }
     if (state === 'overridden' || item.overridden) parts.push(t('secrets.row.overridden'));
     if (row.kind === 'apiKey') parts.push(usesList(row));
@@ -497,24 +501,24 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
       onSubmit={draft => submitItem(draft, dialog.row)} onDelete={() => setDialog({ type: 'delete', row: dialog.row })} onClose={close} />}
     {dialog?.type === 'import' && data && <ImportDialog layer={layer} rows={data.rows} recent={recent} chooseFolder={chooseFolder} t={t}
       onImport={importEntries} onClose={close} />}
-    {dialog?.type === 'leave' && <ConfirmDialog title={t('secrets.leave.title')} confirmLabel={t('secrets.leave.confirm')} danger
+    {dialog?.type === 'leave' && <ConfirmDialog title={atHost(t('secrets.leave.title'))} confirmLabel={t('secrets.leave.confirm')} danger
       confirmDisabled={leaving}
       message={t('secrets.leave.message', { name: titleOf(dialog.row) })}
       onClose={() => { const { draft, row } = dialog; if (!leavingRef.current) setDialog({ type: 'edit', row, draft }); }}
       onConfirm={() => void confirmLeave(dialog.row, dialog.draft)}>
       <p className="secrets-note">{t('secrets.leave.alternative')}</p>
     </ConfirmDialog>}
-    {dialog?.type === 'release' && <ConfirmDialog title={t('secrets.release.title')} confirmLabel={t('secrets.release.confirm')}
+    {dialog?.type === 'release' && <ConfirmDialog title={atHost(t('secrets.release.title'))} confirmLabel={t('secrets.release.confirm')}
       message={t('secrets.release.message', { name: titleOf(dialog.row) })} onClose={close}
       onConfirm={() => void release(dialog.row)} />}
     {dialog?.type === 'delete' && (() => {
       const body = deleteBody(dialog.row);
-      return <ConfirmDialog title={t('secrets.delete.title')} confirmLabel={t('apiKeys.delete.yes')} danger message={body.message}
+      return <ConfirmDialog title={atHost(t('secrets.delete.title'))} confirmLabel={t('apiKeys.delete.yes')} danger message={body.message}
         onClose={close} onConfirm={() => void remove(dialog.row)}>
         {body.effects.length > 0 && <ul className="secrets-effects">{body.effects.map(effect => <li key={effect}>{effect}</li>)}</ul>}
       </ConfirmDialog>;
     })()}
-    {dialog?.type === 'merge' && data?.guide && <ConfirmDialog title={t('apiKeys.guide.pick')} confirmLabel={t('apiKeys.guide.mergeGo')}
+    {dialog?.type === 'merge' && data?.guide && <ConfirmDialog title={atHost(t('apiKeys.guide.pick'))} confirmLabel={t('apiKeys.guide.mergeGo')}
       confirmDisabled={!keep} onClose={close} onConfirm={() => void merge()}>
       <fieldset className="secrets-merge">
         {data.guide.keyIds.map(id => {

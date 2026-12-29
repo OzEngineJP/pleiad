@@ -12,6 +12,7 @@ export interface SettingsScopeSource {
   subscribe?: (listener: (event: { type?: string }) => void) => () => void;
   /** 最近の会話の場所（新しい順） */
   recentFolders?: () => readonly { value: string; hint?: string }[];
+  listFolders?: (path: string) => Promise<any>;
   /** OS のフォルダー選択ダイアログ（デスクトップだけ）。選んだフォルダーの絶対パス。やめたら null */
   chooseFolder?: () => Promise<string | null | undefined>;
 }

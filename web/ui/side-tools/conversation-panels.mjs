@@ -112,7 +112,7 @@ export function createConversationPanels(dependencies) {
       refreshInfo: force => refreshContextInfo({ force }), openSettings: openContextPage, labelOf,
       isRunning: () => Boolean(state.current && dependencies.isRunningHere()),
       askReview: draftReview, openAccount: options => claudeAccounts.open(options),
-      remoteHost: remoteContextHost, openRemote: openRemoteSettings,
+      remoteHost: remoteContextHost,
       host: () => hostOrOwnOrNull(dependencies.currentHostId?.()),
     },
     previewConfirmation: { getPrefs: () => state.prefs, openSettings: () => dependencies.settingsConnection.openPreviewSettings() },
@@ -295,11 +295,10 @@ export function createConversationPanels(dependencies) {
    * 行き先の道筋は [folder, 絶対パスの符号化]（web/ui/frame/AppFrame.tsx が帯の範囲に読む）
    */
   function openContextPage(target) {
-    // ほかの PC の会話: 設定の窓はこの PC の設定なので、向こうのフォルダーで開かない（この PC に知らないフォルダーの設定ができる）。
-    // その PC の画面を開く口（設定 › リモート接続 › ほかの PC の「開く」）へ案内する
-    if (remoteContextHost()) return openRemoteSettings();
+    const hostId = hostOrOwnOrNull(hostOfSession());
+    if (!hostId) return;
     const { page = 'instructions', folder = null } = typeof target === 'string' || target === null || target === undefined ? { folder: target } : target;
-    return dependencies.settingsConnection.openSettings('plugins', [page, ...(folder ? ['folder', encodeURIComponent(folder)] : [])]);
+    return dependencies.settingsConnection.openSettings('plugins', [page, ...(folder ? ['folder', encodeURIComponent(folder)] : [])], { hostId });
   }
   /** 開いている会話がほかの PC のものなら、その PC の名前（分からなければ「ほかの PC」）。手元の会話は null */
   function remoteContextHost() {
@@ -307,7 +306,6 @@ export function createConversationPanels(dependencies) {
     if (!hostId || isOwnHost(hostId)) return null;
     return hostStartup?.capabilitiesFor?.(hostId)?.hostName || t('sessionContext.remote.otherPc');
   }
-  function openRemoteSettings() { return dependencies.settingsConnection.openSettings('remote', ['hosts']); }
 
   /** 頭の行の右の欄のボタンと「…」の点を描き直す。会話が替わったとき・読み込み記録が届いたとき */
   function paintHeaderEntries() {
