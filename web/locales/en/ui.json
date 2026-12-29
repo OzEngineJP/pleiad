@@ -963,6 +963,7 @@
           "unreachable": "Chrome isn’t running, or remote debugging is off",
           "unreachableNote": "If Chrome is closed, it continues on its own once you start Chrome. If Chrome is running and nothing happens, turn it on with these steps.",
           "step2": "Paste it into Chrome’s address bar, open it, and turn on “Allow remote debugging for this browser instance”. It continues on its own once the setting is on.",
+          "note": "You only do this once; it stays on after Chrome restarts.",
           "copy": "Copy"
         },
         "permission": {
@@ -1024,10 +1025,10 @@
         },
         "connected": {
           "status": "Connected · {{browser}}",
-          "disconnect": "Disconnect",
-          "note": "While connected, Chrome windows may show the banner “Chrome is being controlled by automated test software”."
+          "disconnect": "Disconnect"
         },
-        "connection": "Chrome connection"
+        "connection": "Chrome connection",
+        "help": "Connects to the Chrome on this PC so agents can operate it. While connected, Chrome windows may show the banner “Chrome is being controlled by automated test software”."
       },
       "confirm": {
         "external": "Ask before loading external resources",

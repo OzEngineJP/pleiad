@@ -34,6 +34,7 @@ function ManualSteps({ t }: { t: Translate }) {
       }}>{t(K + (copy === 'copied' ? 'setup.copied' : 'setup.copy'))}</Button></li>
       <li>{t(K + 'setup.step2')}</li>
     </ol>
+    <p className="oa-lead">{t(K + 'setup.note')}</p>
     {copy === 'failed' && <p className="oa-lead oa-strong" role="status">{t(K + 'setup.copyFailed')}</p>}
   </>;
 }
@@ -58,7 +59,7 @@ export function ChromeConnection({ chrome, waiting, command, t }: {
   let status: string;
   // 人の手が要る状態と、つながらない理由は強い字にする
   let strong = true;
-  let help: string | undefined;
+  let help = t(K + 'help');
   let actions: ReactNode;
   let details: ReactNode;
   if (state === 'unsupported') {
@@ -102,7 +103,6 @@ export function ChromeConnection({ chrome, waiting, command, t }: {
   } else if (state === 'connected') {
     status = t(K + 'connected.status', { browser: chromeTitle(chrome.product) });
     strong = false;
-    help = t(K + 'connected.note');
     actions = action('connected.disconnect', 'chromeDisconnect', 'btn-quiet');
   } else {
     const reasons: Record<string, string> = { 'chrome-closed': 'chromeClosed', revoked: 'revoked', protocol: 'protocol' };

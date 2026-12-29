@@ -1741,6 +1741,8 @@ test('the Chrome connection row connects and disconnects, and is hidden when off
     const { update } = renderFrame({ desktopSettings: { browser: { source, available: true, getAgentLabel: id => id } } });
     update({ route: { area: 'settings', path: ['browser'] } });
     const connect = await screen.findByRole('button', { name: 'settings.browser.agentBrowser.off.connect' });
+    // 何につなぐのかと、つないだ間の帯は、つながる前から「？」で読める
+    expect(document.querySelector('.oa-conn .help-tip')?.getAttribute('data-tip')).toBe('settings.browser.agentBrowser.help');
     await act(async () => { fireEvent.click(connect); });
     expect(host.request).toHaveBeenCalledWith('chromeConnect');
     act(() => host.emit({ type: 'chromeBrowser', state: 'connected', product: 'Chrome/131.0.1' }));
@@ -1793,6 +1795,8 @@ test('the Chrome setup state offers turning it on, giving up, and the manual ste
     fireEvent.click(screen.getByRole('button', { name: K + 'enable.manual' }));
     expect(screen.getByText('chrome://inspect/#remote-debugging')).toBeDefined();
     expect(screen.getByRole('button', { name: K + 'setup.copy' })).toBeDefined();
+    // 一度オンにすれば残ることも、手順と一緒に出す
+    expect(screen.getByText(K + 'setup.note')).toBeDefined();
     // 自分でオンにするしかないときは、手順とコピーをはじめから出す
     act(() => host.emit({ type: 'chromeBrowser', state: 'setup', assist: 'enable-failed', enable: true, enableReason: 'screen-permission' }));
     expect(screen.getByText(K + 'enable.failed')).toBeDefined();
