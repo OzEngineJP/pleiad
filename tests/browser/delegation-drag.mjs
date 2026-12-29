@@ -1,4 +1,5 @@
 // 設定 › 委譲「レベルごとの候補」の行を、取っ手で 2 つ以上先へ一度に引いて動かせることを実ブラウザーで確かめる。
+// 同じ画面の「作業の種類」の表は、表が置かれた所が狭いとき（窓の幅が広くても）に狭い表示になり、種類の名前が縦に折れないことを確かめる。
 // 実行: node tests/browser/delegation-drag.mjs（PW_CORE・PW_CHROMIUMでブラウザーを指定できる）
 import '../lib/source-read-guard.cjs';
 import fs from 'node:fs';
@@ -89,6 +90,37 @@ try {
   // 画面を開き直しても保存されている（離したときに 1 回保存）
   const saved = await admin.cmd('delegationRouting', {}).catch(() => null);
   if (saved?.settings?.tiers?.t1) check(saved.settings.tiers.t1.join() === 'fake:a,fake:b,fake:c,fake:d,fake:e', '保存された順序が画面と同じ', saved.settings.tiers.t1);
+
+  // 「作業の種類」の表。一番長い「クリエイティブ（…）」は折り返してよく、行数は字形（OS）で変わるので、
+  // 1 行あたりの平均の文字数が 4 未満（1 文字ずつに近い縦折れ）でないことを見る。ほかの名前は 1 行
+  await page.locator('#delegationPanel-tab-kinds').click();
+  await page.locator('#delegationPanel .rt-kinds').waitFor();
+  const kindsAt = async width => {
+    await page.setViewportSize({ width, height: 900 });
+    // 左の列の幅は resize の後で決まり直す（web/sidebar-width.mjs）ので、2 フレーム待ってから測る
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    await page.waitForFunction(() => document.getAnimations().every(a => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity));
+    return page.evaluate(() => {
+      const area = document.querySelector('#delegationPanel .rt-kinds-area');
+      const lines = el => { const r = document.createRange(); r.selectNodeContents(el); return new Set([...r.getClientRects()].map(x => Math.round(x.top))).size; };
+      const names = [...area.querySelectorAll('.rt-kind .t')].map(t => ({ name: t.textContent, lines: lines(t) }));
+      const shown = selector => area.querySelector(selector).getClientRects().length > 0;
+      return {
+        width: area.getBoundingClientRect().width, names,
+        folded: names.filter(n => n.name.startsWith('クリエイティブ') ? [...n.name].length / n.lines < 4 : n.lines > 1),
+        level: shown('.rt-cell-name'), number: shown('.rt-cell-no'),
+        overflow: Math.max(area.scrollWidth - area.clientWidth, area.querySelector('.rt-kinds').getBoundingClientRect().right - innerWidth),
+      };
+    });
+  };
+  const wide = await kindsAt(1280);
+  check(wide.level && !wide.number && wide.folded.length === 0, '広い窓では、レベルの名前を出し、種類の名前は折れない', wide);
+  const phone = await kindsAt(390);
+  check(phone.number && !phone.level && phone.folded.length === 0 && phone.overflow <= 0, '窓の幅 390px は狭い表示で、名前が縦に折れず、横にはみ出さない', phone);
+  const narrow = await kindsAt(801);
+  check(narrow.width < 420, '準備: 窓の幅 801px で左の列を開いていると、表の置かれた所は狭い', narrow.width);
+  check(['単純作業', '機械的な作業'].every(name => narrow.names.some(n => n.name === name && n.lines === 1)) && narrow.folded.length === 0 && narrow.overflow <= 0,
+    '窓の幅 801px でも、種類の名前が縦に折れない', narrow);
   check(errors.length === 0, '画面の例外なし', errors);
   console.log(results.map(r => `  OK  ${r}`).join('\n'));
   console.log(`delegation-drag: ${results.length} 件 通過`);
