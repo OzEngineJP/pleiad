@@ -106,7 +106,7 @@ test('the Plus page reads only after opening and uses the shared account source'
   expect(props.onNavigate).toHaveBeenCalledWith({ area: 'settings', path: ['profile'] });
   expect(request).not.toHaveBeenCalled();
   update({ route: { area: 'settings', path: ['profile'] } });
-  expect(await screen.findByText('person@example.invalid', {}, { timeout: 5000 })).toBeDefined();
+  expect(await screen.findByText('person@example.invalid')).toBeDefined();
   expect(request).toHaveBeenCalledWith('plusStatus', { refresh: true });
   fireEvent.click(screen.getByRole('button', { name: 'settings.plus.rebind' }));
   expect(document.activeElement).toBe(screen.getByRole('button', { name: 'settings.plus.cancel' }));
@@ -130,7 +130,7 @@ test('the plugin page reads nothing until opened, then only the open tab reads, 
   expect(request).not.toHaveBeenCalled();
   expect(subscribe).not.toHaveBeenCalled();
   update({ route: { area: 'settings', path: ['plugins', 'skills'] } });
-  expect(await screen.findByText('settings.plugins.skillsEmpty', {}, { timeout: 5000 })).toBeDefined();
+  expect(await screen.findByText('settings.plugins.skillsEmpty')).toBeDefined();
   const body = within(props.outlets.settingsBody);
   expect(body.getAllByRole('tab').map(tab => tab.textContent))
     .toEqual(['instructions', 'skills', 'mcp', 'hooks', 'outside'].map(tab => `settings.tab.${tab}`));
@@ -162,7 +162,7 @@ test('the plugin page has one scope switch that stays as chosen across its tabs;
     desktopSettings: { context: { request, subscribe: () => () => {} }, scope: { invoke, recentFolders: () => [] } },
   });
   const lane = () => props.outlets.settingsBody.querySelector<HTMLElement>('.settings-lane')!;
-  await screen.findByText('settings.plugins.skillsEmpty', {}, { timeout: 5000 });
+  await screen.findByText('settings.plugins.skillsEmpty');
   const seg = () => [...lane().querySelectorAll<HTMLButtonElement>('.settings-page-title > .settings-scope-bar .scope-header-bar-seg button')];
   // アカウント・この PC・フォルダーの 3 つ。最初はこの PC
   expect(seg().map(b => b.getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false']);
@@ -208,9 +208,9 @@ test('remote settings fetch on open and release nothing global when the body clo
     const { props, update } = renderFrame({ desktopSettings: { remote: source } });
     expect(request).not.toHaveBeenCalled();
     update({ route: { area: 'settings', path: ['remote'] } });
-    await waitFor(() => expect(within(props.outlets.settingsBody).getByRole('switch', { name: 'settings.remote.allow' })).toBeDefined(), { timeout: 5000 });
+    await waitFor(() => expect(within(props.outlets.settingsBody).getByRole('switch', { name: 'settings.remote.allow' })).toBeDefined());
     // 状態を取りに行くのは、本体が付いた直後の effect。スイッチが出た描画と同じ瞬間には間に合わないことがあるので待つ
-    await waitFor(() => expect(request).toHaveBeenCalledWith('remoteStatus'), { timeout: 5000 });
+    await waitFor(() => expect(request).toHaveBeenCalledWith('remoteStatus'));
     update({ route: { area: 'chats', path: [] } });
     expect(props.outlets.settingsBody.querySelector('.hs-section')).toBeNull();
   } finally {
@@ -252,7 +252,7 @@ test('the agent settings route attaches the requested agent and rechecks without
   const { update } = renderFrame({ desktopSettings: { setup: { connections, recheck } } });
   expect(subscribe).not.toHaveBeenCalled();
   update({ route: { area: 'settings', path: ['connections', 'agents', 'codex'] } });
-  const button = await screen.findByRole('button', { name: 'settings.agents.recheck' }, { timeout: 5000 });
+  const button = await screen.findByRole('button', { name: 'settings.agents.recheck' });
   expect(openAgent).toHaveBeenCalledWith('codex');
   expect(document.querySelector('#authSec [data-agent="codex"] .agent-path')?.textContent).toBe('codex');
   fireEvent.click(button);
@@ -497,7 +497,7 @@ test('the desktop Plus pages separate account (without usage or storage) from wo
     route: { area: 'settings', path: ['profile'] }, plus,
     desktopSettings: { plus: { source, openExternal: vi.fn() } },
   });
-  expect(await screen.findByText('person@example.invalid', {}, { timeout: 5000 })).toBeDefined();
+  expect(await screen.findByText('person@example.invalid')).toBeDefined();
   const page = props.outlets.settingsBody.querySelector('#profilePanel') as HTMLElement;
   expect([...page.querySelectorAll('#plusAccount, #plusOperator, #plusThisPc')].map(section => section.id))
     .toEqual(['plusAccount', 'plusThisPc', 'plusOperator']);
@@ -518,7 +518,7 @@ test('the desktop Plus pages separate account (without usage or storage) from wo
     const node = props.outlets.settingsBody.querySelector('#workspacePanel');
     if (!node || !node.textContent?.includes('settings.plus.free')) throw new Error('workspace not mounted');
     return node as HTMLElement;
-  }, { timeout: 5000 });
+  });
   expect(wsPage.querySelector('[data-plus-entry="storage"]')).not.toBeNull();
 });
 
@@ -540,7 +540,7 @@ test('the desktop account row names the person without the email, and changes or
     const node = props.outlets.settingsBody.querySelector('#plusAccountRow') as HTMLElement | null;
     if (!node) throw new Error('account row not mounted');
     return node;
-  }, { timeout: 5000 });
+  });
   // 名前の無い人: 名前はメールの @ より前。メールは下の行に識別として出すだけで、名前の欄には出さない
   expect(row.querySelector('.rm-nm')?.textContent).toBe('person');
   expect(row.querySelector('.rm-sub')?.textContent).toBe('person@example.invalid');
@@ -1467,7 +1467,7 @@ test('usage reads the shared source only after opening the page and unsubscribes
       desktopSettings: { setup: { connections, recheck: async () => {} }, usage: { source, backends: [{ id: 'codex', label: 'Codex' }], endpoints } } });
     // 使用量は接続先のページのタブ。エージェントのタブを開いただけでは読まない
     update({ route: { area: 'settings', path: ['connections'] } });
-    expect(await screen.findByRole('button', { name: 'settings.agents.recheck' }, { timeout: 5000 })).toBeDefined();
+    expect(await screen.findByRole('button', { name: 'settings.agents.recheck' })).toBeDefined();
     expect(readUsage).not.toHaveBeenCalled();
     // 前の住所（設定 › エージェントの使用量）でも、使用量のタブが開く
     update({ route: currentFrameRoute({ area: 'settings', path: ['setup', 'usage'] }) });

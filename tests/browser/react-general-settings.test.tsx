@@ -106,7 +106,7 @@ test('voice settings poll during preparation and retry only on request', async (
   expect(screen.getByRole('combobox', { name: '読み上げの品質' })).toBeDefined();
   expect(screen.getByRole('option', { name: 'ono_anna' })).toBeDefined();
   expect(screen.getByRole('link', { name: 'Apache License 2.0' })).toBeDefined();
-  const retry = await screen.findByRole('button', { name: translate('pending.retry') }, { timeout: 3000 });
+  const retry = await screen.findByRole('button', { name: translate('pending.retry') });
   expect(read).toHaveBeenCalledTimes(2);
   expect(save).not.toHaveBeenCalled();
   fireEvent.click(retry);
@@ -170,7 +170,7 @@ test('voice settings poll the speech recognition model while it downloads and re
   render(<VoiceSettings source={{ keys, unavailable: undefined, read, save, onChange: () => () => {} }} t={translate} />);
   const progress = await screen.findByText(/取り込み中 42%/);
   expect(progress.textContent).toContain('「標準」で聞き取ります');
-  const retry = await screen.findByRole('button', { name: translate('pending.retry') }, { timeout: 3000 });
+  const retry = await screen.findByRole('button', { name: translate('pending.retry') });
   expect(read).toHaveBeenCalledTimes(2);
   expect(save).not.toHaveBeenCalled();
   fireEvent.click(retry);

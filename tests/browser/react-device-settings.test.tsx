@@ -58,7 +58,7 @@ test('device settings read on entry and preserve resident, appearance, computer 
   const route = frame({ device, remote: remoteSource });
   expect(request.mock.calls.map(([name]) => name)).toEqual(['remoteStatus']);
   route('general');
-  const launch = await screen.findByRole('switch', { name: 'settings.updates.resident.launchAtLogin' }, { timeout: 5000 });
+  const launch = await screen.findByRole('switch', { name: 'settings.updates.resident.launchAtLogin' });
   // 窓を閉じても続けるかは設定にしない（スイッチを出さない）
   expect(screen.queryByRole('switch', { name: 'settings.updates.resident.keepRunning' })).toBeNull();
   fireEvent.click(launch);
@@ -71,7 +71,7 @@ test('device settings read on entry and preserve resident, appearance, computer 
     alwaysAllowed: [{ id: 'exe:a.exe', kind: 'exe', name: 'A' }, { id: 'exe:b.exe', kind: 'exe', name: 'B' }],
   } } });
   route('access/computer');
-  const list = await screen.findByRole('list', { name: 'settings.computer.allowedTitle' }, { timeout: 5000 });
+  const list = await screen.findByRole('list', { name: 'settings.computer.allowedTitle' });
   within(list).getAllByRole('button').forEach(button => fireEvent.click(button));
   await waitFor(() => expect(within(list).queryAllByRole('listitem')).toHaveLength(0));
   expect(await screen.findByRole('button', { name: /^apiKeys\.computer\.title:/ })).toBeDefined();
@@ -110,7 +110,7 @@ test('updater preserves release notes and confirms or cancels a restart from the
   const route = frame({ updates: source });
   await waitFor(() => expect(presentNotices.mock.lastCall?.[0].prompt.visible).toBe(true));
   route('about');
-  const install = await screen.findByRole('button', { name: 'settings.updates.install' }, { timeout: 5000 });
+  const install = await screen.findByRole('button', { name: 'settings.updates.install' });
   await waitFor(() => expect(presentNotices.mock.lastCall?.[0].prompt.visible).toBe(false));
   fireEvent.click(install);
   const confirm = screen.getByRole('button', { name: 'settings.updates.confirmInstall' });

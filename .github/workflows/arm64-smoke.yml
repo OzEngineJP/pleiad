@@ -1,0 +1,112 @@
+name: Apple Silicon smoke
+run-name: Apple Silicon ${{ inputs.tag }} (release ${{ inputs.release_id }})
+on:
+  workflow_call:
+    outputs:
+      verified_sha:
+        value: ${{ jobs.smoke.outputs.verified_sha }}
+    inputs: &release-inputs
+      release_id:
+        type: string
+        required: true
+      sha:
+        type: string
+        required: true
+      tag:
+        type: string
+        required: true
+      mode:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs: *release-inputs
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  smoke:
+    runs-on: macos-26
+    timeout-minutes: 30
+    outputs:
+      started: ${{ steps.runner.outputs.started }}
+      verified_sha: ${{ steps.verified.outputs.sha }}
+    env:
+      SOURCE_SHA: ${{ inputs.sha }}
+      RELEASE_TAG: ${{ inputs.tag }}
+    steps:
+      - id: runner
+        run: |
+          echo "started=true" >> "$GITHUB_OUTPUT"
+          test "$(uname -m)" = arm64
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Stamp beta version
+        if: inputs.mode == 'auto'
+        run: node scripts/release-version.mjs stamp --tag "$RELEASE_TAG" --sha "$SOURCE_SHA"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.16"
+          cache: npm
+      - run: npm ci
+      - run: npm run build:web
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: release-prep
+          sparse-checkout: scripts
+          persist-credentials: false
+      - run: node release-prep/scripts/prepare-electron.mjs --release
+      - name: Release environment smoke
+        timeout-minutes: 15
+        run: |
+          export TMPDIR="$(cd "$RUNNER_TEMP" && pwd -P)"
+          node -e "require('node-pty')"
+          node tests/run.mjs --jobs 2 desktop-updates account usage claude-login mcp-secret-store delegation-routing opencode-adopt devin backend-contract backend-common backend-registry backend-test-env context-owner-capability
+      - name: macOS credential storage smoke
+        timeout-minutes: 5
+        env:
+          SMOKE_EXPECT_ENCRYPTED: "1"
+        run: npm run test:safe-storage
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mac-arm64
+          path: dist-desktop
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.release_id }}
+      - name: Verify build commit and unpack
+        run: |
+          cd dist-desktop
+          test "$(cat source-commit.txt)" = "$SOURCE_SHA"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          ditto -x -k ./*.zip mac-arm64
+          if [[ -f ../scripts/pack-speech.cjs ]]; then mac-arm64/*.app/Contents/Helpers/speech --version; fi
+      - name: Packaged UI startup smoke
+        timeout-minutes: 5
+        run: node scripts/release-ui-smoke.mjs
+      - id: verified
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  # An unassigned Mac cannot write its own summary.
+  report:
+    needs: smoke
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - env:
+          RESULT: ${{ needs.smoke.result }}
+          STARTED: ${{ needs.smoke.outputs.started }}
+          RELEASE_ID: ${{ inputs.release_id }}
+        run: |
+          [[ "$RELEASE_ID" =~ ^[0-9]+$ ]]
+          echo "Apple Silicon (release $RELEASE_ID): $RESULT" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$STARTED" != true ]]; then
+            echo "実機確認は開始されませんでした（実行機の割り当て待ちで終了、または開始前の取り消し）。" >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "$RESULT" != success ]]; then
+            echo "実機確認が失敗または中断しました。smoke のログを確認してください。" >> "$GITHUB_STEP_SUMMARY"
+          fi
