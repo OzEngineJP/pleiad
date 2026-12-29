@@ -554,6 +554,36 @@ export default async function (t) {
       t.ok('リモートに画面共有を渡さない', !remote.callShare && !remote.desktopCapturer);
     }
 
+    // 1a-0d. worker が混んでいて券の返事が main の待ちに届かないときは、ログで見分けられる（main の時間切れは code を持たない）
+    {
+      let scope = null;
+      const dev = {
+        store: { hosts: async () => [], credentials: async () => null }, on() {}, list: async () => [],
+        open: async (_id, s) => { scope = s; return { port: 52999, token: 't', url: 'http://127.0.0.1:52999/', status: { state: 'connected' }, link: { via: 'plus' } }; },
+        close: async () => {}, closeAll: async () => {},
+      };
+      const h = setupHarness({ extraDeps: { createDevice: () => dev }, workerRequest: async kind => {
+        if (kind === 'plus-hosts') return { ok: true, tenantId: 'tenant', relayUrl: 'http://127.0.0.1:1', hosts: [{ hostId: hostId1, tenantId: 'tenant', publicKey: 'K'.repeat(43) }] };
+        if (kind === 'plus-ticket') throw new Error('timed out');   // desktop/main.cjs の workerRequest の時間切れと同じ形
+        return null;
+      } });
+      let link = null;
+      try {
+        await h.invokeIpc('pleiad:host-connection-open', h.localWin, hostId1);
+        const { DeviceLink } = await import('../../core/remote/device-link.mjs');
+        const { generateKeyPair } = await import('../../core/remote/noise.mjs');
+        const lines = [];
+        link = new DeviceLink({
+          creds: { hostId: hostId1, hostPublicKey: Buffer.alloc(32, 1), relayUrl: scope?.relayUrl, workspaceTicket: scope?.ticket },
+          keyPair: generateKeyPair(), via: 'plus', shell: 'browser', log: line => lines.push(line),
+        });
+        link.start();
+        for (let i = 0; i < 300 && !lines.some(line => line.includes('ticket failed')); i++) await new Promise(resolve => setTimeout(resolve, 10));
+        t.ok('worker が返事をしない券の要求は code=worker-timeout でログに出る',
+          lines.includes('remote device: ticket failed state=offline status=- code=worker-timeout'), JSON.stringify(lines));
+      } finally { link?.stop(); h.cleanup(); }
+    }
+
     // 1a-0b. 設定の「開く」は人の操作なので、止まっているクラウドは起こしてから別窓を開く
     {
       const calls = [];
