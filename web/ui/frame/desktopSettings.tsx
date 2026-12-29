@@ -118,7 +118,11 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
     const { DelegationSettings } = await import('./settings/DelegationSettings');
     return ({ tab, navigate }) => <DelegationSettings source={delegation} tab={tab} openTab={next => navigate([next])} t={t} />;
     // 委譲の候補は、この PC のエージェントと、この PC に登録した接続先を指す。アカウントの範囲では持たない
-  }, scope ? { scopes: ['host', 'folder'] } : {});
+  }, {
+    ...(scope && { scopes: ['host', 'folder'] }),
+    // 難しさの判定はフォルダーごとに持てず、使用量の方針はクラウドに無い。両方とも出ないときは「詳細」が空になる
+    tabVisible: (tab, place) => tab !== 'detail' || place !== 'folder' || shows('delegation.usagePolicy'),
+  });
   if (browser || device || setup?.shell) page('access', async () => {
     const [{ BrowserSettings }, { ComputerSettings }, { ShellToolSettings }] = await Promise.all([
       import('./settings/BrowserSettings'), import('./settings/ComputerSettings'), import('./settings/ShellToolSettings'),

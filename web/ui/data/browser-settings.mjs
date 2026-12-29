@@ -35,7 +35,7 @@ function resetSettingLocally(prefs, key) {
 /**
  * @param {Pick<Transport, 'request' | 'subscribe'>} transport
  * @param {Snapshot} initial
- * @returns {PageSource & { receiveHost: (capability: Snapshot['chromeCapability']) => void, receivePrefs: (prefs: Snapshot['prefs']) => void, receiveWaiting: (waiting: Snapshot['chromeWaiting']) => void, dispose: () => void }}
+ * @returns {PageSource & { receiveHost: (capability: Snapshot['chromeCapability'], platform?: string) => void, receivePrefs: (prefs: Snapshot['prefs']) => void, receiveWaiting: (waiting: Snapshot['chromeWaiting']) => void, dispose: () => void }}
  */
 export function createBrowserSettings(transport, initial) {
   const store = createStore(() => ({ ...initial, hostRevision: 0 }));
@@ -76,8 +76,8 @@ export function createBrowserSettings(transport, initial) {
     },
     command: action => transport.request(action),
     receivePrefs,
-    receiveHost(chromeCapability) {
-      store.setState(state => ({ chromeCapability, hostRevision: state.hostRevision + 1 }));
+    receiveHost(chromeCapability, hostPlatform) {
+      store.setState(state => ({ chromeCapability, hostPlatform, hostRevision: state.hostRevision + 1 }));
     },
     receiveWaiting(chromeWaiting) {
       store.setState({ chromeWaiting });

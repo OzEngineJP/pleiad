@@ -16972,7 +16972,9 @@ wss.on("connection", (ws, req) => {
             // ファイルのページと隔離の port（リスナーが立つ前は null）
             browserUnify: { pages: pagePorts?.pages ?? null, isolated: pagePorts?.isolated ?? null },
             // このホストの持ち物（チャンネル・bot・ToDo・記憶・brain）の関所がワークスペースで狭まっているか。無いホストは新しい画面で update-required に数える
-            hostScoped: true });
+            hostScoped: true,
+            // ホストの OS。macOS だけで効く設定（chromeWindowBackground）を出すかに使う
+            platform: process.platform });
         }
         // コンピューターの操作を止める（docs/specs/desktop.md）。ホストの OS を操作する命令ではなく、止める側なので、リモートの端末からも受ける（computer.stop）
         case "computerStop":

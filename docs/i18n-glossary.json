@@ -25,7 +25,7 @@
   {"ja": "既定のブラウザー", "en": "default browser", "check": true},
   {"ja": "引き継ぐ", "en": "Take over", "context": "AI が操作している Chrome のタブの映像を、人の操作にするボタン"},
   {"ja": "許可したサイト", "en": "Allowed sites"},
-  {"ja": "止めた出どころ", "en": "Blocked origins"},
+  {"ja": "止めたサイト", "en": "Blocked sites"},
   {"ja": "一度だけ", "en": "Just once"},
   {"ja": "このサイトは常に", "en": "Always for this site"},
   {"ja": "断る", "en": "Deny"},

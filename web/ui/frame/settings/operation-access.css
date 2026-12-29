@@ -1,74 +1,69 @@
-.oa-rows{display:flex;flex-direction:column;gap:4px}
-.oa-rows .setting-row{padding:6px 0}
-.oa-access{min-width:9em}
-.oa-idle{min-width:8em}
+/* 設定 › 操作の権限（BrowserSettings・ChromeConnection・ComputerSettings・ShellToolSettings）。行と節の形は web/ui/patterns/patterns.css */
+.oa-select{min-width:176px;max-width:300px}
 
-/* 確認する時のサブ一覧（許可したサイト・常に許可したアプリ） */
-.oa-allow{padding:2px 0 8px 14px;display:flex;flex-direction:column;gap:4px}
-.oa-subbar{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:30px}
-.oa-subhead{margin:0;font-size:var(--fs-meta);font-weight:500;color:var(--ink-weak)}
+/* ---- 行にぶら下がる一覧（許可したサイト・使うプロフィール・常に許可したアプリ・Chrome の準備の手順） ---- */
+.oa-sub{padding-left:20px}
+.oa-subbar{display:flex;align-items:center;gap:4px;min-height:30px}
+.oa-subhead{min-width:0;margin:0;font-size:var(--fs-s);font-weight:600;color:var(--ink-strong)}
 .oa-subhead:focus{outline:none}
 .oa-subhead:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
-.oa-sub-action{flex:none;background:transparent;border:0;padding:4px 0;color:var(--ink-weak);font-size:var(--fs-s);cursor:pointer}
-.oa-sub-action:hover{color:var(--ink)}
-.oa-allow-rows{display:flex;flex-direction:column;gap:2px}
-.oa-site-row{display:flex;align-items:center;gap:12px;min-height:38px;padding:4px 0;min-width:0}
-.oa-site-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-ui);color:var(--ink)}
-.oa-site-actions{display:flex;align-items:center;gap:8px;flex:none}
-.oa-site-actions .seg button{flex:none;padding:4px 10px;font-size:var(--fs-s)}
-.oa-remove-btn{flex:none;padding:4px 10px;font-size:var(--fs-s)}
-.oa-empty{padding:8px 0;color:var(--ink-weak);font-size:var(--fs-s)}
+.oa-add{flex:none;margin:0 -10px 0 auto;padding:3px 10px;font-size:var(--fs-s);color:var(--ink-blue)}
+.oa-add .i{width:14px;height:14px}
+.oa-lead{margin:6px 0 0;font-size:var(--fs-s);color:var(--ink-weak)}
+.oa-lead.oa-strong{color:var(--ink-strong);font-weight:600}
+.oa-error{margin:8px 0 0;font-size:var(--fs-s);font-weight:600;color:var(--ink-strong)}
 
-/* 常に許可したアプリ行 */
-.oa-app-row{gap:10px}
-.oa-app-row .cu-appic{flex:none;width:15px;height:15px;stroke:currentColor;fill:none;color:var(--ink-weak)}
-.oa-app-name{flex:none;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;color:var(--ink)}
-.oa-app-path{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-xs);color:var(--ink-weak)}
+.oa-ent{display:flex;align-items:center;gap:12px;min-width:0;min-height:44px;padding:4px 0}
+.oa-name{flex:1;min-width:0;color:var(--ink);overflow-wrap:anywhere}
+.oa-acts{flex:none;display:flex;align-items:center;gap:4px}
+.oa-acts .seg button{flex:none;padding:4px 10px;font-size:var(--fs-s)}
+.oa-remove{margin-right:-7px;color:var(--ink-weak)}
+.oa-remove .i{width:14px;height:14px}
+.oa-path{font-size:var(--fs-xs);color:var(--ink-weak);overflow-wrap:anywhere}
+.oa-name>.oa-path{display:block;line-height:1.7}
+.oa-app-ic{flex:none;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.2;stroke-linejoin:round;color:var(--ink-weak)}
 
-/* Chrome のプロフィール（1 行サマリー → ホストと同じ 2 列一覧） */
-.oa-chrome-summary-wrap{display:flex;align-items:center;gap:var(--sp-3);min-width:0}
-.oa-chrome-summary{flex:1;min-width:0;padding:6px 0;gap:var(--sp-3);min-height:48px}
-.oa-chrome-summary:hover{background:transparent}
-.oa-chrome-label{flex:1;min-width:0;display:flex;flex-direction:column}
-.oa-chrome-val{flex:none;display:flex;flex-direction:column;align-items:flex-end;min-width:0;max-width:52%}
-.oa-chrome-name{font-size:var(--fs-ui);color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
-.oa-chrome-count{font-size:var(--fs-meta);color:var(--ink-weak);white-space:nowrap}
-.oa-chrome-summary .end{flex:none;display:inline-grid;place-items:center;color:var(--ink-weak)}
-.oa-chrome-summary .end .i{width:16px;height:16px}
-.oa-chrome-panel{padding:4px 0}
-.oa-chrome-panel .oa-chrome-back-label{width:auto;color:var(--ink);font-weight:600;font-size:var(--fs-ui)}
-.oa-profile-grid{margin-top:4px}
+/* ---- 使うプロフィール ---- */
+.oa-profiles-at:focus{outline:none}
+.oa-profiles-at:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset);border-radius:var(--r-s)}
+.oa-profile-row .setting-row-actions{flex:0 1 auto;min-width:0}
+.oa-profile-row .setting-row-info{flex:1 0 auto}
+.oa-profile-open{min-width:0;margin-right:-12px;gap:6px;color:var(--ink-weak);text-align:end}
+.oa-profile-open>span{min-width:0;white-space:normal;overflow-wrap:anywhere}
+.oa-profile-open .i,.oa-toggle .i{flex:none;transition:transform var(--dur) var(--ease-out)}
+.oa-profile-open .i{width:14px;height:14px}
+:is(.oa-profile-open,.oa-toggle)[aria-expanded=true] .i{transform:rotate(90deg)}
+.oa-avatar{flex:none;display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--fill-avatar-1);color:var(--on-fill);font-size:10px;font-weight:600}
+.oa-avatar[data-color="2"]{background:var(--fill-avatar-2);color:var(--on-fill)}
+.oa-avatar[data-color="3"]{background:var(--fill-avatar-3);color:var(--on-fill)}
+.oa-avatar[data-color="4"]{background:var(--fill-avatar-4);color:var(--on-fill)}
+.oa-avatar[data-color="5"]{background:var(--fill-avatar-5);color:var(--on-fill)}
+.oa-avatar[data-color="6"]{background:var(--fill-avatar-6);color:var(--on-fill)}
+.oa-dir{margin-left:8px;font-size:var(--fs-s);color:var(--ink-weak)}
+.oa-badge{display:inline-block;margin-left:8px;padding:0 8px;border-radius:var(--r-pill);background:var(--surface-2);font-size:var(--fs-xs);line-height:1.7;color:var(--ink-weak)}
+.oa-profiles .oa-acts{gap:8px}
+.oa-note-input{width:200px;min-width:0;min-height:28px;padding:4px 12px;border:0;border-radius:var(--r-s);background:var(--surface-1);color:var(--ink);font:inherit;font-size:var(--fs-s)}
+.oa-note-input:is(:hover,:focus){background:var(--surface-2)}
+.oa-note-input:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 
-/* コンピューターの操作 */
-.oa-computer{margin-top:8px}
-.oa-computer .rm-state{margin:10px 0 0}
-.oa-computer .cu-deny-rows,.oa-computer .cu-deny-row,.oa-computer .cu-deny-row:nth-child(even){background:transparent}
-.oa-error{margin:8px 0 0;color:var(--ink-danger);font-size:var(--fs-s)}
-
-/* Chrome の接続・切断 */
-.oa-conn{margin-top:8px;padding:6px 0}
-.oa-conn .browser-setting-note.oa-conn-note{margin:8px 0 0;padding-left:46px}
-.oa-conn .oa-error{padding-left:46px}
-
-/* プロフィールのメモ */
-.oa-notes{margin-top:12px;display:flex;flex-direction:column;gap:6px}
-.oa-notes .browser-setting-note{margin:0 0 4px}
-.oa-note-row{display:flex;align-items:center;gap:12px;min-width:0}
-.oa-note-name{flex:none;width:30%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-ui);color:var(--ink)}
-.oa-note-input{flex:1;min-width:0;background:var(--surface-1);border:0;border-radius:var(--r-m);padding:7px 12px;font-size:var(--fs-s)}
+/* ---- Chrome の準備の手順 ---- */
+.oa-toggle{display:inline-flex;align-items:center;gap:4px;min-height:24px;margin:6px 0 0 -4px;padding:0 4px 0 0;border-radius:var(--r-s);background:transparent;color:var(--ink);cursor:pointer}
+.oa-toggle .i{width:12px;height:12px;color:var(--ink-weak)}
+.oa-steps{margin:0 0 8px;padding-left:32px;font-size:var(--fs-s);line-height:1.8}
+.oa-steps .btn{margin-left:8px;padding:3px 10px;font-size:inherit}
+.oa-steps~.oa-lead{margin:0 0 8px;padding-left:32px}
 
 @media (max-width:700px){
-  .oa-allow{padding-inline-start:0}
-  .oa-site-row{flex-wrap:wrap;gap:6px 10px}
-  .oa-site-name{flex-basis:100%}
-  .oa-site-actions{width:100%;justify-content:space-between}
-  .oa-app-row{flex-wrap:wrap}
-  .oa-app-name{max-width:none}
-  .oa-app-path{flex-basis:100%;order:3}
-  .oa-app-row .oa-remove-btn{margin-inline-start:auto}
-  .oa-chrome-summary{flex-wrap:wrap;row-gap:4px}
-  .oa-chrome-val{max-width:100%;align-items:flex-end}
-  .oa-note-row{flex-wrap:wrap;gap:4px 12px}
-  .oa-note-name{width:100%}
-  .oa-conn .browser-setting-note.oa-conn-note,.oa-conn .oa-error{padding-left:0}
+  .oa-subhead,.oa-add,.oa-lead,.oa-error,.oa-steps{font-size:var(--fs-meta)}
+  .oa-add,.oa-steps .btn,.oa-toggle{min-height:40px}
+  .oa-ent{min-height:52px}
+  .oa-name{font-size:var(--fs-target)}
+  .oa-acts .seg button{min-height:36px;font-size:var(--fs-ui)}
+  .oa-acts .btn,.oa-conn .setting-row-actions .btn{min-height:40px}
+  .oa-remove.btn-icon{width:44px;height:44px;margin-right:-14px}
+  .oa-fold{flex-wrap:wrap;padding:6px 0}
+  .oa-fold .oa-acts{flex:1 1 100%;flex-wrap:wrap;justify-content:flex-end}
+  .oa-profile-open{min-height:40px}
+  .oa-note-input{flex:1;width:auto;min-width:120px;min-height:40px}
 }
+@media (prefers-reduced-motion:reduce){.oa-profile-open .i,.oa-toggle .i{transition:none}}
