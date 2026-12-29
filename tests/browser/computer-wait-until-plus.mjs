@@ -56,13 +56,10 @@ try {
   }
 
   await page.goto(url, { waitUntil: 'load' });
-  await page.waitForTimeout(1500);
 
-  // ---- ログイン（設定 › Pleiad Plus）。案内の窓が遅れて開き直すことがあるので、設定が開くまで閉じて押す
-  for (let i = 0; i < 20 && !(await page.evaluate(() => document.body.classList.contains('settings'))); i++) {
-    await page.evaluate(() => { document.getElementById('onboardingDialog')?.close(); document.getElementById('settings')?.click(); });
-    await page.waitForTimeout(300);
-  }
+  // ---- ログイン（設定 › Pleiad Plus）。窓を close() するだけだと会話に戻ったときに案内が開き直す。
+  await page.locator('#onboardingDismiss').click();
+  await page.locator('#settings').click();
   await page.waitForSelector('#settingsView', { state: 'visible' });
   const computerText = () => page.locator('#accessPanel').innerText();
   plus.state.accounts['user-1'] = PLUS_ACCOUNT;
@@ -91,6 +88,9 @@ try {
   await chosen('使わない');
   ok('最初は「使わない」を選んでいる', true);
   await choice.click();
+  // Plus の契約が届くまで、Plus の行は選べず、メールも出ない。
+  const plusItem = menu.getByRole('menuitemradio', { name: /Pleiad Plus/, disabled: false });
+  await plusItem.waitFor();
   const names = await menu.locator('[role=menuitemradio], [role=menuitem]').allInnerTexts();
   ok('選べるもの: Pleiad Plus（メール付き）／使わない／キーを登録…', names.length === 3 && names[0].includes('Pleiad Plus') && names[0].includes('user@example.com')
     && names[1].includes('使わない') && names[2] === 'キーを登録…', JSON.stringify(names));
@@ -100,7 +100,7 @@ try {
 
   // Pleiad Plus を選ぶ（クリック）
   await choice.click();
-  await menu.getByRole('menuitemradio', { name: /Pleiad Plus/ }).click();
+  await plusItem.click();
   await chosen('Pleiad Plus');
   ok('Pleiad Plus を選べて、送り先の説明に経路が出る', (await computerText()).includes('撮った画面を Pleiad Plus 経由で OpenRouter（Perplexity） に送ります'), await computerText());
   await shots('settings-plus', '#accessPanel');
@@ -116,7 +116,7 @@ try {
   await choice.focus();
   await page.keyboard.press('Space');
   await menu.waitFor();
-  await menu.getByRole('menuitemradio', { name: /Pleiad Plus/ }).focus();
+  await plusItem.focus();
   await page.keyboard.press('Space');
   await chosen('Pleiad Plus');
   ok('キーボード（Space）で Pleiad Plus を選べる', true);
@@ -150,8 +150,6 @@ try {
   // ---- 会話の行の「未確認」（render.mjs を直に呼んで #thread に置く）
   await page.locator('#backToChat').click();
   await page.waitForFunction(() => !document.body.classList.contains('settings'));
-  // 設定から戻ると案内の窓（fake のエージェントしか無いため）が開き直す。幕が画像に写らないよう、この確かめの間だけ畳んで隠す
-  await page.addStyleTag({ content: '#onboardingDialog{display:none !important}' });
   await page.evaluate(async () => {
     const { renderToolCall, applyToolResult } = await import('/render.mjs');
     const { createThreadPresentation } = await import('/generated/react.mjs');
@@ -178,9 +176,7 @@ try {
   await openSettings.scrollIntoViewIfNeeded();
   await shots('thread-unverified', '#thread');
   // リンクで設定 › 操作の権限 が開く
-  // 案内の窓の gate（fake のエージェントしか無い）が会話を inert にしているので、実際の押下は dispatchEvent で届ける
-  await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
-  await openSettings.dispatchEvent('click');
+  await openSettings.click();
   await choice.waitFor();
   ok('「未確認」のリンクで操作の権限のキー選択が開く', true);
 } catch (e) {
