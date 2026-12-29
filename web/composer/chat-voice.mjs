@@ -31,8 +31,8 @@ export function createChatVoice(ports) {
   }
   const chatSignal = () => voice()?.signal;
   function sameHost(id) {
-    const source = voice();
-    return !!source && (!id || id === ports.freshSessionId || ports.sessionHost(id) === source.hostId);
+    const hostId = ports.mainHostId?.();
+    return !!hostId && (!id || id === ports.freshSessionId || ports.sessionHost(id) === hostId);
   }
 
   function initVoice() {
@@ -83,7 +83,7 @@ export function createChatVoice(ports) {
      * （状態は声の 3 つの言い方。web/voice/chat-send.mjs・delivery.mjs）。入力欄の書きかけには触れない
      */
     submitVoiceText = createChatVoiceSender({
-      canSend: sameHost, signal: chatSignal,
+      canSend: id => !!voice() && sameHost(id), signal: chatSignal,
       operations: ports.conversationRequests, randomId, freshId: () => ports.freshSessionId, delivery: voiceDelivery,
       currentId: () => ports.current,
       isDeletedBot: id => ports.sessions.find(s => s.id === id)?.deletedBot,

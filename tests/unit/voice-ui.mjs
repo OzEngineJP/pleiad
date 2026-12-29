@@ -647,9 +647,12 @@ async function testCallScreen(t) {
       end() { this.active = false; this.state = 'off'; emit({ type: 'ended' }); },
     };
     let supported = false;
+    const remote = { hostId: 'other', openChatVoiceSocket() {} };
+    let source = { hostId: 'own' };
     const ui = setupVoice({ engine, now: () => 125000, passesVoice: () => supported, invoke: async () => ({}) });
     slot = ui.mount({
       id: 'chat', main: find('main'), header: find('header'), log, overlay: log,
+      voice: () => source,
       composer: { root: row, row, before: null, below: row },
       target: () => ({ kind: 'chat', sessionId: 'one' }), replyScope: () => log, follow() {},
       tail: {
@@ -707,6 +710,20 @@ async function testCallScreen(t) {
     t.ok('閉じるボタンで通知を消す', !find('.vc-note.show'));
     engine.end();
     t.ok('動きを減らすと終了時に聞き取り失敗の行をすぐ外す', failure.classList.contains('vc-ghost') && !failure.isConnected);
+    source = remote;
+    const off = ui.onStart(() => { source = null; });
+    slot.menuItem().onClick();
+    await Promise.resolve();
+    t.ok('開始直前に別の PC との接続が切れても手元で通話を始めない', !engine.active);
+    off();
+    source = remote;
+    let socket;
+    const start = engine.start.bind(engine);
+    engine.start = (target, open) => { socket = open; return start(); };
+    slot.menuItem().onClick();
+    await Promise.resolve();
+    t.ok('別の PC の会話ではその PC の音声接続で通話を始める', socket === remote.openChatVoiceSocket);
+    engine.end();
   } finally {
     slot?.destroy();
     await new Promise(resolve => setImmediate(resolve));

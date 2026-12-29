@@ -186,6 +186,8 @@ export function setupVoice({ token, invoke, openSettings, openChatVoiceSocket, c
     const bot = rec.slot.botCall?.();
     if (bot) return bot.run?.();
     if (!usable(rec.slot.voice)) return;
+    const voice = rec.slot.voice?.();
+    if (rec.slot.voice && !voice) return;
     if (!passesVoice()) {
       // 古いモバイルのアプリは通話の音声の接続を断る。マイクを求めて失敗させず、アプリの更新を知らせる（設定 › 通話にも同じ案内）
       for (const r of recs) { r.board.callStarted(); r.controls.hideNote(); }
@@ -195,10 +197,10 @@ export function setupVoice({ token, invoke, openSettings, openChatVoiceSocket, c
     }
     if (active && active !== rec) engine.end('switch');
     for (const fn of startListeners) { try { fn(); } catch { /* 聞き手の失敗で通話を止めない */ } }
+    if (voice && voice.hostId !== rec.slot.voice()?.hostId) return;
     active = rec;
     deniedRec = null; deniedReason = null;
     for (const r of recs) { r.board.callStarted(); r.controls.hideNote(); }   // 次の通話を始めたら、通話の状態の一行・聞き取れなかった行は消える
-    const voice = rec.slot.voice?.();
     startedHost = voice?.hostId;
     startedSignal = chatSignal();
     startedTarget = rec.slot.target();
