@@ -155,8 +155,9 @@ function HostState({ host, confirming, source, t }: { host: Status['host']; conf
         <Button className="btn btn-primary" data-fk="rebindYes" onClick={() => source.send('plusHostRebind')}>{t('settings.plus.rebindYes')}</Button>
       </div></div>}
     </>;
-    case 'limit': return <p className="rm-warn">{t('settings.plus.hostLimit')}</p>;
-    case 'update': return <p className="rm-warn">{t('settings.plus.needsUpdate')}</p>;
+    case 'limit':
+    case 'update': return <SettingRow item="plus.relays" strong label={t('settings.plus.sectionPc')}
+      description={host.state === 'limit' ? t('settings.plus.hostLimit') : t('settings.plus.needsUpdate')} />;
     case 'removed': return <SettingRow item="plus.relays" strong label={t('settings.plus.sectionPc')} description={t('settings.plus.hostRemoved')}>
       <Button className="btn btn-quiet" data-fk="hostReregister" onClick={source.hostReregister}>{t('settings.plus.hostReregister')}</Button>
     </SettingRow>;
@@ -191,9 +192,11 @@ export function PlusDataSync({ source }: Pick<PlusSettingsOptions, 'source'>) {
   useEffect(() => { source.openMain(); }, [source]);
   const status = state.status as Status | null;
   const progress = status && loginProgress(source, status, translate);
-  if (progress) return <SettingSection><div className="plus-page">{progress}</div></SettingSection>;
+  // 同期からのログインを始められなかったときの理由。押した所のすぐ下に出す
+  const failed = state.message && <div className="plus-page"><p className="rm-err" role="alert">{state.message}</p></div>;
+  if (progress) return <SettingSection><div className="plus-page">{progress}</div>{failed}</SettingSection>;
   return status?.signedIn && status.account?.status === 'plus' && !status.needsUpdate && status.state !== 'maintenance'
-    ? <PlusSync view={state.sync} /> : null;
+    ? <><PlusSync view={state.sync} />{failed}</> : null;
 }
 
 /** 設定 › ワークスペース（デスクトップ版）。アカウントから移したプラン・使用量・請求と、ワークスペースの各グループを並べる。 */

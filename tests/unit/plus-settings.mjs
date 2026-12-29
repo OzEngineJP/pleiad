@@ -37,13 +37,14 @@ export default async function (t) {
     const invoked = [];
     let prefs = {};
     let currentStatus = BASE;
-    let mounted;
+    let mounted, refused;
     try {
       const source = createPlusSettings({
         request: async (command, args) => {
           if (command === 'plusStatus') return currentStatus;
           if (command === 'invoke') { invoked.push([args.op, args.args]); return {}; }
           sent.push([command, args]);
+          if (command === refused) throw new Error('ログインを始められませんでした');
           return {};
         },
         getPrefs: () => prefs,
@@ -174,6 +175,14 @@ export default async function (t) {
       t.ok('容量上限でも同期のリセットのボタン・確かめは出さない',
         !byFk(panel, 'syncReset') && !byFk(panel, 'syncResetYes') && panel.textContent.includes('同期の容量の上限に達しました'), panel.textContent);
       t.ok('同期のリセットは送らない', !invoked.some(([op]) => op === 'plus.syncReset'));
+      flushSync(() => source.event({ type: 'plusSyncStatus', status: { state: 'waiting_key', wait: { kind: 'preparing', relogin: true } } }));
+      refused = 'plusLogin';
+      byFk(panel, 'syncRelogin').click();
+      await new Promise(resolve => setImmediate(resolve));
+      t.ok('同期からのログインを始められなかったら、その理由を同じページに出す',
+        panel.querySelector('[role="alert"]')?.textContent === 'ログインを始められませんでした', panel.textContent);
+      refused = undefined;
+      await source.send('plusLogin');
       flushSync(() => root.render(createElement(PlusPageContext.Provider, { value: pageValue },
         createElement(PlusSettings, { source, t: translate, openExternal: url => opened.push(url) }))));
 
