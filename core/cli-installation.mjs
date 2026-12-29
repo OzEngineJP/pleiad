@@ -461,6 +461,12 @@ function countsAsStable(row) {
   return !row.prerelease || row.source === 'codex-app';
 }
 
+export function stableCliVersion(value) {
+  if (typeof value !== 'string') return null;
+  const parsed = parseCliVersion(value);
+  return parsed?.version === value && !parsed.prerelease ? value : null;
+}
+
 function probeFailureState(raw, ok, output, error) {
   if (ok) return 'invalid';
   const object = typeof raw === 'object' && raw ? raw : {};
@@ -606,7 +612,7 @@ export function probeCliExecutable(id, file, { env = process.env, platform = pro
  * 設定画面が出す実行ファイルの状態。自動の選び方（selectCliExecutable）に、
  * 設定で選んだパス・環境変数・手で選んだパスが無いときの自動への退避を重ねる
  */
-export function inspectCliSelection(id, { env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultVersionProbe, node = process.execPath, log = console.error, storeQuery = undefined } = {}) {
+export function inspectCliSelection(id, { env = process.env, platform = process.platform, home = homeOf(env, platform), cacheDir = dataDir({ env }), probeVersion = defaultVersionProbe, node = process.execPath, log = console.error, storeQuery = undefined, publishedVersion = null } = {}) {
   const pick = pickAgentOf(id);
   if (!pick) return { mode: 'auto', selected: null, envCommand: null, missingSelected: false, unreadableSelected: false, automatic: null, effective: null, candidates: [], newerVersion: null, autoReason: 'not-selecting' };
   const selection = selectCliExecutable(id, { env, platform, home, cacheDir, probeVersion, node, log, storeQuery });
@@ -642,7 +648,9 @@ export function inspectCliSelection(id, { env = process.env, platform = process.
   }
   const stableNewest = candidates.filter((row) => row.version && countsAsStable(row))
     .reduce((best, row) => (!best || compareCliVersions(row.version, best) > 0 ? row.version : best), null);
-  const newerVersion = effective?.version && countsAsStable(effective) && stableNewest && compareCliVersions(stableNewest, effective.version) > 0 ? stableNewest : null;
+  const publishedStable = stableCliVersion(publishedVersion);
+  const knownNewest = [stableNewest, publishedStable].reduce((best, version) => (version && (!best || compareCliVersions(version, best) > 0) ? version : best), null);
+  const newerVersion = effective?.version && countsAsStable(effective) && knownNewest && compareCliVersions(knownNewest, effective.version) > 0 ? knownNewest : null;
   return { mode, selected, envCommand, envName: pick.agent.cli.binEnv ?? null, missingSelected, unreadableSelected, automatic, effective, candidates, newerVersion, autoReason: selection.reason };
 }
 
