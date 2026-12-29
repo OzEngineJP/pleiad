@@ -15,6 +15,8 @@ import { open, sleep } from '../lib/ws-client.mjs';
 import { pairDevice, connectDevice } from '../lib/remote-device.mjs';
 import { openAgent, requesterOf } from '../lib/remote-agent-client.mjs';
 import { createAgentPort } from '../../core/remote/agent-port.mjs';
+import { LEDGER, MAX_ACTIVE_CHILDREN } from '../../core/execution-limits.mjs';
+import { AgentLink } from '../../core/remote/agent-link.mjs';
 import { AGENT_LIMITS } from '../../core/remote/agent-protocol.mjs';
 
 export const name = 'remote-agent-hardening';
@@ -42,20 +44,31 @@ export default async function (t) {
   const requester = { sessionId: 's1', mode: { scope: 'workspace', autonomy: 'ask' } };
   const mk = (deps, id = 'dev') => { const port = createAgentPort(deps); const s = new FakeStream(); port.attach(s, { id, name: 'laptop', platform: 'desktop' }); return { port, s }; };
 
+  t.ok('端末ごとの上限は手元の子と同じ最後の歯止め', AGENT_LIMITS.active === MAX_ACTIVE_CHILDREN
+    && LEDGER.MAX_ACTIVE_REMOTE_TASKS?.value === AGENT_LIMITS.active && LEDGER.MAX_ACTIVE_REMOTE_TASKS.lastResort);
+  {
+    const { s } = mk({ limits: { active: 24 }, allowed: () => true, invoke: async () => ({}) });
+    await sleep(5);
+    for (let i = 0; i < 24; i++) s.push({ t: 'req', id: String(i), op: i % 2 ? 'send' : 'delegate', args: {}, requester });
+    await sleep(50);
+    const passed = s.out.filter(m => m.t === 'res' && m.ok).length;
+    t.ok('delegate と send を続けて 24 件送れる', passed === 24, String(passed));
+  }
   // ---- 口だけ: 同時数の予約
   {
     let created = 0;
-    const { s } = mk({ allowed: () => true, activeTasks: () => created, invoke: async () => { await sleep(40); created++; return { task: { taskId: `t${created}` } }; } });
+    const active = 3;
+    const { s } = mk({ limits: { active }, allowed: () => true, activeTasks: () => created, invoke: async () => { await sleep(40); created++; return { task: { taskId: `t${created}` } }; } });
     await sleep(5);
     for (let i = 0; i < 20; i++) s.push({ t: 'req', id: `r${i}`, op: 'delegate', args: {}, requester });
     await sleep(300);
     const ok = s.out.filter(m => m.t === 'res' && m.ok).length, over = s.out.filter(m => m.code === 'TOO_MANY_TASKS').length;
-    t.ok(`同時に 20 件の delegate を投げても、動いている数の上限（${AGENT_LIMITS.active}）を超えて通らない（確かめる前に枠を予約する）`, ok === AGENT_LIMITS.active && over === 20 - AGENT_LIMITS.active, `ok=${ok} over=${over}`);
+    t.ok('同時に 20 件の delegate が来ても確かめる前に枠を予約する', ok === active && over === 20 - active, `ok=${ok} over=${over}`);
   }
   // ---- 口だけ: send の起こし直しも枠を使う（動いているタスクへの send は使わない）
   {
     let wake = true;
-    const { s } = mk({ allowed: () => true, activeTasks: () => AGENT_LIMITS.active, wakes: () => wake, invoke: async () => ({ ok: 1 }) });
+    const { s } = mk({ limits: { active: 1 }, allowed: () => true, activeTasks: () => 1, wakes: () => wake, invoke: async () => ({ ok: 1 }) });
     await sleep(5);
     s.push({ t: 'req', id: 'a', op: 'send', args: { taskId: 'x', message: 'y' }, requester });
     wake = false;
@@ -90,10 +103,16 @@ export default async function (t) {
   {
     const { s } = mk({ allowed: () => true, tasksFor: (_d, ids) => ids.filter(i => i === 'known').map(taskId => ({ taskId })), invoke: async () => ({}) });
     await sleep(5);
-    s.push({ t: 'sync', taskIds: ['known', 'gone1', 'gone2'] });
+    const unknown = Array.from({ length: 120 }, (_, i) => `gone${i}`);
+    const link = new AgentLink({ link: null });
+    const stream = new FakeStream();
+    Object.assign(link, { state: 'ready', allowed: true, stream });
+    link.sync([...unknown, 'known']);
+    t.ok('端末は 101 件目以降も同期する', stream.out[0]?.taskIds.length === unknown.length + 1);
+    s.push({ t: 'sync', taskIds: [...unknown, 'known'] });
     await sleep(50);
     const synced = s.out.find(m => m.t === 'synced');
-    t.ok('sync の答えに、ホストが知らない ID（unknown）が載る', synced?.unknown?.join() === 'gone1,gone2' && s.out.some(m => m.t === 'task' && m.task.taskId === 'known'));
+    t.ok('ホストは 101 件目以降も全件を task か unknown で返す', synced?.unknown?.join() === unknown.join() && s.out.some(m => m.t === 'task' && m.task.taskId === 'known'));
   }
 
   // ---- 口だけ: Chrome の操作待ちの中継（答えの口が code を返したら、決着させずにその code で断る。押し直せる）

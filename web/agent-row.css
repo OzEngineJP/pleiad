@@ -58,7 +58,7 @@
 @media (prefers-reduced-motion:reduce){.arow.flash,.arow.flash .arow-s,.ar2-sub.flash,.ar2-sub.flash .st,.arow .bar.ind>i{animation:none}.arow .st .run svg{animation:none}}
 @media(max-width:520px){
   .arow{padding:8px 6px 8px 10px}
-  .ar2-cmd code{-webkit-mask-image:linear-gradient(90deg,#000 80%,transparent);mask-image:linear-gradient(90deg,#000 80%,transparent)}
+  .ar2-cmd code{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 10px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 10px),transparent)}
 }
 
 /* 「使えるエージェントがありません」の一覧（会話の中・空の会話の中央）。一覧は消えるとき 900ms 待ってから 240ms で薄れる */

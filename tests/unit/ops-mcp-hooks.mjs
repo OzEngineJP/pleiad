@@ -56,6 +56,7 @@ function fakeDeps() {
     context: {
       setSessionMcp: async (id, n, removed) => { calls.push(['setSessionMcp', id, n, removed]); },
       removedMcp: async () => ['srv'],
+      view: async () => ({ defaults: { kinds: { mcp: { value: { owner: 'ply', agents: { off: {}, spread: {} } } } } } }),
     },
     remote: { status: async () => ({ enabled: true, relayUrl: `https://relay.example/?key=${MARKER}`, connection: {}, devices: [], pairing: { requests: [{ id: 'q', code: '123456' }] }, rowsNotice: { destinations: ['relay'] } }) },
     endpoints: { list: async () => ({ endpoints: [{ id: 'e', baseUrl: `https://api.example/v1?key=${MARKER}`, hasKey: true }], defaults: {} }) },

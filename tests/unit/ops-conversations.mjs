@@ -221,6 +221,6 @@ export default async function (t) {
   const { callMcpTool } = await import('../../core/ops/surfaces/mcp.mjs');
   const catalog = registry.describe({ by: 'agent', via: 'mcp' }, 'ja');
   const listed = JSON.parse((await callMcpTool({ catalog, texts: {}, name: 'list_ops', args: { prefix: 'agents.' }, invoke: async () => ({ ok: true, result: {} }) })).text);
-  t.ok('list_ops は prefix で絞れる（agents. は agents.* だけ）。全部を返す呼びは操作が増えても同じ形', listed.ops.length === 5 && listed.ops.every((o) => o.id.startsWith('agents.'))
+  t.ok('list_ops は prefix で絞れる（agents. は agents.* だけ）。全部を返す呼びは操作が増えても同じ形', listed.ops.length === 6 && listed.ops.every((o) => o.id.startsWith('agents.'))
     && JSON.parse((await callMcpTool({ catalog, texts: {}, name: 'list_ops', args: {}, invoke: async () => ({ ok: true, result: {} }) })).text).ops.length === catalog.length);
 }

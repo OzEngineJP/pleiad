@@ -160,10 +160,17 @@ export default async function (t) {
     const localBridge = parentPortRemoteAgent(port);
     port.emit('message', { type: 'remote-agent-hosts', hosts: [{ ...record, ...old, name: 'Lab' }] });
     const local = createRemoteDelegation({ bridge: localBridge, tasks: () => manager, agentT });
-    const delegate = () => local.delegate({ owner: 'parent', args: { host: 'Lab', task: 'check' }, lng: 'ja' });
+    const delegate = (lng = 'ja') => local.delegate({ owner: 'parent', args: { host: 'Lab', task: 'check' }, lng });
     const task = await delegate();
     t.ok('サーバーだけが古い一覧を持つとき、main への確認 1 回で委譲できる',
       task.taskId === id(6) && actions.join() === 'hosts,request' && localBridge.hosts[0].state === 'ready');
+    const request = agent.request;
+    for (const [lng, max, phrase] of [['ja', 8, '子孫'], ['en', 400, 'descendants']]) {
+      agent.request = async () => { throw Object.assign(new Error(`at most ${max} tasks at a time`), { code: 'TOO_MANY_TASKS' }); };
+      const error = await delegate(lng).catch(e => e);
+      t.ok(`ホストの上限を依頼元の言語で伝える（${lng}）`, error.code === 'TOO_MANY_TASKS' && error.message.includes(phrase) && error.message.includes('Lab') && error.message.includes(String(max)), error.message);
+    }
+    agent.request = request;
     agent.status = old;
     port.emit('message', { type: 'remote-agent-state', ...record, ...old });
     actions.length = 0;

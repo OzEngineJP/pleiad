@@ -159,6 +159,9 @@ export default async function (t) {
     const enabled = await save({ ttsModel });
     t.ok('Qwen へ切り替えると既定の声になり代読の声を保つ', enabled.ok && enabled.result.value.ttsVoice === 'ono_anna' && enabled.result.value.supertonicVoice === 'F4');
     t.ok('Qwen に別モデルの声を指定できない', (await save({ ttsVoice: 'M1' })).code === 'INVALID');
+    const cloudVoice = await save({ cloudVoice: 'aiden' });
+    t.ok('クラウドの通話の声は PC の声と別に保存し、Qwen の話者だけを受ける', cloudVoice.ok && cloudVoice.result.value.cloudVoice === 'aiden' &&
+      cloudVoice.result.value.supertonicVoice === 'F4' && (await save({ cloudVoice: 'F1' })).code === 'INVALID');
     supported = false;
     const changed = await save({ language: 'en' });
     t.ok('対応しなくなっても言語を変更できる', changed.ok && changed.result.value.ttsModel === ttsModel);
