@@ -494,10 +494,10 @@ test('the desktop Plus pages separate account (without usage or storage) from wo
   expect(await screen.findByText('person@example.invalid', {}, { timeout: 5000 })).toBeDefined();
   const page = props.outlets.settingsBody.querySelector('#profilePanel') as HTMLElement;
   expect([...page.querySelectorAll('#plusAccount, #plusOperator, #plusThisPc')].map(section => section.id))
-    .toEqual(['plusAccount', 'plusOperator', 'plusThisPc']);
+    .toEqual(['plusAccount', 'plusThisPc', 'plusOperator']);
   // アカウントには請求・ストレージ・組織の行を出さない
   expect([...page.querySelectorAll('[data-plus-entry]')].map(row => (row as HTMLElement).dataset.plusEntry))
-    .toEqual(['operator', 'remote']);
+    .toEqual(['remote', 'operator']);
   const logout = within(page).getByRole('button', { name: 'settings.plus.signOut' });
   fireEvent.click(within(page).getByRole('button', { name: 'settings.nav.remote' }));
   expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['remote'] });

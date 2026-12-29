@@ -376,10 +376,10 @@ export function mountNotificationNavigation(ports) {
     openSettings: openNotificationSettings,
   });
   function openNotificationSettings(page) {
-    // 同期の通知（鍵を待つ PC の承認など）は 設定 › プロフィールを開く（前の版が残した 'plus' の行も同じページへ）
+    // 同期の通知（鍵を待つ PC の承認など）は 設定 › データの保存先を開く（前の版が残した 'plus' の行も同じページへ）
     if (page === 'sync' || page === 'plus') {
       if ($('onboardingDialog').open) $('onboardingDialog').close();
-      void ports.settingsConnection.openSettings('profile');
+      void ports.settingsConnection.openSettings('data');
       return;
     }
     // 接続先のログイン切れの通知（target.settings が 'conn:<backend>:<account>'）: 設定 › 接続先 のその接続先のカードを開く

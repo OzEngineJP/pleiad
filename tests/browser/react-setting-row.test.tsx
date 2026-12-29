@@ -155,3 +155,34 @@ test('locked rows expose their state and do not activate the control', () => {
   fireEvent.click(screen.getByText('使用量の方針'));
   expect(onChange).not.toHaveBeenCalled();
 });
+
+test('a pressable row clicks its first control wherever it is pressed, but not from another control or while disabled', () => {
+  const open = vi.fn(), other = vi.fn();
+  const row = (disabled: boolean) => <SettingRow label="アカウントを管理" description="説明" pressable>
+    <button type="button" aria-label="開く" disabled={disabled} onClick={open} /><button type="button" onClick={other}>別の操作</button>
+  </SettingRow>;
+  const { rerender } = render(row(false));
+  fireEvent.click(screen.getByText('アカウントを管理'));
+  fireEvent.click(screen.getByText('説明'));
+  expect(open).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole('button', { name: '別の操作' }));
+  expect([open.mock.calls.length, other.mock.calls.length]).toEqual([2, 1]);
+  rerender(row(true));
+  fireEvent.click(screen.getByText('説明'));
+  expect(open).toHaveBeenCalledTimes(2);
+});
+
+test('a fold row opens from its name, from the rest of the row and by keyboard name, and its other buttons do not fold it', () => {
+  const onToggle = vi.fn(), remove = vi.fn();
+  render(<SettingRow label="iPhone" description="オンライン" fold={{ open: true, onToggle, title: '詳細' }}>
+    <button type="button" onClick={remove}>外す</button>
+  </SettingRow>);
+  const name = screen.getByRole('button', { name: 'iPhone' });
+  expect([name.getAttribute('aria-expanded'), name.title]).toEqual(['true', '詳細']);
+  fireEvent.click(name);
+  expect(onToggle).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByText('オンライン'));
+  expect(onToggle).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole('button', { name: '外す' }));
+  expect([onToggle.mock.calls.length, remove.mock.calls.length]).toEqual([2, 1]);
+});

@@ -554,7 +554,6 @@
       }
     },
       "plus": {
-        "account": "アカウント",
         "sectionPc": "この PC の接続",
         "organizationBilling": "組織の使用状況と請求",
         "signedOut": "ログインしていません",
@@ -633,36 +632,33 @@
         "rebindYes": "作り直す",
         "hostLimit": "このアカウントの上限に達しています",
         "autoNotice": "委譲先の自動選択に Pleiad Plus を使います",
-        "syncSwitch": "設定と Pleiad の skill を同期する",
-        "syncWhat": "同期するもの",
-        "syncWhatItem": {
-          "settings": "設定（アカウント全体の値。この PC・フォルダーだけの値は除く）",
-          "pleiadSkills": "Pleiad の skill"
-        },
+        "syncSwitch": "設定と Skill を同期する",
+        "syncTitle": "設定の同期",
+        "syncHelp": "アカウントの設定と Pleiad の Skill を Pleiad Plus に保存し、ほかの PC でも使います。この PC やフォルダーだけで変えた値は送りません。",
         "syncOff": "同期を切っています",
         "syncSynced": "同期済み · {{time}}",
         "syncPreparing": "準備しています…",
         "syncPreparingAt": "準備しています · {{time}} に始まります",
         "syncPreparingRelogin": "続けるには、ログインし直してください。",
         "syncing": "同期しています…",
-        "syncQuota": "同期の容量の上限に達しました",
-        "syncQuotaUsage": "{{used}} / {{limit}}",
-        "syncQuotaNote": "新しく変えたものは送られません。",
+        "syncQuota": "同期の容量の上限に達しました（{{used}} / {{limit}}）",
+        "syncQuotaNote": "新しく変えたものは送られません",
         "syncFailed": "同期できませんでした",
-        "syncErrUnavailable": "サーバーにつながりません。しばらくして自動でやり直します。",
-        "syncErrRetry": "しばらくして自動でやり直します。",
-        "syncErrOther": "もう一度お試しください。",
-        "syncErrServer": "サーバーの応答を確かめられないため止めています。Pleiad を起動し直すと、もう一度試します。",
+        "syncLine": "{{title}}。{{detail}}",
+        "syncErrUnavailable": "サーバーにつながりません。しばらくして自動でやり直します",
+        "syncErrRetry": "しばらくして自動でやり直します",
+        "syncErrOther": "もう一度お試しください",
+        "syncErrServer": "サーバーの応答を確かめられないため止めています。Pleiad を起動し直すと、もう一度試します",
         "paused": "Pleiad Plus が一時的に止まっています（再開を待っています）",
-        "syncPausedNote": "再開したら自動で同期します。",
+        "syncPausedNote": "再開したら自動で同期します",
         "syncStopped": "同期は止まっています",
-        "syncStoppedDisabled": "このアカウントでは今は同期を使えません。使えるようになると自動で再開します。",
-        "syncStoppedNotPlus": "Pleiad Plus に戻ると自動で再開します。",
+        "syncStoppedDisabled": "このアカウントでは今は同期を使えません。使えるようになると自動で再開します",
+        "syncStoppedNotPlus": "Pleiad Plus に戻ると自動で再開します",
         "syncNow": "今すぐ同期",
         "syncChangeFailed": "変えられませんでした",
         "syncUnnamedPc": "名前の無い PC",
         "syncUnregistered": "この PC の登録が外れているため、同期を止めています",
-        "syncUnregisteredHint": "登録し直すと、自動で再開します。",
+        "syncUnregisteredHint": "登録し直すと、自動で再開します",
         "syncSharedTo": "{{name}} の同期を許可しました（{{time}}）",
         "syncWaitApproval": "ほかの PC の許可を待っています",
         "syncWaitApprovalHint": "{{names}} で Pleiad を開いてください。",
@@ -683,7 +679,7 @@
         },
         "syncRelogin": "ログインし直す",
         "syncUpdateRequired": "この版の Pleiad では同期を続けられません",
-        "syncUpdateRequiredHint": "Pleiad を新しい版に更新すると、再開します。",
+        "syncUpdateRequiredHint": "Pleiad を新しい版に更新すると、再開します",
         "syncRestarted": "{{name}} で同期が始め直されました",
         "syncRestartedHint": "知らない PC なら押さないでください。",
         "syncAcceptRestart": "{{name}} と同期する",
@@ -704,10 +700,13 @@
         "hostReregistered": "この PC の登録が外れていたので、登録し直しました"
       },
     "remote": {
-      "allow": "この PC への接続を許可",
+      "allow": "接続を許可",
+      "accessNotice": "つないだ端末は、この PC でできることがすべてできます",
       "relays": {
         "title": "中継先",
-        "add": "＋ 中継先を追加",
+        "add": "＋ 追加",
+        "help": "外にいる端末と、この PC をつなぐサーバーです。",
+        "devices": "端末",
         "addTitle": "中継先を追加",
         "plusHint": "Pleiad のアカウントで中継します",
         "plusAdded": "追加済み",
@@ -719,7 +718,7 @@
         "ownConnected": "自分の中継サーバー · 接続中",
         "online": "オンライン",
         "empty": "中継先はまだありません。",
-        "gated": "この PC への接続を許可すると、中継先と端末を使えます",
+        "gated": "オフの間は、下の中継先と端末を使えません",
         "removeRelayTitle": "中継先を外す",
         "removeRelay": "「{{name}}」を外します。登録した端末は取り消しません。",
         "removeRelaySecret": "「{{name}}」を外します。この PC に保存した登録用の秘密も消えます。登録した端末は取り消しません。",
@@ -728,12 +727,11 @@
         "workspaceHost": "ワークスペースのホスト",
         "workspaceLink": "ワークスペース設定",
         "removeRelayEnv": "「{{name}}」は環境変数（PLEIAD_RELAY_URL・PLEIAD_RELAY_SECRET）の値を使っているので、この画面からは外せません。",
-        "orphanTitle": "つながっていない中継の端末",
+        "orphanTitle": "中継先を外した端末",
         "orphanHint": "中継先を外したあとも、登録した端末はここに残ります。使わなくなった端末は外してください。",
+        "orphanState": "つながりません。中継先をもう一度追加すると使えます",
         "openPlusSettings": "設定を開く",
         "manageAccount": "アカウントを管理",
-        "otherTitle": "ほかの PC へ",
-        "otherHint": "この PC から、ほかの PC の Pleiad につなぎます。",
         "detail": "詳細"
       },
       "workspaces": {
@@ -768,7 +766,7 @@
         "plusNeedsUpdate": "Pleiad を更新してください",
         "own": "自分の中継サーバー",
         "reapprove": "もう一度の許可が要る端末",
-        "revoked": "取り消した端末"
+        "revoked": "取り消した端末（{{n}}）"
       },
       "state": {
         "connected": "つながっています · {{where}}",
@@ -809,7 +807,8 @@
         "hideRevoked": "一覧から消す",
         "approvedBy": "許可した端末",
         "revokedAt": "取り消した日",
-        "revokedBy": "取り消した端末"
+        "revokedBy": "取り消した端末",
+        "revokedOn": "{{date}}に取り消し"
       },
       "wizard": {
         "steps": {
@@ -851,9 +850,12 @@
         "detachBody": "{{host}}で始めたチャットとスレッド {{count}} 件も、一覧から消えます。",
         "removeConfirm": "「{{host}}」をこの PC から削除しますか。相手の PC の端末の一覧には残るので、使わなくなったら相手の PC で取り消してください。",
         "removeYes": "削除する",
-        "revoked": "取り消されました",
+        "revoked": "取り消されました。使うには、その PC で追加し直します",
+        "revokedPlus": "取り消されました。使うには、もう一度許可を依頼します",
         "revokedHint": "もう一度つなぐには、相手の PC で新しいコードを作り、「PC を追加」に貼り付けます。",
         "revokedPlusHint": "もう一度つなぐには「もう一度許可を依頼する」を押し、相手の PC に出る確認コードを見比べてから許可してもらいます。",
+        "ask": "許可を依頼",
+        "unpaired": "まだ許可されていません",
         "requestApproval": "もう一度許可を依頼する",
         "agent": {
           "notAllowed": "{{host}} の Pleiad を更新すると使えます"
@@ -4358,7 +4360,7 @@
       "channel": "#{{channel}}",
       "chat": "チャット › {{title}}",
       "remote": "設定 › リモート接続",
-      "sync": "設定 › プロフィール",
+      "sync": "設定 › データの保存先",
       "memory": "設定 › 一般"
     },
     "outcome": {
@@ -6870,7 +6872,7 @@
       "sizeSessions": "会話 {{sessions}}"
     },
     "action": {
-      "change": "変更",
+      "change": "変更…",
       "check": "今すぐ確かめる",
       "checking": "確かめています…",
       "reconnect": "つなぎ直す",
@@ -6902,11 +6904,11 @@
       "planEnds": "契約は {{date}}まで",
       "planEnded": "契約は {{date}}に終わりました",
       "movableUntil": "{{date}}まで移行できます",
-      "keptUntil": "{{date}}まで",
+      "keptUntil": "{{date}} まで残ります",
       "subscribed": "契約中",
       "rebuilt": "サーバーを作り直したとき",
       "rebuiltHint": "新しいサーバーにつなぎ直します",
-      "left": "未移行のデータ",
+      "left": "まだ移していないデータ",
       "botsStopped": "bot 停止中",
       "online": "オンライン",
       "offline": "オフライン · 次に接続したときに追加できます",

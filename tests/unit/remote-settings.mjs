@@ -84,7 +84,7 @@ export default async function (t) {
   t.ok('ホストの行: つながらないときだけ「オフライン」、取り消されたら開けない',
     hostLine({ hostId: 'h1', name: 'desk', state: 'offline' }).sub === 'オフライン' && hostLine({ hostId: 'h1', name: 'desk', state: 'host-offline' }).sub === 'オフライン'
     && hostLine({ hostId: 'h1', name: 'desk', state: 'connected' }).sub === '' && hostLine({ hostId: 'h1', name: 'desk', state: 'closed' }).canOpen
-    && (h => h.revoked && !h.canOpen && h.sub === '取り消されました')(hostLine({ hostId: 'h1', name: 'desk', state: 'revoked' }))
+    && (h => h.revoked && !h.canOpen && h.sub === '取り消されました。使うには、その PC で追加し直します')(hostLine({ hostId: 'h1', name: 'desk', state: 'revoked' }))
     && hostLine({ hostId: 'h1' }).name === 'h1');
   t.ok('Plus のホストの行: 中継が更新を求めたら「Pleiad を更新してください」で開けない',
     (h => !h.canOpen && h.sub === 'この版の Pleiad では公式の中継を使えません。Pleiad を更新してください')(hostLine({ hostId: 'h1', name: 'desk', via: 'plus', state: 'update' })));
@@ -150,8 +150,8 @@ export default async function (t) {
       await panel.refresh();
       const row = id => find(panel.build(), n => n?.dataset?.fk === `host-${id}`);
       const revoked = hostLine(all[0]);
-      t.ok('取り消された Plus の行: 「取り消されました」・開けない・行の押しで承認を頼まない',
-        revoked.revoked && !revoked.canOpen && !revoked.needsApproval && revoked.sub === '取り消されました');
+      t.ok('取り消された Plus の行: もう一度の依頼が要ること・開けない・行の押しで承認を頼まない',
+        revoked.revoked && !revoked.canOpen && !revoked.needsApproval && revoked.sub === '取り消されました。使うには、もう一度許可を依頼します');
       row('h-revoked').onclick();
       await settle();
       t.ok('取り消された Plus の行を押すと詳しい画面が出る（開く・承認は呼ばれない）',
@@ -166,6 +166,15 @@ export default async function (t) {
       row('h-reapprove').onclick();
       await settle();
       t.ok('もう一度の許可が要る Plus の行は承認のみを頼み、別窓は開かない', calls.join(',') === 'admit:h-reapprove', calls.join(','));
+      calls.length = 0;
+      const direct = find(panel.build(), n => n?.dataset?.fk === 'open-h-connected');
+      t.ok('一覧から開けるのは許可済みの PC だけ', Boolean(direct)
+        && !find(panel.build(), n => n?.dataset?.fk === 'open-h-revoked')
+        && !find(panel.build(), n => n?.dataset?.fk === 'open-h-reapprove')
+        && Boolean(find(panel.build(), n => n?.dataset?.fk === 'ask-h-reapprove')));
+      direct.onclick();
+      await settle();
+      t.ok('一覧の「開く」からも同じ PC を開く', calls.join(',') === 'open:h-connected', calls.join(','));
       calls.length = 0;
       row('h-connected').onclick();
       await settle();

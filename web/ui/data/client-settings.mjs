@@ -223,8 +223,8 @@ export function createClientSettings(dependencies) {
     refreshRowsNotice();
     if (!plusBrowser) remoteSettings.refresh();
     if (!plusBrowser) void sharingSettings?.refresh();
-    // Pleiad Plus の状態。WS が開くまでは取れないので、つなぐたびに取り直す（同期の状態は、プロフィールのページを開いているときだけ）
-    void plusSettings.reconnected({ refreshSync: onboarding.isOpen() && frame.settingsPageOpen('profile') }).then(status => {
+    // Pleiad Plus の状態。WS が開くまでは取れないので、つなぐたびに取り直す（同期の状態は、データの保存先のページを開いているときだけ）
+    void plusSettings.reconnected({ refreshSync: onboarding.isOpen() && frame.settingsPageOpen('data') }).then(status => {
       if (status) sessionTodo.onEvent({ type: 'plusStatus', status });
       paintSideFoot();
     });

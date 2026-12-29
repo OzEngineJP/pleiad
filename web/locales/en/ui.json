@@ -557,7 +557,6 @@
       }
     },
       "plus": {
-        "account": "Account",
         "sectionPc": "This PC's connection",
         "organizationBilling": "Organization usage and billing",
         "signedOut": "Not signed in",
@@ -637,36 +636,33 @@
         "rebindYes": "Rebuild",
         "hostLimit": "This account has reached its limit",
         "autoNotice": "Pleiad Plus will be used for automatic delegation",
-        "syncSwitch": "Sync settings and Pleiad skills",
-        "syncWhat": "What's synced",
-        "syncWhatItem": {
-          "settings": "Settings (account-wide values; values set only for this PC or a folder stay here)",
-          "pleiadSkills": "Pleiad skills"
-        },
+        "syncSwitch": "Sync settings and skills",
+        "syncTitle": "Settings sync",
+        "syncHelp": "Save account settings and Pleiad skills to Pleiad Plus for use on other PCs. Settings specific to this PC or folder stay here.",
         "syncOff": "Sync is off",
         "syncSynced": "Synced · {{time}}",
         "syncPreparing": "Getting ready…",
         "syncPreparingAt": "Getting ready · starts {{time}}",
         "syncPreparingRelogin": "Sign in again to continue.",
         "syncing": "Syncing…",
-        "syncQuota": "Sync storage is full",
-        "syncQuotaUsage": "{{used}} / {{limit}}",
-        "syncQuotaNote": "New changes won't be sent.",
+        "syncQuota": "Sync storage is full ({{used}} / {{limit}})",
+        "syncQuotaNote": "New changes won't be sent",
         "syncFailed": "Couldn't sync",
-        "syncErrUnavailable": "Can't reach the server. It will retry automatically.",
-        "syncErrRetry": "It will retry automatically.",
-        "syncErrOther": "Please try again.",
-        "syncErrServer": "Sync is paused because the server's answer couldn't be checked. Restart Pleiad to try again.",
+        "syncLine": "{{title}}. {{detail}}",
+        "syncErrUnavailable": "Can't reach the server. It will retry automatically",
+        "syncErrRetry": "It will retry automatically",
+        "syncErrOther": "Please try again",
+        "syncErrServer": "Sync is paused because the server's answer couldn't be checked. Restart Pleiad to try again",
         "paused": "Pleiad Plus is paused for now (waiting for it to resume)",
-        "syncPausedNote": "Sync resumes on its own when it's back.",
+        "syncPausedNote": "Sync resumes on its own when it's back",
         "syncStopped": "Sync is paused",
-        "syncStoppedDisabled": "Sync isn't available for this account right now. It will resume automatically once it is.",
-        "syncStoppedNotPlus": "It will resume automatically when you're back on Pleiad Plus.",
+        "syncStoppedDisabled": "Sync isn't available for this account right now. It will resume automatically once it is",
+        "syncStoppedNotPlus": "It will resume automatically when you're back on Pleiad Plus",
         "syncNow": "Sync now",
         "syncChangeFailed": "Couldn't change",
         "syncUnnamedPc": "an unnamed PC",
         "syncUnregistered": "Sync is paused because this PC is no longer registered",
-        "syncUnregisteredHint": "It will resume automatically once this PC is registered again.",
+        "syncUnregisteredHint": "It will resume automatically once this PC is registered again",
         "syncSharedTo": "Allowed {{name}} to sync ({{time}})",
         "syncWaitApproval": "Waiting for another PC to allow sync",
         "syncWaitApprovalHint": "Open Pleiad on {{names}}.",
@@ -687,7 +683,7 @@
         },
         "syncRelogin": "Sign in again",
         "syncUpdateRequired": "This version of Pleiad can't continue syncing",
-        "syncUpdateRequiredHint": "Update Pleiad to resume.",
+        "syncUpdateRequiredHint": "Update Pleiad to resume",
         "syncRestarted": "Sync was started over on {{name}}",
         "syncRestartedHint": "If you don't know this PC, don't press this.",
         "syncAcceptRestart": "Sync with {{name}}",
@@ -708,10 +704,13 @@
         "hostReregistered": "This PC had been removed from the account, so it was registered again"
       },
     "remote": {
-      "allow": "Allow connections to this PC",
+      "allow": "Allow connections",
+      "accessNotice": "Connected devices can do everything you can do on this PC.",
       "relays": {
         "title": "Relays",
-        "add": "+ Add a relay",
+        "add": "+ Add",
+        "help": "These servers connect remote devices to this PC.",
+        "devices": "Devices",
         "addTitle": "Add a relay",
         "plusHint": "Relays through your Pleiad account",
         "plusAdded": "Added",
@@ -723,7 +722,7 @@
         "ownConnected": "Your own relay server · Connected",
         "online": "Online",
         "empty": "No relays yet.",
-        "gated": "Allow connections to this PC to use relays and devices",
+        "gated": "Relays and devices below are unavailable while connections are off.",
         "removeRelayTitle": "Remove relay",
         "removeRelay": "This removes \"{{name}}\". Registered devices are not revoked.",
         "removeRelaySecret": "This removes \"{{name}}\". The enrollment secret saved on this PC is also deleted. Registered devices are not revoked.",
@@ -732,12 +731,11 @@
         "workspaceHost": "Workspace host",
         "workspaceLink": "Workspace settings",
         "removeRelayEnv": "\"{{name}}\" uses environment variables (PLEIAD_RELAY_URL and PLEIAD_RELAY_SECRET), so it cannot be removed here.",
-        "orphanTitle": "Devices on relays that are not connected",
+        "orphanTitle": "Devices with a removed relay",
         "orphanHint": "Registered devices stay here after you remove a relay. Detach the ones you no longer use.",
+        "orphanState": "Can't connect. Add the relay again to use it",
         "openPlusSettings": "Open settings",
         "manageAccount": "Manage account",
-        "otherTitle": "To other PCs",
-        "otherHint": "Connect from this PC to Pleiad on other PCs.",
         "detail": "Details"
       },
       "workspaces": {
@@ -772,7 +770,7 @@
         "plusNeedsUpdate": "Please update Pleiad",
         "own": "Your own relay server",
         "reapprove": "Devices that need approval again",
-        "revoked": "Revoked devices"
+        "revoked": "Revoked devices ({{n}})"
       },
       "state": {
         "connected": "Connected · {{where}}",
@@ -813,7 +811,8 @@
         "hideRevoked": "Remove from list",
         "approvedBy": "Allowed by",
         "revokedAt": "Revoked",
-        "revokedBy": "Revoked by"
+        "revokedBy": "Revoked by",
+        "revokedOn": "Revoked {{date}}"
       },
       "wizard": {
         "steps": {
@@ -855,9 +854,12 @@
         "detachBody": "Chats and threads started on {{host}} ({{count}}) will also disappear from the list.",
         "removeConfirm": "Delete \"{{host}}\" from this PC? It stays in the other PC's device list, so revoke it there when you no longer use it.",
         "removeYes": "Delete",
-        "revoked": "Revoked",
+        "revoked": "Revoked. To use it, add it again from that PC",
+        "revokedPlus": "Revoked. To use it, ask for approval again",
         "revokedHint": "To connect again, create a new code on the other PC and paste it under \"Add PC\".",
         "revokedPlusHint": "To connect again, press \"Ask for approval again\" and check the code shown on the other PC before it approves.",
+        "ask": "Ask for approval",
+        "unpaired": "Not yet approved",
         "requestApproval": "Ask for approval again",
         "agent": {
           "notAllowed": "Works once {{host}}'s Pleiad is updated"
@@ -4467,7 +4469,7 @@
       "channel": "#{{channel}}",
       "chat": "Chats › {{title}}",
       "remote": "Settings › Remote access",
-      "sync": "Settings › Profile",
+      "sync": "Settings › Data location",
       "memory": "Settings › General"
     },
     "outcome": {
@@ -7003,7 +7005,7 @@
       "sizeSessions": "Conversations {{sessions}}"
     },
     "action": {
-      "change": "Change",
+      "change": "Change…",
       "check": "Check now",
       "checking": "Checking…",
       "reconnect": "Reconnect",
@@ -7035,7 +7037,7 @@
       "planEnds": "Subscription ends {{date}}",
       "planEnded": "Subscription ended {{date}}",
       "movableUntil": "Can be moved until {{date}}",
-      "keptUntil": "Until {{date}}",
+      "keptUntil": "Kept until {{date}}",
       "subscribed": "Subscribed",
       "rebuilt": "If you rebuilt the server",
       "rebuiltHint": "Connect to the new server instead.",

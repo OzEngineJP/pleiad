@@ -4,7 +4,7 @@ import { useShows } from './useShows';
 import './patterns.css';
 
 /** 設定のページの節。小見出し・？・右端の操作を並べ、その下に行（SettingRow など）を置く */
-export function SettingSection({ item, title, help, actions, className, children }: {
+export function SettingSection({ item, title, help, actions, sub = false, className, children }: {
   /** 設定の検索の一覧に載せない節（見出しがデータで決まる節）。見た目は変わらない */
   unlisted?: boolean;
   /** 出す条件（web/setting-shows.mjs の名前）。出ない画面・ホストでは節ごと描かない */
@@ -14,14 +14,17 @@ export function SettingSection({ item, title, help, actions, className, children
   help?: string;
   /** 見出しの右端の操作（「追加」「取り直す」など） */
   actions?: ReactNode;
+  /** 節の中の小さな節（見出しは同じ字のまま字下げする） */
+  sub?: boolean;
   className?: string;
   children?: ReactNode;
 }) {
   const shows = useShows();
   if (item && !shows(item)) return null;
-  return <section className={className ? `setting-section ${className}` : 'setting-section'}>
+  const Heading = sub ? 'h5' : 'h4';
+  return <section className={`setting-section${sub ? ' setting-section-sub' : ''}${className ? ` ${className}` : ''}`}>
     {title && <div className="setting-section-head">
-      <h4 data-setting-label={title}>{title}</h4>
+      <Heading data-setting-label={title}>{title}</Heading>
       {help && <HelpTip name={title} text={help} />}
       {actions && <div className="setting-section-actions">{actions}</div>}
     </div>}
