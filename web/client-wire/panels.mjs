@@ -78,6 +78,8 @@ export function wirePanels() {
     fetchForSession: app.fetchHost,
     currentHostId: () => app.hostRouter?.currentHostId ?? ownHostIdOrNull(),
     hostOfSession: id => hostOfSessionOrNull(session => app.hostRouter.hostOfSession(session), id),
+    // ほかのホストで開いている会話の行（入力欄がそのホストの sessions.get から読んだ行。ここでは読まない）
+    remoteSession: id => { const host = app.hostRouter?.knownHostOfSession(id); return host ? app.openRemote?.peek(id, host) ?? null : null; },
     get remoteSettings() { return app.remoteSettings; },
     get deviceSettings() { return app.deviceSettings; },
     get browserSettings() { return app.browserSettings; }, syncAttachButton: app.syncAttachButton, renderAttached: app.renderAttached,

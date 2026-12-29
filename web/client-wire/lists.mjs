@@ -6,7 +6,7 @@ import { createHistoryTitle } from '../history/title.mjs';
 import { createHistoryBranches } from '../history/branches.mjs';
 import { openChangeLog } from '../generated/react.mjs';
 import { mountNotificationNavigation } from '../notifications.mjs';
-import { createClientSessionList, createListRowsEnsure, localListKeep } from '../session-list-sync.mjs';
+import { createClientSessionList, createListRowsEnsure, localListKeep, sessionPageSize } from '../session-list-sync.mjs';
 import { mountSidebarWrites } from '../sidebar-writes.mjs';
 import { createRowConnectionMenu } from '../sidebar-menus.mjs';
 import { createConversationBootTitle } from '../conversation-startup.mjs';
@@ -116,7 +116,7 @@ export function wireLists() {
   app.clientSessionList = createClientSessionList({
     listWindow: {
       active: () => !app.listVisible?.(),
-      pageSize: () => Math.max(1, Math.ceil((app.$('groups')?.clientHeight || innerHeight * 0.75) / 54) + 2),
+      pageSize: sessionPageSize,
       keep: () => localListKeep([
         app.state.current,
         { id: app.initialNativeAddress?.sessionId, hostId: app.initialNativeAddress?.hostId ?? null },

@@ -19,7 +19,7 @@ import { t } from '../../i18n.mjs';
 import { keepsSourceSession } from '../../workspace-hosts.mjs';
 import { fitChangesToHost, fitChoiceToHost, newConversationCwd } from '../../host-agents.mjs';
 import { streamSkills } from './skill-stream.mjs';
-import { hostOrOwn, hostOrOwnOrNull, isNoHost, isOwnHost, ownHostIdOrNull } from '../../host-ref.mjs';
+import { hostIdOf, hostOrOwn, hostOrOwnOrNull, isNoHost, isOwnHost, ownHostIdOrNull } from '../../host-ref.mjs';
 
 const timeout = { timeoutMs: 15_000 };
 const receiptStorageKey = 'pleiad-message-receipts';
@@ -94,7 +94,8 @@ export function createConversationRequests(request) {
     runShell: args => request('runShell', args),
     backends: () => request('backends'),
     // 入力欄の「/」の候補。読めたものから順に届く（イテレーター。web/slash-skills.mjs が受ける）
-    slashSkills: (cwd, backend, options) => streamSkills(request, { cwd, backend, current: options?.current }),
+    // 候補は、書いている会話（新しい会話なら作成先）のホストに聞く。分からなければ手元へ聞かずに失敗する
+    slashSkills: (cwd, backend, options) => streamSkills(request, { cwd, backend, hostId: hostIdOf(options?.hostId, 'slashSkills'), current: options?.current }),
     // turn = 止めるつもりのターンの印。今走っているターンが違えばサーバーは止めない（確かめの間の入れ替わり）。省くと今のターンを止める
     abort: (sessionId, turn) => request('abort', turn ? { sessionId, turn } : { sessionId }),
     draftReview: args => request('newSession', args),

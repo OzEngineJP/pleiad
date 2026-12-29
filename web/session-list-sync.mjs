@@ -214,6 +214,11 @@ export const EXTERNAL_PAGE = 20;
 /** 一覧が見えていない間に頼む、先頭の件数（このほかに未読・今の会話・その親子が入る。core/session-list-window.mjs） */
 export const LIST_WINDOW = 30;
 
+// 脇の一覧とチャンネル設定の「最近」で同じ先頭ページを読む。
+export function sessionPageSize() {
+  return Math.max(1, Math.ceil((document.getElementById('groups')?.clientHeight || innerHeight * 0.75) / 54) + 2);
+}
+
 /**
  * 一覧を閉じている間（小さい一覧）も、画面に出している会話（開いたスレッド・DM の会話、通知で開く会話、承認待ちの札の会話など）の行を手元に置く。
  * ids を keep に足し（remember。次の小さい一覧からも入る）、手元にまだ行が無い id があれば一覧を頼み直す。
@@ -432,6 +437,7 @@ export function mountSessionSidebar(ports) {
   });
   const syncStores = () => { void otherRows.sync(); void screenItems()?.sync(); void carryNotice(); };
   const channelActions = createChannelActions(requestHost, {
+    pageSize: sessionPageSize,
     zoneFor: (id, localZone) => isOtherHost(id)
       ? ports.hostConnections.hostConnection(id).ready?.hostTimeZone ?? null : localZone,
   });

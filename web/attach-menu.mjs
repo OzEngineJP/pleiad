@@ -9,6 +9,8 @@
 //   「ホストから <ホスト名>」: ファイルを選ぶ… → 同じ面がホストのファイルの一覧に替わる。場所のパンくず・このフォルダーでの絞り込み・
 //     フォルダー（押すと入る）とファイル（✓ で複数選択）。「添付する」でホストのパスのまま添付に積む（送らない。
 //     ファイルプレビューの「会話で使う」と同じ仕組み）。件数の上限は無い
+//     ホストは、書いている会話（新しい会話なら作成先）のホスト。見出し・一覧・添付を同じホストに揃え、替わったら選択を捨てる
+import { noHost } from './host-ref.mjs';
 import { t } from './i18n.mjs';
 import { el, relTime } from './dom.mjs';
 import { panel, skeleton } from './composer-controls.mjs';
@@ -32,13 +34,14 @@ const NEXT = 'M9 6l6 6-6 6';
  * @param {() => void} o.pickFiles この端末のファイルを選ぶ（今までのクリップの動き）
  * @param {() => Array<{value:string,time?:number}>} o.recent 最近の作業フォルダー（送り先の候補）
  * @param {(command: string, args?: object) => Promise<any>} o.cmd
- * @param {() => string} o.hostName 見出しに出すホストの名前
+ * @param {() => string | null | undefined} o.hostId 書いている会話（新しい会話なら作成先）のホスト。分からなければ一覧を開けない
+ * @param {(hostId: string | null) => string | undefined} o.hostName 見出しに出すそのホストの名前
  * @param {() => string} o.startDir ホストのファイルを最初に開くフォルダー（作業ディレクトリ。空ならホーム）
  * @param {(files: Array<{path:string,name:string}>) => void} o.attachHost ホストのパスのまま添付に積む
  * @param {string} [o.id] 面の id（入力欄ごとに違える）
  * @param {Element|null} [o.anchor] 面をこの要素の前に置く（省けば Chats の入力欄の作業ディレクトリの面の前）
  */
-export function setupAttachMenu({ button, sources, upload = null, pickFiles, recent = () => [], cmd, listFiles = createAttachmentOperations(cmd).listFiles, hostName = () => '', startDir = () => '', attachHost, id = 'attachPop', anchor = document.getElementById('cwdPop') }) {
+export function setupAttachMenu({ button, sources, upload = null, pickFiles, recent = () => [], cmd, listFiles = createAttachmentOperations(cmd).listFiles, hostId = () => null, hostName = () => '', startDir = () => '', attachHost, id = 'attachPop', anchor = document.getElementById('cwdPop') }) {
   const pop = el('div', 'pop cpop fu-pop at-pop');
   pop.id = id;
   hide(pop); // まだ文書に付いていないので、動かさずにその場で隠すだけ
@@ -51,7 +54,18 @@ export function setupAttachMenu({ button, sources, upload = null, pickFiles, rec
   let view = 'menu';    // menu | upload | host
   let box = null;
   // ホストのファイルの面の状態。面を閉じても、同じ会話の間は開いていた場所と選んだものを覚えておく
-  const host = { dir: null, listing: null, selected: new Map(), filter: '', error: '', seq: 0, busy: false };
+  // at は、下の場所・一覧・選んだものがどのホストのものか
+  const host = { at: null, dir: null, listing: null, selected: new Map(), filter: '', error: '', seq: 0, busy: false };
+  const target = () => hostId() || null;
+  function forget() { host.seq++; host.busy = false; host.selected.clear(); host.dir = null; host.listing = null; host.filter = ''; host.error = ''; }
+  /** 書いている会話のホストが替わっていれば、前のホストで開いた場所・一覧・選んだものを捨てて真を返す */
+  function follow() {
+    const at = target();
+    if (at === host.at) return false;
+    forget();
+    host.at = at;
+    return true;
+  }
 
   // 開く前に何を出すか決める（面の click より先に登録する）。送っている途中なら進み具合
   button.addEventListener('click', () => { if (!self.open) view = upload?.busy ? 'upload' : 'menu'; });
@@ -86,7 +100,7 @@ export function setupAttachMenu({ button, sources, upload = null, pickFiles, rec
     const list = el('div', 'fu-menu at-menu');
     const device = el('div', 'chead', t('chat.attach.source.device'));
     const hostHead = el('div', 'chead');
-    const name = hostName();
+    const name = hostName(target());
     hostHead.append(t('chat.attach.source.host'), ...(name ? [' ', el('span', 'at-host', name)] : []));
     list.append(
       device,
@@ -103,6 +117,7 @@ export function setupAttachMenu({ button, sources, upload = null, pickFiles, rec
       }, 'folder')] : []),
       hostHead,
       action([FOLDER], t('chat.attach.source.hostFiles'), () => {
+        follow();
         view = 'host';
         render();
         self.place();
@@ -119,7 +134,10 @@ export function setupAttachMenu({ button, sources, upload = null, pickFiles, rec
     host.busy = true;
     if (view === 'host' && self.open) paintBusy();
     let r;
-    try { r = await listFiles(dir); }
+    try {
+      if (!host.at) throw noHost('listDirs');
+      r = await listFiles(dir, host.at);
+    }
     catch (e) {
       if (seq !== host.seq) return;
       host.busy = false;
@@ -130,6 +148,7 @@ export function setupAttachMenu({ button, sources, upload = null, pickFiles, rec
       return;
     }
     if (seq !== host.seq) return;
+    if (follow()) { self.hide(false); return; }
     host.busy = false;
     host.error = '';
     host.dir = r.path;
@@ -213,6 +232,8 @@ export function setupAttachMenu({ button, sources, upload = null, pickFiles, rec
     go.onclick = () => {
       const files = [...host.selected.values()].map((f) => ({ path: f.path, name: f.name, size: f.size }));
       if (!files.length) return;
+      // 選んでいる間に会話が替わっていれば、別のホストのパスになるので積まない
+      if (follow()) { self.hide(false); return; }
       host.selected.clear();
       self.hide(false);
       attachHost(files);
@@ -276,7 +297,7 @@ export function setupAttachMenu({ button, sources, upload = null, pickFiles, rec
       pop.focus();
     },
     /** 会話を替えたら、ホストのファイルの面で選んでいたものは捨てる（場所は作業ディレクトリから開き直す） */
-    reset() { host.seq++; host.busy = false; host.selected.clear(); host.dir = null; host.listing = null; host.filter = ''; host.error = ''; },
+    reset() { forget(); host.at = null; },
     destroy() { host.seq++; self.hide(false); pop.remove(); },
     panel: self,
   };

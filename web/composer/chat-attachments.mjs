@@ -4,7 +4,6 @@ import { t, lang as uiLang } from '../i18n.mjs';
 import { attachSources } from '../composer-layout.mjs';
 import { normalizeAttachmentPath } from '../timeline.mjs';
 import { setupAttachMenu } from '../attach-menu.mjs';
-import { remoteHostDisplay } from '../remote-shell.mjs';
 import { wireImageZoom } from '../image-zoom.mjs';
 import { hostOrOwn } from '../host-ref.mjs';
 
@@ -103,7 +102,9 @@ export function createChatAttachments(ports) {
     // 「ファイル…」は隠した file input。選んだものはドロップ・貼り付けと同じ列に入る。フォルダーを送るのはリモートの窓だけ
     ports.attachMenu = setupAttachMenu({
       button: ports.$("attach"), sources: () => currentAttachSources() ?? { folder: false }, upload: folderUpload, pickFiles: () => ports.$("fileIn").click(), recent: ports.cwdOptions, listFiles: ports.conversationRequests.attachments.listFiles,
-      hostName: () => remoteHostDisplay(remoteBridge(window), ports.runtime.hostCaps?.hostName),
+      // 「ホストから」は、書いている会話（新しい会話なら作成先）のホスト
+      hostId: () => ports.mainHostId?.(),
+      hostName: (hostId) => ports.hostNameOf?.(hostId),
       startDir: () => ports.cwd.trim(),
       attachHost: (files) => { if (attachHostFiles(files)) ports.$("prompt").focus(); },
     });
