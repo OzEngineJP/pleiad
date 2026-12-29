@@ -3,19 +3,26 @@
 //   - 渡す場所の中の会話は、pleiad_shell の環境変数として受け取る。外の会話には渡らない
 //   - モデルへ足す指示は名前・種類・メモだけで、値は無い。画面・開き直した履歴には、表示した値が伏せて出る
 //   - 会話の途中で外した項目は、次のコマンドから渡らない
+//   - ホストを止めた後の読み取り（core/stopped-read）も、起きている時と同じ伏せ方で同じ会話を返す
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { cloudModel, startPleiadAgentFixture } from '../lib/pleiad-agent-fixture.mjs';
 import { hostShell, SHELL_CWD_ENV, SHELL_VAR_PREFIX } from '../../core/host-shell.mjs';
 import { startServer } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
+import { createStoppedReader } from '../../core/stopped-read/reader.mjs';
 
 export const name = 'server-pleiad-agent-secrets';
 export const title = 'クラウドの Pleiad Agent の会話に秘密情報と変数を渡す: 渡す場所・名前だけの指示・画面と履歴で伏せる';
 
 const TOKEN = 'fixture-token-' + 'q'.repeat(24);
 const OTHER = 'fixture-other-' + 'w'.repeat(24);
+
+// 発言の本文とツールの呼び出し（起きている時と止まっている時で、行のほかの欄の持ち方は違う）
+const said = messages => messages.map(m => ({ role: m.role, text: m.text ?? '',
+  tools: (m.toolCalls ?? []).map(c => ({ name: c.name, input: c.input, result: c.result })) }));
 
 export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ply-agent-secrets-')));
@@ -85,6 +92,25 @@ process.exit(spawnSync(${JSON.stringify(shell.file)}, process.argv.slice(2), { s
     const after = await print(repo, inside.sessionId);
     t.ok('渡す場所から外した値は、同じ会話でも次のコマンドから渡らない', after.toolResult.includes('t=[] n=[development]'), after.toolResult || server.tail());
     t.ok('画面へ送った全部の通信に、秘密の値は無い', !raw.some(m => m.includes(TOKEN) || m.includes(OTHER)));
+
+    // 同じ会話を、起きているうちに読んでから、ホストを止めて読み直す
+    const sessions = [inside.sessionId, outside.sessionId];
+    const live = [];
+    for (const sessionId of sessions) live.push(said((await client.cmd('loadSession', { sessionId })).messages));
+    client.close(); client = null;
+    await server.kill(); server = null;
+    const dataDir = path.join(scratch, 'data');
+    const reader = createStoppedReader({ dataDir, agentDir: path.join(dataDir, 'pleiad-agent'), scratchDir: scratch });
+    try {
+      for (const [i, sessionId] of sessions.entries()) {
+        const answer = await reader.handle({ uid: 'u', owner: true, workspaceId: null, command: 'loadSession', args: { sessionId } });
+        const text = JSON.stringify(answer);
+        const stopped = said(answer.result?.messages ?? []);
+        t.ok(`止まっている時も、起きている時と同じ伏せ方で返す（${i ? '外' : '中'}の会話）`,
+          isDeepStrictEqual(stopped, live[i]) && JSON.stringify(stopped).includes('***') && !text.includes(TOKEN) && !text.includes(OTHER),
+          `${JSON.stringify(live[i]).slice(0, 1200)}\n${text.slice(0, 1200)}`);
+      }
+    } finally { await reader.close(); }
   } finally {
     client?.close();
     await server?.kill();

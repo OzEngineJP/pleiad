@@ -20,6 +20,8 @@ import { headingEntries } from '../place/kinds/heading.mjs';
 import { THIS_HOST_FILE, thisHostIn } from '../place/this-host.mjs';
 import { stoppedDbs } from './open-db.mjs';
 import { openStoppedPlaces } from './places.mjs';
+import { createSecretMasker } from '../secret-mask.mjs';
+import { maskAnswer, stoppedSecretMasker } from './secret-mask.mjs';
 import {
   READ_FILE_CAP, READ_INDEX_CAP,
   ReadTooLargeError, UnsafePathError,
@@ -149,6 +151,9 @@ export function createStoppedReader({
   const allowedOps = allowedStoppedOps(opRegistry);
   const enablement = { requireEnabled: async () => {}, load: async () => ({ enabled: true }) };
   let activeOwnerUid = null;
+  // 今の要求の伏せ字（直列なので 1 つ）。本文を切り詰める前にも使う
+  let masker = null;
+  const hide = value => masker.deep(value);
   let state = null;
   let closed = false;
   let queue = Promise.resolve();
@@ -365,7 +370,7 @@ export function createStoppedReader({
       return sanitizeChannelRow(result);
     }
     if (opId === 'channels.read' && result && Array.isArray(result.posts)) {
-      return { posts: result.posts.map(sanitizePost), summaries: result.summaries, nextBefore: result.nextBefore };
+      return { posts: result.posts.map(post => sanitizePost(hide(post))), summaries: result.summaries, nextBefore: result.nextBefore };
     }
     if (opId === 'channels.people') {
       return sanitizePeopleAnswer(result, { includeRoster: true });
@@ -478,6 +483,7 @@ export function createStoppedReader({
       sessionId,
       limit,
       before,
+      hide,
     });
   }
 
@@ -509,9 +515,10 @@ export function createStoppedReader({
     }
     const page = paged(shown, limit, before);
     const ids = page.rows.map(post => post.id);
-    const summaries = threadId === null ? summariesOf(ids.flatMap(id => replies.get(id) ?? []), ids) : {};
+    // 要約は最後の返事の 1 行を抜き出して切るので、先に伏せる
+    const summaries = threadId === null ? summariesOf(hide(ids.flatMap(id => replies.get(id) ?? [])), ids) : {};
     if (root) page.rows.unshift(root);
-    return { state: 'ready', posts: page.rows.map(sanitizePost), summaries, total: page.total, nextBefore: page.nextBefore };
+    return { state: 'ready', posts: page.rows.map(post => sanitizePost(hide(post))), summaries, total: page.total, nextBefore: page.nextBefore };
   }
 
   async function handlePeople(st, who, request) {
@@ -647,11 +654,24 @@ export function createStoppedReader({
     }
   }
 
+  /**
+   * 答えの出口はここ 1 つ。伏せる値を読めない・台帳が壊れている時は、中身のある答え（ready）を返さない。
+   * 断りの答え（置き場が危ない・許さない要求など）は、中身が無いのでそのまま返す
+   */
+  async function answer(request) {
+    let readable = true;
+    try { masker = await stoppedSecretMasker(dataDir); }
+    catch { masker = createSecretMasker(); readable = false; }
+    const result = await dispatch(request);
+    if (!readable) return result.state === 'ready' ? { state: 'unavailable', reason: 'secrets_unreadable' } : result;
+    return maskAnswer(masker, result);
+  }
+
   return {
     allowedOps: () => new Set(allowedOps),
     /** 1 件の要求（4 種・op・command）を処理する（直列実行で activeOwnerUid が混ざらない） */
     handle(request) {
-      const run = queue.then(() => dispatch(request), () => dispatch(request));
+      const run = queue.then(() => answer(request), () => answer(request));
       queue = run.then(() => {}, () => {});
       return run;
     },
