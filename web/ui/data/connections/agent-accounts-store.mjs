@@ -1,5 +1,6 @@
 // Claude 以外の公式アカウントの管理の面の状態（DOM に触らない。旧 web/agent-accounts.mjs の setupAgentAccounts と同じ動き）。表示は web/ui/agents/AgentAccountsPanel.tsx。
-// createAgentAccountsStore({ cmd | request, requests?, labelOf?, onChange?, isDefault?, makeDefault?, openSettings? })
+// createAgentAccountsStore({ cmd | request, requests?, labelOf?, onChange?, isDefault?, makeDefault?, openSettings?, away? })
+//   away: 命令の送り先が、この画面の PC と別のホスト。そのホストではブラウザーを開かせない。
 //   request(name, { op, args }): 'invoke' で accounts.<list|create|rename|remove|login|cancel> を送る。requests は一覧の取得の共有（無ければ自前）。
 //   onChange(backend): 一覧が変わった（ログイン済み・追加・名前・削除）。isDefault(backend, id) / makeDefault(backend, id): 新しい会話の既定。
 // 親が呼ぶ API: open(id, { focus? }) / close() / load(id, force?) / list(id) / invalidate(backend?) / authEvent(ev) / add() / repaint() /
@@ -10,7 +11,7 @@ import { t } from '../../../i18n.mjs';
 import { createAccountRequestCache } from '../../../account-utils.mjs';
 import { emitter, desktop, openPopup, closePopup } from './store-kit.mjs';
 
-export function createAgentAccountsStore({ cmd, request = cmd, requests, labelOf = id => id, onChange = () => {}, isDefault = () => false, makeDefault = null, openSettings = () => {} } = {}) {
+export function createAgentAccountsStore({ cmd, request = cmd, requests, labelOf = id => id, away = false, onChange = () => {}, isDefault = () => false, makeDefault = null, openSettings = () => {} } = {}) {
   const accountCmd = (operation, args) => request('invoke', { op: `accounts.${operation}`, args });
   const events = emitter();
   const lists = requests ?? createAccountRequestCache({ read: async id => (await accountCmd('list', { backend: id })).accounts ?? [] });
@@ -51,7 +52,7 @@ export function createAgentAccountsStore({ cmd, request = cmd, requests, labelOf
       if (state.flow !== record || !state.openAgent || state.backend !== attempt.backend) { closePopup(record); return; }
       record.started = true; running = record;
       // 発行は直列の中、長いログインそのものは外で待つ
-      record.result = accountCmd('login', { id: attempt.accountId, open: desktop(), attempt: attempt.loginId });
+      record.result = accountCmd('login', { id: attempt.accountId, open: !away && desktop(), attempt: attempt.loginId });
       void record.result.then(async r => {
         record.settled = true; if (running === record) running = null; closePopup(record);
         if (state.flow === record) { record.phase = 'done'; record.label = r?.label ?? ''; notify(); }

@@ -10,6 +10,7 @@ import { AgentAccountsPanel } from './AgentAccountsPanel';
 import { CompatEndpointsPanel } from './CompatEndpointsPanel';
 import { KIND, KIND_LABEL, PRESETS } from '../../compat-presets.mjs';
 import { useShows } from '../patterns/useShows';
+import { accountLoginShown } from '../../setting-shows.mjs';
 import type { Translate } from '../frame/types';
 
 type Backend = { id: string; label: string; capabilities?: Record<string, any>; [key: string]: any };
@@ -138,8 +139,8 @@ export function ConnectionPanels({ b, st, accounts, endpoints, source, t }: {
   const { claudeAccounts, agentAccounts, compatEndpoints } = source.stores;
   useStore(claudeAccounts); useStore(agentAccounts); useStore(compatEndpoints);
   const kind = b.capabilities?.accounts;
-  // アカウントのログインも、CLI のログインと同じく相手の前でだけ行う（別の PC を選んでいる間は出さない）
-  const canLogin = useShows()('agents.cli');
+  // 別の PC を選んでいる間は、手元のブラウザーで終えられる方式のアカウントのログインだけを出す（CLI のログインは相手の前でだけ）
+  const canLogin = accountLoginShown(b, useShows());
   // 環境変数の API キーは、どの接続先を選んでもそちらが使われる（事故になるので、そのときだけ 1 行）
   const envKey = kind === 'token' && claudeAccounts.envApiKey();
   return <div className="mp-panel conn-panel">

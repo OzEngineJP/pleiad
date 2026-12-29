@@ -352,7 +352,9 @@ export function createHostRouter({
   }
 
   async function dispatch(command, args, targetHost, { prepareSend, ...options } = {}) {
-    const hasHostField = args && Object.hasOwn(args, 'hostId');
+    // 共有・許可の操作は宛先を付けたまま送る（受けた PC が自分あてかを確かめて断れるように）
+    const { addressed } = command === 'invoke' ? destinationOf('op', args?.op) : destinationOf('command', command);
+    const hasHostField = !addressed && args && Object.hasOwn(args, 'hostId');
     const clean = hasHostField ? (() => { const copy = { ...args }; delete copy.hostId; return copy; })() : args;
     // 別のホストで作る新しい会話には、元ホストの sourceSessionId を引き継ぎ元として渡さない
     const payload = command === 'newSession' && clean?.sourceSessionId
