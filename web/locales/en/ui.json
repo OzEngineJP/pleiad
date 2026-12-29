@@ -5960,7 +5960,7 @@
         "ja": "Japanese",
         "en": "English",
         "high": "High",
-        "highDownload": "High (about {{size}} on first use)"
+        "highDownload": "High (~{{size}} on first use)"
       },
       "modelSection": "Speech recognition and playback",
       "callSection": "Calls and dictation",
