@@ -460,8 +460,9 @@ export default async function (t) {
       await sleep(50);
     }
     if (!status?.signedIn || !(status.uid || status.account?.email)) throw new Error('Plus のログインが完了しなかった');
+    const ownHostId = 'hostlocalzzzzzzzzzzuqtvcue';
     const router = createHostRouter({
-      localHostId: () => 'hostlocalzzzzzzzzzzuqtvcue',
+      localHostId: () => ownHostId,
       localRequestHost: (command, args) => pcClient.cmd(command, args),
       hostConnections: {
         hostConnection: id => ({
@@ -470,7 +471,7 @@ export default async function (t) {
         }),
       },
     });
-    const settings = createRemoteSettings({ request: router.requestHost });
+    const settings = createRemoteSettings({ request: (command, args) => router.requestHost(command, { ...args, hostId: ownHostId }) });
     settings.event({ type: 'plusStatus', status });
     await settings.loadPcWorkspaces(pcHostId);
     await settings.setPcWorkspace(pcHostId, teamId, true);

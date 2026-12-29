@@ -2,6 +2,8 @@
   "releases": [
     { "tag": "v0.27.0", "reason": "Startup ReferenceError: usageSource is read before initialization." },
     { "tag": "v0.28.0", "reason": "Startup ReferenceError: usageSource is read before initialization." },
-    { "tag": "v0.28.1", "reason": "Startup ReferenceError: usageSource is read before initialization." }
+    { "tag": "v0.28.1", "reason": "Startup ReferenceError: usageSource is read before initialization." },
+    { "tag": "v0.49.6-beta.27", "reason": "Settings: the workspace sharing switch changes this PC while another PC is selected." },
+    { "tag": "v0.49.6-beta.28", "reason": "Settings: the workspace sharing switch changes this PC while another PC is selected." }
   ]
 }

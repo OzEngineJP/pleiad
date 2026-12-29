@@ -50,7 +50,16 @@ export function SettingsBody({ hostId, place, plus, plusSections, scopeSource, t
   const choose = (next: ScopeChoice) => setChoice(prev => ({ ...prev, ...next }));
   const page = place?.page;
   const scopes = page?.id === 'plugins' && place?.tab === 'outside' && (scopeSource?.hosts?.list().length ?? 0) > 1 ? undefined : page?.scopes;
-  const host = useSettingsHost(page ? scopeSource?.hosts : undefined, page?.id ?? '', place?.tab, scopes && scopeOfPage(scopes, choice), hostId, onNavigate,
+  // 選んだ範囲では中身が無いタブは出さない。開いていたタブが消えたら先頭のタブを出す（道筋は変えないので、範囲を戻せば元のタブに戻る）。
+  // 扱う PC は出すタブで決まるので、PC と範囲で変わる分（on）は、PC が決まった後に見る
+  const tabsOn = (on?: Pick<ReturnType<typeof useSettingsHost>, 'remote' | 'kind' | 'sources'>) => (page?.tabs ?? []).filter(item => {
+    if (page?.id === 'access' && !on) return true;
+    if (page?.id === 'access' && on?.remote) return item.id === 'browser' || (on.kind === 'pc' &&
+      (item.id === 'computer' || on.sources?.setup?.shell?.agents().some(agent => agent.capabilities?.nativeShellOff)));
+    return page?.entry?.tabVisible?.(item.id, on && scopes && scopeOfPage(scopes, choice)) !== false;
+  });
+  const tabOf = (items: ReturnType<typeof tabsOn>) => !items.length || items.some(item => item.id === place?.tab) ? place?.tab : items[0].id;
+  const host = useSettingsHost(page ? scopeSource?.hosts : undefined, page?.id ?? '', tabOf(tabsOn()), scopes && scopeOfPage(scopes, choice), hostId, onNavigate,
     () => choose({ scope: 'host' }));
   const source = host.remote ? host.sources?.scope : scopeSource;
   const folders = useScopeFolders(scopes?.includes('folder') && (choice.scope !== 'account' || !hostId || hostId === host.id) ? source : undefined, hostId);
@@ -106,14 +115,9 @@ export function SettingsBody({ hostId, place, plus, plusSections, scopeSource, t
 
   if (!place || !page) return null;
   const { entry } = page;
-  // 選んだ範囲では中身が無いタブは出さない。開いていたタブが消えたら先頭のタブを出す（道筋は変えないので、範囲を戻せば元のタブに戻る）
-  const tabs = page.tabs.filter(item => {
-    if (page.id === 'access' && host.remote) return item.id === 'browser' || (host.kind === 'pc' &&
-      (item.id === 'computer' || host.sources?.setup?.shell?.agents().some(agent => agent.capabilities?.nativeShellOff)));
-    return entry?.tabVisible?.(item.id, scopes && scopeOfPage(scopes, choice)) !== false;
-  }).map(item => page.id === 'remote' && item.id === 'allow' && host.button
-    ? { ...item, label: t('settingsHost.connect', { name: host.name }) } : item);
-  const tab = !tabs.length || tabs.some(item => item.id === place.tab) ? place.tab : tabs[0].id;
+  const tabs = tabsOn(host).map(item => page.id === 'remote' && item.id === 'allow' && host.picked
+    ? { ...item, label: t('settingsHost.connect', { name: host.picked }) } : item);
+  const tab = tabOf(tabs);
   const details: FrameSectionProps = {
     // 全部の節を並べる本文（古い Plus）は、道筋の先頭で節を受け取り、自分で送る
     ...(page.stacked && page.sectionId ? { path: [page.sectionId, ...place.rest] } : { path: place.rest, section: page.sectionId }),

@@ -1,7 +1,8 @@
-import { useHostView } from './SettingsHost';
+import { useHostView, useShownSources } from './SettingsHost';
 import { useMemo, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
 import { shows } from '../../setting-shows.mjs';
 import { SettingSaves } from '../patterns/SettingSave';
+import { useShows } from '../patterns/useShows';
 import { inMobileShell } from '../../remote-shell.mjs';
 import { remoteBridge } from '../../shell-bridge.mjs';
 import type { FrameSectionProps, SettingsEntry, Translate } from './types';
@@ -69,8 +70,9 @@ const shellChoices = ({ setup }: DesktopSettingsSources) =>
  */
 export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Translate): SettingsEntry[] {
   const entries: SettingsEntry[] = [];
-  const { input, notifications, usage, browser, plus, context, apiKeys, remote, setup, location, device, updates, memory, sharing,
-    chatDefaults, autoCompaction, delegation, scope } = sources;
+  // ここで取り出すのは、手元の画面・OS のもの（見た目・入力・起動・通知・更新・データの場所・Plus）だけ。
+  // PC ごとの設定の口は、本文の中で useShown() から取る
+  const { input, notifications, plus, location, device, updates, scope } = sources;
   // i18n-dynamic: settings.nav.
   const page = (id: string, loadBody: () => Promise<ComponentType<FrameSectionProps>>, more: Partial<SettingsEntry> = {}) =>
     entries.push(Object.defineProperties({ id, group: 'application', loadBody } as SettingsEntry,
@@ -78,20 +80,28 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
 
   // 1 ページに、保存の口（requestFor の名前）が違う本文が並ぶ。クラウドが止まっているときの待ち・失敗・取り直すは、口ごとに出す
   const saves = (id: string, body: ReactNode, source = scope) => <SettingSaves connection={source?.stopped} id={id}>{body}</SettingSaves>;
+  /** 見出しに出している PC の口と、その口で本文を描く関数。別の PC にその口が無ければ、本文の代わりに読めないことを出す */
+  const useShown = () => {
+    const host = useHostView();
+    const shown = useShownSources(sources);
+    const draw = <T,>(id: string, source: T | undefined, body: (source: T) => ReactNode) => source ? saves(id, body(source), shown.scope)
+      : host.remote && !host.blocked && <p className="setting-note">{t('settingsHost.failed', { name: host.name ?? '' })}</p>;
+    return { host, shown, draw };
+  };
 
-  if (device || input || memory) page('general', async () => {
+  if (device || input || sources.memory) page('general', async () => {
     const [{ AppearanceSettings }, { InputSettings }, { GeneralSettings }, { MemorySettings }] = await Promise.all([
       import('./settings/AppearanceSettings'), import('./settings/InputSettings'), import('./settings/GeneralSettings'), import('./settings/MemorySettings'),
     ]);
     return () => {
-      const host = useHostView();
-      const power = host.remote ? host.sources?.memory : memory;
+      const { host, shown, draw } = useShown();
+      const power = shown.memory;
       return <>
         {device && saves('appearance', <AppearanceSettings source={device.appearance} t={t} />)}
         {input && saves('input', <InputSettings source={input} t={t} />)}
         {host.remote && device
           ? <GeneralSettings source={device.general} t={t}>
-              {power && !host.blocked && saves('general', <MemorySettings source={power} t={t} />, host.sources?.scope)}
+              {!host.blocked && draw('general', power, source => <MemorySettings source={source} t={t} />)}
             </GeneralSettings>
           : saves('general', device ? <GeneralSettings source={device.general} t={t}>{power && <MemorySettings source={power} t={t} />}</GeneralSettings>
             : power && <MemorySettings source={power} t={t} />)}
@@ -105,50 +115,47 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
   if (device) page('voice', async () => {
     const { VoiceSettings } = await import('./settings/VoiceSettings');
     return ({ path }) => {
-      const { sources } = useHostView();
-      return saves('voice', <VoiceSettings source={(sources?.device ?? device).voice} t={t} focusReply={path[0] === 'reply'} />, sources?.scope);
+      const { shown, draw } = useShown();
+      return draw('voice', shown.device, source => <VoiceSettings source={source.voice} t={t} focusReply={path[0] === 'reply'} />);
     };
   });
   if (updates) page('about', async () => {
     const { UpdateSettings } = await import('./settings/UpdateSettings');
     return () => <UpdateSettings source={updates} t={t} />;
   });
-  if (setup || usage) page('connections', async () => {
+  if (sources.setup || sources.usage) page('connections', async () => {
     const [{ SetupSettings }, { UsageSettings }] = await Promise.all([import('./settings/SetupSettings'), import('./settings/UsageSettings')]);
     // エージェントの一覧は後から届く（止まっているクラウドでは、覚えた分）
-    const Usage = () => {
-      const { sources } = useHostView();
-      const data = sources?.usage ?? usage!;
-      const backends = useSyncExternalStore((sources?.setup ?? setup)?.connections.subscribe ?? unwatched, () => data.backends);
-      return saves('setup', <UsageSettings {...data} backends={backends} t={t} />, sources?.scope);
+    const Usage = ({ data, setup }: { data: UsageSettingsOptions; setup?: SetupSettingsOptions }) => {
+      const backends = useSyncExternalStore(setup?.connections.subscribe ?? unwatched, () => data.backends);
+      return <UsageSettings {...data} backends={backends} t={t} />;
     };
     return ({ tab, path }) => {
-      const { sources } = useHostView();
-      const agents = sources?.setup ?? setup;
+      const { shown, draw } = useShown();
       return tab === 'usage'
-        ? usage && <Usage />
-        : agents && saves('setup', <SetupSettings options={agents} agent={path[0]} account={path[1] === 'account' ? path[2] : undefined} toUpdate={path[1] === 'update'} t={t} />, sources?.scope);
+        ? draw('setup', shown.usage, data => <Usage data={data} setup={shown.setup} />)
+        : draw('setup', shown.setup, agents => <SetupSettings options={agents} agent={path[0]} account={path[1] === 'account' ? path[2] : undefined} toUpdate={path[1] === 'update'} t={t} />);
     };
-  }, { tabVisible: tab => Boolean(tab === 'usage' ? usage : setup) });
-  if (chatDefaults || autoCompaction) page('chat', async () => {
+  }, { tabVisible: tab => Boolean(tab === 'usage' ? sources.usage : sources.setup) });
+  if (sources.chatDefaults || sources.autoCompaction) page('chat', async () => {
     const [{ ChatDefaultsSettings }, { AutoCompactionSettings }, { useSettingScope }] = await Promise.all([
       import('./settings/ChatDefaultsSettings'), import('./settings/AutoCompactionSettings'), import('./settings-scope'),
     ]);
     return () => {
       const place = useSettingScope();
-      const { sources } = useHostView();
+      const { shown, draw } = useShown();
       return <>
-        {chatDefaults && saves('chatDefaults', <ChatDefaultsSettings source={sources?.chatDefaults ?? chatDefaults} t={t} />, sources?.scope)}
+        {draw('chatDefaults', shown.chatDefaults, source => <ChatDefaultsSettings source={source} t={t} />)}
         {/* 自動の圧縮は、フォルダーごとには持てない */}
-        {autoCompaction && place?.scope !== 'folder' && saves('autoCompaction', <AutoCompactionSettings source={sources?.autoCompaction ?? autoCompaction} t={t} />, sources?.scope)}
+        {place?.scope !== 'folder' && draw('autoCompaction', shown.autoCompaction, source => <AutoCompactionSettings source={source} t={t} />)}
       </>;
     };
   }, scope ? { scopes: ['account', 'host', 'folder'] } : {});
-  if (delegation) page('delegation', async () => {
+  if (sources.delegation) page('delegation', async () => {
     const { DelegationSettings } = await import('./settings/DelegationSettings');
     return ({ tab, navigate }) => {
-      const { sources } = useHostView();
-      return saves('delegation', <DelegationSettings source={sources?.delegation ?? delegation} tab={tab} openTab={next => navigate([next])} t={t} />, sources?.scope);
+      const { shown, draw } = useShown();
+      return draw('delegation', shown.delegation, source => <DelegationSettings source={source} tab={tab} openTab={next => navigate([next])} t={t} />);
     };
     // 委譲の候補は、この PC のエージェントと、この PC に登録した接続先を指す。アカウントの範囲では持たない
   }, {
@@ -156,52 +163,53 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
     // 難しさの判定はフォルダーごとに持てず、使用量の方針はクラウドに無い。両方とも出ないときは「詳細」が空になる
     tabVisible: (tab, place) => tab !== 'detail' || place !== 'folder' || shows('delegation.usagePolicy'),
   });
-  if (browser || device || setup?.shell) page('access', async () => {
+  if (sources.browser || device || sources.setup?.shell) page('access', async () => {
     const [{ BrowserSettings }, { ComputerSettings }, { ShellToolSettings }] = await Promise.all([
       import('./settings/BrowserSettings'), import('./settings/ComputerSettings'), import('./settings/ShellToolSettings'),
     ]);
     return ({ tab, path }) => {
-      const selected = useHostView().sources;
-      const { browser, device, setup } = selected ?? sources;
+      const { shown, draw } = useShown();
       return <>
-        {tab === 'browser' && browser && saves('browser', <BrowserSettings {...browser} focusConfirmation={path[0] === 'confirmation'} focusProfile={path[0] === 'profile'} t={t} />, selected?.scope)}
-        {tab === 'computer' && device && <ComputerSettings source={device.computer} t={t} />}
-        {tab === 'shell' && setup?.shell && saves('setup', <ShellToolSettings source={setup.shell} t={t} />, selected?.scope)}
+        {tab === 'browser' && draw('browser', shown.browser, source => <BrowserSettings {...source} focusConfirmation={path[0] === 'confirmation'} focusProfile={path[0] === 'profile'} t={t} />)}
+        {tab === 'computer' && shown.device && <ComputerSettings source={shown.device.computer} t={t} />}
+        {tab === 'shell' && draw('setup', shown.setup?.shell, source => <ShellToolSettings source={source} t={t} />)}
       </>;
     };
-  }, { tabVisible: tab => tab === 'browser' ? Boolean(browser) : tab === 'computer' ? Boolean(device) && shows('computerUse') : shellChoices(sources) });
-  if (context) page('plugins', async () => {
+  }, { tabVisible: tab => tab === 'browser' ? Boolean(sources.browser) : tab === 'computer' ? Boolean(device) && shows('computerUse') : shellChoices(sources) });
+  if (sources.context) page('plugins', async () => {
     const [{ InstructionsSettings }, { SkillsSettings }, { McpSettings }, { HooksSettings }, { ExternalCli }, { PluginsPlace }] = await Promise.all([
       import('./settings/plugins/InstructionsSettings'), import('./settings/plugins/SkillsSettings'), import('./settings/plugins/McpSettings'),
       import('./settings/plugins/HooksSettings'), import('./settings/plugins/ServicesSettings'), import('./settings/plugins/PlaceStatus'),
     ]);
     return ({ tab }) => {
-      const { sources } = useHostView();
-      const active = sources?.context ?? context;
+      const { shown, draw } = useShown();
+      const active = shown.context;
       const at = useMemo(() => {
+        if (!active) return undefined;
         const source = (section: string) => active.requestFor ? { ...active, request: active.requestFor(section) } : active;
         return { instructions: source('instructions'), skills: source('skills'), mcp: source('mcp'),
           hooks: source('hooks'), services: source('services') };
       }, [active]);
-      const plugin = (id: keyof typeof at, body: ReactNode) => saves(id, <><PluginsPlace source={at[id]} />{body}</>, sources?.scope);
+      const plugin = (id: keyof NonNullable<typeof at>, Settings: ComponentType<{ source: PluginsSource }>) =>
+        draw(id, at?.[id], source => <><PluginsPlace source={source} /><Settings source={source} /></>);
       return <>
-        {tab === 'instructions' && plugin('instructions', <InstructionsSettings source={at.instructions} />)}
-        {tab === 'skills' && plugin('skills', <SkillsSettings source={at.skills} />)}
-        {tab === 'mcp' && plugin('mcp', <McpSettings source={at.mcp} />)}
-        {tab === 'hooks' && plugin('hooks', <HooksSettings source={at.hooks} />)}
-        {tab === 'outside' && plugin('services', <ExternalCli source={at.services} />)}
+        {tab === 'instructions' && plugin('instructions', InstructionsSettings)}
+        {tab === 'skills' && plugin('skills', SkillsSettings)}
+        {tab === 'mcp' && plugin('mcp', McpSettings)}
+        {tab === 'hooks' && plugin('hooks', HooksSettings)}
+        {tab === 'outside' && plugin('services', ExternalCli)}
       </>;
     };
   }, { scopes: ['account', 'host', 'folder'] });
-  if (apiKeys) page('secrets', async () => {
+  if (sources.apiKeys) page('secrets', async () => {
     const { SecretsSettings } = await import('./settings/SecretsSettings');
     return () => {
-      const { sources } = useHostView();
-      return saves('apiKeys', <SecretsSettings options={sources?.apiKeys ?? apiKeys} t={t} />, sources?.scope);
+      const { shown, draw } = useShown();
+      return draw('apiKeys', shown.apiKeys, options => <SecretsSettings options={options} t={t} />);
     };
   }, {
     scopes: ['account', 'host'],
-    get warning() { return apiKeys.storage?.getSnapshot()?.encrypted === false; },
+    get warning() { return sources.apiKeys?.storage?.getSnapshot()?.encrypted === false; },
     get warningLabel() { return t('settings.nav.secretsUnencrypted'); },
   });
   if (plus) {
@@ -214,12 +222,18 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
       return () => <PlusWorkspaceSettings {...plus} t={t} />;
     }, { group: 'organization', requiresPlus: true, get label() { return t('settings.group.workspace'); } });
   }
-  if (remote) page('remote', async () => {
+  if (sources.remote) page('remote', async () => {
     const [{ RemoteSettings }, { SharingSettings }] = await Promise.all([import('./settings/RemoteSettings'), import('./settings/SharingSettings')]);
-    return ({ tab, path }) => <>
-      <RemoteSettings source={useHostView().sources?.remote ?? remote} tab={tab} t={t} focusWorkspace={path[0] === 'workspaces' ? path[1] : undefined} />
-      {tab === 'share' && sharing?.visible() && <SharingSettings source={sharing} t={t} />}
-    </>;
+    return ({ tab, path }) => {
+      const { host, shown, draw } = useShown();
+      const offered = useShows();
+      // 共有は、その PC の前でだけ変えられる。別の PC では、どこで変えるかだけを出す
+      if (tab === 'share' && !offered('sharing')) return <p className="setting-note">{t('settingsHost.sharing', { name: host.name ?? '' })}</p>;
+      return <>
+        {draw('remote', shown.remote, source => <RemoteSettings source={source} tab={tab} t={t} focusWorkspace={path[0] === 'workspaces' ? path[1] : undefined} />)}
+        {tab === 'share' && shown.sharing?.visible() && <SharingSettings source={shown.sharing} t={t} />}
+      </>;
+    };
   }, { tabVisible: tab => tab === 'share' ? shareable(sources) : tab === 'hosts' ? reachesOthers(sources) : true });
   if (location) page('data', async () => {
     const [{ DataLocationSettings }, { PlusDataSync }] = await Promise.all([import('../data-location/DataLocationSettings'), import('./settings/PlusSettings')]);

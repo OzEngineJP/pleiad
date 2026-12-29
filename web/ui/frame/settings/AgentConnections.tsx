@@ -175,7 +175,8 @@ function AgentCard({ b, st, near, accounts, endpoints, hasConns, source, toUpdat
     missing && <span key="missing" data-part="missing">{exe.tr('missingRow')}</span>,
     usable && <span key="state" data-part="state">{line.text}</span>,
     st.installed === false && !shows('agents.install') ? <span key="installAt">{t('settingsHost.install', { name: host.name ?? '' })}</span>
-      : !shows('agents.cli') && (noLogin || (conn.openAgent === b.id && st.loggedIn)) && <span key="loginAt">{t('settingsHost.auth', { name: host.name ?? '' })}</span>,
+      // 開いた中では、アカウントのログインも出していないので理由を添える
+      : !shows('agents.cli') && (noLogin || (conn.openAgent === b.id && (st.loggedIn || accounts))) && <span key="loginAt">{t('settingsHost.auth', { name: host.name ?? '' })}</span>,
     usable && account && <span key="account" data-part="account">{account}</span>,
     exe.cli?.hostName && <span key="host" className="agent-host" data-part="host"><Glyph markup={HOST} /><span>{exe.cli.hostName}</span></span>,
     unreadable ? <span key="version" data-part="unreadable">{exe.tr('unreadable')}</span>

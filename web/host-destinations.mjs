@@ -102,10 +102,12 @@ const OPS = {
   id: names(`secrets.answerRequest`),
 };
 
-// 宛先が無ければ、本番でも失敗にするもの（ホストのものを書く操作で、今どの呼び手も宛先を付けている）
+// 宛先が無ければ、本番でも失敗にするもの（今どの呼び手も宛先を付けている）。ホストのものを書く操作と、PC を使える相手・端末を広げる操作。
+// 後ろのものは screen の組でも、宛先が無いときに画面のホストへ倒さない（別の PC を見ている間に手元の PC が共有される）
 const REQUIRED = {
-  command: new Set(names(`worktreeKeep worktreeArchive worktreeDiscard worktreeRestore worktreeSplit cancelAgentTask retryAgentTask markRead attachStart uploadStart attachImport`)),
-  op: new Set(names(`brain.wakeCancel`)),
+  command: new Set(names(`worktreeKeep worktreeArchive worktreeDiscard worktreeRestore worktreeSplit cancelAgentTask retryAgentTask markRead attachStart uploadStart attachImport
+    sharedHostPolicySet setRemoteSettings remotePairingStart remotePairingApprove remotePcWorkspaces remotePlusRequestsResume plusHostRebind`)),
+  op: new Set(names(`brain.wakeCancel plus.syncSetEnabled plus.syncApprove plus.syncAcceptRestart plus.syncRecoveryStop plus.hostReregister`)),
 };
 
 const TABLE = { command: COMMANDS, op: OPS };

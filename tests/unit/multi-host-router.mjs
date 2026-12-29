@@ -1377,7 +1377,7 @@ export default async function (t) {
       localCalls.length = 0;
       remoteCalls.length = 0;
       await router.requestHost('invoke', { op: 'delegation.hostView', args: { taskId: 'ply-task-1', hostId: HOST_B } });
-      await router.requestHost('invoke', { op: 'plus.syncApprove', args: { hostId: HOST_B, code: '123456' } });
+      await router.requestHost('invoke', { op: 'plus.syncApprove', hostId: OWN, args: { hostId: HOST_B, code: '123456' } });
       t.ok('delegation.hostView と plus.syncApprove は内側の args.hostId を保ったまま手元へ届く',
         remoteCalls.length === 0
         && localCalls.length === 2
@@ -1482,7 +1482,8 @@ export default async function (t) {
       // remotePcWorkspaces はルーターを通しても pcHostId を失わず、host-b へ宛先を取り違えられない（修正 1）
       localCalls.length = 0;
       remoteCalls.length = 0;
-      const remoteSettings = createRemoteSettings({ request: router.requestHost });
+      // 画面は手元の id を付けて呼ぶ（web/ui/data/client-settings.mjs の requestOwn）。宛先が無ければ送らない
+      const remoteSettings = createRemoteSettings({ request: (command, args) => router.requestHost(command, { ...args, hostId: OWN }) });
       remoteSettings.event({ type: 'plusStatus', status: { signedIn: true, uid: 'u1' } });
       await remoteSettings.loadPcWorkspaces(HOST_B);
       await remoteSettings.setPcWorkspace(HOST_B, '11111111-1111-4111-8111-111111111111', true);

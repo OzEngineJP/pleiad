@@ -51,6 +51,16 @@ export default async function run(t) {
     const error = await strict.requestHost(command, { op: 'files.listDirs', args: {} }).catch(e => e);
     t.ok(`${command}: 宛先のない要求は送らない`, error?.code === NO_HOST && !sent.length);
   }
+  // PC を使える相手・端末を広げる操作は、試験の外（宛先なしを記録だけで許す所）でも手元へ倒さない
+  const loose = createHostRouter(options);
+  const widening = [['sharedHostPolicySet'], ['setRemoteSettings'], ['remotePairingStart'], ['remotePairingApprove'], ['remotePcWorkspaces', { pcHostId: other }],
+    ['remotePlusRequestsResume'], ['plusHostRebind'],
+    ...['plus.syncSetEnabled', 'plus.syncApprove', 'plus.syncAcceptRestart', 'plus.syncRecoveryStop', 'plus.hostReregister'].map(op => ['invoke', { op, args: { hostId: other } }])];
+  for (const [command, args = {}] of widening) {
+    const error = await loose.requestHost(command, args).catch(e => e);
+    t.ok(`${args.op ?? command}: 宛先のない共有・許可の変更は送らない`, error?.code === NO_HOST && !sent.length);
+    t.ok(`${args.op ?? command}: 宛先があればそのホストへ送る`, loose.hostForRequest(command, { ...args, hostId: own }) === own);
+  }
   t.ok('宛先があればそのホストへ送る', strict.hostForRequest('gitStatus', { hostId: other }) === other);
   const pending = createHostRouter({ ...options, pendingDestinations: new Set(['prefs']) });
   t.ok('画面自身の操作と未対応の操作は従来どおり', strict.hostForRequest('remoteStatus') === own && pending.hostForRequest('prefs') === own);

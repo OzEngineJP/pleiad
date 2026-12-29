@@ -9,8 +9,8 @@ import type { Translate } from '../types';
 
 type Layer = 'host' | 'account' | 'default';
 type Compaction = { enabled?: boolean } & Record<string, unknown>;
-type Read = { value: Compaction; items: Record<string, Layer> };
-type Rebuild = { value: boolean; source: Layer };
+type Read = { value: Compaction; items: Record<string, Layer>; default?: Compaction };
+type Rebuild = { value: boolean; source: Layer; default?: boolean };
 
 const enabledOf = (value: unknown) =>
   value && typeof value === 'object' && typeof (value as { enabled?: unknown }).enabled === 'boolean'
@@ -28,6 +28,7 @@ export function AutoCompactionSettings({ source, t }: {
   const scope = useSettingScope();
   const { prefs, backends } = useSyncExternalStore(source.subscribe, source.getSnapshot);
   const [read, setRead] = useState<Read>();
+  const [accountValue, setAccountValue] = useState<Compaction>();
   const [rebuild, setRebuild] = useState<Rebuild>();
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState('');
@@ -38,10 +39,14 @@ export function AutoCompactionSettings({ source, t }: {
     if (!scope) return;
     let alive = true;
     scope.get('compaction.auto').then(result => {
-      if (alive && result) setRead({ value: result.value ?? {}, items: result.items ?? {} });
+      if (alive && result) setRead({ value: result.value ?? {}, items: result.items ?? {}, default: result.default });
+    }, () => {});
+    setAccountValue(undefined);
+    if (scope.scope === 'host') scope.get('compaction.auto', 'account').then(result => {
+      if (alive) setAccountValue(result?.value);
     }, () => {});
     if (scope.scope === 'host') scope.get('contextRebuild').then(result => {
-      if (alive && result) setRebuild({ value: result.value === true, source: result.source });
+      if (alive && result) setRebuild({ value: result.value === true, source: result.source, default: result.default });
     }, () => {});
     return () => { alive = false; };
   }, [scope, revision, seen, changes.revision]);
@@ -56,12 +61,22 @@ export function AutoCompactionSettings({ source, t }: {
       setError(String((failure as Error)?.message ?? failure));
     }
   }
+  const onOff = (value: unknown) => typeof value === 'boolean' ? t(value ? 'pattern.settingRow.on' : 'pattern.settingRow.off') : undefined;
+  /** 戻り先（アカウントの範囲なら既定、この PC ならアカウント）の値。停止中などで読めなければ付けない */
+  const targetValueOf = (item: string) => {
+    const target = host ? accountValue : read?.default;
+    return onOff(item === 'enabled' ? target?.enabled : (target?.[item] as { enabled?: boolean } | undefined)?.enabled);
+  };
   /** この範囲で変えた項目だけを外す ↺。変えていなければ出さない */
-  const resetOf = (items: string[]) => {
+  const resetOf = (items: string[], name: string) => {
     const changed = items.filter(item => read?.items[item] === scope.scope);
-    return changed.length ? { targetScope, onReset: () => void run(async () => {
+    if (!changed.length) return undefined;
+    const values = [...new Set(changed.map(targetValueOf))];
+    const targetValue = values.length === 1 ? values[0] : values.includes(undefined) ? undefined
+      : changed.map(id => `${backends.find(agent => agent.id === id)?.label ?? id} ${targetValueOf(id)}`).join(t('routing.settings.nameJoin'));
+    return { targetScope, ...(targetValue ? { targetValue } : {}), name, onReset: () => void run(async () => {
       for (const item of changed) await scope.reset('compaction.auto', { item });
-    }) } : undefined;
+    }) };
   };
 
   const value = read?.value ?? {};
@@ -74,12 +89,12 @@ export function AutoCompactionSettings({ source, t }: {
   // i18n-dynamic: compaction.agentEnabled
   return <SettingSection item="compaction.auto" title={t('compaction.section')}>
     <SettingRow item="compaction.auto" saveKey="compaction.auto.enabled" label={t('compaction.autoEnabled')} help={t('compaction.autoHelp')} locked={rebuilding}
-      description={rebuilding ? t('compaction.whileRebuild') : undefined} reset={resetOf(['enabled'])}
+      description={rebuilding ? t('compaction.whileRebuild') : undefined} reset={resetOf(['enabled'], t('compaction.autoEnabled'))}
       toggle={{ checked: enabledOf(value), name: t('compaction.autoEnabled'),
         onChange: next => void run(() => scope.set('compaction.auto', { enabled: next })) }} />
     {enabledOf(value) && !rebuilding && compacted.length > 0 && <SettingRow item="compaction.auto" saveKey={compacted.map(({ id }) => 'compaction.auto.' + id)} sub wide label={t('compaction.agents')}
       description={managed.length ? managed.map(backend => t('compaction.agentAutoManaged', { agent: backend.label })).join(' · ') : undefined}
-      reset={resetOf(compacted.map(backend => backend.id))}>
+      reset={resetOf(compacted.map(backend => backend.id), t('compaction.agents'))}>
       <AgentStrip label={t('compaction.agents')}>
         {compacted.map(({ id }) => <AgentChip key={id} agent={id} cell={{ on: enabledOf(value[id]) }} name={t('compaction.agents')} ariaLabelKey="compaction.agentEnabled"
           saveKey={'compaction.auto.' + id} onToggle={(next = !enabledOf(value[id])) => run(() => scope.set('compaction.auto', { [id]: { enabled: next } }))} />)}
@@ -87,7 +102,7 @@ export function AutoCompactionSettings({ source, t }: {
     </SettingRow>}
     <SettingRow item="contextRebuild" label={t('contextRebuild.name')} help={t('contextRebuild.description')} locked={!host}
       description={host ? undefined : t('contextRebuild.hostOnly')}
-      reset={host && rebuild?.source === 'host' ? { onReset: () => void run(() => scope.reset('contextRebuild')) } : undefined}
+      reset={host && rebuild?.source === 'host' ? { targetValue: onOff(rebuild.default), onReset: () => void run(() => scope.reset('contextRebuild')) } : undefined}
       toggle={{ checked: host ? rebuild?.value === true : prefs.contextRebuild === true, name: t('contextRebuild.name'),
         onChange: next => void run(() => scope.set('contextRebuild', next)) }} />
     <p id="autoCompactionError" className="setting-error" role="status" aria-live="polite">
