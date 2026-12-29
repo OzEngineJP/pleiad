@@ -1,9 +1,9 @@
 {
   "settingsHost": {
-    "login": "Sign in to Pleiad Plus on the selected host.",
+    "login": "Sign in to Pleiad Plus on {{name}}",
     "cloud": "Cloud",
     "missing": "Unregistered host",
-    "count": "Pending ({{n}})",
+    "count": "Saving changes ({{n}})",
     "denied": "This PC was removed from {{name}}",
     "approve": "Request access again",
     "offline": "{{name}} is offline",
@@ -15,7 +15,7 @@
     "saving": "Saving changes on {{name}} ({{n}})",
     "saveFailed": "Could not save changes on {{name}} ({{n}})",
     "view": "View",
-    "addPhone": "Add a phone on the selected PC."
+    "addPhone": "Add a phone on {{name}}"
   },
   "stopped": {
     "retry": "Try again",

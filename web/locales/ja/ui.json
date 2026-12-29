@@ -1,9 +1,9 @@
 {
   "settingsHost": {
-    "login": "Pleiad Plus へのログインは選んだホストで行ってください。",
+    "login": "Pleiad Plus へのログインは、{{name}} で行います",
     "cloud": "クラウド",
     "missing": "登録のないホスト",
-    "count": "保存待ち（{{n}} 件）",
+    "count": "変更 {{n}} 件を保存しています",
     "denied": "この PC は、{{name}} で取り消されました",
     "approve": "もう一度許可を依頼する",
     "offline": "{{name}} はオフラインです",
@@ -15,7 +15,7 @@
     "saving": "{{name}} の変更を保存しています（{{n}} 件）",
     "saveFailed": "{{name}} の変更を保存できませんでした（{{n}} 件）",
     "view": "見る",
-    "addPhone": "スマホの追加は選んだ PC で行ってください。"
+    "addPhone": "スマホの追加は、{{name}} で行います"
   },
   "stopped": {
     "retry": "もう一度",

@@ -117,3 +117,5 @@ body.settings .settings-menu{display:block;flex:1;min-height:0;overflow-y:auto;o
 .settings-host-state strong{flex:1;color:var(--ink-strong)}
 .settings-host-state .btn{flex:none}
 .settings-page-lead[inert],.settings-page-body[inert],.setting-section>[inert]{opacity:.5}
+.setting-section-actions > .btn.settings-host:last-child{margin-right:0}
+.settings-host-menu .host-picker-option .sub{white-space:normal}

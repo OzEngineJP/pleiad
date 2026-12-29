@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { t } from '../../i18n.mjs';
 import { settingsDestination } from '../data/settings-hosts.mjs';
 import { RemoteSpinner } from '../components/RemoteSpinner';
@@ -14,6 +14,7 @@ type Target = ReturnType<Connection['target']>;
 type Row = HostPickerItem & { cloud?: boolean; last?: number };
 type Sources = DesktopSettingsSources & { dispose?: () => void };
 export interface SettingsHosts {
+  watchList?(listener: () => void): () => void;
   admit?: (id: string) => Promise<unknown>;
   list(): Row[];
   own(): string;
@@ -24,10 +25,11 @@ export interface SettingsHosts {
   counts(): { byHost: Record<string, number> };
 }
 
-function HostButton({ rows, row, remote, choose, scope, onScope }: {
-  rows: Row[]; row: Row; remote: boolean; choose(id: string): void; scope?: string; onScope?: () => void;
+function HostButton({ watch, rows, row, remote, choose, scope, onScope }: {
+  watch?: () => (() => void) | undefined; rows: Row[]; row: Row; remote: boolean; choose(id: string): void; scope?: string; onScope?: () => void;
 }) {
   const [anchor, show] = useState<OverlayAnchor>();
+  useEffect(() => anchor ? watch?.() : undefined, [anchor, watch]);
   const ref = useRef<HTMLButtonElement>(null);
   const selected = !scope || scope === 'host';
   return <>
@@ -49,7 +51,7 @@ function HostButton({ rows, row, remote, choose, scope, onScope }: {
   </>;
 }
 
-type View = { button?: ReactNode; status?: ReactNode; blocked?: boolean; frozen?: boolean; sources?: Sources; remote?: boolean };
+type View = { name?: string; button?: ReactNode; status?: ReactNode; blocked?: boolean; frozen?: boolean; sources?: Sources; remote?: boolean };
 export const HostView = createContext<View>({});
 export const useHostView = () => useContext(HostView);
 
@@ -68,9 +70,10 @@ export function useSettingsHost(hosts: SettingsHosts | undefined, page: string, 
   const { position, id } = settingsDestination(page, scope, selected, own);
   const counts = hosts?.counts().byHost ?? {};
   const rows = (hosts?.list() ?? []).map(row => ({ ...row, cloud: !!row.cloud, permitted: true, available: true, tip: undefined,
-    status: row.id === own && !row.cloud ? '' : row.state === 'offline' && row.last
-      ? row.status + ' · ' + t('settingsHost.last', { date: date(row.last) }) : row.status,
-    note: counts[row.id] ? t('settingsHost.count', { n: counts[row.id] }) : undefined }));
+    status: [row.ownerName, row.cloud && row.state === 'connecting' ? t('sessionContext.mcp.starting') : row.status,
+      row.state === 'offline' && row.last ? t('settingsHost.last', { date: date(row.last) }) : '',
+      counts[row.id] ? t('settingsHost.count', { n: counts[row.id] }) : ''].filter(Boolean).join(' · '),
+    ownerName: undefined }));
   const found = rows.find(row => row.id === selected);
   const row: Row = found ?? { id: selected ?? '', name: t('settingsHost.missing'), status: '' };
   const remote = id !== own;
@@ -95,8 +98,9 @@ export function useSettingsHost(hosts: SettingsHosts | undefined, page: string, 
     return () => { alive = false; loaded?.dispose?.(); };
   }, [hosts, target, page, id, ready, attempt]);
   const select = (hostId: string, path = tab ? [page, tab] : [page]) => navigate({ area: 'settings', path, hostId });
+  const watch = useCallback(() => hosts?.watchList?.(redraw), [hosts]);
   const button = position && (rows.length > 1 || selected !== own) ?
-    <HostButton key="host" rows={rows} row={row} remote={selected !== own} choose={id => select(id)} scope={scope} onScope={onScope} /> : null;
+    <HostButton watch={watch} key="host" rows={rows} row={row} remote={selected !== own} choose={id => select(id)} scope={scope} onScope={onScope} /> : null;
   const blocked = remote && !frozen && (!ready || !current?.sources);
   const name = row.name;
   const denied = !!target && state === 'no-access' || state === 'approval-required';
@@ -130,5 +134,5 @@ export function useSettingsHost(hosts: SettingsHosts | undefined, page: string, 
     </div>;
   });
   const sources = remote ? current?.sources : undefined;
-  return { position, button, pending, status, blocked, frozen, sources, remote, kind: target?.kind as 'cloud' | 'pc' | undefined };
+  return { name, position, button, pending, status, blocked, frozen, sources, remote, kind: target?.kind as 'cloud' | 'pc' | undefined };
 }

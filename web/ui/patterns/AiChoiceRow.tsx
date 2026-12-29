@@ -1,3 +1,4 @@
+import { useHostView } from '../frame/SettingsHost';
 import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { checkParts, keyName, statusParts } from '../../api-key-ui.mjs';
 import { t } from '../../i18n.mjs';
@@ -103,6 +104,7 @@ function RegisterForm({ label, storage, openKeys, onSubmit, onCancel }: {
  */
 export function AiChoiceRow({ item, label, help, what, to = 'OpenRouter', value, keys, plus, storage, deferred, none, whenUnusable,
   onChoose, onRegister, onLogin, openKeys, reset, locked, sub, buttonRef }: AiChoiceRowProps) {
+  const host = useHostView();
   const shows = useShows();
   const button = useRef<HTMLButtonElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
@@ -201,7 +203,7 @@ export function AiChoiceRow({ item, label, help, what, to = 'OpenRouter', value,
         <span className="ak-seltxt">{current}</span><span className="ak-chev" aria-hidden="true" />
       </Button>
     </SettingRow>
-    {login && !allowLogin && <p className="setting-note">{t('settingsHost.login')}</p>}
+    {login && !allowLogin && <p className="setting-note">{t('settingsHost.login', { name: host.name })}</p>}
     {registering && keys && !deferred && <RegisterForm label={label} storage={storage} openKeys={openKeys} onCancel={closeForm}
       onSubmit={key => void run(async () => { if (await onRegister(key)) closeForm(); })} />}
     {menu && <Menu label={label} items={items} anchor={{ ...menu, alignRight: true }} opener={button.current} onClose={() => setMenu(null)} />}

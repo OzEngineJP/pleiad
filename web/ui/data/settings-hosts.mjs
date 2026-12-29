@@ -105,5 +105,13 @@ export function settingsHosts({ connection, dependencies, own, cloud, admit, cre
       window.removeEventListener('pleiad:workspace-hosts-changed', listener);
     };
   }
-  return { list, own, open, admit, target: connection.settingsTarget, subscribe, jobs: connection.pendingJobs, counts: connection.pendingCounts };
+  function watchList(listener) {
+    dependencies.warmHosts?.();
+    const { hostConnections } = dependencies;
+    const off = list().filter(row => hostConnections.hostStateIfOpen(row.id))
+      .map(row => hostConnections.hostConnection(row.id).onState(listener));
+    listener();
+    return () => off.forEach(stop => stop());
+  }
+  return { watchList, list, own, open, admit, target: connection.settingsTarget, subscribe, jobs: connection.pendingJobs, counts: connection.pendingCounts };
 }

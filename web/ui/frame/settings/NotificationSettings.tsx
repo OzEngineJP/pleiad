@@ -41,7 +41,7 @@ export function NotificationSettings({ source, t }: {
     </SettingSection>
     {(host.button || devices.length > 0 || shows('notify.addPhone')) && <SettingSection item="notify.phones" title={t('settings.notify.phone.title')} actions={host.button ? <>{host.button}{add}</> : add}>
       {host.status}
-      {host.remote && !host.blocked && <p className="setting-note">{t('settingsHost.addPhone')}</p>}
+      {host.remote && !host.blocked && <p className="setting-note">{t('settingsHost.addPhone', { name: host.name })}</p>}
       {!host.blocked && <SettingSaves id="notify" connection={host.sources?.scope?.stopped}>
         {!stopped && devices.length > 0 && phones.status?.relayConnected === false && <p className="setting-error" role="alert">{t('settings.notify.phone.noRelay')}</p>}
         {devices.length ? devices.map(device => {

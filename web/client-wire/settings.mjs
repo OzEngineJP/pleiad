@@ -41,6 +41,7 @@ export function wireSettings() {
   app.interrupt.bindResumeInput();
 
   app.clientSettings = createClientSettings({
+    warmHosts: () => app.warmHosts?.(),
     plusHosts: () => app.mainControls?.plusHosts?.(), workspace: () => app.mainControls?.workspace?.(), hostConnections: app.hostConnections, connStatus: app.connStatus, plusHost: app.plusHost,
     prefsChanged: prefs => { if (prefs.rowsNoticeShown?.length) void app.sessionSidebar?.carryNotice(); },
     state: app.state, agentConnections: app.agentConnections, applyLocale: app.applyLocale, panels: app.panels, chatSuggestion: app.chatSuggestion, voiceUi: app.voiceUi, compatEndpoints: app.compatEndpoints,

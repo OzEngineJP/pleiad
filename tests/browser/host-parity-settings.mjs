@@ -87,6 +87,9 @@ try {
     await go('chat');
     await button.click();
     await page.locator('.settings-host-menu input').nth(1).waitFor();
+    const menu = page.locator('.settings-host-menu');
+    await menu.getByText('オンライン', { exact: true }).first().waitFor();
+    assert.equal(await page.evaluate(id => window.__cloudHosts.wakes(id), cloud.hostId), 0);
     await shot('01-選ぶ');
     await page.locator('.settings-host-menu input[value="' + remote.hostId + '"]').click();
     await button.filter({ hasText: remote.name }).waitFor();
@@ -139,7 +142,12 @@ try {
       await go('notify', host);
       const phone = lane.locator('[data-setting-label="iPhone 17"] [role=switch]');
       await phone.waitFor();
-      if (host) await shot('04-通知');
+      if (host) {
+        await lane.getByText('スマホの追加は、会社の PC で行います').waitFor();
+        const right = el => el.evaluate(node => node.getBoundingClientRect().right);
+        assert.ok(Math.abs(await right(button) - await right(phone)) < 1);
+        await shot('04-通知');
+      }
       if (exercise) {
         await change(side, 'setNotifyDevice', () => phone.click());
         if (host) await change('local', 'setNotifyPc', () => lane.locator('[role=switch]').first().click());
@@ -147,7 +155,10 @@ try {
       await go('voice', host);
       const language = lane.locator('.vc-models select').first();
       await language.waitFor();
-      if (host) await shot('音声');
+      if (host) {
+        await lane.getByText('Pleiad Plus へのログインは、会社の PC で行います').waitFor();
+        await shot('音声');
+      }
       if (exercise) await change(side, 'voice', () => language.selectOption('en'));
       await go('chat', host);
       const compact = toggle('自動で圧縮する');
@@ -189,9 +200,9 @@ try {
     await shot('13-保存待ち');
     await pick(local);
     await lane.getByText('見る', { exact: true }).waitFor();
-    if (shots) {
+    {
       await button.click();
-      await page.locator('.settings-host-menu .host-picker-pending').waitFor();
+      await menu.getByText('起動しています · 変更 1 件を保存しています').waitFor();
       await shot('14-別のホスト');
       await page.keyboard.press('Escape');
     }
