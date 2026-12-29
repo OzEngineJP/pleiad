@@ -193,6 +193,37 @@ export default async function (t) {
     list.stop();
   }
   {
+    const page = new EventTarget(), doc = new EventTarget();
+    const previous = { window: globalThis.window, document: globalThis.document };
+    Object.assign(globalThis, { window: page, document: doc });
+    try {
+      const a = source('a'), writes = [];
+      const storage = { get: () => writes.at(-1), set: v => writes.push(structuredClone(v)) };
+      const options = { storage, cacheKey: 'one', owner, onChange: noop };
+      const list = createRowList({ ...options, sources: [a] });
+      await tick();
+      doc.visibilityState = 'visible';
+      doc.dispatchEvent(new Event('visibilitychange'));
+      t.ok('表示中は保存を待つ', writes.length === 0);
+      doc.visibilityState = 'hidden';
+      doc.dispatchEvent(new Event('visibilitychange'));
+      t.ok('裏に回った時点で控えを残す', writes.length === 1);
+      a.delta = () => ({ rows: [row('a', 2)] });
+      a.signal();
+      await tick();
+      page.dispatchEvent(new Event('pagehide'));
+      const offline = source('a');
+      offline.watch = () => { throw new Error('offline'); };
+      const reopened = createRowList({ ...options, sources: [offline] });
+      t.ok('追加直後に開き直しても切断中の一覧に新しい行が出る', reopened.snapshot().rows[0]?.id === '2');
+      list.stop();
+      t.ok('保存済みなら停止時に重ねて書かない', writes.length === 2);
+      reopened.stop();
+    } finally {
+      Object.assign(globalThis, previous);
+    }
+  }
+  {
     let saved;
     const storage = { get: () => saved, set: v => { saved = structuredClone(v); }, remove: () => { saved = null; } };
     const a = source('a', 250);
