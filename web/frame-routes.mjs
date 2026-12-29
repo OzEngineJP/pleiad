@@ -1,4 +1,4 @@
-import { isOtherHost } from './host-ref.mjs';
+import { isHostId, isOtherHost } from './host-ref.mjs';
 const PREFIX = '#pleiad/';
 export const frameId = /^[a-z][a-z0-9-]*$/;
 
@@ -6,6 +6,19 @@ export const frameId = /^[a-z][a-z0-9-]*$/;
 export function frameHash({ area, path, hostId = undefined }) {
   if (area === 'settings' && hostId) path = ['host', hostId, ...path];
   return PREFIX + [area, ...path].map(encodeURIComponent).join('/');
+}
+
+/** @param {string|null} hostId @param {readonly string[]} [path] */
+export function pageRoutePath(hostId, path = []) {
+  return hostId === null ? [...path] : ['host', hostId, ...path];
+}
+
+/** An invalid explicit destination has no route. The unqualified route belongs to this PC.
+ * @param {readonly string[]} path
+ */
+export function readPageRoute(path) {
+  if (path[0] !== 'host') return { hostId: null, path };
+  return isHostId(path[1]) && path.length <= 4 ? { hostId: path[1], path: path.slice(2) } : null;
 }
 
 // 設定の前の項目の名前から、今のページ・タブ（web/frame-settings.mjs）への読み替え。古い履歴・ブックマーク・通知の行き先が、同じ中身を開く。
@@ -61,12 +74,15 @@ const QUERY = '?';
 
 export function readFrameRoute(hash) {
   if (!hash.startsWith(PREFIX)) return null;
+  const parts = hash.slice(PREFIX.length).split(QUERY)[0].split('/');
+  let explicitPageHost = false;
   try {
-    const [area, ...path] = hash.slice(PREFIX.length).split(QUERY)[0].split('/').map(decodeURIComponent);
-    return frameId.test(area) && path.every(Boolean) ? currentFrameRoute({ area, path }) : null;
-  } catch {
-    return null;
-  }
+    const area = decodeURIComponent(parts[0]);
+    explicitPageHost = area === 'pages' && decodeURIComponent(parts[1] ?? '') === 'host';
+    const path = parts.slice(1).map(decodeURIComponent);
+    if (frameId.test(area) && path.every(Boolean)) return currentFrameRoute({ area, path });
+  } catch { /* Invalid encoding. Preserve an explicit page destination below. */ }
+  return explicitPageHost ? { area: 'pages', path: ['host'] } : null;
 }
 
 /** 住所の後ろの ?msg= が指す発言の id。無ければ null */

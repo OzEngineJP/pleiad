@@ -28,6 +28,10 @@ import { settingsPages } from '../frame-settings.mjs';
 import { app } from '../client-app.mjs';
 import { currentWorkspaceId, enterWorkspace } from '../current-workspace.mjs';
 import { isOwnHost, ownHostIdOrNull } from '../host-ref.mjs';
+import { makeResponse } from '../host-router.mjs';
+import { openPageKeep } from '../page-keep.mjs';
+import { createPageHosts, pageRequests } from '../page-hosts.mjs';
+import { pageRoutePath } from '../frame-routes.mjs';
 import { mountPcAppHandoff } from '../pc-app-handoff.mjs';
 
 export function wireFrame() {
@@ -93,13 +97,44 @@ export function wireFrame() {
   app.plusBrowser?.loadSession({ quiet: true }).then((session) => { plusWorkspace = session?.tenant?.id ?? null; }, () => {});
   // 見ている会話・チャンネルのホスト（チャンネルの面はチャンネルのホスト、会話は会話のホスト）
   const viewHostId = () => (app.uiStore?.getState().frame.route.area === 'channels' ? app.nativeAddress?.hostId : app.hostRouter?.currentHostId) ?? ownHostIdOrNull();
-  // ページのリンクのカード: 手元のページはページの画面と同じ client、ほかの PC の会話の中のページはその PC の workspace.get で読む。
-  // その PC の個人のページ（workspaceId: 'personal'）を、どこから読むかはその PC が決める。チームの会話からは読めない
-  const readOnHost = (at, action) => app.requestHost('invoke', { op: 'workspace.get', args: { sessionId: at.sessionId, workspaceId: 'personal', action }, hostId: at.hostId });
+  // 一覧・編集・共同編集で同じ PC と保存先を使う。画面を移っても既に始めた保存の宛先は変えない。
+  function pageTransport(target) {
+    const connection = () => pageHosts.connection(target);
+    const fetch = async (path, init = {}) => {
+      while (target.status !== 'ready') await pageHosts.wait(target, init.signal);
+      const url = new URL(path, window.location.origin);
+      url.searchParams.set('personalPlace', target.place.id);
+      return makeResponse(await connection().http(url.pathname + url.search, {
+        // The desktop bridge forwards only lower-case HTTP header names.
+        method: init.method, body: init.body, headers: Object.fromEntries(new Headers(init.headers)), signal: init.signal,
+        streamOnly: /Events$/.test(url.pathname),
+      }));
+    };
+    const http = createWorkspaceDataTransport({ fetch });
+    return { ...http, fetch, requestWorkspace: pageRequests(pageHosts, target, http) };
+  }
+  const readOnHost = (at, action) => {
+    const target = pageHosts?.canOpen(at.hostId) && pageHosts.getTarget(at.hostId);
+    // 会話のカードは従来どおり、その会話の権限で読む。PC を明記したリンクだけは直接読む口も持つ。
+    if (!at.sessionId && target) {
+      const { operation, ...input } = action;
+      return pageTransport(target).requestWorkspace(operation, input);
+    }
+    return app.requestHost('invoke', { op: 'workspace.get', args: { sessionId: at.sessionId, workspaceId: 'personal', action }, hostId: at.hostId });
+  };
   // 組織のリンクに載せる持ち主のホストの実 ID（手元のホストは ownHostId。ほかのホストを見ている間はそのホストの id）
   const linkHost = (target) => {
     return (target?.sessionId ? app.hostRouter?.currentHostId : app.nativeAddress?.hostId) ?? ownHostIdOrNull();
   };
+  // この口は既存のデスクトップのペアリング接続だけで使える。ブラウザーの会話接続は HTTP のページ操作を持たない。
+  const pageHosts = desktopHost() && !app.plusBrowser ? createPageHosts({
+    records: openPageKeep(pageRoot().dataset.person),
+    localId: ownHostIdOrNull,
+    directory: () => app.state?.work?.remoteHosts,
+    connect: id => app.hostConnections.hostConnection(id),
+  }) : undefined;
+  app.pageHosts = pageHosts;
+  pageHosts?.reconcile();
   configureMessageRefs({
     // Plus のブラウザーは Plus のワークスペース、デスクトップは選んでいるワークスペース（個人は null）
     workspace: () => plusWorkspace ?? currentWorkspaceId(),
@@ -123,8 +158,9 @@ export function wireFrame() {
       ?? (app.plusHost?.status?.hosts ?? []).find((h) => h?.id === hostId)?.name ?? null,
     pageTarget: (workspaceId) => readPageTarget(workspaceId, plusWorkspace),
     enterPersonal: () => enterWorkspace(null),
-    openPage: (pageId, blockId) => { void app.frame?.navigate({ area: 'pages', path: blockId ? [pageId, blockId] : [pageId] })?.catch(console.error); },
+    openPage: (pageId, blockId, hostId) => { void app.frame?.navigate({ area: 'pages', path: pageRoutePath(hostId ?? null, blockId ? [pageId, blockId] : [pageId]) })?.catch(console.error); },
     openRoute: (route) => { void app.frame?.navigate(route)?.catch(console.error); },
+    canOpenPageHost: hostId => pageHosts?.canOpen(hostId) === true,
     viewAddress: ({ uuid, postId }) => {
       const view = app.nativeAddress;
       const hostId = viewHostId();
@@ -171,7 +207,10 @@ export function wireFrame() {
       readOnly: await deletionScheduled(app.plusBrowser) || personalAccess()?.readOnly,
       personalCleanup: personalAccess()?.readOnly,
     }) });
-  } : undefined, () => app.requestHost('invoke', { op: 'place.status', args: {} }));
+  } : undefined, () => app.localRequestHost('invoke', { op: 'place.status', args: {} }), pageHosts && {
+    directory: pageHosts,
+    transport: pageTransport,
+  });
   if (!app.plusBrowser) mountStorageBanner(app.$('storageBannerHost'), app.uiStore);
   app.unregisterPlusBrowserSettings = app.plusBrowser ? registerPlusBrowserSettings(app.frame.openPlusBrowserSettings)
     : desktopHost() ? registerPlusBrowserSettings(async (section, kind, tenantId, tab) => {

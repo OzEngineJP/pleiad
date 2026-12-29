@@ -28,6 +28,7 @@ export interface FrameArea {
   label: string;
   icon: ReactNode;
   List?: ComponentType<FrameSectionProps>;
+  ListTitle?: ComponentType<FrameSectionProps & { label: string }>;
   Body?: ComponentType<FrameSectionProps>;
   providesHeader?: boolean;
   activate?: () => void;

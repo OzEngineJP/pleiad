@@ -52,6 +52,7 @@ function forwardHttp(req, res, host, pathname = req.url) {
     reply.pipe(res);
   });
   proxy.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end(); });
+  res.on('close', () => proxy.destroy());
   req.pipe(proxy);
 }
 
@@ -61,7 +62,7 @@ async function readBody(req) {
   return Buffer.concat(chunks);
 }
 
-async function hostHttp(req, res, hosts) {
+async function hostHttp(req, res, hosts, calls) {
   const hostId = decodeURIComponent(req.url.slice(HOST_HTTP_PREFIX.length).split('?')[0]);
   const host = hosts[hostId];
   if (!host) return res.writeHead(404, JSON_HEADERS).end(JSON.stringify({ ok: false, message: 'unknown host' }));
@@ -70,8 +71,17 @@ async function hostHttp(req, res, hosts) {
   target.searchParams.set('token', host.token);
   const body = input.bodyBase64 ? Buffer.from(input.bodyBase64, 'base64') : undefined;
   const method = input.method || 'GET';
+  const headers = { ...input.headers };
+  if (target.pathname.startsWith('/workspace-data/')) {
+    // The paired device's forwarder supplies the destination cookie, never the screen's cookie.
+    if (method === 'POST' && headers['content-type'] !== 'application/json') {
+      return res.writeHead(400, JSON_HEADERS).end(JSON.stringify({ ok: false, message: 'missing content-type' }));
+    }
+    headers.cookie = 'pleiad_token=' + encodeURIComponent(host.token);
+    calls.httpRemote.push({ hostId, method, path: input.path });
+  }
   const reply = await fetch(target, {
-    method, headers: input.headers || {}, ...(body && !['GET', 'HEAD'].includes(method) ? { body } : {}),
+    method, headers, ...(body && !['GET', 'HEAD'].includes(method) ? { body } : {}),
   });
   const bytes = Buffer.from(await reply.arrayBuffer());
   res.writeHead(200, JSON_HEADERS).end(JSON.stringify({
@@ -99,7 +109,7 @@ export async function startMultiHostProxy({ local, remoteHosts }) {
   const wss = new WebSocketServer({ noServer: true });
   const server = createServer((req, res) => {
     if (req.url.startsWith(HOST_HTTP_PREFIX)) {
-      hostHttp(req, res, hosts).catch(error => res.writeHead(500, JSON_HEADERS).end(JSON.stringify({ ok: false, message: error.message })));
+      hostHttp(req, res, hosts, calls).catch(error => res.writeHead(500, JSON_HEADERS).end(JSON.stringify({ ok: false, message: error.message })));
       return;
     }
     // 本物の端末内プロキシ（core/remote/device-proxy.mjs）はホストごとにあり、token の合う HTTP をそのホストへ送る。
@@ -112,6 +122,7 @@ export async function startMultiHostProxy({ local, remoteHosts }) {
       target.searchParams.set('token', host.token);
       calls.httpRemote.push({ hostId: key, method: req.method, path: req.url });
       delete req.headers.cookie; // プロキシは手元の画面の Cookie をホストへ渡さない
+      if (target.pathname.startsWith('/workspace-data/')) req.headers.cookie = 'pleiad_token=' + encodeURIComponent(host.token);
       forwardHttp(req, res, host, target.pathname + target.search);
       return;
     }

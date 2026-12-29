@@ -3,7 +3,7 @@
 // - Plus は ?workspace=<ワークスペースの id> を住所に足す（開いたページがそのワークスペースで探す。web/transport.mjs の loadSession）
 // - ホストが分かる発言は ?host=<ホストの id> を足す（会話だけでなくチャンネル・スレッドでも同じ形）
 import { isHostId } from './host-ref.mjs';
-import { frameHash, frameMessageTarget, nativeViewForRoute, readFrameRoute, routeForNativeView } from './frame-routes.mjs';
+import { frameHash, frameMessageTarget, nativeViewForRoute, readFrameRoute, readPageRoute, routeForNativeView } from './frame-routes.mjs';
 
 /** 組織のリンクを開く Plus の住所 */
 export const PLUS_APP_URL = 'https://app.pleiad.dev/';
@@ -91,9 +91,12 @@ export function readMessageLink(href) {
   const scopeOf = hostId => messageScope(workspace, hostId);
   // ページ（とその段落）へのリンク: 発言と同じくカードにする（中身はそのページの頭）
   if (route?.area === 'pages' && route.path.length) {
-    const [pageId, blockId = null] = route.path;
-    const scope = scopeOf(null);
-    return { ...base, pageId, blockId, key: `${scope}p/${pageId}`, place: `${scope}p/${pageId}`, tail: pageId, card: true };
+    const page = readPageRoute(route.path);
+    if (!page?.path.length) return null;
+    const [pageId, blockId = null] = page.path;
+    const scope = scopeOf(page.hostId);
+    return { ...base, pageId, blockId, ...(page.hostId && { pageHostId: page.hostId }),
+      key: `${scope}p/${pageId}`, place: `${scope}p/${pageId}`, tail: pageId, card: true };
   }
   const view = route && nativeViewForRoute(route);
   if (!view || !(view.sessionId || view.channelId)) return null;

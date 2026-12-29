@@ -65,6 +65,10 @@ export default async function(t) {
     t.ok('3xx は失敗として残さない', (await run('/workspace-data/workspaces?s=304')).lines.length === 0);
 
     // 防火壁が断った（HTTP の応答は作られず RESET 3）。理由だけ残す
+    for (const operation of ['getPage', 'editBlocks']) {
+      const blocked = await run('/workspace-data/' + operation + '?personalPlace=pc', { scope: { sessionId: 'conversation' } });
+      t.ok('会話だけの接続では個人のページを中継しない ' + operation, blocked.stream.code === RESET_CODE.FORBIDDEN);
+    }
     const refusals = [
       ['Content-Type が JSON でない', { headers: { 'sec-fetch-site': 'same-origin', 'content-type': 'text/plain' } }, 'content-type'],
       ['出どころが cross-site', { headers: { ...json, 'sec-fetch-site': 'cross-site' } }, 'fetch-site'],

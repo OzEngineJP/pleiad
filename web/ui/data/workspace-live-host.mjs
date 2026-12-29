@@ -7,7 +7,7 @@ import { createLivePages } from '../../../core/plus/live-page.mjs';
  * デスクトップ版の画面の client.liveDatabases: 開いているデータベースの変更の知らせを、ホストの SSE（GET /workspace-data/databaseEvents）で受ける。
  * ホストとの間が切れて EventSource がつなぎ直したら、間の知らせを取りこぼしているので { type: 'reconnected' } を渡す。
  * ホストが Plus の中継を持たない（ローカルのストア）ときは 404 で閉じ、何も届かない
- * @param {{ EventSource?: typeof EventSource }} [options]
+ * @param {{ EventSource?: new (url: string) => EventTarget & { close(): void } }} [options]
  */
 export function hostLiveDatabases({ EventSource: Events = globalThis.EventSource } = {}) {
   if (!Events) return undefined;
@@ -27,7 +27,7 @@ export function hostLiveDatabases({ EventSource: Events = globalThis.EventSource
 
 /**
  * @param {{ requestWorkspace: (operation: string, input: Record<string, unknown>) => Promise<any> }} transport
- * @param {{ EventSource?: typeof EventSource }} [options]
+ * @param {{ EventSource?: new (url: string) => EventTarget & { close(): void } }} [options]
  */
 export function hostLivePages(transport, { EventSource: Events = globalThis.EventSource } = {}) {
   if (!Events) return undefined;
@@ -73,4 +73,61 @@ export function hostLivePages(transport, { EventSource: Events = globalThis.Even
       return Object.assign(close, { announce });
     },
   });
+}
+
+/** The same host streams, opened through the selected PC's HTTP transport.
+ * @param {typeof fetch} fetchOnHost
+ */
+export function hostEventSource(fetchOnHost) {
+  return class HostEvents extends EventTarget {
+    #abort = new AbortController();
+
+    /** @param {string} url */
+    constructor(url) {
+      super();
+      void this.#listen(url);
+    }
+
+    close() { this.#abort.abort(); }
+
+    async #listen(url) {
+      const { signal } = this.#abort;
+      let opened = false;
+      do {
+        try {
+          const response = await fetchOnHost(url, { signal });
+          if (!response.ok || !response.body || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
+            await response.body?.cancel();
+            throw new Error('Page events unavailable');
+          }
+          this.dispatchEvent(new Event('open'));
+          opened = true;
+          const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+          let buffer = '';
+          try {
+            while (!signal.aborted) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              buffer += value;
+              for (let end; !signal.aborted && (end = buffer.indexOf('\n\n')) !== -1;) {
+                const fields = buffer.slice(0, end).split('\n');
+                buffer = buffer.slice(end + 2);
+                // The host sends one event name and a single line of JSON per message.
+                const name = fields.find(field => field.startsWith('event: '))?.slice(7);
+                const data = fields.find(field => field.startsWith('data: '))?.slice(6);
+                if (name && data !== undefined) this.dispatchEvent(new MessageEvent(name, { data }));
+              }
+            }
+          } finally { await reader.cancel().catch(() => {}); }
+        } catch { /* Report a disconnected stream to the page subscriber. */ }
+        if (signal.aborted) return;
+        this.dispatchEvent(new Event('error'));
+        if (opened && !signal.aborted) {
+          // The database stream reopens like EventSource after an established connection breaks.
+          // wait: back off before reconnecting the events stream
+          await new Promise(resolve => setTimeout(resolve, 3000));
+        }
+      } while (opened && !signal.aborted);
+    }
+  };
 }

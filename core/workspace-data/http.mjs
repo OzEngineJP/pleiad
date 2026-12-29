@@ -38,7 +38,7 @@ const CURSOR_LIMIT = 2_048;
  * local は、この PC のページの店（openWorkspaceStore）を開く関数。あれば、入力の place が 'pc' の呼び出しは backend があってもそこへ回す（個人の
  * ワークスペースのこの PC の分。サインインしていなくても使える）。今の保存先がこの PC でなければ、local が WorkspaceError で断る。place を省くと今までどおり（backend があればそこ）。
  */
-export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, backend, actor, local, ownPages, movedPageIds }) {
+export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, backend: defaultBackend, actor, local, ownPages, movedPageIds, personalTarget, personalPlusPages }) {
   function send(res, status, value) {
     const body = JSON.stringify(value);
     res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store',
@@ -54,7 +54,7 @@ export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, back
    * event: ready（つながった・つなぎ直した。画面は追いつきの同期をする。data の stream は pagePresence で使う）/ message（collab の stateless の JSON）
    *        / presence（このページを開いている自分以外の人。data は {peers}）/ stop（止まった）
    */
-  function pageEvents(req, res) {
+  function pageEvents(req, res, backend, target) {
     if (req.method !== 'GET') {
       res.setHeader('allow', 'GET');
       return send(res, 405, { code: 'METHOD' });
@@ -82,7 +82,7 @@ export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, back
       if (res.writableEnded || req.destroyed) stop?.();
       else {
         unsubscribe = () => stop?.();
-        if (typeof stop?.announce === 'function') streams.set(stream, stop.announce);
+        if (typeof stop?.announce === 'function') streams.set(stream, { announce: stop.announce, target });
       }
     }, error => {
       log('pageEvents: ' + String(error?.code ?? error?.name ?? 'error'));
@@ -96,7 +96,7 @@ export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, back
    * GET /workspace-data/databaseEvents?database= : 開いているデータベースの変更の知らせを流す（SSE）。
    * event: message（collab の database_row・database_schema・database_linked と、つなぎ直した印の reconnected。画面は読み直す）
    */
-  function databaseEvents(req, res) {
+  function databaseEvents(req, res, backend) {
     if (req.method !== 'GET') {
       res.setHeader('allow', 'GET');
       return send(res, 405, { code: 'METHOD' });
@@ -125,9 +125,22 @@ export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, back
     const operation = pathname.slice(WORKSPACE_DATA_PATH.length + 1);
     if (!operations.has(operation)) return send(res, 404, { code: 'NOT_FOUND' });
     if (!authorize(req) || !fetchSiteOk(req.headers['sec-fetch-site'])) return send(res, 401, { code: 'UNAUTHORIZED' });
+    const target = new URL(req.url, 'http://host').searchParams.get('personalPlace');
+    const current = () => target === null || (target !== '' && target === personalTarget?.());
+    const unavailable = () => send(res, 503, { code: 'UNAVAILABLE' });
+    if (!current()) return unavailable();
+    const targetPlace = target?.startsWith('plus:') ? 'plus' : target?.startsWith('server:') ? 'server' : 'pc';
+    let backend = defaultBackend;
+    if (target !== null) {
+      if (operation === 'createWorkspace' || operation === 'selectWorkspace') return send(res, 404, { code: 'NOT_FOUND' });
+      if (targetPlace === 'plus') {
+        backend = await personalPlusPages?.(target).catch(() => null);
+        if (!backend || !current()) return unavailable();
+      } else if (backendOnly.has(operation)) return send(res, 404, { code: 'NOT_FOUND' });
+    }
     if (backendOnly.has(operation) && !backend?.subscribe) return send(res, 404, { code: 'NOT_FOUND' });
-    if (operation === 'pageEvents') return pageEvents(req, res);
-    if (operation === 'databaseEvents') return backend.subscribeDatabase ? databaseEvents(req, res) : send(res, 404, { code: 'NOT_FOUND' });
+    if (operation === 'pageEvents') return pageEvents(req, res, backend, target);
+    if (operation === 'databaseEvents') return backend.subscribeDatabase ? databaseEvents(req, res, backend) : send(res, 404, { code: 'NOT_FOUND' });
     if (req.method !== 'POST') {
       res.setHeader('allow', 'POST');
       return send(res, 405, { code: 'METHOD' });
@@ -142,16 +155,18 @@ export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, back
       input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     } catch { return send(res, 400, { code: 'INVALID_JSON' }); }
     if (!isObject(input)) return send(res, 400, { code: 'INVALID' });
+    if (!current()) return unavailable();
     if (operation === 'pagePresence') {
       const { stream, cursor } = input;
       if (typeof stream !== 'string' || !(cursor === null || (isObject(cursor) && isObject(cursor.anchor) && isObject(cursor.head)
         && JSON.stringify(cursor).length <= CURSOR_LIMIT))) return send(res, 400, { code: 'INVALID' });
-      const announce = streams.get(stream);
-      if (!announce) return send(res, 404, { code: 'NOT_FOUND' });
-      announce(cursor);
+      const subscriber = streams.get(stream);
+      if (!subscriber || subscriber.target !== target) return send(res, 404, { code: 'NOT_FOUND' });
+      subscriber.announce(cursor);
       return send(res, 200, {});
     }
-    const { place, ...rest } = input;
+    const { place = target === null ? undefined : targetPlace, ...rest } = input;
+    if (target !== null && place !== targetPlace) return unavailable();
     if (place !== undefined && place !== 'pc' && place !== 'plus' && place !== 'server') return send(res, 400, { code: 'INVALID' });
     // 置き場所の口が無い所（この PC にページを置かないホスト・Plus につながらないホスト）
     if ((place === 'pc' && backend && !local) || (place === 'plus' && !backend)) return send(res, 404, { code: 'NOT_FOUND' });
@@ -161,7 +176,10 @@ export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, back
       const ids = movedPageIds(id);
       return ids.length && !onThisPc && place !== 'server' && !await backend.personal?.() ? [] : ids;
     });
-    const answer = async run => send(res, 200, await readMoved(operation, rest, run, moved));
+    const answer = async run => {
+      const result = await readMoved(operation, rest, run, moved);
+      return current() ? send(res, 200, result) : unavailable();
+    };
     let data;
     try {
       if (place === 'server') {
