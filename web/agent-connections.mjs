@@ -38,12 +38,13 @@ export function createAgentAuthentication(dependencies) {
     return true;
   }
 
-  /** 認証の状態を取り直す。refresh() は毎イベント走るので、ここは起動時とログイン / ログアウトの後だけ */
-  async function refreshAuth({ unsettled = false, probe = false } = {}) {
+  /** 認証の状態を取り直す。refresh() は毎イベント走るので、ここは起動時とログイン / ログアウト・CLI 更新の後だけ */
+  async function refreshAuth({ unsettled = false, probe = false, backend = null } = {}) {
     // unsettled: 使えると分かっているエージェントは読み直さない（裏の確かめ直しが、CLI を起こすのは「まだ変わりうるもの」だけ）
     const levels = unsettled ? usableNow().levels : null;
     const targets = levels ? state.backends.filter((b) => !state.auth.has(b.id) || levels.get(b.id)?.level !== 'usable') : state.backends;
     await Promise.all(targets.map(async (b) => {
+      if (backend && b.id !== backend) return;
       const st = await settingsOperations.authStatus(b.id, probe).catch((e) => ({ supported: false, error: e.message }));
       // ログインの途中は、取り直した結果で「待っている」を消さない（行が「ログイン」に戻り、URL の欄が消え、二重に始められてしまう）
       state.auth.set(b.id, loginRunning(b.id) && !st.loggedIn && !st.pending ? { ...st, pending: true } : st);

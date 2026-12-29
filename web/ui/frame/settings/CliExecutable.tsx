@@ -107,11 +107,14 @@ export function useCliExecutable(cli: CliSelectionSource | undefined, backend: B
   const runningExe = Array.isArray(status?.runningExecutable) ? status.runningExecutable[0] ?? null : status?.runningExecutable ?? null;
   const differs = Boolean(runningExe && effective
     && (runningExe.version && effective.version ? runningExe.version !== effective.version : !sameExePath(runningExe.path, effective.path)));
+  const shown = runningExe ?? effective;
   return {
     cli, status, tr, flash, update, updateFailed, canUpdate, updateButton, effective,
     updating: update?.state === 'running',
     /** 今動いているもの。無ければ次に使うもの */
-    shown: runningExe ?? effective,
+    shown,
+    /** その版。動いているものの版が分からなくても、次に使うものと同じファイルなら、そちらの版 */
+    version: shown?.version || (sameExePath(shown?.path, effective?.path) && effective?.version) || '',
     // 切り替え待ちの間は、待っている知らせが版の違いも伝える
     runningVersion: differs && !status?.pending ? runningExe?.version ?? '' : null,
     newer: status?.newerVersion && effective?.version && status.newerVersion !== effective.version ? status.newerVersion : null,
@@ -154,16 +157,22 @@ export function CliExecutableRow({ exe, fallbackPath, title, t }: { exe: CliExec
   const [editing, setEditing] = useState(false);
   const [custom, setCustom] = useState('');
   const [touched, setTouched] = useState(false);
-  const [probe, setProbe] = useState<{ state: 'checking' | 'ok' | 'missing' | 'unreadable'; version?: string } | null>(null);
+  const [inputProbe, setProbe] = useState<{ state: 'checking' | 'ok' | 'missing' | 'unreadable'; version?: string } | null>(null);
   const seq = useRef(0);
   const button = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => { if (editing) input.current?.focus({ preventScroll: true }); }, [editing]);
 
+  const missing = status?.missingSelected === true;
+  const unreadable = !missing && status?.unreadableSelected === true;
+  // 選択済みのパスはサーバーの最新の版を使う。入れ替え中に再検査・再選択しない
+  const selected = touched && status?.mode === 'custom' && sameExePath(custom.trim(), status.selected);
+  const probe: typeof inputProbe = selected
+    ? { state: unreadable ? 'unreadable' : 'ok', version: status.effective?.version } : inputProbe;
   useEffect(() => {
     const value = custom.trim();
     const mine = ++seq.current;
-    if (!cli || !editing || !touched || !value) { setProbe(null); return; }
+    if (selected || !cli || !editing || !touched || !value) { setProbe(null); return; }
     setProbe({ state: 'checking' });
     const timer = setTimeout(() => {
       void cli.probe(value).then(async row => {
@@ -175,10 +184,8 @@ export function CliExecutableRow({ exe, fallbackPath, title, t }: { exe: CliExec
       }).catch(() => { if (seq.current === mine) setProbe({ state: 'missing' }); });
     }, CUSTOM_PROBE_MS);
     return () => clearTimeout(timer);
-  }, [custom, editing, touched, cli]);
+  }, [custom, editing, touched, cli, selected]);
 
-  const missing = status?.missingSelected === true;
-  const unreadable = !missing && status?.unreadableSelected === true;
   const path = missing ? status?.selected ?? '' : shownPath(exe.shown) || fallbackPath || '';
   const pathNode = path ? <span className="agent-path" title={title ?? (missing ? undefined : exe.effective?.path || path)}>{path}</span> : null;
   const locked = Boolean(status && !status.selectable);

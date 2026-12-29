@@ -352,6 +352,33 @@ function outdatedClaude(update: Record<string, unknown> | null, more: Record<str
     { claude: { installed: true, supported: true, loggedIn: true } }, { source: { cliSelection: () => view as any } });
   return { ...fake, view };
 }
+test('an updated custom executable supplies both versions even when the running process has no version', async () => {
+  const path = '/custom/codex';
+  const effective = { path, version: '0.177.3' };
+  const view = {
+    status: { mode: 'custom', selected: path, effective, candidates: [], selectable: true },
+    refresh: vi.fn(), probe: vi.fn(async () => effective), select: vi.fn(),
+  };
+  const { source, notify } = fakeConnections([{ id: 'codex', label: 'Codex', capabilities: { cliSelection: true } }],
+    { codex: { installed: true, supported: true, loggedIn: true } }, { source: { cliSelection: () => view as any } });
+  mount(source);
+  const card = row('codex');
+  const versions = () => [card.querySelector('[data-part="version"]')?.textContent, card.querySelector('.agent-exe-path small')?.textContent];
+  openPicker('codex');
+  fireEvent.click(screen.getByRole('menuitem', { name: /^cliSelection\.custom / }));
+  // 選んであるパスを打ち直しても、確かめ直さずサーバーの状態を出す
+  const input = within(card).getByLabelText(/^cliSelection\.pathAria/);
+  fireEvent.change(input, { target: { value: '' } });
+  fireEvent.change(input, { target: { value: path } });
+  expect(versions()).toEqual(['0.177.3', '0.177.3']);
+  await new Promise(resolve => setTimeout(resolve, 700));   // パスの入力が止まってから確かめる長さ（600 ミリ秒）より長く
+  view.status = { ...view.status, effective: { path, version: '0.180.0' }, runningExecutable: { path } } as any;
+  act(notify);
+  expect(versions()).toEqual(['0.180.0', '0.180.0']);
+  expect(view.probe).not.toHaveBeenCalled();
+  expect(view.select).not.toHaveBeenCalled();
+});
+
 const updateButton = () => row('claude').querySelector('[data-act="update"]') as HTMLButtonElement | null;
 
 test('an outdated CLI can be updated from the closed row; arriving from the model list focuses the button without opening the connections', () => {

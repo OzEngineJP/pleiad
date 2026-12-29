@@ -163,7 +163,7 @@ function AgentCard({ b, st, near, accounts, endpoints, hasConns, source, toUpdat
   const unreadable = !missing && status?.unreadableSelected === true;
   const line: Line = stopped && (st.checkFailed || st.error || body === 'unconfirmed') ? { text: t('stopped.background') } : counts && !onlyLogin ? (counts.fix ? { text: t('conn.needFix', { n: counts.fix }), strong: true } : { text: t('conn.count', { n: counts.n }) })
     : bodyLine(body, remote, t);
-  const version = exe.shown?.version || st.cliVersion || '';
+  const version = exe.version || st.cliVersion || '';
   const account = !hasConns && st.loggedIn && st.account;
   // 選んだファイルが無くても、自動で選んだ版があればそれで動く。そのときは接続先の状態と、動いている版も出す
   const usable = !missing || Boolean(exe.shown);
