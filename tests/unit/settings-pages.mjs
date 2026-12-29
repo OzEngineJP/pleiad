@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { nearbyPage, settingsPageList, settingsPlace } from '../../web/settings-pages.mjs';
 import { settingsHits } from '../../web/settings-search.mjs';
+import { settingContext, setSettingContext } from '../../web/setting-shows.mjs';
 
 export const name = 'settings-pages';
 export const title = '設定のページの一覧: 左の列の並び、道筋が指すページとタブ、開けないページの代わり、検索で当たるもの';
@@ -49,13 +50,23 @@ export default function (t) {
   t.ok('契約の節は 1 節 = 1 ページで並び、固定のプロフィール・ワークスペースと入れ替わる。layout の無い項目は今までの本文のまま', true);
 
   // アカウントの契約は、固定のプロフィール・連携の場所に入る（データの保存先より前）
-  const account = list([contract('plus-account', { group: 'plus', category: 'account', layout: 2,
-    sections: [{ id: 'profile', label: 'プロフィール' }, { id: 'identity', label: '連携' }] })]);
-  const accountIds = shown(account).filter(id => account.find(page => page.id === id)?.group === 'account');
-  assert.deepEqual(accountIds, ['plus-account/profile', 'plus-account/identity', 'data']);
-  assert.ok(accountIds.indexOf('plus-account/identity') < accountIds.indexOf('data'));
-  const fixedAccount = shown(list([{ id: 'links', label: '連携' }])).filter(id => ['profile', 'links', 'remote', 'data'].includes(id));
-  assert.deepEqual(fixedAccount.filter(id => id !== 'remote'), ['profile', 'links', 'data']);
+  const entries = [contract('plus-account', { group: 'plus', category: 'account', layout: 2,
+    sections: [{ id: 'profile', label: 'プロフィール' }, { id: 'identity', label: '連携' }] })];
+  const accountIds = pages => shown(pages.filter(page => page.group === 'account'));
+  const original = settingContext();
+  let account;
+  try {
+    setSettingContext({ screen: 'desktop', host: 'pc' });
+    assert.deepEqual(accountIds(list([{ id: 'links', label: '連携' }])), ['profile', 'links', 'remote', 'data']);
+    assert.deepEqual(accountIds(list(entries)), ['plus-account/profile', 'plus-account/identity', 'remote', 'data']);
+    setSettingContext({ screen: 'browser', host: 'cloud' });
+    account = list(entries);
+    assert.deepEqual(accountIds(account), ['plus-account/profile', 'plus-account/identity', 'data']);
+    assert.deepEqual(accountIds(list([{ id: 'links', label: '連携' }])), ['profile', 'links', 'data']);
+  } finally { setSettingContext(original); }
+  assert.equal(nearbyPage('profile', account).id, 'plus-account/profile');
+  assert.equal(settingsPlace(['plus-account'], account).page.id, 'plus-account/profile');
+  assert.equal(shown(account)[0], shown(fixed)[0]);
   t.ok('契約のアカウントの節はプロフィール・連携の位置に入り、契約が無い並びは変わらない', true);
 
   // 道筋
@@ -93,6 +104,7 @@ export default function (t) {
   assert.deepEqual(hits('自動の圧縮', fixed, { shows: item => item !== 'autoCompact' }), []);
   t.ok('ページ・タブ・欄の名前と、前の名前で当たり、開く道筋と場所の名前を返す。出さない欄は当たらない', true);
   assert.deepEqual(hits('操作の権限', list()), []);
+  assert.deepEqual(hits('連携', account), [['連携', 'account', 'plus-account/identity', undefined]]);
   const billing = list([contract('plus-workspace', { group: 'plus', category: 'workspace', layout: 2, sections,
     fields: [{ label: '請求先のメール', section: 'billing', tab: 'pay', words: '領収書' }, { label: '名前', section: 'overview' }] })]);
   assert.deepEqual(hits('領収書', billing), [['請求先のメール', '料金 › 支払い', 'plus-workspace/billing/pay', '請求先のメール']]);

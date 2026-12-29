@@ -9,6 +9,16 @@ import { AutoCompactionSettings } from '../../web/ui/frame/settings/AutoCompacti
 import { ShellToolSettings } from '../../web/ui/frame/settings/ShellToolSettings';
 import { createAutoCompactionSettings } from '../../web/ui/data/auto-compaction-settings.mjs';
 import { desktopSettingsEntries } from '../../web/ui/frame/desktopSettings';
+import { t as translate } from '../../web/i18n.mjs';
+
+// 画面部品から直接引く ↺ の辞書も、試験では日本語に固定する。
+vi.mock('../../web/i18n.mjs', async importOriginal => {
+  const original = await importOriginal<typeof import('../../web/i18n.mjs')>();
+  const { default: ja } = await import('../../web/locales/ja/ui.json');
+  const i18n = (await import('i18next')).createInstance();
+  await i18n.init({ lng: 'ja', resources: { ja: { translation: ja } } });
+  return { ...original, t: i18n.t.bind(i18n) };
+});
 
 afterEach(cleanup);
 
@@ -53,7 +63,7 @@ function fakeSettings(seed: Partial<Layers> = {}) {
     }
     if (key === 'contextRebuild') {
       if (op === 'settings.set') { layers.host.contextRebuild = args.value; return {}; }
-      return { value: layers.host.contextRebuild === true, source: 'contextRebuild' in layers.host ? 'host' : 'default' };
+      return { value: layers.host.contextRebuild === true, source: 'contextRebuild' in layers.host ? 'host' : 'default', default: false };
     }
     if (op === 'settings.set') { layerOf(scope, folder)[key] = args.value; return {}; }
     if (op === 'settings.reset') { delete layerOf(scope, folder)[key]; return {}; }
@@ -122,6 +132,7 @@ test('chat defaults: the host band shows the account value without ↺, writes o
   await waitFor(() => expect(fake.layers.host.model).toBe(''));
   expect(writes(fake.calls).every(call => call.args.scope === pressedScope())).toBe(true);
   expect(fake.layers.account).toEqual({ model: 'opus', effort: 'high' });
+  await waitFor(() => expect(resetOf(modelRow)?.title).toContain('Opus'));
   // 変えた項目だけが local になり ↺ が付く。ほかの項目（推論の深さ）は上の層のまま
   await waitFor(() => expect(resetOf(rowOf(screen.getByRole('button', { name: /settings\.chatDefaults\.model:/ })))).not.toBeNull());
   expect(resetOf(rowOf(effortButton()))).toBeNull();
@@ -226,6 +237,23 @@ const compactionSource = (contextRebuild = false, list = backends) => createAuto
 
 /** 「圧縮するエージェント」のアイコン */
 const chip = (agent: string) => within(screen.getByRole('group', { name: 'compaction.agents' })).getAllByRole('button').find(button => button.dataset.agent === agent)!;
+
+test.each([true, false, undefined])('auto compaction: reset title and accessible name reflect the account value %s', async enabled => {
+  const fake = fakeSettings({ host: { 'compaction.auto': { enabled: !enabled }, contextRebuild: false },
+    account: { 'compaction.auto': { enabled } } });
+  const invoke = async (op: string, args: Record<string, any> = {}) => {
+    if (enabled === undefined && args.scope === 'account') throw new Error('unavailable');
+    return fake.invoke(op, args);
+  };
+  render(<Page scopes={['account', 'host']} source={{ invoke }}>
+    <AutoCompactionSettings source={compactionSource()} t={translate} />
+  </Page>);
+  const row = rowOf(screen.getByRole('switch', { name: '自動で圧縮する' }));
+  const label = '自動で圧縮するをアカウントの値に戻す' + (enabled === undefined ? '' : enabled ? '（オン）' : '（オフ）');
+  await waitFor(() => expect(resetOf(row)?.title).toBe(label));
+  expect(resetOf(row)?.getAttribute('aria-label')).toBe(label);
+  expect(resetOf(rowOf(screen.getByRole('switch', { name: translate('contextRebuild.name') })))?.title).toContain('（オフ）');
+});
 
 test('auto compaction: an agent changed in the host band is the only item in the host layer; ↺ removes just that item', async () => {
   const fake = fakeSettings({ account: { 'compaction.auto': { claude: { enabled: false } } } });

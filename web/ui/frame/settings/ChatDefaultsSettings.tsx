@@ -12,7 +12,7 @@ type Vocab = { models?: Record<string, VocabItem>; modes?: Record<string, VocabI
 type VocabItem = { label?: string; resolvesTo?: string; note?: string };
 type Agent = { id: string; label: string };
 type Layer = 'folder' | 'host' | 'account' | 'default';
-type Read = { value: unknown; source: Layer };
+type Read = { value: unknown; source: Layer; default?: unknown };
 type ConnectionKind = 'cli' | 'account' | 'endpoint';
 
 export interface ChatDefaultsSource {
@@ -44,6 +44,8 @@ const text = (value: unknown) => typeof value === 'string' ? value : '';
 export function ChatDefaultsSettings({ source, t }: { source: ChatDefaultsSource; t: Translate }) {
   const scope = useSettingScope();
   const [saved, setRows] = useState<Partial<Record<Key, Read>>>({});
+  const [targets, setTargets] = useState<Partial<Record<Key, unknown>>>({});
+  const parent = scope?.scope === 'host' ? 'account' : scope?.scope === 'folder' ? 'host' : null;
   const changes = useSettingChanges();
   const [vocab, setVocab] = useState<Vocab | null>(null);
   const [efforts, setEfforts] = useState<Record<string, { label?: string }>>({});
@@ -71,7 +73,7 @@ export function ChatDefaultsSettings({ source, t }: { source: ChatDefaultsSource
     if (!scope || folderMissing) { setRows({}); return; }
     let alive = true;
     Promise.all(KEYS.map(key => scope.get(key).then(
-      (result): [Key, Read | undefined] => [key, result ? { value: result.value, source: result.source } : undefined],
+      (result): [Key, Read | undefined] => [key, result ?? undefined],
       (): [Key, Read | undefined] => [key, undefined]))).then(list => {
       if (alive) setRows(Object.fromEntries(list.filter(([, read]) => read)));
     });
@@ -94,15 +96,38 @@ export function ChatDefaultsSettings({ source, t }: { source: ChatDefaultsSource
     return () => { alive = false; };
   }, [source, agentId, modelId, changes.revision]);
 
+  const fallback = agentId ? source.connections.defaultOf(agentId) : null;
+  const hasEndpoint = scope?.scope === 'host' && fallback?.kind === 'endpoint';
+  const firstAgent = agents[0]?.id;
+  useEffect(() => {
+    setTargets({});
+    if (!scope?.getAt || !parent || folderMissing) return;
+    const keys = KEYS.filter(key => saved[key]?.source === scope.scope || (key === 'account' && hasEndpoint));
+    if (!keys.length) return;
+    let alive = true;
+    const getAt = scope.getAt;
+    if (!keys.includes('backend')) keys.push('backend');
+    // 親が別のエージェントなら、そのモデル・接続先などは戻り先にならない。
+    void Promise.all(keys.map(async key => {
+      const result = await getAt(key, parent).catch(() => undefined);
+      return [key, result?.value] as const;
+    })).then(entries => {
+      if (!alive) return;
+      const values = Object.fromEntries(entries);
+      const backend = values.backend;
+      setTargets(typeof backend === 'string' && (backend || firstAgent) === agentId ? values : { backend });
+    });
+    return () => { alive = false; };
+  }, [scope, saved, parent, folderMissing, agentId, firstAgent, hasEndpoint]);
+
   if (!scope) return null;
   if (folderMissing) return <p className="mp-note">{t('settings.chatDefaults.pickFolder')}</p>;
 
   const host = scope.scope === 'host';
-  const parent = host ? 'account' : scope.scope === 'folder' ? 'host' : null;
   // i18n-dynamic: pattern.scope.
   const targetScope = parent ? t(`pattern.scope.${parent}`) : undefined;
   const resetOf = (key: Key, backend?: string) => rows[key]?.source === scope.scope
-    ? { onReset: () => void run(() => scope.reset(key, backend ? { backend } : {})), targetScope } : undefined;
+    ? { onReset: () => void run(() => scope.reset(key, backend ? { backend } : {})), targetScope, targetValue: targetLabel(key) } : undefined;
   async function run(change: () => Promise<unknown>) {
     setError('');
     try { await change(); setRevision(value => value + 1); } catch (failure) {
@@ -126,11 +151,17 @@ export function ChatDefaultsSettings({ source, t }: { source: ChatDefaultsSource
   // 互換の接続先は、この PC の既定にだけなる。ほかの範囲では選べないが、先に使われることは書いておく
   const account = text(rows.account?.value);
   const connections = agentId ? source.connections.choices(agentId, account) : [];
-  const fallback = agentId ? source.connections.defaultOf(agentId) : null;
   const choosing = host ? waiting.find(job => job.row === 'account' && job.backend === agentId) : undefined;
   const endpointId = choosing ? choosing.endpoint : fallback?.kind === 'endpoint' ? fallback.id : undefined;
   const endpoint = endpointId ? connections.find(row => row.kind === 'endpoint' && row.id === endpointId) : undefined;
   const connection = (host && endpoint) || connections.find(row => row.kind !== 'endpoint' && row.id === account) || connections[0];
+  function targetLabel(key: Key) {
+    const value = parent ? targets[key] : saved[key]?.default;
+    if (typeof value !== 'string') return undefined;
+    if (key === 'backend') return agents.find(agent => agent.id === value)?.label ?? (value || agents[0]?.label);
+    if (key === 'account') return connections.find(row => row.kind !== 'endpoint' && row.id === value)?.label;
+    return itemLabel(key === 'effort' ? efforts : key === 'model' ? vocab?.models : vocab?.modes, value);
+  }
   const chooseConnection = (row: typeof connections[number]) => void (host
     ? run(() => source.connections.setDefault(agentId, row.kind === 'endpoint' ? { id: row.id } : { account: row.id }))
     : write('account', row.id || null, agentId));
@@ -138,7 +169,7 @@ export function ChatDefaultsSettings({ source, t }: { source: ChatDefaultsSource
     onReset: () => void run(async () => {
       await source.connections.setDefault(agentId, { id: '' });
       if (rows.account?.source === 'host') await scope.reset('account', { backend: agentId });
-    }), targetScope,
+    }), targetScope, targetValue: targetLabel('account'),
   } : resetOf('account', agentId);
 
   return <SettingSection title={t('settings.chatDefaults.title')}

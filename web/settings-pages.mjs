@@ -1,7 +1,7 @@
 /* ==================== 設定のページの一覧と、道筋が指す場所 ====================
    左の列・本文・URL・検索・案内の行き先は、全部ここが返す一覧（1 行 = 1 ページ）を見る。別々に数えない。
    固定のページの表は web/frame-settings.mjs。Plus の設定の契約（web/plus-settings-contract.mjs）と、あとから登録された項目は、
-   表の後ろに足す。出す・出さないの判定は web/setting-shows.mjs の shows() と、登録された項目の visible・requiresPlus・tabVisible。 */
+   アカウントの契約はプロフィールの位置、ほかは表の後ろに足す。表示は shows() と visible・requiresPlus・tabVisible で決まる。 */
 import { settingsGroups } from './frame-settings.mjs';
 import { shows } from './setting-shows.mjs';
 import { SETTINGS_LAYOUT, currentSectionPath, plusEntryCategory } from './plus-settings-contract.mjs';
@@ -85,7 +85,7 @@ export function settingsPageList(source, only) {
       }
     };
     for (const [id, button, panel, key, , tabRows = []] of rows) {
-      if (group === 'account' && id === 'data') pushRegistered(true);
+      if (id === 'profile') pushRegistered(true);
       if (only !== undefined && id !== only) continue;
       const entry = settings.find(item => item.id === id);
       const tabs = tabRows.filter(([tab]) => shows(`page.${id}/${tab}`) && entry?.tabVisible?.(tab) !== false)
@@ -99,7 +99,6 @@ export function settingsPageList(source, only) {
       });
     }
     pushRegistered(false);
-    if (group !== 'account') pushRegistered(true);
   }
   return pages;
 }
