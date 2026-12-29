@@ -127,7 +127,7 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
       const agents = sources?.setup ?? setup;
       return tab === 'usage'
         ? usage && <Usage />
-        : agents && saves('setup', <SetupSettings options={agents} agent={path[0]} toUpdate={path[1] === 'update'} t={t} />, sources?.scope);
+        : agents && saves('setup', <SetupSettings options={agents} agent={path[0]} account={path[1] === 'account' ? path[2] : undefined} toUpdate={path[1] === 'update'} t={t} />, sources?.scope);
     };
   }, { tabVisible: tab => Boolean(tab === 'usage' ? usage : setup) });
   if (chatDefaults || autoCompaction) page('chat', async () => {

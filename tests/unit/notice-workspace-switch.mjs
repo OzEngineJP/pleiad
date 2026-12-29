@@ -3,6 +3,7 @@
 // 開いたまま返信・リアクション・既読にしても断られないよう、web/current-workspace.mjs の enterWorkspace が切り替え、
 // web/notifications.mjs の createNotificationNavigation が切り替えられたときだけ開く。本物の画面での流れは tests/browser/workspace-switch-isolation.mjs の 6。
 import { createNotificationNavigation, mountNotificationNavigation } from '../../web/notifications.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
 import { watchCurrentWorkspace, workspaceClaim } from '../../web/current-workspace.mjs';
 
 export const name = 'notice-workspace-switch';
@@ -129,7 +130,15 @@ export default async function (t) {
   try {
     globalThis.document = new EventTarget();
     const calls = [];
+    const own = 'hostownzzzzzzzzzzzzl56od73';
+    const other = 'hostbzzzzzzzzzzzzzzq4kuqxt';
+    const routes = [], failed = [];
+    let state = 'ready';
     const { notificationNavigation } = mountNotificationNavigation({
+      $: () => ({ open: false }),
+      openFailed: () => failed.push(true),
+      hostState: () => state,
+      settingsConnection: { openSettings: (page, path, options) => routes.push([page, path, options?.hostId]) },
       narrowView: { matches: false },
       requestHost: async (command, { hostId, op, args }) => {
         calls.push([hostId, command, op, args.channelId]);
@@ -145,8 +154,22 @@ export default async function (t) {
       t.ok('通知元で所属先を取得し、その組織で同じホストのスレッドを開く',
         JSON.stringify(calls) === JSON.stringify(expected), JSON.stringify(calls));
     }
+    setOwnHostSource(() => own);
+    await notificationNavigation.open({ settings: 'conn:claude:a:b', hostId: other });
+    await notificationNavigation.open('settings:remote', { hostId: other });
+    await notificationNavigation.open('settings:sync');
+    t.ok('ベルと通知は対象の PC の接続先・許可した端末へ、同期は手元へ', JSON.stringify(routes) === JSON.stringify([
+      ['connections', ['agents', 'claude', 'account', 'a:b'], other], ['remote', ['allow'], other], ['data', [], own],
+    ]), JSON.stringify(routes));
+    await notificationNavigation.open({ settings: 'sync', hostId: other });
+    for (state of ['offline', 'no-access', 'approval-required']) {
+      await notificationNavigation.open('settings:conn:claude:a', { hostId: other });
+      await notificationNavigation.open({ settings: 'remote', hostId: other });
+    }
+    t.ok('対象外・未接続・許可なしでは手元の設定を開かず失敗を知らせる', routes.length === 3 && failed.length === 7);
     notificationNavigation.dispose();
   } finally {
+    setOwnHostSource(null);
     // 監視を外しても選択は残るので、未読み込み・個人・組織の別も含めて先に戻す。
     sw.set({ status: previous === undefined ? 'loading' : 'ready', current: previous ?? 'personal-id' });
     stop();

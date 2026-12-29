@@ -83,6 +83,7 @@ export function wireSession() {
 
   app.noAgent = null;
   app.agentAuthentication = createAgentAuthentication({
+    openNotificationTarget: app.desktopNotices ? app.openNotificationTarget : null,
     get conversationRows() { return app.conversationRows; },
     requestHost: (command, args) => app.requestHost(command, args),
     currentActivity: id => app.currentActivity(id),

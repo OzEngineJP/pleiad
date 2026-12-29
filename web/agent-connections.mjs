@@ -1,5 +1,5 @@
 import { remoteBridge } from './shell-bridge.mjs';
-import { isOtherHost } from './host-ref.mjs';
+import { isOtherHost, ownHostIdOrNull } from './host-ref.mjs';
 import { notify } from './file-actions.mjs';
 import { usableReport } from './agent-usable.mjs';
 import { createRowKit } from './agent-row-core.mjs';
@@ -388,10 +388,16 @@ export function createAgentAuthentication(dependencies) {
     const s = dependencies.conversationRows.find(sessionId);
     if (!s?.compatEndpoint) return;
     const host = dependencies.conversationRows.hostOf(sessionId);
-    if (!host) return paintEndpointNote(card, dependencies.compatEndpoints.get(s.compatEndpoint), e => openAgentConns(e.agent));
+    const hostId = host || ownHostIdOrNull();
+    const details = endpoint => {
+      if (dependencies.openNotificationTarget) return dependencies.openNotificationTarget({ settings: 'conn:' + endpoint.agent, hostId });
+      // ブラウザーとスマホの案内は従来のまま。
+      return host ? dependencies.settingsConnection.openSettings('remote') : openAgentConns(endpoint.agent);
+    };
+    if (!host) return paintEndpointNote(card, dependencies.compatEndpoints.get(s.compatEndpoint), details);
     // ほかのホストの会話の接続先は、そのホストの一覧から名前を引く。接続先の設定はその PC のものなので、「詳細」はそこを開く口へ案内する
     dependencies.requestHost('compatEndpoints', { hostId: host })
-      .then(r => paintEndpointNote(card, r?.endpoints?.find(e => e.id === s.compatEndpoint), () => dependencies.settingsConnection.openSettings('remote')))
+      .then(r => paintEndpointNote(card, r?.endpoints?.find(e => e.id === s.compatEndpoint), details))
       .catch(() => {});
   }
 

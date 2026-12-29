@@ -1,5 +1,7 @@
 // 受信箱・あなた待ちが、手元のほかに、つながっているクラウドのホスト（組織の共有ホストなど）の通知も読むこと（web/ui/data/notification-inbox.mjs・open-waits.mjs）。
 // 組織のクラウドのホストで起きた bot の完了・@ の知らせ・承認待ちは、そのホストの受信箱にある。手元だけを読んでいると、ブラウザー版の受信箱・「あなた待ち」へ届かない。
+import { createRequire } from 'node:module';
+import { createCompletionNotifications } from '../../web/notifications.mjs';
 import { createNotificationInbox } from '../../web/ui/data/notification-inbox.mjs';
 import { createOpenWaits } from '../../web/ui/data/open-waits.mjs';
 import { createUiStore } from '../../web/ui/data/ui-store.mjs';
@@ -14,6 +16,33 @@ const DOWN = 'clouddownzzzzzzzzzzzzzzzzz';
 const settle =(ms = 20) => new Promise(resolve => setTimeout(resolve, ms));
 
 export default async function (t) {
+  const { createDesktopNotifications } = createRequire(import.meta.url)('../../desktop/notifications.cjs');
+  const shown = [], closed = [], sent = [];
+  class Notice {
+    static isSupported() { return true; }
+    on() {}
+    show() { shown.push(this); }
+    close() { closed.push(this); }
+  }
+  const send = createDesktopNotifications({ Notification: Notice, getWindow: () => null });
+  let click;
+  const opened = [];
+  const alerts = createCompletionNotifications({ host: { plyDesktop: {
+    notifyCompletion: notice => { sent.push(notice); send(notice); },
+    onNotificationClick: listener => { click = listener; },
+  } }, openSession: id => opened.push(id), openInbox: () => opened.push('inbox') });
+  for (const host of [ORG, DOWN, ORG]) {
+    alerts.completed({ type: 'completionReady', completedAt: 1, sessionId: 'same',
+      channelPost: { channelId: 'same', excerpt: 'x', actor: { name: 'bot' } } }, null, false, host);
+    alerts.waiting({ type: 'permission', sessionId: 'same', id: 'ask', notifyReply: true }, null, false, host);
+    alerts.loginExpired({ type: 'loginExpired', login: { backend: 'claude', stopped: 1, at: 1 } }, false, host);
+  }
+  t.ok('同じ投稿・承認番号・ログイン切れも PC ごとに一度ずつ通知し、別の PC の通知を閉じない', sent.length === 6 && shown.length === 6 && !closed.length);
+  click('same');
+  click('settings:updates');
+  t.ok('発生元が分からない会話はベルへ、手元の更新通知は更新画面へ', opened.join() === 'inbox,settings:updates');
+  alerts.dispose();
+
   const sharedStore = createUiStore();
   const makePage = id => ({
     items: [{ id, at: 10, seq: 1, kind: 'wait', unread: true, wait: { sharedId: 'same' } }],
