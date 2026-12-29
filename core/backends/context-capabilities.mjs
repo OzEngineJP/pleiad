@@ -5,8 +5,10 @@
 import fsSync from 'node:fs';
 import path from 'node:path';
 import { DEFAULT_AGENT_IDS, definePerAgentMap } from './agents.mjs';
+import { managedBackendIds } from './host-policy.mjs';
 
-export const DOC_AGENT_IDS = Object.freeze([...DEFAULT_AGENT_IDS]);
+/** 表の列。クラウドのホストは、そこで選べるエージェント（Pleiad Agent）だけ */
+export const DOC_AGENT_IDS = Object.freeze([...(managedBackendIds ?? DEFAULT_AGENT_IDS)]);
 
 /** Normalize any OS path to lowercase forward-slash form for matching CLI config locations. */
 export function normalizeSlashPath(p) {
@@ -158,6 +160,8 @@ const NATIVE_READERS = definePerAgentMap('NATIVE_READERS', {
  * An id outside DOC_AGENT_IDS (the test-only fake) reads nothing by itself.
  */
 export function isEntryNativeTo(agent, kind, entryOrSummary) {
+  // クラウドのホストの Pleiad Agent は指示・Skills を自分では探さない（pleiad-agent.mjs の settingsFor が 'host'）。Pleiad が渡した分だけが届く
+  if (managedBackendIds?.includes(agent)) return false;
   if (entryOrSummary === '__workspace__') return true;
   if (!Object.hasOwn(NATIVE_READERS, agent)) return false;
   const check = NATIVE_READERS[agent];

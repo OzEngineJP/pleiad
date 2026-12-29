@@ -130,7 +130,7 @@ import { scanContext, skillList } from './context-scan.mjs';
 import { defaultCommandCwd } from './host-shell.mjs';
 import { createSkillRuns } from './skills-progressive.mjs';
 import { acceptsPleiadContext, attachDocPolicy, followSettings, managed, nativeContextReport, nativeEquivalentTurn, pinChanges, pinnedChanges, resolveRuntime, unstoppedMcp } from './context-runtime.mjs';
-import { AGENTS as INSTRUCTION_AGENTS, changeAccountInstructions, changeHostInstructions, layerInstructions, moveInstruction, normalizeAccountInstructions, normalizePleiadInstructions, migrateRetiredDefaultInstructionsFile, screenState, turnInstructions, widenLegacyAgents, withAdded } from './pleiad-instructions.mjs';
+import { changeAccountInstructions, changeHostInstructions, instructionAgent, layerInstructions, moveInstruction, normalizeAccountInstructions, normalizePleiadInstructions, migrateRetiredDefaultInstructionsFile, screenState, turnInstructions, widenLegacyAgents, withAdded } from './pleiad-instructions.mjs';
 import { createLayerFiles } from './pleiad-account.mjs';
 import { createPleiadSkills, skillsItem } from './pleiad-skills.mjs';
 import { DEFAULT_OWNERS, ROOT_KINDS, containsPath, normalizeKind, pathKey, pruneInherited, resolveConfig, scanDirectory, setKindValue } from './context-settings.mjs';
@@ -13488,7 +13488,7 @@ async function prepareTurn(args, hooks, compactionRevision) {
   const instructed = turnInstructions({ list: effectiveInstructions(), locale: agentLocale, routing: routingSettingsCache.enabled,
     child: Boolean(sessionId && (await store.get(sessionId)).delegation), supported: Boolean(backend.capabilities?.plyInstructions),
     canDelegate: canDelegate(backend.modes()[permissionMode]), bridge: Boolean(backend.capabilities?.plyAgents),
-    agent: INSTRUCTION_AGENTS.includes(backend.id) ? backend.id : null, cwd: cwd === undefined ? undefined : placeDirs });
+    agent: instructionAgent(backend.id), cwd: cwd === undefined ? undefined : placeDirs });
   // Pleiad の Skills（core/pleiad-skills.mjs）。入っていて、この作業場所に渡すものの名前・説明・SKILL.md の場所を、指示と同じ口
   // （contextRecord.added → pleiad_agents の instructions の後ろ / addedInstructions）で渡す。受け取れるのは plyInstructions の能力を持つエージェントだけ
   const skillsAdded = backend.capabilities?.plyInstructions ? skillsItem({ skills: await pleiadSkills.catalog(placeDirs).catch(() => []), locale: agentLocale }) : null;
