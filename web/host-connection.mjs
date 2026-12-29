@@ -349,6 +349,12 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
         if (!isBaseLink()) return false;
         return plus.wakeCloud(cause);
       },
+      /** 自分の端末を外した。通信の切断を待って自動でつなぎ直さない。 */
+      removed() {
+        if (kind !== 'desktop' && kind !== 'peer') return;
+        peer?.close?.();
+        set('no-access');
+      },
       /** つなぎ直す（承認のあとや error の再試行） */
       retry() { return kind === 'peer' || kind === 'desktop' ? peer?.retry?.() : isBaseLink() ? plus.retry() : undefined; },
       approve() { if (kind === 'peer') peer?.approve?.(); else if (isBaseLink()) plus.approve(); },

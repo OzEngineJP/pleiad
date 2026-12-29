@@ -117,13 +117,15 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
   if (setup || usage) page('connections', async () => {
     const [{ SetupSettings }, { UsageSettings }] = await Promise.all([import('./settings/SetupSettings'), import('./settings/UsageSettings')]);
     // エージェントの一覧は後から届く（止まっているクラウドでは、覚えた分）
-    const Usage = () => {
-      const backends = useSyncExternalStore(setup?.connections.subscribe ?? unwatched, () => usage!.backends);
-      return <UsageSettings {...usage!} backends={backends} t={t} />;
+    return ({ tab, path }) => {
+      const { sources } = useHostView();
+      const agents = sources?.setup ?? setup;
+      const data = sources?.usage ?? usage;
+      const backends = useSyncExternalStore(agents?.connections.subscribe ?? unwatched, () => data?.backends);
+      return tab === 'usage'
+        ? data && saves('setup', <UsageSettings {...data} backends={backends ?? []} t={t} />, sources?.scope)
+        : agents && saves('setup', <SetupSettings options={agents} agent={path[0]} toUpdate={path[1] === 'update'} t={t} />, sources?.scope);
     };
-    return ({ tab, path }) => tab === 'usage'
-      ? usage && saves('setup', <Usage />)
-      : setup && saves('setup', <SetupSettings options={setup} agent={path[0]} toUpdate={path[1] === 'update'} t={t} />);
   }, { tabVisible: tab => Boolean(tab === 'usage' ? usage : setup) });
   if (chatDefaults || autoCompaction) page('chat', async () => {
     const [{ ChatDefaultsSettings }, { AutoCompactionSettings }, { useSettingScope }] = await Promise.all([
@@ -155,11 +157,15 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
     const [{ BrowserSettings }, { ComputerSettings }, { ShellToolSettings }] = await Promise.all([
       import('./settings/BrowserSettings'), import('./settings/ComputerSettings'), import('./settings/ShellToolSettings'),
     ]);
-    return ({ tab, path }) => <>
-      {tab === 'browser' && browser && saves('browser', <BrowserSettings {...browser} focusConfirmation={path[0] === 'confirmation'} focusProfile={path[0] === 'profile'} t={t} />)}
+    return ({ tab, path }) => {
+      const selected = useHostView().sources;
+      const { browser, device, setup } = selected ?? sources;
+      return <>
+      {tab === 'browser' && browser && saves('browser', <BrowserSettings {...browser} focusConfirmation={path[0] === 'confirmation'} focusProfile={path[0] === 'profile'} t={t} />, selected?.scope)}
       {tab === 'computer' && device && <ComputerSettings source={device.computer} t={t} />}
-      {tab === 'shell' && setup?.shell && saves('setup', <ShellToolSettings source={setup.shell} t={t} />)}
+      {tab === 'shell' && setup?.shell && saves('setup', <ShellToolSettings source={setup.shell} t={t} />, selected?.scope)}
     </>;
+    };
   }, { tabVisible: tab => tab === 'browser' ? Boolean(browser) : tab === 'computer' ? Boolean(device) && shows('computerUse') : shellChoices(sources) });
   if (context) page('plugins', async () => {
     const [{ InstructionsSettings }, { SkillsSettings }, { McpSettings }, { HooksSettings }, { ExternalCli }, { PluginsPlace }] = await Promise.all([
@@ -201,7 +207,7 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
   if (remote) page('remote', async () => {
     const [{ RemoteSettings }, { SharingSettings }] = await Promise.all([import('./settings/RemoteSettings'), import('./settings/SharingSettings')]);
     return ({ tab, path }) => <>
-      <RemoteSettings source={remote} tab={tab} t={t} focusWorkspace={path[0] === 'workspaces' ? path[1] : undefined} />
+      <RemoteSettings source={useHostView().sources?.remote ?? remote} tab={tab} t={t} focusWorkspace={path[0] === 'workspaces' ? path[1] : undefined} />
       {tab === 'share' && sharing?.visible() && <SharingSettings source={sharing} t={t} />}
     </>;
   }, { tabVisible: tab => tab === 'share' ? shareable(sources) : tab === 'hosts' ? reachesOthers(sources) : true });

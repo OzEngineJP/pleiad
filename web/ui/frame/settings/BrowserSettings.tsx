@@ -1,3 +1,5 @@
+import { useHostView, usePermissionConfirmation } from '../SettingsHost';
+import { useShows } from '../../patterns/useShows';
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
 import { chevRightIcon, closeIcon, plusIcon } from '../../../icons.mjs';
 import { Button } from '../../components/Button';
@@ -144,6 +146,7 @@ function ChromeProfiles({ prefs, profiles, save, reset, t }: {
   const listId = useId();
   const openerRef = useRef<HTMLButtonElement>(null);
 
+  const manage = useShows()('chrome.manage');
   const multiBrowser = new Set(profiles.map(p => p.browser)).size > 1;
   const withBrowser = (p: Profile, name: string) => multiBrowser ? `${browserLabel(p.browser)} · ${name}` : name;
   const nameOf = (p: Profile) => withBrowser(p, profileLabel(p, profiles));
@@ -152,7 +155,7 @@ function ChromeProfiles({ prefs, profiles, save, reset, t }: {
   const allowedOf = (p: Profile) => limited ? limited.has(profileKey(p)) : true;
   const allowedCount = profiles.filter(allowedOf).length;
   const defaultProfile = explicit ? profiles.find(p => profileKey(p) === explicit) : undefined;
-  const custom = Boolean(defaultProfile) || (limited !== null && allowedCount < profiles.length);
+  const custom = Boolean(defaultProfile) || (manage && limited !== null && allowedCount < profiles.length);
   const summary = `${defaultProfile ? nameOf(defaultProfile) : t('settings.browser.profiles.lastUsed')} · ${t('settings.operationAccess.usableCount', { count: allowedCount })}`;
 
   // 開いた一覧の中と、開くボタンの上の Escape は、設定を閉じる前に一覧だけを閉じる
@@ -192,7 +195,7 @@ function ChromeProfiles({ prefs, profiles, save, reset, t }: {
   };
 
   const resetAll = async () => {
-    if (limited !== null) await reset('chromeProfiles');
+    if (manage && limited !== null) await reset('chromeProfiles');
     if (validProfileRef(prefs.chromeNewProfile)) await reset('chromeNewProfile');
   };
 
@@ -225,12 +228,12 @@ function ChromeProfiles({ prefs, profiles, save, reset, t }: {
           <div className="oa-acts">
             <ProfileNote value={noteOf(prefs.chromeProfileNotes ?? [], p)} placeholder={t('settings.browser.profiles.notePlaceholder')}
               label={t('settings.browser.profiles.noteLabel', { name })} onSave={note => saveNote(p, note)} />
-            {!isDefault && <Button className="btn" aria-label={t('settings.operationAccess.makeDefault', { name })}
+            {!isDefault && (manage || allowed) && <Button className="btn" aria-label={t('settings.operationAccess.makeDefault', { name })}
               onClick={() => void chooseDefault(p)}>{t('settings.operationAccess.setDefault')}</Button>}
             {/* 外せない理由は、押せないスイッチでも読めるように disabled でなく aria-disabled で止める */}
-            <Switch checked={allowed} aria-disabled={locked || undefined} title={why} aria-description={why}
+            {manage && <Switch checked={allowed} aria-disabled={locked || undefined} title={why} aria-description={why}
               aria-label={t('settings.operationAccess.allowProfile', { name })}
-              onClick={() => { if (!locked) void saveAllowed(p, !allowed); }} />
+              onClick={() => { if (!locked) void saveAllowed(p, !allowed); }} />}
           </div>
         </div>;
       })}
@@ -242,6 +245,9 @@ function ChromeProfiles({ prefs, profiles, save, reset, t }: {
 export function BrowserSettings({ available, source, focusConfirmation, focusProfile, t }: BrowserSettingsOptions & {
   focusConfirmation?: boolean; focusProfile?: boolean; t: Translate;
 }) {
+  const host = useHostView();
+  const manage = useShows()('chrome.manage');
+  const { confirm, dialog } = usePermissionConfirmation();
   const { prefs: saved, chromeCapability, chromeWaiting, hostRevision, hostPlatform } = useSyncExternalStore(source.subscribe, source.getSnapshot);
   // 停止中のクラウドで保存を待つ変更は、保存した後の値で見せる
   let prefs = saved;
@@ -251,7 +257,7 @@ export function BrowserSettings({ available, source, focusConfirmation, focusPro
   }
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [chrome, setChrome] = useState<ChromeState | null>(null);
-  const [blocked, setBlocked] = useState(blockedPreviewOrigins);
+  const [blocked, setBlocked] = useState(() => host.remote ? [] : blockedPreviewOrigins());
   const [error, setError] = useState('');
   const [addSiteOpen, setAddSiteOpen] = useState(false);
   const [siteInput, setSiteInput] = useState('');
@@ -271,7 +277,8 @@ export function BrowserSettings({ available, source, focusConfirmation, focusPro
     setError('');
     return source.resetSetting(key).catch(err => { if (!err.settingFailed) setError(t('settings.browser.saveFailed', { error: err.message })); });
   };
-  const saveSites = (next: Site[]) => void save('browserSites', next);
+  const saveSites = (next: Site[]) => confirm(next.some(row => row.mode === 'always' &&
+    !sites.some(site => site.origin === row.origin && site.mode === 'always')), () => void save('browserSites', next));
   // 切り替えた行は、一覧の元の位置のまま。新しいサイトだけ末尾に足す
   const setSiteMode = (origin: string, mode?: Site['mode']) => {
     if (!mode) { saveSites(sites.filter(site => site.origin !== origin)); return; }
@@ -290,7 +297,8 @@ export function BrowserSettings({ available, source, focusConfirmation, focusPro
   const backgroundCustom = has(prefs, 'chromeWindowBackground') && !windowBackground;
   // 効くのは macOS だけ（Windows のウィンドウは、いつも画面の外に隠して開く）。OS の分からないホストでは出す
   const showBackground = !hostPlatform || hostPlatform === 'darwin';
-  const showProfiles = available && access !== 'off' && chromeCapability === 'available' && profiles.length > 0;
+  const canList = available && (!manage || chromeCapability === 'available');
+  const showProfiles = canList && access !== 'off' && profiles.length > 0;
   const pendingOrigins = blocked.filter(origin => !sites.some(site => site.origin === origin && site.mode === 'always'));
   // 接続の行は、使わないでは隠す（つながっている時だけは、切れるように残す）
   const showConnection = available && Boolean(chromeCapability) && chrome !== null && (access !== 'off' || chrome.state === 'connected');
@@ -308,19 +316,20 @@ export function BrowserSettings({ available, source, focusConfirmation, focusPro
   }, [focusProfile, showProfiles]);
 
   useEffect(() => {
+    if (host.remote) return;
     const stop = onBlockedPreviewOrigins(() => setBlocked(blockedPreviewOrigins()));
     return () => { stop(); };
   }, []);
 
   // プロフィールの一覧と Chrome の接続の状態。つながった時にも一覧を取り直す
   useEffect(() => {
-    if (!available || chromeCapability == null || chromeCapability === false) { setProfiles([]); return; }
+    if (!available || (manage && !chromeCapability)) { setProfiles([]); return; }
     let mounted = true;
     let eventReceived = false;
     let previous: string | undefined;
     const loadProfiles = () => {
       const request = ++profileRequest.current;
-      if (chromeCapability !== 'available') { setProfiles([]); return; }
+      if (!canList) { setProfiles([]); return; }
       void source.profiles().then(rows => {
         if (mounted && request === profileRequest.current) setProfiles(rows);
       }, () => { if (mounted && request === profileRequest.current) setProfiles([]); });
@@ -331,12 +340,12 @@ export function BrowserSettings({ available, source, focusConfirmation, focusPro
       previous = next.state;
       setChrome(next);
     });
-    void source.status().then(next => {
+    if (manage) void source.status().then(next => {
       if (mounted && !eventReceived) { previous = next.state; setChrome(next); }
     }, () => {});
     loadProfiles();
     return () => { mounted = false; stop(); };
-  }, [source, available, chromeCapability, hostRevision]);
+  }, [source, available, chromeCapability, hostRevision, manage, canList]);
 
   const closeAddSite = () => {
     setAddSiteOpen(false);
@@ -357,9 +366,9 @@ export function BrowserSettings({ available, source, focusConfirmation, focusPro
   return <>
     <SettingSection>
       <SettingRow item="browserAccess" wide label={t('settings.browser.access')}
-        reset={accessCustom ? { onReset: () => void reset('browserAccess'), targetValue: t('settings.accessLevel.always') } : undefined}>
+        reset={accessCustom ? { onReset: () => confirm(true, () => void reset('browserAccess')), targetValue: t('settings.accessLevel.always') } : undefined}>
         <AccessSelect id="oaBrowserAccess" label={t('settings.browser.access')} value={access} t={t}
-          onChange={value => void save('browserAccess', value)} />
+          onChange={value => confirm(access === 'off' || value === 'always', () => void save('browserAccess', value))} />
       </SettingRow>
       {access === 'ask' && <div className="oa-sub">
         <div className="oa-subbar">
@@ -381,7 +390,9 @@ export function BrowserSettings({ available, source, focusConfirmation, focusPro
           </div>)}
         </>}
       </div>}
-      {showConnection && chrome && <ChromeConnection chrome={chrome} waiting={chromeWaiting} command={source.command} t={t} />}
+      {dialog}
+      {!manage && available && <p className="setting-note">{t('settingsHost.chrome', { name: host.name ?? '' })}</p>}
+      {manage && showConnection && chrome && <ChromeConnection chrome={chrome} waiting={chromeWaiting} command={source.command} t={t} />}
       {showProfiles && <div className="oa-profiles-at" ref={profilesRef} tabIndex={-1}>
         <ChromeProfiles prefs={prefs} profiles={profiles} save={save} reset={reset} t={t} />
       </div>}

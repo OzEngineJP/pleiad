@@ -795,7 +795,7 @@ export function mountClientChannels(ports) {
     onUsage: (fn) => usageSource.onResult(fn),
     openSharing: ports.plusBrowser || remoteBridge(globalThis) ? undefined : () => ports.settingsConnection.openSettings('remote', ['share']),
     openReplySettings: () => ports.settingsConnection.openSettings('voice', ['reply'], { hostId: mediaHost() }),
-    openUsage: () => { void ports.settingsConnection.openSettings('connections', ['usage']); },
+    openUsage: () => { void ports.settingsConnection.openSettings('connections', ['usage'], { hostId: mediaHost() }); },
     // bot の記憶欄の「自動整理: …」から、全 bot 共通の設定（設定 › 一般）へ
     openMemory: () => openMemorySettings(mediaHost()),
     // bot のページの記憶の欄（その bot があるホスト全体の整理）。手元の bot は memoryOps、ほかのホストの bot は memoryOpsFor

@@ -1,5 +1,15 @@
 {
   "settingsHost": {
+    "connect": "Connect to {{name}}",
+    "relay": "Change access and relay settings on {{name}}",
+    "self": "This PC",
+    "detach": "Remove {{device}} from {{host}}? This device will lose access to {{host}}.",
+    "auth": "Sign in or out on {{name}}",
+    "install": "Install on {{name}}",
+    "chrome": "Change Chrome connections and allowed profiles on {{name}}",
+    "app": "Add apps on {{name}}",
+    "permission": "Allow more access on {{name}}?",
+    "permit": "Allow",
     "login": "Sign in to Pleiad Plus on {{name}}",
     "cloud": "Cloud",
     "missing": "Unregistered host",

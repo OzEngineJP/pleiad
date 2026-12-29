@@ -6,7 +6,7 @@ import { createStoppedSettings } from './stopped-settings.mjs';
 const SETTINGS_EVENT_TYPES = new Set([
   'auth', 'claudeLogin', 'claudeSdk', 'compatEndpointsChanged', 'apiKeysChanged', 'secretsChanged',
   'agentAccountsChanged', 'claudeAccountsChanged', 'plusStatus', 'plusSyncStatus', 'mcpAuth',
-  'chromeBrowser', 'delegationRoutingChanged', 'autoCompactionSettings',
+  'cliSelection', 'chromeBrowser', 'delegationRoutingChanged', 'autoCompactionSettings',
   'remoteStatus', 'remotePairing', 'notifyStatus', 'prefs', 'settingsChanged', 'botEnablementChanged',
 ]);
 
@@ -58,6 +58,8 @@ export function createSettingsTargets({ hostConnections, send, settle, reason, i
     pending.subscribe(tellAggregate);
     const target = {
       hostId: targetHostId,
+      capabilities: () => connection.readCapabilities?.(),
+      removed: () => connection.removed?.(),
       retry: () => connection.retry?.(),
       wake: () => connection.wake?.('settings'),
       approve: () => connection.approve?.(),

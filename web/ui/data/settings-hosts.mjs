@@ -6,14 +6,17 @@ import { createRoutingModelsOf } from '../../composer-vocab.mjs';
 
 // ここにないページ・アカウントの範囲は、選択を覚えていても画面の既定の接続を使う。
 const pages = new Map([
+  ['connections', 'heading'], ['access', 'heading'], ['remote', 'heading'],
   ['general', 'section'], ['notify', 'section'], ['voice', 'heading'], ['chat', 'scope'], ['delegation', 'scope'],
 ]);
-export function settingsDestination(page, scope, selected, own) {
+/** @param {string} [tab] */
+export function settingsDestination(page, scope, selected, own, tab = undefined) {
   const position = pages.get(page);
-  return { position, id: position && scope !== 'account' && selected ? selected : own };
+  return { position, id: position && !(page === 'remote' && tab && tab !== 'allow') && scope !== 'account' && selected ? selected : own };
 }
 
 export function settingsHosts({ connection, dependencies, own, cloud, admit, createDeviceSettings, createNotificationSettings,
+  openConnections, cliSelectionSettings, createRemoteSettings, createBrowserSettings,
   createDelegationPageOperations, createAutoCompactionSettings, delegation, chat }) {
   function list() {
     const { hostConnections, state, plusHost } = dependencies;
@@ -30,11 +33,17 @@ export function settingsHosts({ connection, dependencies, own, cloud, admit, cre
   // ページの寿命で読み手だけを外す。保存とその再試行は接続の寿命。
   async function open(target, page) {
     const { hostId, pending: stopped } = target;
-    const request = stopped.forSection(page === 'chat' ? 'chatDefaults' : page);
+    const section = { chat: 'chatDefaults', access: 'browser', connections: 'setup' }[page] ?? page;
+    const request = stopped.forSection(section);
     const transport = { request, subscribe: target.subscribe };
     const subscribe = listener => target.subscribe(frame => { if (frame.kind === 'event') listener(frame.event); });
     const scope = { hostName: list().find(row => row.id === hostId)?.name, stopped, subscribe, invoke: target.invoke };
     const bound = { ...scope, operations: createSettingsOperations(request), openSettings: connection.openSettings };
+    if (page === 'remote') {
+      const remote = createRemoteSettings({ request, selected: true, onSelfRemoved: target.removed });
+      const off = subscribe(remote.event);
+      return { scope, remote, dispose() { off(); remote.dispose(); } };
+    }
     if (page === 'notify') {
       const notifications = createNotificationSettings(bound);
       return { scope, notifications, dispose: notifications.dispose };
@@ -46,6 +55,16 @@ export function settingsHosts({ connection, dependencies, own, cloud, admit, cre
       return { scope, device, memory: { power: device.general }, dispose: device.dispose };
     }
     const [backends, prefs] = await Promise.all([request('backends', { hostId }), request('prefs', { hostId })]);
+    if (page === 'connections') return openConnections({ target, scope, request, operations: bound.operations, backends, prefs, cliSelectionSettings });
+    if (page === 'access') {
+      const caps = await target.capabilities();
+      const device = createDeviceSettings({ transport, connection: bound, initialPrefs: prefs });
+      device.receiveCapabilities(caps);
+      const source = createBrowserSettings(transport, { prefs, chromeCapability: caps?.chromeBrowser ?? null, hostPlatform: caps?.platform, chromeWaiting: [] });
+      const shell = { agents: () => backends, subscribe, invoke: (op, args) => stopped.forSection('setup')('invoke', { op, args, hostId }) };
+      return { scope, device, browser: { source, available: target.kind === 'pc' }, setup: { shell },
+        dispose() { source.dispose(); device.dispose(); } };
+    }
     const agents = backends.filter(b => b.id !== 'fake');
     const agentOf = id => backends.find(b => b.id === id);
     const loadVocab = async (backend, account = '') => {
@@ -54,7 +73,11 @@ export function settingsHosts({ connection, dependencies, own, cloud, admit, cre
     };
     const loadEfforts = args => request('efforts', { ...args, hostId });
     if (page === 'delegation') return { scope, delegation: {
-      ...delegation, operations: createDelegationPageOperations(transport), loadEfforts,
+      ...delegation,
+      openConns: id => connection.openSettings('connections', ['agents', id], { hostId }),
+      openAccount: id => connection.openSettings('connections', ['agents', id], { hostId }),
+      openPage: path => connection.openSettings(path, [], { hostId }),
+      operations: createDelegationPageOperations(transport), loadEfforts,
       recheckEndpoint: id => request('compatEndpointRecheck', { id, hostId }),
       agents: () => agents.map(b => b.id), agentOf, workingDirectory: () => '', reloadAgents: () => null,
       labelOf: id => agentOf(id)?.label ?? id, modelName: (_, model) => model,

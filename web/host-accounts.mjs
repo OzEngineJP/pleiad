@@ -5,7 +5,7 @@ import { createUsageSource } from './usage-source.mjs';
 import { isHostId, isOwnHost } from './host-ref.mjs';
 import { t } from './i18n.mjs';
 
-export function createHostAccounts({ local, hostConnections, agents, onChange, repaint }) {
+export function createHostAccounts({ local, hostConnections, agents, onChange, repaint, openSettings }) {
   const hosts = new Map();
   function create(hostId, connection) {
     // 表示のための読み取りでは、起動を伴う送信処理を通らない。
@@ -38,6 +38,7 @@ export function createHostAccounts({ local, hostConnections, agents, onChange, r
     usageSource.onResult(() => { if (active) repaint(); });
     const view = connectionView({
       capsOf, compatEndpoints, usageSource,
+      openAgentConns: openSettings && (id => openSettings('connections', ['agents', id], { hostId })),
       state: { get backends() { return getBackends(); }, auth: { get: bid => agents().authOn(hostId, bid) } },
       claudeAccounts: { load: () => claude.get(CLAUDE_ACCOUNTS_KEY), list: () => claude.cache.get(CLAUDE_ACCOUNTS_KEY)?.accounts ?? [] },
       agentAccounts: { load: bid => accounts.get(bid), list: bid => accounts.cache.get(bid) ?? [] },
@@ -53,7 +54,7 @@ export function createHostAccounts({ local, hostConnections, agents, onChange, r
       ? Array.isArray(claude.cache.get(CLAUDE_ACCOUNTS_KEY)?.accounts) : accounts.cache.has(bid);
     const hasEndpoints = () => Array.isArray(endpointInfo()?.endpoints);
     return {
-      ...view, connections, compatEndpoints, usageSource, getBackends, capsOf, hasAccounts, hasEndpoints,
+      hostId, ...view, connections, compatEndpoints, usageSource, getBackends, capsOf, hasAccounts, hasEndpoints,
       allowed, cached, connection,
       accountName(bid, id) {
         const rows = view.accountList(bid);

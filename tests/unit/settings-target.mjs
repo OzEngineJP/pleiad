@@ -1,3 +1,4 @@
+import { createRemoteSettings } from '../../web/remote-settings-source.mjs';
 import { createHostConnections } from '../../web/host-connection.mjs';
 import { createSettingsTargets } from '../../web/ui/data/settings-target.mjs';
 import { createSettingsConnection } from '../../web/ui/data/settings-connection.mjs';
@@ -43,7 +44,7 @@ export default async function (t) {
   await request('setPref', { hostId: a, key: 'x', value: true });
   await target.invoke('settings.get');
   t.ok('この PC と選んだホストへ送る', sent.join() === [a, b, b].join());
-  const types = ['settingsChanged', 'secretsChanged', 'agentAccountsChanged', 'compatEndpointsChanged'];
+  const types = ['settingsChanged', 'secretsChanged', 'agentAccountsChanged', 'compatEndpointsChanged', 'cliSelection'];
   for (const type of types) { hosts[a].emit(type); hosts[b].emit(type); }
   hosts[b].emit('rowsChanged');
   t.ok('選んだホストの設定だけを受け取る', events.join() === types.join());
@@ -51,6 +52,12 @@ export default async function (t) {
   reply.resolve({});
   t.ok('元の画面に戻っても以前の返事を反映しない', await old.catch(code) === 'SETTINGS_HOST_CHANGED');
   t.ok('離れたホストの購読を外す', !hosts[b].size());
+  const deviceSource = createRemoteSettings({ request: target.pending.forSection('remote'), selected: true });
+  const confirm = () => deviceSource.revoke('phone');
+  connection.chooseHost(a);
+  await confirm();
+  t.ok('取り消しを確かめた後に表示先を替えても元のホストから外す', sent.at(-1) === b);
+  deviceSource.dispose();
   connection.dispose();
   t.ok('購読を残さない', !hosts[a].size());
 

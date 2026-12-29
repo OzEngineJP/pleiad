@@ -134,7 +134,7 @@ export function createConversationPanels(dependencies) {
           const box = frame.browserMenuBounds();
           showMenu(box ? box.left : x, box ? box.bottom + 4 : y, items, title, options);
         },
-        openSettings: () => dependencies.settingsConnection.openSettings('access', ['browser', 'profile']),
+        openSettings: () => dependencies.settingsConnection.openSettings('access', ['browser', 'profile'], { hostId: hostOfSession() }),
       },
     },
     onBrowserState: event => {

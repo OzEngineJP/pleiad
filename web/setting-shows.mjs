@@ -15,10 +15,15 @@ import { ANYWHERE, CLOUD_HOST, DESKTOP_PC, DESKTOP_SCREEN, PC_HOST } from './sho
 import { settingsPages } from './frame-settings.mjs';
 
 export const nearbyOnly = new Map([
+  ['remote.manage', 'setRemoteSettings'], ['remote.pair', 'remotePairingStart'],
   ['notify.addPhone', 'remotePairingStart'], ['ai.plusLogin', 'plusLogin'],
 ]);
 
+// サーバーで許されていても、OS の操作や手元のブラウザーを使う入口は対象の PC だけに置く。
+const atDevice = new Set(['agents.cli', 'agents.install', 'chrome.manage', 'computer.addApp']);
 export const ITEM_SHOWS = Object.freeze({
+  'remote.manage': ANYWHERE, 'remote.pair': ANYWHERE, 'agents.cli': ANYWHERE,
+  'agents.install': ANYWHERE, 'chrome.manage': ANYWHERE, 'computer.addApp': ANYWHERE,
   // 通話: 聞き取りと読み上げのモデル（選択・取得の状態・出典・利用制限）は PC だけ。クラウドのモデルは 1 つずつ
   'voice.localModels': PC_HOST,
   // クラウドが通話を管理する時は、まとめをスレッドに投稿するかだけが効くので、行の名前を変える
@@ -96,7 +101,7 @@ export function hostKindOf(plusStatus, capabilities) {
 export function shows(name, at = current) {
   const rule = RULES.get(name);
   if (!rule) throw new Error(`setting-shows: no rule for "${name}"`);
-  return !(at.remote && nearbyOnly.has(name)) && rule.screens.includes(at.screen) && rule.hosts.includes(at.host);
+  return !(at.remote && (nearbyOnly.has(name) || atDevice.has(name))) && rule.screens.includes(at.screen) && rule.hosts.includes(at.host);
 }
 
 /** 左の列の ID で引く。固定のページに無い ID（登録された項目・Plus の契約の項目）は、この判定では隠さない */

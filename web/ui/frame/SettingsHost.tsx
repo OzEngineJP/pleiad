@@ -1,3 +1,4 @@
+import { ConfirmDialog } from '../patterns/ConfirmDialog';
 import { createContext, useContext, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { t } from '../../i18n.mjs';
 import { settingsDestination } from '../data/settings-hosts.mjs';
@@ -67,7 +68,7 @@ export function useSettingsHost(hosts: SettingsHosts | undefined, page: string, 
   useEffect(() => hosts?.subscribe(redraw), [hosts]);
   const own = hosts?.own();
   const selected = hostId || own;
-  const { position, id } = settingsDestination(page, scope, selected, own);
+  const { position, id } = settingsDestination(page, scope, selected, own, tab);
   const counts = hosts?.counts().byHost ?? {};
   const rows = (hosts?.list() ?? []).map(row => ({ ...row, cloud: !!row.cloud, permitted: true, available: true, tip: undefined,
     status: [row.ownerName, row.cloud && row.state === 'connecting' ? t('sessionContext.mcp.starting') : row.status,
@@ -125,7 +126,7 @@ export function useSettingsHost(hosts: SettingsHosts | undefined, page: string, 
     if (other === id) return null;
     const jobs = hosts.jobs(other);
     const section = jobs[0]?.section;
-    const destination = ['chatDefaults', 'autoCompaction'].includes(section) ? 'chat' : section;
+    const destination = ({ chatDefaults: 'chat', autoCompaction: 'chat', setup: 'connections', browser: 'access' } as Record<string, string>)[section] ?? section;
     const values = { name: rows.find(r => r.id === other)?.name ?? t('settingsHost.missing'), n };
     return <div key={other} className="settings-host-state" role="status">
       {!jobs.some(job => job.error) && <RemoteSpinner />}
@@ -134,5 +135,19 @@ export function useSettingsHost(hosts: SettingsHosts | undefined, page: string, 
     </div>;
   });
   const sources = remote ? current?.sources : undefined;
-  return { name, position, button, pending, status, blocked, frozen, sources, remote, kind: target?.kind as 'cloud' | 'pc' | undefined };
+  return { name, position, button, pending, status, blocked, frozen, sources, remote, kind: (target?.kind ?? (remote ? 'pc' : undefined)) as 'cloud' | 'pc' | undefined };
+}
+
+/** 権限を広げる操作は、確認を出した時点の宛先と変更を一緒に保持する。 */
+export function usePermissionConfirmation() {
+  const host = useHostView();
+  const [pending, setPending] = useState<() => void>();
+  const confirm = (broader: boolean, apply: () => void) => {
+    if (host.remote && broader) setPending(() => apply);
+    else apply();
+  };
+  const dialog = pending && <ConfirmDialog title={t('settingsHost.permission', { name: host.name ?? '' })}
+    confirmLabel={t('settingsHost.permit')} onClose={() => setPending(undefined)}
+    onConfirm={() => { setPending(undefined); pending(); }} />;
+  return { confirm, dialog };
 }

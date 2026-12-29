@@ -1,5 +1,15 @@
 {
   "settingsHost": {
+    "connect": "{{name}} につなぐ",
+    "relay": "接続の許可と中継先は、{{name}} の前で変えます",
+    "self": "この PC",
+    "detach": "{{host}} から {{device}} を外します。{{device}} で、{{host}} を使えなくなります。",
+    "auth": "ログインとログアウトは、{{name}} の前で行います",
+    "install": "インストールは、{{name}} の前で行います",
+    "chrome": "Chrome の接続と使えるプロフィールは、{{name}} の前で変えます",
+    "app": "アプリの追加は、{{name}} の前で行います",
+    "permission": "{{name}} の操作の権限を広げますか？",
+    "permit": "許可する",
     "login": "Pleiad Plus へのログインは、{{name}} で行います",
     "cloud": "クラウド",
     "missing": "登録のないホスト",

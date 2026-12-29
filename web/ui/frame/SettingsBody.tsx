@@ -87,7 +87,12 @@ export function SettingsBody({ hostId, place, plus, plusSections, scopeSource, t
   if (!place || !page) return null;
   const { entry } = page;
   // 選んだ範囲では中身が無いタブは出さない。開いていたタブが消えたら先頭のタブを出す（道筋は変えないので、範囲を戻せば元のタブに戻る）
-  const tabs = page.tabs.filter(item => entry?.tabVisible?.(item.id, scopes && scopeOfPage(scopes, choice)) !== false);
+  const tabs = page.tabs.filter(item => {
+    if (page.id === 'access' && host.remote) return item.id === 'browser' || (host.kind === 'pc' &&
+      (item.id === 'computer' || host.sources?.setup?.shell?.agents().some(agent => agent.capabilities?.nativeShellOff)));
+    return entry?.tabVisible?.(item.id, scopes && scopeOfPage(scopes, choice)) !== false;
+  }).map(item => page.id === 'remote' && item.id === 'allow' && host.button
+    ? { ...item, label: t('settingsHost.connect', { name: host.name }) } : item);
   const tab = !tabs.length || tabs.some(item => item.id === place.tab) ? place.tab : tabs[0].id;
   const details: FrameSectionProps = {
     // 全部の節を並べる本文（古い Plus）は、道筋の先頭で節を受け取り、自分で送る

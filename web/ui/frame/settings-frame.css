@@ -119,3 +119,6 @@ body.settings .settings-menu{display:block;flex:1;min-height:0;overflow-y:auto;o
 .settings-page-lead[inert],.settings-page-body[inert],.setting-section>[inert]{opacity:.5}
 .setting-section-actions > .btn.settings-host:last-child{margin-right:0}
 .settings-host-menu .host-picker-option .sub{white-space:normal}
+.settings-revoke{display:flex;align-items:center;gap:var(--sp-2);padding:var(--sp-3);background:var(--surface-2);border-radius:var(--r-l);font-size:var(--fs-s);line-height:1.6}
+.settings-revoke strong{flex:1;overflow-wrap:anywhere}
+.settings-revoke .btn{flex:none}

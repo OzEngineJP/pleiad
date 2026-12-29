@@ -1,3 +1,4 @@
+import { openConnections } from './settings-connections.mjs';
 import { settingsHosts } from './settings-hosts.mjs';
 import { createBotEnablement } from '../../bot-enablement.mjs';
 import { readPlaceStatus } from '../data-location/status.mjs';
@@ -74,47 +75,49 @@ export function createClientSettings(dependencies) {
     contextSettings;
   // エージェントの実行ファイル。状態はサーバーが持ち、この画面は確かめる・選ぶ・今すぐ切り替えるだけを渡す（バックエンドごとに 1 つ）
   const cliSelectionSources = new Map();
-  function cliSelectionSettings(backendId) {
+  function cliSelectionSettings(backendId, selected) {
+    const cache = selected?.cli ?? cliSelectionSources;
+    const request = selected?.request ?? settingsConnection.requestFor('setup');
     if (!backendId) return undefined;
-    let source = cliSelectionSources.get(backendId);
+    let source = cache.get(backendId);
     if (source) return source;
     let status = null, error = '', inflight = null;
     // 入力欄のモデルの一覧の終わりの行（web/composer/main-controls.mjs の cliUpdateNotice）も同じ状態を読む
-    const tell = () => { for (const listener of authListeners) listener(); controls.paint(); };
+    const tell = selected?.renderAuth ?? (() => { for (const listener of authListeners) listener(); controls.paint(); });
     const exes = (s) => JSON.stringify([s?.effective, s?.runningExecutable].flat().map(exe => exe && [exe.path, exe.version]));
     const fail = err => { error = String(err?.message ?? err ?? ''); tell(); throw err; };
     source = {
       get status() { return status; },
       get error() { return error; },
       /** この画面が別の PC の Pleiad を見ているときの、その PC の名前。同じ PC なら '' */
-      get hostName() { return remoteBridge(window) || plusBrowser ? remoteHostDisplay(remoteBridge(window), runtime.hostName) : ''; },
+      get hostName() { return selected ? selected.name : remoteBridge(window) || plusBrowser ? remoteHostDisplay(remoteBridge(window), runtime.hostName) : ''; },
       refresh() {
         if (inflight) return inflight;
-        inflight = settingsConnection.requestFor('setup')('cliSelectionStatus', { backend: backendId }).then(result => { status = result; error = ''; }).catch(err => { error = String(err?.message ?? err ?? ''); }).finally(() => { inflight = null; tell(); });
+        inflight = request('cliSelectionStatus', { backend: backendId }).then(result => { status = result; error = ''; }).catch(err => { error = String(err?.message ?? err ?? ''); }).finally(() => { inflight = null; tell(); });
         return inflight;
       },
       async select(path) {
         error = '';
-        try { status = await settingsConnection.requestFor('setup')('cliSelectionSelect', { path, backend: backendId }); tell(); return status; } catch (err) { fail(err); }
+        try { status = await request('cliSelectionSelect', { path, backend: backendId }); tell(); return status; } catch (err) { fail(err); }
       },
-      async probe(path) { return settingsConnection.requestFor('setup')('cliSelectionProbe', { path, backend: backendId }); },
+      async probe(path) { return request('cliSelectionProbe', { path, backend: backendId }); },
       async switchNow() {
         error = '';
-        try { status = await settingsConnection.requestFor('setup')('cliSelectionSwitchNow', { backend: backendId }); tell(); return status; } catch (err) { fail(err); }
+        try { status = await request('cliSelectionSwitchNow', { backend: backendId }); tell(); return status; } catch (err) { fail(err); }
       },
       // 失敗の分類も途中の状態も status で届く。返事を受け取れなかったとき（接続が切れた）は、今の状態を読み直す
       async update() {
-        try { status = await settingsConnection.requestFor('setup')('cliUpdate', { backend: backendId }); error = ''; tell(); } catch { await source.refresh(); }
+        try { status = await request('cliUpdate', { backend: backendId }); error = ''; tell(); } catch { await source.refresh(); }
       },
       event(ev) {
         if (!ev.status) return;
         // 使う実行ファイルが入れ替わった。選べるモデルは版で変わるので、覚えた一覧を捨てて引き直す
         const replaced = status && exes(status) !== exes(ev.status);
         status = ev.status; error = ''; tell();
-        if (replaced) forgetVocab(backendId);
+        if (replaced && !selected) forgetVocab(backendId);
       },
     };
-    cliSelectionSources.set(backendId, source);
+    cache.set(backendId, source);
     return source;
   }
 
@@ -566,6 +569,7 @@ export function createClientSettings(dependencies) {
       // 範囲を切り替える帯: 範囲つきの読み書き（settings.get・settings.set・settings.reset）と、フォルダーの候補（最近の会話の場所）
       scope: {
         hosts: settingsHosts({ connection: settingsConnection, dependencies, own: ownHostIdOrNull, cloud: plusBrowser, admit: desktopBridge(window)?.hosts?.admit,
+          openConnections, cliSelectionSettings, createRemoteSettings, createBrowserSettings,
           createDeviceSettings, createNotificationSettings, createDelegationPageOperations, createAutoCompactionSettings,
           delegation: delegationSettings, chat: chatDefaults }),
         stopped: settingsConnection.stopped, invoke: settingsConnection.operations.invoke, subscribe: settingsConnection.subscribe, recentFolders: () => cwdOptions(),

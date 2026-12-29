@@ -23,11 +23,46 @@ try {
     { prefs, name: '会社の PC' }, { prefs, name: 'クラウド', cloud: { tenantId: 'test', startAs: 'stopped' } },
   ] });
   const { local, remote, proxy, remotes: [, cloud] } = fixture;
-  // 実機のスマホと Plus の停止中の写しだけを代理で置き換える。
+  // 端末の一覧と取り消し、スマホと Plus の停止中の写しを代理で置き換える。
   const marker = crypto.randomUUID().replaceAll('-', '');
   await remote.client.cmd('setApiKey', { provider: 'openrouter', key: marker, label: 'Test' });
   const muted = new Set();
+  const removed = [];
+  let devices, selectedEndpoint;
   proxy.answerWith((id, { command, args }) => {
+    if (id === remote.hostId) {
+      if (command === 'invoke' && args.op === 'browser.listProfiles') return {
+        profiles: [{ browser: 'chrome', dir: 'Profile 1', name: '業務用', note: '', allowed: true }],
+      };
+      if (command === 'backends') return [
+        { id: 'fake', label: 'Codex', capabilities: { compatEndpoints: true, nativeShellOff: true } },
+        { id: 'copilot', label: 'GitHub Copilot', capabilities: {} },
+        { id: 'opencode', label: 'OpenCode', capabilities: {} },
+      ];
+      if (command === 'providerUsage' || command === 'invoke' && args.op === 'delegation.usageRefresh') {
+        const totals = { turns: 2, inputTokens: { value: 3500, measured: 2 }, outputTokens: { value: 780, measured: 2 }, costUsd: { value: 0.18, measured: 2 } };
+        const backend = args.backend ?? args.args?.backend;
+        if (backend !== 'fake') return { label: backend === 'copilot' ? 'GitHub Copilot' : 'OpenCode', quota: { reason: 'no-login' } };
+        return { label: 'Codex', quota: { windows: [{ label: '5h', usedPercent: 32 }] }, local: { fiveHour: totals, sevenDay: totals } };
+      }
+      if (command === 'authStatus') return { supported: true, installed: args.backend !== 'opencode',
+        loggedIn: args.backend === 'fake', expired: args.backend === 'copilot' };
+      if (command === 'cliSelectionStatus') return {};
+      if (command === 'compatEndpointDefault') {
+        selectedEndpoint = args.id;
+        return {};
+      }
+      if (command === 'compatEndpoints') return { endpoints: [{ agent: 'fake', id: 'work', name: '開発用',
+        baseUrl: 'https://example.test', kind: 'openai', isDefault: selectedEndpoint === 'work', lastCheck: { ok: true, at: new Date().toISOString() }, label: '開発用' }],
+        defaults: { fake: selectedEndpoint } };
+    }
+    if (command === 'remoteStatus' || command === 'remoteRevoke') {
+      if (command === 'remoteRevoke') {
+        removed.push({ id, device: args.id });
+        devices = devices.filter(d => d.id !== args.id);
+      }
+      return { enabled: true, selfDeviceId: 'self', devices, revoked: [] };
+    }
     if (command === 'notifyStatus' || command === 'setNotifyDevice') {
       if (command === 'setNotifyDevice') args.muted ? muted.add(id) : muted.delete(id);
       return { pc: { done: true }, relayConnected: true, devices: [{ id: 'phone', name: 'iPhone 17',
@@ -41,6 +76,11 @@ try {
   const errors = [];
   const cases = shots ? [1280, 390].flatMap(width => ['light','dark'].map(theme => ({ width, theme }))) : [{ width: 1280, theme: 'light' }];
   for (const { width, theme } of cases) {
+    selectedEndpoint = undefined;
+    devices = [
+      { id: 'self', name: 'iPhone 17', connected: true, platform: 'desktop', via: 'own' },
+      { id: 'phone', name: 'iPhone 17', connected: true, platform: 'ios', via: 'own', agent: { active: 1 } },
+    ];
     const page = await browser.newPage({ viewport: { width, height: 900 }, colorScheme: theme, locale: 'ja-JP' });
     page.setDefaultTimeout(10000); // wait: ホストの設定の描画
     page.on('pageerror', e => errors.push(e.name));
@@ -50,8 +90,9 @@ try {
     await page.addInitScript(multiHostInitScript(fixture) + `
       const bridge = window.plyDesktop.hostConnections;
       const openHost = bridge.open;
-      bridge.open = (id, options) => sessionStorage.testState && id === ${JSON.stringify(remote.hostId)}
-        ? Promise.resolve({ ok: false, code: sessionStorage.testState }) : openHost(id, options);
+      window.opens = 0;
+      bridge.open = (id, options) => (++window.opens, sessionStorage.testState && id === ${JSON.stringify(remote.hostId)}
+        ? Promise.resolve({ ok: false, code: sessionStorage.testState }) : openHost(id, options));
     `);
     await page.addInitScript(theme => {
       localStorage.setItem('theme', theme);
@@ -68,7 +109,7 @@ try {
     const go = async (name, host) => {
       await page.evaluate(hash => { location.hash = hash; }, '#pleiad/settings/' + (host ? 'host/' + host.hostId + '/' : '') + name);
       await lane.locator('[data-page="' + name.split('/')[0] + '"]').waitFor({ state: 'attached' });
-      if (host && !name.startsWith('access')) await button.filter({ hasText: host.name }).waitFor();
+      if (host && !name.startsWith('plugins')) await button.filter({ hasText: host.name }).waitFor();
     };
     async function shot(name) {
       assert.ok(!(await lane.innerHTML()).includes(marker));
@@ -170,11 +211,48 @@ try {
       await delegate.waitFor();
       if (host) await shot('委譲');
       if (exercise) await change(side, 'delegationRouting', () => delegate.click());
+      await go('access/browser', host);
+      const access = lane.locator('#oaBrowserAccess');
+      await access.waitFor();
+      if (exercise) await change(side, 'browserAccess', () => access.selectOption('ask'));
+      if (host) {
+        await lane.locator('.oa-profile-open').click();
+        await lane.locator('.oa-name').filter({ hasText: '業務用' }).first().waitFor();
+        assert.equal(await lane.locator('.oa-ent [role=switch]').count(), 0);
+        await shot('06-操作の権限');
+        if (exercise) {
+          await access.selectOption('always');
+          await page.getByText('会社の PC の操作の権限を広げますか？').waitFor();
+          await page.keyboard.press('Escape');
+        }
+      }
+      await go('connections/agents', host);
+      await lane.locator('#authSec').waitFor();
+      if (host) {
+        await lane.getByText('インストールは、会社の PC の前で行います').first().waitFor();
+        await shot('05-接続先');
+        await lane.locator('#authSec .connect').first().click();
+        await lane.getByText('開発用', { exact: true }).first().waitFor();
+        assert.equal(await lane.locator('[data-act="login"],[data-act="logout"]').count(), 0);
+        await change(side, 'compatEndpointDefault', () => lane.getByRole('button', { name: '既定にする' }).first().click());
+        assert.equal(selectedEndpoint, 'work');
+      } else assert.equal(await lane.getByText('開発用').count(), 0);
+      const usageMark = proxy.mark();
+      await go('connections/usage', host);
+      await lane.locator('#usageCards').waitFor();
+      await lane.locator('#refreshUsage').click();
+      const refreshed = call => call.args?.op === 'delegation.usageRefresh';
+      await until(() => proxy.since(usageMark)[side].some(refreshed), 'usage refresh');
+      assert.ok(!proxy.since(usageMark)[host ? 'local' : 'remote'].some(refreshed));
+      await until(() => proxy.since(usageMark)[side].some(c => c.command === 'providerUsage'), 'providerUsage');
+      if (host) {
+        await lane.locator('#usageCards').getByText('Codex', { exact: false }).first().waitFor();
+        await shot('05-使用量');
+      }
     }
     if (exercise) {
-      await go('access/browser', remote);
+      await go('plugins/instructions', remote);
       assert.equal(await button.count(), 0);
-      await change('local', 'browserAccess', () => lane.locator('#oaBrowserAccess').selectOption('ask'));
       await go('general', remote);
       await bot.waitFor();
       await proxy.whileDisconnected(remote.hostId, async () => {
@@ -216,7 +294,23 @@ try {
     await button.filter({ hasText: cloud.name }).waitFor();
     await page.evaluate(id => window.__cloudHosts.ready(id), cloud.hostId);
     await until(async () => (await cloud.client.cmd('invoke', { op: 'settings.get', args: { key: 'botEnabled' } })).value, 'cloud save');
+    await go('remote/allow', remote);
+    const detach = label => lane.locator('[data-setting-label="' + label + '"] button.btn').last().click();
+    await detach('iPhone 17');
+    const confirm = lane.locator('.settings-revoke');
+    await confirm.getByText(/会社の PC から iPhone 17.*1/).waitFor();
+    await shot('10-端末の取り消し');
+    await confirm.locator('.btn-primary').click();
+    await confirm.waitFor({ state: 'hidden' });
+    assert.deepEqual(removed.at(-1), { id: remote.hostId, device: 'phone' });
+    await detach('この PC');
+    const opens = await page.evaluate(() => window.opens);
+    await confirm.locator('.btn-primary').click();
+    await lane.getByText(/取り消されました/).waitFor();
+    assert.deepEqual(removed.at(-1), { id: remote.hostId, device: 'self' });
     await go('chat', remote);
+    await lane.getByText(/取り消されました/).waitFor();
+    assert.equal(await page.evaluate(() => window.opens), opens);
     for (const [code, text] of [['offline', '会社の PC はオフラインです'], ['update', '会社の PC の Pleiad を更新すると使えます']]) {
       await page.evaluate(code => { sessionStorage.testState = code; }, code);
       await page.reload();

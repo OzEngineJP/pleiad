@@ -18,6 +18,7 @@ export const title = '設定の項目の出し分け: 行は欄のある設定�
 export default async function (t) {
   const pc = { screen: 'desktop', host: 'pc' };
   for (const [item, command] of [['notify.addPhone', 'remotePairingStart'], ['ai.plusLogin', 'plusLogin'],
+    ['remote.manage', 'setRemoteSettings'], ['remote.pair', 'remotePairingStart'], ['remote.connection', 'remoteRevoke'],
     ['notify.phones', 'setNotifyDevice'], ['voice', 'invoke']]) {
     t.ok(item + ' の遠隔操作はサーバーの許可と一致する', shows(item, pc) &&
       shows(item, { ...pc, remote: true }) === !HOST_ONLY_COMMANDS.has(command)
@@ -25,10 +26,16 @@ export default async function (t) {
   }
   const hostId = 'b'.repeat(26);
   for (const [page] of settingsPages) {
-    const supported = ['general', 'notify', 'voice', 'chat', 'delegation'].includes(page);
+    const supported = ['general', 'notify', 'voice', 'chat', 'delegation', 'access', 'connections', 'remote'].includes(page);
     t.ok(page + ' の宛先を対応済みのページだけ替える',
       settingsDestination(page, 'host', hostId, 'a').id === (supported ? hostId : 'a')
       && settingsDestination(page, 'account', hostId, 'a').id === 'a');
+  }
+  for (const tab of ['allow', 'hosts', 'share']) {
+    t.ok('リモート接続 ' + tab, settingsDestination('remote', 'host', hostId, 'a', tab).id === (tab === 'allow' ? hostId : 'a'));
+  }
+  for (const item of ['agents.cli', 'agents.install', 'chrome.manage', 'computer.addApp']) {
+    t.ok(item + ' はその PC でだけ操作できる', shows(item, pc) && !shows(item, { ...pc, remote: true }));
   }
   const hash = frameHash({ area: 'settings', path: ['chat'], hostId });
   t.ok('設定の住所のホストと古い住所', hash === '#pleiad/settings/host/' + hostId + '/chat' &&
