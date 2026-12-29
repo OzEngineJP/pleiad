@@ -24,8 +24,8 @@ export function createApprovalPresentation(dependencies) {
     isRunningHere,
     openConversation,
     openTask: id => openWork('t:' + id),
-    openBrowserScreen: (id, tabId) => dependencies.panels.openBrowserScreen(id, { follow: true, tabId }),
-    takeOverOnDevice: (id, tabId) => dependencies.panels.takeOverOnDevice(id, { tabId }),
+    openBrowserScreen: (id, tabId, hostId) => dependencies.panels.openBrowserScreen(id, { follow: true, tabId, hostId }),
+    takeOverOnDevice: (id, tabId, hostId) => dependencies.panels.takeOverOnDevice(id, { tabId, hostId }),
     connectionGeneration: () => transport.generation,
     recordWaiting: entry => { if (!runtime?.conversationOnly) slowClient.recordWaiting(entry); },
   });
@@ -37,7 +37,7 @@ export function createApprovalPresentation(dependencies) {
   function sendBrowserWaiting() {
     const waiting = [...state.waitingCards.values()].filter(p => p.browserHandoff && !p.remote);
     dependencies.browserSettings.receiveWaiting(waiting
-      .map(p => state.sessions.find(s => s.id === p.sessionId)?.title || t('session.untitled')));
+      .map(p => dependencies.conversationRows.find(p.sessionId)?.title || t('session.untitled')));
     const ids = waiting.map(p => p.sessionId);
     if (ids.length) void dependencies.ensureListRows?.(ids)?.then(added => { if (added) sendBrowserWaiting(); });
   }

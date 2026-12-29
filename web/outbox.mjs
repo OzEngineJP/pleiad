@@ -87,11 +87,11 @@ export function createChatOutbox(ports, renderOutbox) {
     const submittingMessages = new Set();
     scheduleActions = {
       get sendBlocked() { return ports.connStatus?.sendBlocked; },
-      now: entry => schedules.sendNow(entry.id),
-      cancel: entry => schedules.cancel(entry.id),
+      now: entry => schedules.sendNow(entry.id, entry.hostId),
+      cancel: entry => schedules.cancel(entry.id, entry.hostId),
       async edit(entry) {
-        const taken = await schedules.cancel(entry.id);
-        if (taken?.entry) restoreScheduled(taken.entry);
+        const taken = await schedules.cancel(entry.id, entry.hostId);
+        if (taken?.entry && ports.sessionHost(entry.sessionId) === entry.hostId) restoreScheduled(taken.entry);
       },
     };
     return { submittingMessages };
@@ -101,6 +101,8 @@ export function createChatOutbox(ports, renderOutbox) {
     limitOp = ports.conversationSupport.invoke;
     schedules = ports.createConversationSchedules({
       invoke: limitOp,
+      hostFor: id => id ? ports.sessionHost(id) : ports.mainHostId(),
+      remoteEntries: ports.remoteSchedules,
       generation: () => ports.transport.generation,
       changed(entries) {
         paintOutbox();
@@ -117,7 +119,8 @@ export function createChatOutbox(ports, renderOutbox) {
     const sendMenu = ports.chatComposer.useSchedule({
       context: () => ({ available: canScheduleHere() }),
       // 窓を閉じても動き続けるか（常駐しているか）。動き続けないときだけ、面の一言「閉じている間は送れません」を出す
-      environment: () => ports.channelActions.scheduleEnvironment(ports.runtime.hostTimeZone),
+      environment: async () => ports.channelActions.scheduleEnvironment(ports.runtime.hostTimeZone,
+        ports.current ? ports.hostOfSession(ports.current) : ports.mainHostId()),
       onSchedule: (at) => ports.submit({ at }),
       onSendNow: () => ports.submit({ at: null }) });
     ports.$('armedRemove').onclick = () => { schedules.disarm(ports.current); paintArmed(); ports.$('prompt').focus(); };

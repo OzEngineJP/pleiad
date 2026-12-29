@@ -20,7 +20,7 @@ import { createWorkPlaces, whereRows } from '../../channels/work-places.mjs';
 import { channelSettingsArgs, saveChannelSettings, matchPeople } from '../../channels/channel-settings-model.mjs';
 import { loadChannelPeople, hasPeople } from '../../channels/channel-people.mjs';
 import { channelHosts } from '../../workspace-hosts.mjs';
-import { hostOrOwnOrNull } from '../../host-ref.mjs';
+import { hostOrOwnOrNull, isOtherHost } from '../../host-ref.mjs';
 import { PersonFace, getSelfPerson } from '../parts/PersonFace';
 
 type Loose = Record<string, any>;
@@ -158,7 +158,15 @@ function ChannelSettingsDialog({ host, channel: first, bots: firstBots, returnTo
     return () => { current = false; };
   }, [bots, members, cwd, places, live]);
 
-  const recent: { value: string }[] = popOpen ? (host.recentCwds?.() ?? []).slice(0, RECENT_MAX) : [];
+  // ほかのホストの「最近」は読むまで時間がかかる（web/channels/index.mjs の loadRecentCwds）。届いたら足す
+  const [fetched, setFetched] = useState<{ value: string }[]>([]);
+  useEffect(() => {
+    if (!popOpen || !host.loadRecentCwds) return;
+    let current = true;
+    void host.loadRecentCwds().then((list: { value: string }[]) => { if (current) setFetched(list); }, () => {});
+    return () => { current = false; };
+  }, [host, popOpen]);
+  const recent: { value: string }[] = popOpen ? ((host.loadRecentCwds ? fetched : host.recentCwds?.()) ?? []).slice(0, RECENT_MAX) : [];
   const setMsg = (text: string) => { if (msg.current) msg.current.textContent = text; };
 
   function closePop(focus = false) {
@@ -179,12 +187,12 @@ function ChannelSettingsDialog({ host, channel: first, bots: firstBots, returnTo
     setCwd(String(path ?? '').trim());
     closePop(true);
   }
-  // 開いたら、今の値（無ければ最初）の項目へフォーカスを移す
+  // 開いたら（「最近」が後から届いたときも）、今の値（無ければ最初）の項目へフォーカスを移す。中を辿っている間は動かさない
   useLayoutEffect(() => {
-    if (!popOpen) return;
+    if (!popOpen || browsing) return;
     const buttons = items.current.filter((node): node is HTMLButtonElement => Boolean(node));
     (buttons.find(node => node.getAttribute('aria-current') === 'true') ?? buttons[0])?.focus();
-  }, [popOpen]);
+  }, [popOpen, fetched]);
   // 作業フォルダーの面の外の押下は、その面だけ閉じる。一覧は押した拍に描き直されて押した要素が外れることがあるので、押した時点の経路で見る
   useEffect(() => {
     if (!popOpen) return;
@@ -205,7 +213,8 @@ function ChannelSettingsDialog({ host, channel: first, bots: firstBots, returnTo
   }
   async function openBrowser() {
     setMsg('');
-    const desktop = desktopBridge(window);
+    // OS のフォルダー選択が返すのは手元の PC のパス。ほかのホストの設定では出さず、そのホストの中を辿る
+    const desktop = isOtherHost(channel.hostId) ? null : desktopBridge(window);
     if (desktop?.chooseFolder) {
       const picked = await desktop.chooseFolder().catch(() => null);
       const chosen = typeof picked === 'string' ? picked : picked?.path ?? picked?.[0];

@@ -123,7 +123,7 @@ export default async function(t) {
   const idle = await run(hostWith({ 'channels.read': async () => ({ threads: [{ threadId: 'P', state: 'idle' }] }), 'channels.threads': async () => ({ threads: [] }) }));
   t.ok('走っていなければ印は空', Object.keys(idle.liveSince).length === 0);
   const fails = async (invokeOn, timeoutMs) => run(invokeOn, timeoutMs).then(() => 'resolved', (e) => e.message);
-  t.ok('スレッドの行が無ければ reject（呼び手は印なしで止める）', (await fails(hostWith({ 'channels.read': async () => ({ threads: [] }), 'channels.threads': async () => ({ threads: [] }) }))) === 'thread not found');
+  t.ok('スレッドの行が無ければ reject（呼び手は止めずに、もう一度押すように出す）', (await fails(hostWith({ 'channels.read': async () => ({ threads: [] }), 'channels.threads': async () => ({ threads: [] }) }))) === 'thread not found');
   t.ok('読めなければ reject', (await fails(hostWith({ 'channels.read': () => Promise.reject(new Error('unreachable')), 'channels.threads': async () => ({ threads: [] }) }))) === 'unreachable');
   t.ok('つなぐ口が無く同期で投げても reject（押した操作を壊さない）', (await fails(() => { throw new Error('No remote transport'); })) === 'No remote transport');
   t.ok('遅いホストは待ち続けず、上限を過ぎたら reject', (await fails(hostWith({ 'channels.read': () => new Promise(() => {}), 'channels.threads': () => new Promise(() => {}) }), 20)) === 'timeout');

@@ -10,6 +10,7 @@ import { t } from '../../web/i18n.mjs';
 import { createClientInterrupt } from '../../web/interrupt.mjs';
 import { ACTIVITY_LABEL, createLiveTurn } from '../../web/live-turn.mjs';
 import { createAbortConfirmation } from '../../web/ui/patterns/AbortConfirm';
+import { testRows } from '../lib/conversation-rows.mjs';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
 
@@ -247,7 +248,7 @@ function mountChat({ running = true, items = [] as Loose[], turnStartedAt = null
     }).activity;
   }
   const interrupt = createClientInterrupt({
-    $: (id: string) => els[id], state, belongsHere: () => true, currentActivity: () => remoteMark ? remote : state,
+    $: (id: string) => els[id], state, conversationRows: testRows(state), belongsHere: () => true, currentActivity: () => remoteMark ? remote : state,
     activity, syncRunState: vi.fn(), syncWorkStop: vi.fn(), syncSendMore: vi.fn(),
     retiredHere: () => null, freshSessionId: null, submittingMessages: new Set(), uploadsHere: () => [], outboxes: new Map(),
     controls: { fit: vi.fn() }, promptPlaceholder: () => '', conversationRequests: { abort: request },

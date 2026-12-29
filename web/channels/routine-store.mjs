@@ -7,6 +7,10 @@ import { hostStatusText } from '../workspace-hosts.mjs';
 import { hostOrOwn, hostOrOwnOrNull, isOwnHost } from '../host-ref.mjs';
 
 const stores = new WeakMap();
+// 窓のアドレスは、この窓を配ったホストでしか使えない。
+export function routineHookUrl(hostId, hook, origin) {
+  return origin && isOwnHost(hostId) ? `${origin}/hooks/${encodeURIComponent(hook)}` : null;
+}
 const storeOwner = (host) => host.items ?? host.invokeBase ?? host;
 const RELOAD_WAIT_MS = 250;      // 出来事が続けて来たら 1 回にまとめて読み直す（nextAt は読み直しで新しくなる）
 const ROUTINE_LABEL_TICK_MS = 60_000;          // 「今日 23:00」「明日 9:00」の言い回しが日をまたいで古くならないように
@@ -21,7 +25,7 @@ export function normalizeRoutineHost(_host, hostId) {
 /** routines.* と、その一覧に必要な channels/bots の読み込みを、指定したホストへ送る */
 export function invokeRoutineHost(host, hostId, op, args = {}) {
   const at = normalizeRoutineHost(host, hostId);
-  if (isOwnHost(at)) return (host.invokeBase ?? host.invoke)(op, args);
+  if (isOwnHost(at)) return (host.invokeBase ?? host.invoke)(op, args, { hostId: at });
   if (typeof host.invokeOn === 'function') return host.invokeOn(at, op, args);
   if (host.hostConnections) return host.hostConnections.hostConnection(at).request(op, args);
   return Promise.reject(new Error(`No remote transport for host "${at}"`));

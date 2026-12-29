@@ -1,7 +1,7 @@
 import { workspaceClaim } from '../../current-workspace.mjs';
 import { ownHostId } from '../../host-ref.mjs';
 
-export function createSidebarActions(request) {
+export function createSidebarActions(request, target = ownHostId) {
   const statusRequest = (command, args) => request(command, { ...args, ...workspaceClaim() });
   return {
     listSessions: (args, wait) => request('listSessions', args, { ...wait, bulk: true }),
@@ -13,8 +13,8 @@ export function createSidebarActions(request) {
     setGrouped: args => request('setGrouped', args),
     search: args => request('invoke', { op: 'sessions.search', args }),
     setIcon: (status, icon) => statusRequest('setStatusIcon', { status, icon }),
-    // 削除メニューを持つのは手元の一覧の行だけ。開いている会話の古い宛先を使わない。
-    deleteSession: async (sessionId, command) => request(command, { sessionId, hostId: ownHostId() }),
+    // 削除は一覧の行のホストに固定する。開いている会話の古い宛先を使わない。
+    deleteSession: async (sessionId, command) => request(command, { sessionId, hostId: target() }),
     lineage: sessionId => request('lineage', { sessionId }),
     compact: sessionId => request('compactConversation', { sessionId }),
     setAutoCompaction: (sessionId, off) => request('setConversationAutoCompaction', { sessionId, off }),

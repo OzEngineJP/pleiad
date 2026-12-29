@@ -6,7 +6,7 @@ import { createHistoryTitle } from '../history/title.mjs';
 import { createHistoryBranches } from '../history/branches.mjs';
 import { openChangeLog } from '../generated/react.mjs';
 import { mountNotificationNavigation } from '../notifications.mjs';
-import { createClientSessionList, createListRowsEnsure, localListKeep } from '../session-list-sync.mjs';
+import { createClientSessionList, createListRowsEnsure, localListKeep, sessionPageSize } from '../session-list-sync.mjs';
 import { mountSidebarWrites } from '../sidebar-writes.mjs';
 import { createRowConnectionMenu } from '../sidebar-menus.mjs';
 import { createConversationBootTitle } from '../conversation-startup.mjs';
@@ -45,7 +45,7 @@ export function wireLists() {
   // ---------------------------------------------------------------- 右クリックのメニュー
   // サブメニューはホバーで右へ展開。端では左へ返し、クリックとキーボードでも辿れる。
 
-  ({ sidebarWrites: app.sidebarWrites, pendingRows: app.pendingRows, pendingStatuses: app.pendingStatuses, visibleSessionRows: app.visibleSessionRows, receiveSessionMove: app.receiveSessionMove, scheduleSessionPaint: app.scheduleSessionPaint, setGrouped: app.setGrouped, joinGroup: app.joinGroup, moveGroup: app.moveGroup, menus: app.menus, showSidebarMenu: app.showSidebarMenu, copy: app.copy, setStatusOf: app.setStatusOf, rowMenu: app.rowMenu, groupMenu: app.groupMenu, newGroupItem: app.newGroupItem } = mountSidebarWrites({
+  ({ mountFor: app.mountHostSidebar, sidebarWrites: app.sidebarWrites, pendingRows: app.pendingRows, pendingStatuses: app.pendingStatuses, visibleSessionRows: app.visibleSessionRows, receiveSessionMove: app.receiveSessionMove, scheduleSessionPaint: app.scheduleSessionPaint, setGrouped: app.setGrouped, joinGroup: app.joinGroup, moveGroup: app.moveGroup, menus: app.menus, showSidebarMenu: app.showSidebarMenu, copy: app.copy, setStatusOf: app.setStatusOf, rowMenu: app.rowMenu, groupMenu: app.groupMenu, newGroupItem: app.newGroupItem } = mountSidebarWrites({
     sidebarActions: app.sidebarActions, state: app.state, renderSessions: app.renderSessions, side: app.side, sideNote: app.sideNote,
     drafts: app.drafts, narrowView: app.narrowView, phoneView: app.phoneView, repository: app.repository, panels: app.panels,
     reportPanelError: app.reportPanelError, showMenu: app.showMenu, capsOf: app.capsOf, labelOf: app.labelOf, showRowCompactionError: app.showRowCompactionError,
@@ -87,6 +87,9 @@ export function wireLists() {
     paintHeaderEntries: app.paintHeaderEntries, rowMenu: app.rowMenu, selectedBackend: app.selectedBackend, get sessionTodo() { return app.sessionTodo; }, sideNote: app.sideNote, state: app.state,
     transport: app.hostTransport, uiStore: app.uiStore, updateHeaderEntry: app.updateHeaderEntry,
     currentHostId: () => app.hostRouter?.currentHostId ?? ownHostIdOrNull(),
+    get conversationRows() { return app.conversationRows; }, get hostAgents() { return app.hostAgents; },
+    // 広い画面の頭の「…」は、ほかのホストの会話では脇の同じ行のメニュー（行き先がそのホストになる）。脇に行が無ければ出さない
+    get otherRowMenu() { return app.sessionSidebar?.otherRowMenu; }, get otherRows() { return app.otherRows; },
     remoteRow: id => {
       const host = app.hostRouter?.currentHostId;
       if (!host || isOwnHost(host)) return undefined;
@@ -116,7 +119,7 @@ export function wireLists() {
   app.clientSessionList = createClientSessionList({
     listWindow: {
       active: () => !app.listVisible?.(),
-      pageSize: () => Math.max(1, Math.ceil((app.$('groups')?.clientHeight || innerHeight * 0.75) / 54) + 2),
+      pageSize: () => sessionPageSize(app.$),
       keep: () => localListKeep([
         app.state.current,
         { id: app.initialNativeAddress?.sessionId, hostId: app.initialNativeAddress?.hostId ?? null },
@@ -162,6 +165,7 @@ export function wireLists() {
     branches: app.branches, relayoutBranches: app.relayoutBranches, relayoutBranchesStill: app.relayoutBranchesStill, reloadBranches: app.reloadBranches, loadBranches: app.loadBranches, finishBranchChange: app.finishBranchChange,
     paintBranchNames: app.paintBranchNames, branchAnchor: app.branchAnchor, branchSnapshots: app.branchSnapshots, placeJunctions: app.placeJunctions, receiveHistoryFork: app.receiveHistoryFork,
   } = createHistoryBranches({
+    get conversationRows() { return app.conversationRows; },
     historyBodies: app.historyBodies, log: app.log, mainView: app.mainView, paintedFloor: app.paintedFloor,
     get pendingBranchReload() { return app.pendingBranchReload; }, set pendingBranchReload(value) { app.pendingBranchReload = value; },
     get pendingHistorySync() { return app.pendingHistorySync; }, set pendingHistorySync(value) { app.pendingHistorySync = value; },
@@ -182,7 +186,8 @@ export function wireLists() {
 
   app.notificationNavigationController = mountNotificationNavigation({
     openConversation: app.openConversation, nativeNavigation: app.nativeNavigation, narrowView: app.narrowView, setDrawer: app.setDrawer, $: app.$, state: app.state,
-    transport: app.transport, get settingsConnection() { return app.settingsConnection; }, get onboarding() { return app.onboarding; },
+    get conversationRows() { return app.conversationRows; }, get hostRows() { return app.hostRows; },
+    requestHost: app.requestHost, get settingsConnection() { return app.settingsConnection; }, get onboarding() { return app.onboarding; },
     // 受信箱・OS の通知のログイン切れの行（target.settings が 'conn:<backend>:<account>'）: 設定 › 接続先 のそのカードを開く
     openConnection: (backend, account) => {
       const kind = app.capsOf?.(backend)?.accounts;
@@ -190,7 +195,7 @@ export function wireLists() {
       if (kind === 'agent' && account) return app.agentAccounts?.open(backend, { focus: account });
       return app.openAgentConns?.(backend);
     },
-    // 通知の移動で行を補うのは手元の会話だけ（ほかのホストは notifications.mjs で除外済み）。
+    // 手元の会話の行を補う（ほかのホストの行は hostRows）。
     ensureListRows: ids => app.ensureListRows(ids, ownHostIdOrNull()),
   });
   ({ notificationNavigation: app.notificationNavigation } = app.notificationNavigationController);
