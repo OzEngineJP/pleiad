@@ -23,12 +23,13 @@ export function createSecretStorageWatch({ request, subscribe }) {
       }
     } catch { /* ホストにまだつながっていない。つながった知らせ（ready）で読み直す */ } finally { loading = false; }
   }
-  subscribe(frame => {
+  const dispose = subscribe(frame => {
     if (storage) return;
     if (frame?.kind === 'ready' || (frame?.kind === 'event' && (frame.event?.type === 'apiKeysChanged' || frame.event?.type === 'secretsChanged'))) void load();
   });
   void load();
   return {
+    dispose,
     getSnapshot: () => storage,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
   };

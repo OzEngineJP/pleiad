@@ -100,6 +100,8 @@ export default async function (t) {
     t.ok('hello の前は、手元の ID を名乗る口は手元の口にならない', late.hostConnection(HOST_LATE_BEFORE).kind !== 'own');
     helloId = HOST_LATE_AFTER;
     t.ok('hello が届いたあと、その ID の口は手元の口（own）', late.hostConnection(HOST_LATE_AFTER).kind === 'own');
+    helloId = HOST_LATE_BEFORE;
+    t.ok('hello より前に開いた同じ ID の口も手元の接続を使う', late.hostConnection(helloId).kind === 'own');
     late.closeAll();
   }
 

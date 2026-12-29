@@ -604,7 +604,7 @@ export function createMainControls(ports) {
             // ほかのホストにしか無いエージェントは、手元の名前の一覧に無い（そのホストの一覧の名前を使う）
             sent: true, backendLabel: host ? (id) => backends.find((b) => b.id === id)?.label ?? ports.labelOf(id) : ports.labelOf,
             // エージェントの一覧の下の「使用量」（使用量の画面を開く）
-            openUsage: host ? (ports.headerUsage?.hidden?.() === false ? () => ports.headerUsage.open() : undefined) : () => { void ports.settingsConnection.openSettings('connections', ['usage']); },
+            openUsage: () => { void ports.settingsConnection.openSettings('connections', ['usage'], { hostId: host }); },
           },
           git: waitingForFolder ? null : ports.repository.git,
           worktree: waitingForFolder ? null : ports.repository.worktree,

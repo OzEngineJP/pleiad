@@ -347,7 +347,7 @@ export function DelegationSettings({ source, t, tab, openTab }: {
   const target = parent ?? data?.defaults;
   const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
   // 有効の行は 1 項目なので、外せば親（無ければ既定）を継ぐ
-  const enableReset = settings ? scopedReset({
+  const enableReset = settings ? scopedReset({ parentName: settingScope?.hostName,
     changed: ownsItem('enabled'), scope, scopes, targetValue: target ? target.enabled ? t('pattern.settingRow.on') : t('pattern.settingRow.off') : undefined,
     onReset: () => save({ enabled: null }),
   }) : undefined;
@@ -364,7 +364,7 @@ export function DelegationSettings({ source, t, tab, openTab }: {
     const listChanged = !same(settings.tiers?.[tier], targetList), effortChanged = !same(settings.efforts?.[tier], target.efforts?.[tier]);
     const levels = settings.levels as Level[], at = levels.findIndex(level => level.id === tier);
     const depth = target.efforts?.[tier]?.['*'];
-    return scopedReset({
+    return scopedReset({ parentName: settingScope?.hostName,
       changed: listChanged || effortChanged, scope, scopes, name: levels[at]?.name || t('routing.settings.levelName', { n: String(at + 1) }),
       // 戻り先の値: 変わる方（候補の並び・推論の深さ）を書く
       targetValue: [
@@ -396,7 +396,7 @@ export function DelegationSettings({ source, t, tab, openTab }: {
   const checkedAt = candidates.map((candidate: { checkedAt?: string }) => candidate.checkedAt).filter(Boolean).sort()[0];
   // 使用量の方針は使う PC ごとの値なので、この PC の範囲だけで変えて戻せる
   const policyReset = (key: 'avoidPercent' | 'paceLimit', name: string, targetValue: string) => settings && data
-    ? scopedReset({ changed: hostScope && settings[key] !== data.defaults[key], scope, scopes, name, targetValue, onReset: () => save({ [key]: null }) })
+    ? scopedReset({ parentName: settingScope?.hostName, changed: hostScope && settings[key] !== data.defaults[key], scope, scopes, name, targetValue, onReset: () => save({ [key]: null }) })
     : undefined;
   const show = (name: DelegationTab) => !tab || tab === name;
   if (folderMissing) return <div ref={root}><p className="rm-state" role="status">{t('routing.settings.folderPick')}</p></div>;
@@ -431,7 +431,7 @@ export function DelegationSettings({ source, t, tab, openTab }: {
       {show('detail') && <>
         {!folderScope && <SettingSection item="delegationRouting" title={t('routing.settings.judgeTitle')}>
           <SettingRow item="delegationRouting" label={t('routing.settings.judgeModel')} help={t('routing.settings.judgeHelp')} wide
-            reset={scopedReset({ changed: settings.judge !== data.defaults.judge, scope, scopes, name: t('routing.settings.judgeModel'),
+            reset={scopedReset({ parentName: settingScope?.hostName, changed: settings.judge !== data.defaults.judge, scope, scopes, name: t('routing.settings.judgeModel'),
               targetValue: judgeName(data.defaults.judge), onReset: () => save({ judge: null }) })}>
             <Button className="ak-selbtn ai-choice-btn rt-judge" aria-haspopup="menu" aria-expanded={false}
               aria-label={`${t('routing.settings.judgeModel')}: ${judgeName(settings.judge)}`}

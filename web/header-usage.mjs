@@ -467,6 +467,8 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
     pop.setAttribute('aria-busy', String(busy));
     view.title({ busy, when: checked ? fmt.relative(checked) : '', sheet: Boolean(sheet), close: () => close(true),
       refresh: () => { if (!busy) refresh(ids(), { force: true }); } });
+    const { hostId } = scope;
+    const openUsage = () => { close(); openSettings(hostId); };
     if (shown.credits) {
       const note = credit.amount ? t('usage.header.balance', { amount: credit.amount })
         : busy ? t('usage.loading') : t('usage.header.balanceUnknown');
@@ -474,7 +476,7 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
         : busy ? '' : t('usage.header.costUnknown');
       view.body({ current: { id: shown.backend, label: 'Pleiad Agent', notes: t('usage.header.thisConversation'),
         meters: [{ label: t('usage.header.credits'), used: credit.percent, percent: percentText(credit.percent), note }], message },
-        accounts: [], agents: [], openSettings: () => { close(); openSettings(); } });
+        accounts: [], agents: [], openSettings: openUsage });
       return;
     }
     const current = shown.backend ? agentSection(shown.backend, data.get(shown.backend), true) : undefined;
@@ -493,7 +495,7 @@ export function setupHeaderUsage({ $, source, mount, managedLifecycle = false, g
         meters: rows(summaryWindows, row, source.state?.(shown.backend)),
         message: summaryWindows.length ? '' : row.message || t('usage.header.unavailable') });
     }
-    view.body({ current, accounts, agents, openSettings: scope !== local ? undefined : () => { close(); openSettings(); } });
+    view.body({ current, accounts, agents, openSettings: openUsage });
     for (const section of body.querySelectorAll('[data-usage-agent]')) {
       const id = section.dataset.usageAgent;
       for (const node of section.querySelectorAll(focusable)) {

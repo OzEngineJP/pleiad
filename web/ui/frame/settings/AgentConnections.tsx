@@ -1,3 +1,5 @@
+import { useHostView } from '../SettingsHost';
+import { useShows } from '../../patterns/useShows';
 import { useLayoutEffect, useReducer, useRef, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { Button } from '../../components/Button';
@@ -140,6 +142,8 @@ function AgentCard({ b, st, near, accounts, endpoints, hasConns, source, toUpdat
 }) {
   const kit = source.agentRows, conn = source.conn, state = source.read();
   const agent = source.rowAgent(b);
+  const host = useHostView();
+  const shows = useShows();
   const remote = source.isRemote();
   const body = kit.bodyOf(agent);
   const sdk = sdkKey(st);
@@ -162,7 +166,7 @@ function AgentCard({ b, st, near, accounts, endpoints, hasConns, source, toUpdat
   const missing = status?.missingSelected === true;
   const unreadable = !missing && status?.unreadableSelected === true;
   const line: Line = stopped && (st.checkFailed || st.error || body === 'unconfirmed') ? { text: t('stopped.background') } : counts && !onlyLogin ? (counts.fix ? { text: t('conn.needFix', { n: counts.fix }), strong: true } : { text: t('conn.count', { n: counts.n }) })
-    : bodyLine(body, remote, t);
+    : bodyLine(body, remote && !host.remote, t);
   const version = exe.version || st.cliVersion || '';
   const account = !hasConns && st.loggedIn && st.account;
   // 選んだファイルが無くても、自動で選んだ版があればそれで動く。そのときは接続先の状態と、動いている版も出す
@@ -170,6 +174,8 @@ function AgentCard({ b, st, near, accounts, endpoints, hasConns, source, toUpdat
   const parts: ReactNode[] = [
     missing && <span key="missing" data-part="missing">{exe.tr('missingRow')}</span>,
     usable && <span key="state" data-part="state">{line.text}</span>,
+    st.installed === false && !shows('agents.install') ? <span key="installAt">{t('settingsHost.install', { name: host.name ?? '' })}</span>
+      : !shows('agents.cli') && (noLogin || (conn.openAgent === b.id && st.loggedIn)) && <span key="loginAt">{t('settingsHost.auth', { name: host.name ?? '' })}</span>,
     usable && account && <span key="account" data-part="account">{account}</span>,
     exe.cli?.hostName && <span key="host" className="agent-host" data-part="host"><Glyph markup={HOST} /><span>{exe.cli.hostName}</span></span>,
     unreadable ? <span key="version" data-part="unreadable">{exe.tr('unreadable')}</span>
@@ -183,14 +189,14 @@ function AgentCard({ b, st, near, accounts, endpoints, hasConns, source, toUpdat
   const strong = line.strong || unreadable || missing;
 
   // 待っている間の、ログインの画面を開く・リンクを写す入口（URL はホストの窓にだけ届く）
-  const pending = state.authUrl.get(b.id);
+  const pending = shows('agents.cli') ? state.authUrl.get(b.id) : undefined;
   const url = st.pending && pending?.url || '';
   const loginPage = isLoginUrl(url);
   const action = bodyAction(agent, body, { primary: nearHere === 'body' || body === 'expired', remote, on: kit.on });
   const failed = !st.pending && state.authNote.get(b.id);
   const unread = stopped && !st.lastReadAt && Boolean(failed || st.error || st.checkFailed || st.unconfirmed || !state.auth.has(b.id));
-  const main = action && (action.act !== 'login' || loginHere) && !(unread && action.act === 'check') ? action : null;
-  const canCheck = !unread && st.supported && !st.pending && !remote && st.installed !== false;
+  const main = !host.remote && action && (action.act !== 'login' || loginHere) && !(unread && action.act === 'check') ? action : null;
+  const canCheck = !unread && st.supported && !st.pending && (!remote || host.remote) && st.installed !== false;
   const signOut = !hasConns && st.supported && st.loggedIn && !st.pending && !remote;
   const buttons = [
     loginPage && <a key="open" className="btn btn-primary" data-act="open-login" href={url} target="_blank" rel="noreferrer">{t('settings.agents.openLoginPage')}</a>,

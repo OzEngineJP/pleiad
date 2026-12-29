@@ -2,7 +2,9 @@ import { isOtherHost } from './host-ref.mjs';
 const PREFIX = '#pleiad/';
 export const frameId = /^[a-z][a-z0-9-]*$/;
 
-export function frameHash({ area, path }) {
+/** @param {{area: string, path: readonly string[], hostId?: string}} route */
+export function frameHash({ area, path, hostId = undefined }) {
+  if (area === 'settings' && hostId) path = ['host', hostId, ...path];
   return PREFIX + [area, ...path].map(encodeURIComponent).join('/');
 }
 
@@ -37,7 +39,7 @@ export function currentSettingsPath(path) {
   return moved ? [...moved, ...rest] : [...path];
 }
 
-export function currentFrameRoute({ area, path }) {
+export function currentFrameRoute({ area, path, hostId = undefined }) {
   if (area === 'hosts') {
     const [hostId, kind, ...rest] = path;
     if (hostId && kind === 'chats') return { area: 'chats', path: rest[0] ? [hostId, rest[0]] : [] };
@@ -46,7 +48,10 @@ export function currentFrameRoute({ area, path }) {
   }
   // #pleiad/account/… は、アカウントが設定に入る前の住所
   if (area === 'account') return { area: 'settings', path: currentSettingsPath(path.length ? path : ['profile']) };
-  if (area === 'settings') return { area, path: currentSettingsPath(path) };
+  if (area === 'settings') {
+    if (path[0] === 'host' && path[1]) [, hostId, ...path] = path;
+    return { area, path: currentSettingsPath(path), ...(hostId && { hostId }) };
+  }
   return { area, path };
 }
 

@@ -71,6 +71,7 @@
   "history-heights.cjs": {"seconds": 9, "seed": "tests/browser/history-heights-seed.mjs"},
   "history-window.cjs": {"seconds": 48, "seed": "tests/browser/history-window-seed.mjs"},
   "host-page-origin.mjs": 8,
+  "host-parity-settings.mjs": 30,
   "host-parity-account.mjs": 20,
   "host-parity-browser.mjs": 25,
   "host-parity-current.mjs": 35,

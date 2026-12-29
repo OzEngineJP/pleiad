@@ -1,4 +1,5 @@
-import { useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
+import { useHostView } from './SettingsHost';
+import { useMemo, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
 import { shows } from '../../setting-shows.mjs';
 import { SettingSaves } from '../patterns/SettingSave';
 import { inMobileShell } from '../../remote-shell.mjs';
@@ -76,19 +77,26 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
       { label: { enumerable: true, get: () => t(`settings.nav.${id}`) }, ...Object.getOwnPropertyDescriptors(more) }));
 
   // 1 ページに、保存の口（requestFor の名前）が違う本文が並ぶ。クラウドが止まっているときの待ち・失敗・取り直すは、口ごとに出す
-  const saves = (id: string, body: ReactNode) => <SettingSaves connection={scope?.stopped} id={id}>{body}</SettingSaves>;
-  const pluginSource = (section: string): PluginsSource => context?.requestFor ? { ...context, request: context.requestFor(section) } : context!;
+  const saves = (id: string, body: ReactNode, source = scope) => <SettingSaves connection={source?.stopped} id={id}>{body}</SettingSaves>;
 
   if (device || input || memory) page('general', async () => {
     const [{ AppearanceSettings }, { InputSettings }, { GeneralSettings }, { MemorySettings }] = await Promise.all([
       import('./settings/AppearanceSettings'), import('./settings/InputSettings'), import('./settings/GeneralSettings'), import('./settings/MemorySettings'),
     ]);
-    return () => <>
-      {device && saves('appearance', <AppearanceSettings source={device.appearance} t={t} />)}
-      {input && saves('input', <InputSettings source={input} t={t} />)}
-      {saves('general', device ? <GeneralSettings source={device.general} t={t}>{memory && <MemorySettings source={memory} t={t} />}</GeneralSettings>
-        : memory && <MemorySettings source={memory} t={t} />)}
-    </>;
+    return () => {
+      const host = useHostView();
+      const power = host.remote ? host.sources?.memory : memory;
+      return <>
+        {device && saves('appearance', <AppearanceSettings source={device.appearance} t={t} />)}
+        {input && saves('input', <InputSettings source={input} t={t} />)}
+        {host.remote && device
+          ? <GeneralSettings source={device.general} t={t}>
+              {power && !host.blocked && saves('general', <MemorySettings source={power} t={t} />, host.sources?.scope)}
+            </GeneralSettings>
+          : saves('general', device ? <GeneralSettings source={device.general} t={t}>{power && <MemorySettings source={power} t={t} />}</GeneralSettings>
+            : power && <MemorySettings source={power} t={t} />)}
+      </>;
+    };
   });
   if (notifications) page('notify', async () => {
     const { NotificationSettings } = await import('./settings/NotificationSettings');
@@ -96,7 +104,10 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
   });
   if (device) page('voice', async () => {
     const { VoiceSettings } = await import('./settings/VoiceSettings');
-    return ({ path }) => saves('voice', <VoiceSettings source={device.voice} t={t} focusReply={path[0] === 'reply'} />);
+    return ({ path }) => {
+      const { sources } = useHostView();
+      return saves('voice', <VoiceSettings source={(sources?.device ?? device).voice} t={t} focusReply={path[0] === 'reply'} />, sources?.scope);
+    };
   });
   if (updates) page('about', async () => {
     const { UpdateSettings } = await import('./settings/UpdateSettings');
@@ -106,12 +117,18 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
     const [{ SetupSettings }, { UsageSettings }] = await Promise.all([import('./settings/SetupSettings'), import('./settings/UsageSettings')]);
     // エージェントの一覧は後から届く（止まっているクラウドでは、覚えた分）
     const Usage = () => {
-      const backends = useSyncExternalStore(setup?.connections.subscribe ?? unwatched, () => usage!.backends);
-      return <UsageSettings {...usage!} backends={backends} t={t} />;
+      const { sources } = useHostView();
+      const data = sources?.usage ?? usage!;
+      const backends = useSyncExternalStore((sources?.setup ?? setup)?.connections.subscribe ?? unwatched, () => data.backends);
+      return saves('setup', <UsageSettings {...data} backends={backends} t={t} />, sources?.scope);
     };
-    return ({ tab, path }) => tab === 'usage'
-      ? usage && saves('setup', <Usage />)
-      : setup && saves('setup', <SetupSettings options={setup} agent={path[0]} toUpdate={path[1] === 'update'} t={t} />);
+    return ({ tab, path }) => {
+      const { sources } = useHostView();
+      const agents = sources?.setup ?? setup;
+      return tab === 'usage'
+        ? usage && <Usage />
+        : agents && saves('setup', <SetupSettings options={agents} agent={path[0]} toUpdate={path[1] === 'update'} t={t} />, sources?.scope);
+    };
   }, { tabVisible: tab => Boolean(tab === 'usage' ? usage : setup) });
   if (chatDefaults || autoCompaction) page('chat', async () => {
     const [{ ChatDefaultsSettings }, { AutoCompactionSettings }, { useSettingScope }] = await Promise.all([
@@ -119,16 +136,20 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
     ]);
     return () => {
       const place = useSettingScope();
+      const { sources } = useHostView();
       return <>
-        {chatDefaults && saves('chatDefaults', <ChatDefaultsSettings source={chatDefaults} t={t} />)}
+        {chatDefaults && saves('chatDefaults', <ChatDefaultsSettings source={sources?.chatDefaults ?? chatDefaults} t={t} />, sources?.scope)}
         {/* 自動の圧縮は、フォルダーごとには持てない */}
-        {autoCompaction && place?.scope !== 'folder' && saves('autoCompaction', <AutoCompactionSettings source={autoCompaction} t={t} />)}
+        {autoCompaction && place?.scope !== 'folder' && saves('autoCompaction', <AutoCompactionSettings source={sources?.autoCompaction ?? autoCompaction} t={t} />, sources?.scope)}
       </>;
     };
   }, scope ? { scopes: ['account', 'host', 'folder'] } : {});
   if (delegation) page('delegation', async () => {
     const { DelegationSettings } = await import('./settings/DelegationSettings');
-    return ({ tab, navigate }) => saves('delegation', <DelegationSettings source={delegation} tab={tab} openTab={next => navigate([next])} t={t} />);
+    return ({ tab, navigate }) => {
+      const { sources } = useHostView();
+      return saves('delegation', <DelegationSettings source={sources?.delegation ?? delegation} tab={tab} openTab={next => navigate([next])} t={t} />, sources?.scope);
+    };
     // 委譲の候補は、この PC のエージェントと、この PC に登録した接続先を指す。アカウントの範囲では持たない
   }, {
     ...(scope && { scopes: ['host', 'folder'] }),
@@ -139,34 +160,45 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
     const [{ BrowserSettings }, { ComputerSettings }, { ShellToolSettings }] = await Promise.all([
       import('./settings/BrowserSettings'), import('./settings/ComputerSettings'), import('./settings/ShellToolSettings'),
     ]);
-    return ({ tab, path }) => <>
-      {tab === 'browser' && browser && saves('browser', <BrowserSettings {...browser} focusConfirmation={path[0] === 'confirmation'} focusProfile={path[0] === 'profile'} t={t} />)}
-      {tab === 'computer' && device && <ComputerSettings source={device.computer} t={t} />}
-      {tab === 'shell' && setup?.shell && saves('setup', <ShellToolSettings source={setup.shell} t={t} />)}
-    </>;
+    return ({ tab, path }) => {
+      const selected = useHostView().sources;
+      const { browser, device, setup } = selected ?? sources;
+      return <>
+        {tab === 'browser' && browser && saves('browser', <BrowserSettings {...browser} focusConfirmation={path[0] === 'confirmation'} focusProfile={path[0] === 'profile'} t={t} />, selected?.scope)}
+        {tab === 'computer' && device && <ComputerSettings source={device.computer} t={t} />}
+        {tab === 'shell' && setup?.shell && saves('setup', <ShellToolSettings source={setup.shell} t={t} />, selected?.scope)}
+      </>;
+    };
   }, { tabVisible: tab => tab === 'browser' ? Boolean(browser) : tab === 'computer' ? Boolean(device) && shows('computerUse') : shellChoices(sources) });
   if (context) page('plugins', async () => {
     const [{ InstructionsSettings }, { SkillsSettings }, { McpSettings }, { HooksSettings }, { ExternalCli }, { PluginsPlace }] = await Promise.all([
       import('./settings/plugins/InstructionsSettings'), import('./settings/plugins/SkillsSettings'), import('./settings/plugins/McpSettings'),
       import('./settings/plugins/HooksSettings'), import('./settings/plugins/ServicesSettings'), import('./settings/plugins/PlaceStatus'),
     ]);
-    // 口はタブごとに 1 つ。描くたびに作り直すと、本文が読み直し続ける
-    const at = {
-      instructions: pluginSource('instructions'), skills: pluginSource('skills'), mcp: pluginSource('mcp'),
-      hooks: pluginSource('hooks'), services: pluginSource('services'),
+    return ({ tab }) => {
+      const { sources } = useHostView();
+      const active = sources?.context ?? context;
+      const at = useMemo(() => {
+        const source = (section: string) => active.requestFor ? { ...active, request: active.requestFor(section) } : active;
+        return { instructions: source('instructions'), skills: source('skills'), mcp: source('mcp'),
+          hooks: source('hooks'), services: source('services') };
+      }, [active]);
+      const plugin = (id: keyof typeof at, body: ReactNode) => saves(id, <><PluginsPlace source={at[id]} />{body}</>, sources?.scope);
+      return <>
+        {tab === 'instructions' && plugin('instructions', <InstructionsSettings source={at.instructions} />)}
+        {tab === 'skills' && plugin('skills', <SkillsSettings source={at.skills} />)}
+        {tab === 'mcp' && plugin('mcp', <McpSettings source={at.mcp} />)}
+        {tab === 'hooks' && plugin('hooks', <HooksSettings source={at.hooks} />)}
+        {tab === 'outside' && plugin('services', <ExternalCli source={at.services} />)}
+      </>;
     };
-    const plugin = (id: keyof typeof at, body: ReactNode) => saves(id, <><PluginsPlace source={at[id]} />{body}</>);
-    return ({ tab }) => <>
-      {tab === 'instructions' && plugin('instructions', <InstructionsSettings source={at.instructions} />)}
-      {tab === 'skills' && plugin('skills', <SkillsSettings source={at.skills} />)}
-      {tab === 'mcp' && plugin('mcp', <McpSettings source={at.mcp} />)}
-      {tab === 'hooks' && plugin('hooks', <HooksSettings source={at.hooks} />)}
-      {tab === 'outside' && plugin('services', <ExternalCli source={at.services} />)}
-    </>;
   }, { scopes: ['account', 'host', 'folder'] });
   if (apiKeys) page('secrets', async () => {
     const { SecretsSettings } = await import('./settings/SecretsSettings');
-    return () => saves('apiKeys', <SecretsSettings options={apiKeys} t={t} />);
+    return () => {
+      const { sources } = useHostView();
+      return saves('apiKeys', <SecretsSettings options={sources?.apiKeys ?? apiKeys} t={t} />, sources?.scope);
+    };
   }, {
     scopes: ['account', 'host'],
     get warning() { return apiKeys.storage?.getSnapshot()?.encrypted === false; },
@@ -185,7 +217,7 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
   if (remote) page('remote', async () => {
     const [{ RemoteSettings }, { SharingSettings }] = await Promise.all([import('./settings/RemoteSettings'), import('./settings/SharingSettings')]);
     return ({ tab, path }) => <>
-      <RemoteSettings source={remote} tab={tab} t={t} focusWorkspace={path[0] === 'workspaces' ? path[1] : undefined} />
+      <RemoteSettings source={useHostView().sources?.remote ?? remote} tab={tab} t={t} focusWorkspace={path[0] === 'workspaces' ? path[1] : undefined} />
       {tab === 'share' && sharing?.visible() && <SharingSettings source={sharing} t={t} />}
     </>;
   }, { tabVisible: tab => tab === 'share' ? shareable(sources) : tab === 'hosts' ? reachesOthers(sources) : true });

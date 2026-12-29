@@ -130,7 +130,7 @@ export function DocList({ source, kind, place, empty, run, onGrid }: {
   };
   // フォルダーはその場所の決まりを外して上（親のフォルダー・この PC）を受け継ぐ。この PC（とアカウント）は、Pleiad で変えた分を外して既定に戻す
   const revert = (row: DocRow) => {
-    const from = place.folder ? inheritedFrom(row.from) : t('pattern.settingRow.default');
+    const from = place.folder ? inheritedFrom(row.from, place.hostName) : t('pattern.settingRow.default');
     void run(async () => {
       await source.request('revertDocRows', { kind, keys: [row.key], place: place.docPlace });
       await reload();

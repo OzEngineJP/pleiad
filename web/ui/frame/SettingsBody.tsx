@@ -1,3 +1,7 @@
+import { Dialog } from '../components/Dialog';
+import { FolderBrowser } from '../composer/WorkspacePlacePop';
+import { HostView, useSettingsHost } from './SettingsHost';
+import { SelectedHostKind } from '../patterns/useShows';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { LazySettingBody } from './LazySettingBody';
 import { ScopedSection, scopeOfPage, useScopeFolders, type ScopeChoice, type SettingsScopeSource } from './settings-scope';
@@ -13,6 +17,7 @@ import type { WorkspaceItem } from '../workspace-pages/workspaces';
 export interface SettingsPlace { page: SettingsPage; tab?: string; rest: readonly string[] }
 
 interface Props extends Pick<FrameState, 'plus' | 'plusSections'> {
+  hostId?: string;
   place?: SettingsPlace;
   scopeSource?: SettingsScopeSource;
   translate: Translate;
@@ -28,7 +33,7 @@ interface Props extends Pick<FrameState, 'plus' | 'plusSections'> {
 }
 
 /** 設定の本文。1 ページを、見出し（名前・範囲・操作）とタブの下に描く。開いていないページは描かない */
-export function SettingsBody({ place, plus, plusSections, scopeSource, translate: t, onNavigate, onExternal, onListChange, narrow, currentWorkspace, field, jump }: Props) {
+export function SettingsBody({ hostId, place, plus, plusSections, scopeSource, translate: t, onNavigate, onExternal, onListChange, narrow, currentWorkspace, field, jump }: Props) {
   const lane = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -44,8 +49,30 @@ export function SettingsBody({ place, plus, plusSections, scopeSource, translate
   const [choice, setChoice] = useState<ScopeChoice>({});
   const choose = (next: ScopeChoice) => setChoice(prev => ({ ...prev, ...next }));
   const page = place?.page;
-  const scopes = page?.scopes;
-  const folders = useScopeFolders(scopes?.includes('folder') ? scopeSource : undefined);
+  const scopes = page?.id === 'plugins' && place?.tab === 'outside' && (scopeSource?.hosts?.list().length ?? 0) > 1 ? undefined : page?.scopes;
+  const host = useSettingsHost(page ? scopeSource?.hosts : undefined, page?.id ?? '', place?.tab, scopes && scopeOfPage(scopes, choice), hostId, onNavigate,
+    () => choose({ scope: 'host' }));
+  const source = host.remote ? host.sources?.scope : scopeSource;
+  const folders = useScopeFolders(scopes?.includes('folder') && (choice.scope !== 'account' || !hostId || hostId === host.id) ? source : undefined, hostId);
+  const [owner, setOwner] = useState(hostId);
+  if (owner !== hostId) {
+    setOwner(hostId);
+    setChoice({});
+  }
+  const [picker, setPicker] = useState<{ finish(path: string | null): void }>();
+  const [error, setError] = useState('');
+  const selected = useMemo(() => {
+    const sources = host.sources;
+    if (!sources?.scope?.listFolders) return sources;
+    const chooseFolder = () => new Promise<string | null>(resolve => {
+      setError('');
+      setPicker({ finish(path) { setPicker(undefined); resolve(path); } });
+    });
+    return { ...sources, scope: { ...sources.scope, chooseFolder },
+      apiKeys: sources.apiKeys && { ...sources.apiKeys, chooseFolder } };
+  }, [host.sources]);
+  useLayoutEffect(() => () => setPicker(undefined), [selected]);
+  const mixed = host.position === 'section';
   // 右の欄などから「フォルダーの範囲で」開かれたとき（道筋の残りが ['folder', 符号化したパス]）、範囲をそのフォルダーに合わせる（開かれるたびに 1 度）
   const asked = place?.rest[0] === 'folder' ? place.rest[1] : undefined;
   const addFolder = folders.add;
@@ -55,7 +82,7 @@ export function SettingsBody({ place, plus, plusSections, scopeSource, translate
     try { path = decodeURIComponent(asked); } catch { /* 符号化されていない文字列はそのまま */ }
     addFolder(path);
     setChoice({ scope: 'folder', folderId: path });
-  }, [asked, page?.id, addFolder]);
+  }, [asked, page?.id, addFolder, hostId]);
 
   // 別のページ・タブへ移ったら、本文は先頭から。古い Plus の節は同じ本文の中なので、節へ送るのに任せる
   const view = page && (page.stacked ? page.entryId : `${page.id}/${place?.tab ?? ''}`);
@@ -80,7 +107,12 @@ export function SettingsBody({ place, plus, plusSections, scopeSource, translate
   if (!place || !page) return null;
   const { entry } = page;
   // 選んだ範囲では中身が無いタブは出さない。開いていたタブが消えたら先頭のタブを出す（道筋は変えないので、範囲を戻せば元のタブに戻る）
-  const tabs = page.tabs.filter(item => entry?.tabVisible?.(item.id, scopes && scopeOfPage(scopes, choice)) !== false);
+  const tabs = page.tabs.filter(item => {
+    if (page.id === 'access' && host.remote) return item.id === 'browser' || (host.kind === 'pc' &&
+      (item.id === 'computer' || host.sources?.setup?.shell?.agents().some(agent => agent.capabilities?.nativeShellOff)));
+    return entry?.tabVisible?.(item.id, scopes && scopeOfPage(scopes, choice)) !== false;
+  }).map(item => page.id === 'remote' && item.id === 'allow' && host.button
+    ? { ...item, label: t('settingsHost.connect', { name: host.name }) } : item);
   const tab = !tabs.length || tabs.some(item => item.id === place.tab) ? place.tab : tabs[0].id;
   const details: FrameSectionProps = {
     // 全部の節を並べる本文（古い Plus）は、道筋の先頭で節を受け取り、自分で送る
@@ -90,7 +122,7 @@ export function SettingsBody({ place, plus, plusSections, scopeSource, translate
     navigate: next => onNavigate({ area: 'settings', path: [...page.id.split('/'), ...next] }),
   };
   function content() {
-    if (entry?.loadBody) return <LazySettingBody key={page!.stacked ? page!.entryId : page!.id} load={entry.loadBody} section={details} translate={t} />;
+    if (entry?.loadBody) return <LazySettingBody key={JSON.stringify([page!.stacked ? page!.entryId : page!.id, mixed ? undefined : host.id])} load={entry.loadBody} section={details} translate={t} />;
     if (entry?.Body) return <entry.Body {...details} />;
     // ブラウザー版で Plus の契約が無いとき（古い Plus・読めなかったとき）は、枠が組み立てるページ
     if (page!.id === 'profile') return <PlusBrowserPage t={t} />;
@@ -101,22 +133,34 @@ export function SettingsBody({ place, plus, plusSections, scopeSource, translate
     <div className={bar ? 'settings-page-title scoped' : 'settings-page-title'}>
       <h3 id="settingsTitle" className="settings-heading" tabIndex={-1} ref={heading}>{page.title}</h3>
       {bar}
+      {host.position === 'heading' && host.button}
       <div className="settings-page-actions" ref={setActions} />
     </div>
-    <div className="settings-page-lead" ref={setLead} />
+    {host.pending}
+    {!mixed && host.status}
+    <div className="settings-page-lead" inert={host.frozen || undefined} ref={setLead} />
     {tabbed && <Tabs className="settings-tabs" tabClassName="settings-tab" label={page.title} items={tabs} selected={tab ?? ''} panelId={page.panel}
       onSelect={tab => onNavigate({ area: 'settings', path: [...page.id.split('/'), tab] })} />}
   </div>;
-  const main = <div className="settings-page-body" id={page.panel} ref={body} data-page={page.id} data-tab={tab}
+  const main = <div className="settings-page-body" inert={!mixed && host.frozen || undefined} id={page.panel} ref={body} data-page={page.id} data-tab={tab}
     {...(tabbed ? { role: 'tabpanel', 'aria-labelledby': `${page.panel}-tab-${tab}` } : { role: 'region', 'aria-labelledby': 'settingsTitle' })}>
-    {content()}
+    <HostView.Provider value={{ ...host, sources: selected }}>
+      <SelectedHostKind.Provider value={host.kind}>
+        {(mixed || !host.blocked) && content()}
+      </SelectedHostKind.Provider>
+    </HostView.Provider>
   </div>;
   return <PlusPageContext.Provider value={plusPage}>
     <SettingsSectionJumpContext.Provider value={jump}>
       <SettingsPageSlotsContext.Provider value={slots}>
         <div className="settings-lane" ref={lane}>
+          {picker && source?.listFolders && <Dialog label={host.name ?? ''} onClose={() => picker.finish(null)}>
+            <h2>{host.name}</h2>
+            {error && <p role="alert">{error}</p>}
+            <FolderBrowser start="" listFolders={source.listFolders} onChoose={picker.finish} onError={setError} />
+          </Dialog>}
           {scopes
-            ? <ScopedSection scopes={scopes} source={scopeSource} folders={folders} choice={choice} onChoose={choose} head={head}>{main}</ScopedSection>
+            ? <ScopedSection key={host.id} scopes={scopes} source={selected?.scope ?? source} hostButton={host.button} folders={folders} choice={choice} onChoose={choose} head={head}>{main}</ScopedSection>
             : <>{head()}{main}</>}
         </div>
       </SettingsPageSlotsContext.Provider>

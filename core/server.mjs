@@ -16352,7 +16352,11 @@ wss.on("connection", (ws, req) => {
 
         // リモート（ホスト側）。秘密・トークンは返さない（core/remote/connector.mjs）
         case 'remoteStatus':
-          return await viaOp('remote.status');
+          // 自分の行の印は、この要求への返事にだけ付ける。全端末に配る状態には含めない。
+          return await viaOp('remote.status', status => {
+            const selfDeviceId = connectionDevices.get(ws)?.id;
+            return selfDeviceId ? { ...status, selfDeviceId } : status;
+          });
         case 'setRemoteSettings': {
           const status = await remote.setSettings(msg.args ?? {});
           // サーバーにつながるのを待って開いていない物があれば、使うのをやめた後は待たない

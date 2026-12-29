@@ -3,6 +3,7 @@ import type { SettingScope } from '../patterns/ScopeHeaderBar';
 import type { SettingsScopeSource } from './settings-scope';
 
 export interface AppRoute {
+  hostId?: string;
   area: string;
   path: readonly string[];
 }

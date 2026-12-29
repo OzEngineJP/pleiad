@@ -95,6 +95,7 @@ export async function startMultiHostProxy({ local, remoteHosts }) {
   const calls = { local: [], remote: [], httpLocal: [], httpRemote: [] };
   const connections = new Map();
   const offline = new Set();
+  let answer;
   const wss = new WebSocketServer({ noServer: true });
   const server = createServer((req, res) => {
     if (req.url.startsWith(HOST_HTTP_PREFIX)) {
@@ -173,8 +174,15 @@ export async function startMultiHostProxy({ local, remoteHosts }) {
             try {
               const frame = JSON.parse(String(data));
               if (frame.kind === 'command') {
-                const call = { command: frame.command, args: frame.args };
+                const sensitive = frame.command === 'invoke' && ['secrets.save', 'secrets.import'].includes(frame.args?.op);
+                const call = { command: frame.command, args: sensitive ? { op: frame.args.op } : frame.args };
                 (key === 'local' ? calls.local : calls.remote).push(call);
+                const result = answer?.(key, { command: frame.command, args: frame.args });
+                if (result === 'drop-reply') return;
+                if (result !== undefined) {
+                  browser.send(JSON.stringify({ kind: 'response', id: frame.id, ok: true, result }));
+                  return;
+                }
                 if (key !== 'local') sent.set(frame.id, call);
                 if (key === 'local' && frame.command === 'running') runningResponses.add(frame.id);
               }
@@ -193,6 +201,7 @@ export async function startMultiHostProxy({ local, remoteHosts }) {
   return {
     origin: `http://127.0.0.1:${port}`,
     calls,
+    answerWith(fn) { answer = fn; },
     /** main の一覧で、そのホストがつながっていることにするか（次に画面が一覧を受けた時から） */
     setOnline(hostId, online) { hosts[hostId].online = online; },
     /** ホストを立て直した（token は同じ） */
@@ -282,7 +291,7 @@ export async function startMultiHostScreenFixture({ root = os.tmpdir(), remoteCo
     await client.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
     // ホスト一覧と各サーバーが接続時に名乗る ID を一致させる。
     const hostId = await options.join?.(client) ?? client.ready.hostId;
-    return { name, dir, dataDir, cwd, server, client, sharedId, hostId, cloud: cloud && { ...cloud, state: cloud.startAs ?? 'ready' },
+    return { name: options.name ?? name, dir, dataDir, cwd, server, client, sharedId, hostId, cloud: cloud && { ...cloud, state: cloud.startAs ?? 'ready' },
       /** 同じデータと token で立て直す（止めるのは server.stop()） */
       async restart() {
         this.server = await startServer({ ...config, env: { ...config.env, PLEIAD_TOKEN: server.token } });

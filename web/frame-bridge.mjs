@@ -76,7 +76,8 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   const contractEntries = () => plusBrowser ? frame().settings.filter(entry => entry.contract && entry.loadBody) : [];
   const contractIds = () => contractEntries().map(entry => entry.id);
   // 設定のページの一覧と、道筋が指す場所。左の列・本文と同じ判定（web/settings-pages.mjs）
-  const settingsAt = path => settingsPlace(path, settingsPageList({ settings: frame().settings, plus: frame().plus, t }, path[0]));
+  const settingsAt = (path, hostId = frame().route.hostId) => settingsPlace(path, settingsPageList({ settings: frame().settings, plus: frame().plus, t,
+    hosts: frame().settingsScope?.hosts, hostId }, path[0]));
   // 固定のプロフィール・連携・ワークスペースの代わりに開く、契約の Plus の項目。プロフィールは、アカウントの項目が無ければ先頭の項目
   const contractPath = page => {
     const entries = contractEntries().filter(entry => entry.group === 'plus' && visibleSettings(entry.id));
@@ -96,12 +97,12 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
    * 開く設定の道筋。前の名前・なくなった節やタブは今の場所へ、画面とホストの種類で出さないページは近いページへ読み替える。
    * まだ・もう開けないページは null
    */
-  function resolveSettings(path) {
+  function resolveSettings(path, hostId = frame().route.hostId) {
     const asked = currentSettingsPath(path.length ? path : [DEFAULT_SETTINGS_PAGE]);
     const [id] = asked;
     // 契約があるとき、固定のプロフィール・連携・ワークスペースのページは無い
     const wanted = ['profile', 'links', 'workspace'].includes(id) && contractEntries().length ? contractPath(id) ?? asked : asked;
-    const place = settingsAt(wanted);
+    const place = settingsAt(wanted, hostId);
     if (place && !place.page.hidden) return place.path;
     if (pageShown(id)) return null;
     const near = nearbyPage(id, settingsPageList({ settings: frame().settings, plus: frame().plus, t }));
@@ -124,6 +125,11 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   }
 
   function commit(route, { replace = false, captureLeaving = true } = {}) {
+    if (route.area === 'settings' && !route.hostId && !restoring) {
+      const current = frame().route;
+      const hostId = current.area === 'settings' ? current.hostId : nativeViewForRoute(selectedNative)?.hostId;
+      if (hostId) route = { ...route, hostId };
+    }
     if (plusBrowser) firstScreen.remember(route);
     const leaving = frame().route;
     if (frameHash(route) !== frameHash(leaving)) {
@@ -207,7 +213,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
 
   function showSettings(route, { replace = false } = {}) {
     const settings = getSettings();
-    const path = resolveSettings(route.path);
+    const path = resolveSettings(route.path, route.hostId);
     if (!path) return false;
     // 起動の URL から設定へ直接入ったとき、「会話に戻る」の行き先は、設定の前の既定の画面（最初に開くはずだったもの）のまま
     if (keepSettingsParent) keepSettingsParent = false;
@@ -458,7 +464,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   subscribeSettingContext(() => {
     const route = frame().route;
     if (!settingsArea(route.area)) return;
-    const path = resolveSettings(route.path);
+    const path = resolveSettings(route.path, route.hostId);
     if (path && path.join('/') !== route.path.join('/')) showSettings({ ...route, path }, { replace: true });
   });
   window.addEventListener('popstate', () => {
@@ -611,7 +617,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
       const route = readFrameRoute(location.hash) ?? initial;
       if (plusBrowser || !route || nativeArea(route.area)) return;
       if (settingsArea(route.area)) {
-        if (!resolveSettings(route.path)) return;
+        if (!resolveSettings(route.path, route.hostId)) return;
       } else if (route.area !== 'pages' && !frame().areas.some(area => area.id === route.area)) return;
       started = true;
       void restore(route).catch(console.error);

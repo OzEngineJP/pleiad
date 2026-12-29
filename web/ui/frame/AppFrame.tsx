@@ -193,7 +193,7 @@ export function AppFrame(props: AppFrameProps) {
   const label = area?.label ?? t('app.settings');
   // 出す・出さないは、画面とホストの種類でも決まる。種類が分かった・変わったら描き直す
   useShows();
-  const pages = settingsPageList({ settings, plus: props.plus, t });
+  const pages = settingsPageList({ settings, plus: props.plus, t, hosts: (props.settingsScope ?? props.desktopSettings?.scope)?.hosts, hostId: route.area === 'settings' ? route.hostId : undefined });
   const found = route.area === 'settings' ? settingsPlace(route.path, pages) : undefined;
   const place = found && !found.page.hidden ? found : undefined;
   // 左の列で押したもの。n は同じものを押し直したときにも効かせるための通し番号
@@ -237,7 +237,7 @@ export function AppFrame(props: AppFrameProps) {
       {place?.page.group === 'workspace' && workspaceName && <span className="settings-top-workspace">{workspaceName}</span>}
       <Button id="backToChat" className="back-chat"><BackIcon />{t('app.backToChat')}</Button>
     </div>, outlets.settingsHeader)}
-    {createPortal(<SettingsBody place={place} plus={props.plus} plusSections={props.plusSections} scopeSource={props.settingsScope ?? props.desktopSettings?.scope}
+    {createPortal(<SettingsBody hostId={props.route.hostId} place={place} plus={props.plus} plusSections={props.plusSections} scopeSource={props.settingsScope ?? props.desktopSettings?.scope}
       translate={t} onNavigate={onNavigate} onExternal={props.onExternal} onListChange={onListChange} narrow={narrow}
       currentWorkspace={currentWorkspace} field={field} jump={picked} />, outlets.settingsBody)}
     <NavHistoryOverlays />
