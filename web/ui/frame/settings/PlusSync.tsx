@@ -4,6 +4,8 @@ import { megaBytes, pcName, pcNames, syncCodeText, syncStatusLine, syncTimeText 
 import { Button } from '../../components/Button';
 import { RemoteSpinner } from '../../components/RemoteSpinner';
 import { Switch } from '../../components/Switch';
+import { SettingRow } from '../../patterns/SettingRow';
+import { SettingSection } from '../../patterns/SettingSection';
 import type { createPlusSettings } from '../../../plus-settings-source.mjs';
 
 type SyncView = ReturnType<ReturnType<typeof createPlusSettings>['getSnapshot']>['sync'];
@@ -28,7 +30,7 @@ function syncState(view: Partial<SyncView>, now: Date) {
   const { sync: s = {}, onNow, busy, onAcceptRestart, onLogin } = view;
   const sync = s ?? {};
   const alert = sync.state !== 'disabled' && sync.recoveryAlert;
-  const syncNow = <Button className="btn" data-fk="syncNow" disabled={busy} onClick={onNow}>{t('settings.plus.syncNow')}</Button>;
+  const syncNow = <Button className={sync.state === 'error' ? 'btn btn-quiet' : 'btn'} data-fk="syncNow" disabled={busy} onClick={onNow}>{sync.state === 'error' ? t('settings.plus.tryAgain') : t('settings.plus.syncNow')}</Button>;
   let message: ReactNode;
   let action: ReactNode;
   switch (sync.state) {
@@ -96,29 +98,30 @@ export function PlusSync({ view, now = new Date() }: { view: Partial<SyncView>; 
   const { message, action, alert, line, shared } = syncState(view, now);
   const switchLabel = t('settings.plus.syncSwitch');
   // i18n-dynamic: settings.plus.syncRecoveryNote.
-  return <div id="plusSyncSection">
-    <div className="rm-mrow sync-row"><div className="rm-rt">
-      <span className="rm-lbl">{switchLabel}</span>
-      {enabled && line && <span className={`sync-st${line.kind === 'wait' ? ' is-wait' : ''}`} role="status" data-state={line.kind}>
-        {line.kind === 'spin' ? <RemoteSpinner /> : <i className={`rm-dot ${line.kind === 'ok' ? 'rm-dot-ok' : 'rm-dot-off'}`} />}<span>{line.text}</span>
-      </span>}
-    </div><Switch aria-label={switchLabel} checked={enabled === true} disabled={busy}
-      data-fk="syncToggle" onClick={() => onToggle?.(!enabled)} /></div>
-    <details className="sync-what"><summary>{t('settings.plus.syncWhat')}</summary><div className="sync-what-body"><ul className="sync-what-list">
-      <li>{t('settings.plus.syncWhatItem.settings')}</li><li>{t('settings.plus.syncWhatItem.pleiadSkills')}</li>
-    </ul></div></details>
-    {view.message && <p className="rm-err">{view.message}</p>}
-    {enabled && <>
-      <div className="sync-live" aria-live="polite">
-        {message}
-        {alert && <><p className="rm-warn">{t('settings.plus.syncRecoveryAlert', { name: pcName(alert.requestedByName) })}</p>
-          <p className="rm-sub">{t('settings.plus.syncRecoveryAlertHint', { time: syncTimeText(alert.readyAt, { now }) })}</p></>}
-        {recoveryNote && <p className={recoveryNote === 'stopped' ? 'rm-sub' : 'rm-warn'}>{t(`settings.plus.syncRecoveryNote.${recoveryNote}`)}</p>}
-        {shared.map((to, index) => <p className="rm-sub" key={index}>{t('settings.plus.syncSharedTo', { name: pcName(to.name), time: syncTimeText(to.at, { now }) })}</p>)}
-      </div>
-      {(action || alert) && <div className="rm-acts">{action}
-        {alert && <Button className="btn" data-fk="syncRecoveryStop" disabled={busy} onClick={onRecoveryStop}>{t('settings.plus.syncRecoveryStop')}</Button>}
-      </div>}
-    </>}
-  </div>;
+  return <SettingSection title={t('settings.plus.syncTitle')}>
+    <div id="plusSyncSection">
+      <SettingRow item="dataLocation" className="sync-row" label={t('settings.plus.syncSwitch')} help={t('settings.plus.syncHelp')}
+        wide={enabled && view.sync?.state === 'waiting_key' && Boolean(action)}
+        description={!enabled ? t('settings.plus.syncOff') : line && <span className={`sync-st${line.kind === 'wait' ? ' is-wait' : ''}`} role="status" data-state={line.kind}>
+          {line.kind === 'spin' ? <RemoteSpinner /> : <i className={`rm-dot ${line.kind === 'ok' ? 'rm-dot-ok' : 'rm-dot-off'}`} />}<span>{line.text}</span>
+        </span>}>
+        {enabled && action}
+        <Switch aria-label={switchLabel} checked={enabled === true} disabled={busy}
+          data-fk="syncToggle" onClick={() => onToggle?.(!enabled)} />
+      </SettingRow>
+      {view.message && <p className="rm-err">{view.message}</p>}
+      {enabled && <>
+        <div className="sync-live" aria-live="polite">
+          {message}
+          {alert && <><p className="rm-warn">{t('settings.plus.syncRecoveryAlert', { name: pcName(alert.requestedByName) })}</p>
+            <p className="rm-sub">{t('settings.plus.syncRecoveryAlertHint', { time: syncTimeText(alert.readyAt, { now }) })}</p></>}
+          {recoveryNote && <p className={recoveryNote === 'stopped' ? 'rm-sub' : 'rm-warn'}>{t(`settings.plus.syncRecoveryNote.${recoveryNote}`)}</p>}
+          {shared.map((to, index) => <p className="rm-sub" key={index}>{t('settings.plus.syncSharedTo', { name: pcName(to.name), time: syncTimeText(to.at, { now }) })}</p>)}
+        </div>
+        {alert && <div className="rm-acts">
+          <Button className="btn" data-fk="syncRecoveryStop" disabled={busy} onClick={onRecoveryStop}>{t('settings.plus.syncRecoveryStop')}</Button>
+        </div>}
+      </>}
+    </div>
+  </SettingSection>;
 }

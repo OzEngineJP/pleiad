@@ -712,7 +712,7 @@ test('設定には、今の保存先と、PC ごとの未移行のデータを�
     left: [left('this', 'this-pc', { stoppedBots: 1 }), left('mac', 'pc', { name: 'MacBook' }), left('old', 'pc', { name: '経理のノート', online: false })],
   }));
   const text = screen.getByRole('region', { name: '設定' }).textContent;
-  for (const part of ['会話 128・ページ 24', '未移行のデータ', '会話 18・ページ 3 · bot 停止中', '会話 18・ページ 3 · オンライン', '次に接続したときに追加できます']) expect(text).toContain(part);
+  for (const part of ['会話 128・ページ 24', 'まだ移していないデータ', '会話 18・ページ 3 · bot 停止中', '会話 18・ページ 3 · オンライン', '次に接続したときに追加できます']) expect(text).toContain(part);
   press('経理のノートを外す', settings());
   expect(screen.getByText('この一覧から外します。経理のノートの中のデータは消えません。')).toBeTruthy();
   press('外す', within(screen.getByRole('dialog')));

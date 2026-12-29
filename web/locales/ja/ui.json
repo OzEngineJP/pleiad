@@ -643,12 +643,9 @@
         "rebindYes": "作り直す",
         "hostLimit": "このアカウントの上限に達しています",
         "autoNotice": "委譲先の自動選択に Pleiad Plus を使います",
-        "syncSwitch": "設定と Pleiad の skill を同期する",
-        "syncWhat": "同期するもの",
-        "syncWhatItem": {
-          "settings": "設定（アカウント全体の値。この PC・フォルダーだけの値は除く）",
-          "pleiadSkills": "Pleiad の skill"
-        },
+        "syncSwitch": "設定と Skill を同期する",
+        "syncTitle": "設定の同期",
+        "syncHelp": "アカウントの設定と Pleiad の Skill を Pleiad Plus に保存し、ほかの PC でも使います。この PC やフォルダーだけで変えた値は送りません。",
         "syncOff": "同期を切っています",
         "syncSynced": "同期済み · {{time}}",
         "syncPreparing": "準備しています…",
@@ -714,10 +711,13 @@
         "hostReregistered": "この PC の登録が外れていたので、登録し直しました"
       },
     "remote": {
-      "allow": "この PC への接続を許可",
+      "allow": "接続を許可",
+      "accessNotice": "つないだ端末は、この PC でできることがすべてできます",
       "relays": {
         "title": "中継先",
-        "add": "＋ 中継先を追加",
+        "add": "＋ 追加",
+        "help": "外にいる端末と、この PC をつなぐサーバーです。",
+        "devices": "端末",
         "addTitle": "中継先を追加",
         "plusHint": "Pleiad のアカウントで中継します",
         "plusAdded": "追加済み",
@@ -729,7 +729,7 @@
         "ownConnected": "自分の中継サーバー · 接続中",
         "online": "オンライン",
         "empty": "中継先はまだありません。",
-        "gated": "この PC への接続を許可すると、中継先と端末を使えます",
+        "gated": "オフの間は、下の中継先と端末を使えません",
         "removeRelayTitle": "中継先を外す",
         "removeRelay": "「{{name}}」を外します。登録した端末は取り消しません。",
         "removeRelaySecret": "「{{name}}」を外します。この PC に保存した登録用の秘密も消えます。登録した端末は取り消しません。",
@@ -738,12 +738,10 @@
         "workspaceHost": "ワークスペースのホスト",
         "workspaceLink": "ワークスペース設定",
         "removeRelayEnv": "「{{name}}」は環境変数（PLEIAD_RELAY_URL・PLEIAD_RELAY_SECRET）の値を使っているので、この画面からは外せません。",
-        "orphanTitle": "つながっていない中継の端末",
+        "orphanTitle": "中継先を外した端末",
         "orphanHint": "中継先を外したあとも、登録した端末はここに残ります。使わなくなった端末は外してください。",
         "openPlusSettings": "設定を開く",
         "manageAccount": "アカウントを管理",
-        "otherTitle": "ほかの PC へ",
-        "otherHint": "この PC から、ほかの PC の Pleiad につなぎます。",
         "detail": "詳細"
       },
       "workspaces": {
@@ -864,6 +862,8 @@
         "revoked": "取り消されました",
         "revokedHint": "もう一度つなぐには、相手の PC で新しいコードを作り、「PC を追加」に貼り付けます。",
         "revokedPlusHint": "もう一度つなぐには「もう一度許可を依頼する」を押し、相手の PC に出る確認コードを見比べてから許可してもらいます。",
+        "ask": "許可を依頼",
+        "unpaired": "まだ許可されていません",
         "requestApproval": "もう一度許可を依頼する",
         "agent": {
           "notAllowed": "{{host}} の Pleiad を更新すると使えます"
@@ -4320,7 +4320,7 @@
       "channel": "#{{channel}}",
       "chat": "チャット › {{title}}",
       "remote": "設定 › リモート",
-      "sync": "設定 › Pleiad Plus",
+      "sync": "設定 › データの保存先",
       "memory": "設定 › bot › 記憶のエージェント"
     },
     "outcome": {
@@ -6832,7 +6832,7 @@
       "subscribed": "契約中",
       "rebuilt": "サーバーを作り直したとき",
       "rebuiltHint": "新しいサーバーにつなぎ直します",
-      "left": "未移行のデータ",
+      "left": "まだ移していないデータ",
       "botsStopped": "bot 停止中",
       "online": "オンライン",
       "offline": "オフライン · 次に接続したときに追加できます",

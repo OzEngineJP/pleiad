@@ -82,7 +82,8 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
     id: 'sync', group: 'application', get label() { return t('settings.nav.sync'); },
     loadBody: async () => {
       const { DataLocationSettings } = await import('../data-location/DataLocationSettings');
-      return () => <DataLocationSettings location={location} />;
+      const { PlusDataSync } = await import('./settings/PlusSettings');
+      return () => <><DataLocationSettings location={location} />{plus && <PlusDataSync source={plus.source} />}</>;
     },
   });
   if (setup) entries.push({

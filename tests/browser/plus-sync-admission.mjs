@@ -118,6 +118,7 @@ async function startPc(label, name) {
   };
   // 設定 › Pleiad Plus（ログイン・この PC の登録）
   pc.openPlus = () => openSettingsPage('plusTab', 'plusPanel');
+  pc.openSync = () => openSettingsPage('syncTab', 'syncPanel');
   // 設定 › Pleiad Plus（同期の行・承認・始め直しの知らせ）
   pc.reregister = async () => {
     const before = pc.hostId;
@@ -150,7 +151,7 @@ async function startPc(label, name) {
     }
   };
   await page.goto(`http://127.0.0.1:${server.port}/?token=${server.token}`, { waitUntil: 'load' });
-  await pc.openPlus();
+  await pc.openSync();
   const before = new Set(Object.keys(plus.state.hosts));
   await pc.login('#plusPanel [data-fk="login"]');
   {
@@ -226,10 +227,10 @@ try {
   await desk.page.locator('#backToChat').click();
   await openNotifications(desk.page);
   const notifTx = await desk.waitText('.nlist', 'LAPTOP-7 が同期の許可を待っています', 15_000);
-  ok('通知: あなた待ちに 1 行・場所は「設定 › Pleiad Plus」', notifTx.includes('設定 › Pleiad Plus'), notifTx.slice(0, 300));
+  ok('通知: あなた待ちに 1 行・場所は「設定 › データの保存先」', notifTx.includes('設定 › データの保存先'), notifTx.slice(0, 300));
   await desk.shots('approval-notice', { only1280: true });
   await desk.page.locator('.nlist .row[data-n]', { hasText: '同期の許可を待っています' }).first().click();
-  await desk.page.waitForSelector('#plusPanel:not([hidden])', { timeout: 10_000 });
+  await desk.page.waitForSelector('#syncPanel:not([hidden])', { timeout: 10_000 });
   await desk.page.waitForSelector('#plusSyncApproval[open]', { timeout: 3_000 }).catch(() => {});
   if (!(await desk.page.locator('#plusSyncApproval[open]').count())) {
     await desk.page.locator('#plusSyncSection [data-fk="syncNow"]').click();
@@ -257,6 +258,7 @@ try {
   await old.openPlus();
   await old.waitText('#plusPanel', '登録から外されています');
   ok('04: 1 回の操作で新しい登録に戻る', await old.reregister());
+  await old.openSync();
   tx = await old.waitText('#plusSyncSection', 'DESKTOP-3 で同期が始め直されました');
   ok('04: 自動で加わらず、相手の名前と案内を表示する',
     tx.includes('知らない PC なら押さないでください') && !ledger().joins?.[old.hostId], tx);
@@ -272,8 +274,8 @@ try {
   const next = await startPc('next', 'NEW-PC');
   await next.waitText('#plusSyncSection', 'に始まります');
   await desk.click('#plusSyncSection [data-fk="syncNow"]');
-  tx = await desk.waitText('#plusPanel', 'NEW-PC が同期を始め直そうとしています');
-  await desk.openPlus();
+  tx = await desk.waitText('#plusSyncSection', 'NEW-PC が同期を始め直そうとしています');
+  await desk.openSync();
   const removedTx = await desk.waitText('#plusPanel', 'この PC を登録し直す');
   await desk.openPlus();
   ok('05: 登録が外れた PC に知らせと止める操作を表示する（登録し直す操作は Plus の面）',
@@ -282,10 +284,10 @@ try {
   await desk.page.locator('#backToChat').click();
   await openNotifications(desk.page);
   const recTx = await desk.waitText('.nlist', 'NEW-PC が同期を始め直そうとしています');
-  ok('05: 通知から設定に戻れる', recTx.includes('設定 › Pleiad Plus'), recTx);
+  ok('05: 通知から設定に戻れる', recTx.includes('設定 › データの保存先'), recTx);
   await desk.shots('05-recovery-notice');
   await desk.page.locator('.nlist .row[data-n]', { hasText: '同期を始め直そうとしています' }).first().click();
-  await desk.page.waitForSelector('#plusPanel:not([hidden])', { timeout: 10_000 });
+  await desk.page.waitForSelector('#syncPanel:not([hidden])', { timeout: 10_000 });
   await desk.click('#plusSyncSection [data-fk="syncRecoveryStop"]');
   await desk.waitText('#plusSyncSection', '止めました');
   ok('05: 今の鍵の署名で始め直しを取り消す', !ledger().recovery);

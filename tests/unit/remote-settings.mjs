@@ -167,6 +167,15 @@ export default async function (t) {
       await settle();
       t.ok('もう一度の許可が要る Plus の行は承認のみを頼み、別窓は開かない', calls.join(',') === 'admit:h-reapprove', calls.join(','));
       calls.length = 0;
+      const direct = find(panel.build(), n => n?.dataset?.fk === 'open-h-connected');
+      t.ok('一覧から開けるのは許可済みの PC だけ', Boolean(direct)
+        && !find(panel.build(), n => n?.dataset?.fk === 'open-h-revoked')
+        && !find(panel.build(), n => n?.dataset?.fk === 'open-h-reapprove')
+        && Boolean(find(panel.build(), n => n?.dataset?.fk === 'ask-h-reapprove')));
+      direct.onclick();
+      await settle();
+      t.ok('一覧の「開く」からも同じ PC を開く', calls.join(',') === 'open:h-connected', calls.join(','));
+      calls.length = 0;
       row('h-connected').onclick();
       await settle();
       const plusOpen = find(panel.build(), n => n?.dataset?.fk === 'open');

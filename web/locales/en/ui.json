@@ -647,12 +647,9 @@
         "rebindYes": "Rebuild",
         "hostLimit": "This account has reached its limit",
         "autoNotice": "Pleiad Plus will be used for automatic delegation",
-        "syncSwitch": "Sync settings and Pleiad skills",
-        "syncWhat": "What's synced",
-        "syncWhatItem": {
-          "settings": "Settings (account-wide values; values set only for this PC or a folder stay here)",
-          "pleiadSkills": "Pleiad skills"
-        },
+        "syncSwitch": "Sync settings and skills",
+        "syncTitle": "Settings sync",
+        "syncHelp": "Save account settings and Pleiad skills to Pleiad Plus for use on other PCs. Settings specific to this PC or folder stay here.",
         "syncOff": "Sync is off",
         "syncSynced": "Synced · {{time}}",
         "syncPreparing": "Getting ready…",
@@ -718,10 +715,13 @@
         "hostReregistered": "This PC had been removed from the account, so it was registered again"
       },
     "remote": {
-      "allow": "Allow connections to this PC",
+      "allow": "Allow connections",
+      "accessNotice": "Connected devices can do everything you can do on this PC.",
       "relays": {
         "title": "Relays",
-        "add": "+ Add a relay",
+        "add": "+ Add",
+        "help": "These servers connect remote devices to this PC.",
+        "devices": "Devices",
         "addTitle": "Add a relay",
         "plusHint": "Relays through your Pleiad account",
         "plusAdded": "Added",
@@ -733,7 +733,7 @@
         "ownConnected": "Your own relay server · Connected",
         "online": "Online",
         "empty": "No relays yet.",
-        "gated": "Allow connections to this PC to use relays and devices",
+        "gated": "Relays and devices below are unavailable while connections are off.",
         "removeRelayTitle": "Remove relay",
         "removeRelay": "This removes \"{{name}}\". Registered devices are not revoked.",
         "removeRelaySecret": "This removes \"{{name}}\". The enrollment secret saved on this PC is also deleted. Registered devices are not revoked.",
@@ -742,12 +742,10 @@
         "workspaceHost": "Workspace host",
         "workspaceLink": "Workspace settings",
         "removeRelayEnv": "\"{{name}}\" uses environment variables (PLEIAD_RELAY_URL and PLEIAD_RELAY_SECRET), so it cannot be removed here.",
-        "orphanTitle": "Devices on relays that are not connected",
+        "orphanTitle": "Devices with a removed relay",
         "orphanHint": "Registered devices stay here after you remove a relay. Detach the ones you no longer use.",
         "openPlusSettings": "Open settings",
         "manageAccount": "Manage account",
-        "otherTitle": "To other PCs",
-        "otherHint": "Connect from this PC to Pleiad on other PCs.",
         "detail": "Details"
       },
       "workspaces": {
@@ -868,6 +866,8 @@
         "revoked": "Revoked",
         "revokedHint": "To connect again, create a new code on the other PC and paste it under \"Add PC\".",
         "revokedPlusHint": "To connect again, press \"Ask for approval again\" and check the code shown on the other PC before it approves.",
+        "ask": "Ask for approval",
+        "unpaired": "Not yet approved",
         "requestApproval": "Ask for approval again",
         "agent": {
           "notAllowed": "Works once {{host}}'s Pleiad is updated"
@@ -4429,7 +4429,7 @@
       "channel": "#{{channel}}",
       "chat": "Chats › {{title}}",
       "remote": "Settings › Remote",
-      "sync": "Settings › Pleiad Plus",
+      "sync": "Settings › Data location",
       "memory": "Settings › Bots › Memory agent"
     },
     "outcome": {

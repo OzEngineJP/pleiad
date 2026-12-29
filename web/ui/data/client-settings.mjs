@@ -209,7 +209,7 @@ export function createClientSettings(dependencies) {
     if (!plusBrowser) remoteSettings.refresh();
     if (!plusBrowser) void sharingSettings?.refresh();
     // 設定 › Pleiad Plus の項目の出し入れと開いているページ。WS が開くまでは取れないので、つなぐたびに取り直す
-    void plusSettings.reconnected({ refreshSync: onboarding.isOpen() && frame.ownsSettingBody('plus') && $('plusTab').getAttribute('aria-pressed') === 'true' }).then(status => {
+    void plusSettings.reconnected({ refreshSync: onboarding.isOpen() && frame.ownsSettingBody('sync') && $('syncTab').getAttribute('aria-pressed') === 'true' }).then(status => {
       if (status) sessionTodo.onEvent({ type: 'plusStatus', status });
       paintSideFoot();
     });

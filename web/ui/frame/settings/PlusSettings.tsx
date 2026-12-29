@@ -5,7 +5,9 @@ import { billingText, plansLink, managementLink, billingContracts, contractRows,
 import { resetDateText } from '../../../plus-key-row.mjs';
 import { RemoteSpinner } from '../../components/RemoteSpinner';
 import { PlusSync } from './PlusSync';
-import { fmt } from '../../../i18n.mjs';
+import { fmt, t as translate } from '../../../i18n.mjs';
+import { SettingRow } from '../../patterns/SettingRow';
+import { SettingSection } from '../../patterns/SettingSection';
 import { Button } from '../../components/Button';
 import { CloseIcon } from '../icons';
 import { ExternalMark, PlusAccountRow, PlusOperatorRow, PlusPageContext, PlusRemoteLink, PlusWorkspacePage } from './plus-page';
@@ -35,47 +37,56 @@ function AccountRow({ account, uid, avatar, profile, t }: { account: Account; ui
     profile={account.displayNameEditable === true ? profile : undefined} t={t} />;
 }
 
+function loginProgress(source: Source, status: Status, t: Translate) {
+  const phase = status.login?.phase;
+  if (phase === 'waiting' || phase === 'finishing') return <><SettingRow item="plus.relays" label={t('settings.remote.groups.plus')} description={<span className="rm-wait" role="status">
+    <RemoteSpinner /><span>{t('settings.plus.signingIn')}</span></span>}>
+    <Button className="btn" data-fk="cancel" onClick={() => source.send('plusLoginCancel')}>{t('settings.plus.cancel')}</Button></SettingRow></>;
+  if (phase === 'failed') return <><p className="rm-err" role="alert">{status.error?.code === 'save_failed' ? t('settings.plus.saveFailed') : t('settings.plus.signInFailed')}</p>
+    <div className="rm-acts"><Button className="btn btn-primary" data-fk="retry" onClick={() => source.send('plusLogin')}>{t('settings.plus.tryAgain')}</Button></div></>;
+  return null;
+}
+
 /** 設定 › アカウント。プロフィール・ログイン状態・ログアウト・この PC の接続だけを出す（使用量・ストレージはワークスペースへ移した）。 */
 function AccountSettings({ source, t, openExternal, state }: PlusSettingsOptions & {
   t: Translate; state: ReturnType<Source['getSnapshot']>;
 }) {
   const status: Status = state.status ?? {};
   const account = status.account;
-  const signOut = <Button className="btn" data-fk="logout" onClick={() => source.send('plusLogout')}>{t('settings.plus.signOut')}</Button>;
-  const heading = <div className="rm-gh">{t('settings.plus.account')}</div>;
-  const phase = status.login?.phase;
+  const signOut = <Button className="btn btn-quiet" data-fk="logout" onClick={() => source.send('plusLogout')}>{t('settings.plus.signOut')}</Button>;
   const warning = status.reachable === false && (account || !status.signedIn) && <p className="rm-warn">{t('settings.remote.failed')}</p>;
   if (status.needsUpdate) return <>{warning}<p className="rm-warn">{t('settings.plus.needsUpdate')}</p></>;
   if (status.state === 'maintenance') return <>{warning}<p className="rm-warn">{t('settings.plus.maintenance')}</p>
-    {status.signedIn && account && <>{heading}<AccountRow account={account} uid={status.uid} t={t} /></>}</>;
-  if (phase === 'waiting' || phase === 'finishing') return <>{warning}<p className="rm-wait" role="status">
-    <RemoteSpinner /><span>{t('settings.plus.signingIn')}</span></p>
-    <div className="rm-acts"><Button className="btn" data-fk="cancel" onClick={() => source.send('plusLoginCancel')}>{t('settings.plus.cancel')}</Button></div></>;
-  if (phase === 'failed') return <>{warning}<p className="rm-err" role="alert">{status.error?.code === 'save_failed' ? t('settings.plus.saveFailed') : t('settings.plus.signInFailed')}</p>
-    <div className="rm-acts"><Button className="btn btn-primary" data-fk="retry" onClick={() => source.send('plusLogin')}>{t('settings.plus.tryAgain')}</Button></div></>;
+    {status.signedIn && account && <AccountRow account={account} uid={status.uid} t={t} />}</>;
+  const progress = loginProgress(source, status, t);
+  if (progress) return <>{warning}{progress}</>;
   if (status.error?.code === 'locked') return <>{warning}<p className="rm-warn">{t('mcp.state.locked')}</p></>;
-  if (!status.signedIn) return <>{warning}{heading}<div className="rm-mrow">
-    <span className="rm-lbl rm-plain">{status.error?.code === 'undecryptable' ? t('settings.plus.undecryptable') : status.error?.code === 'relogin' ? t('settings.plus.relogin') : t('settings.plus.signedOut')}</span>
+  if (!status.signedIn) return <>{warning}<SettingRow item="plus.relays" label={t('settings.remote.groups.plus')}
+    description={status.error?.code === 'undecryptable' ? t('settings.plus.undecryptable') : status.error?.code === 'relogin' ? t('settings.plus.relogin') : t('settings.plus.signedOut')}>
     <ExternalButton className="btn btn-primary" focusKey="login" onClick={() => source.send('plusLogin')}>{t('settings.plus.signIn')}</ExternalButton>
-  </div></>;
+  </SettingRow></>;
   const mobile = inMobileShell();
   const manageUrl = mobile ? status.urls?.profile : status.urls?.account;
-  const summary = <section id="plusAccount">{warning}{heading}
+  const summary = <section className="setting-section" id="plusAccount">{warning}
     {(account || status.email) && <AccountRow account={account ?? { email: status.email }} uid={status.uid} avatar={source.avatar} profile={source.profile} t={t} />}
   </section>;
   if (account?.status === 'disabled') return <>{summary}
     <p className="rm-warn">{t('settings.plus.disabled')}</p><div className="rm-acts">{signOut}</div><PlusOperatorRow t={t} /></>;
   return <>{summary}
-    <div className="rm-acts">
-      {manageUrl && <ExternalButton className="btn btn-quiet" focusKey="manage" onClick={() => openExternal(manageUrl)}>{t('settings.plus.manage')}</ExternalButton>}
-      {signOut}
-    </div>
-    <PlusOperatorRow t={t} />
-    <section className="rm-group" id="plusThisPc">
-      <div className="rm-gh">{t('settings.plus.sectionPc')}</div>
+    <section id="plusThisPc">
       <HostState host={status.host} confirming={state.confirming} source={source} t={t} />
+      {!mobile && account?.plan?.name && <SettingRow item="plus.relays" wide label={t('settings.plus.plan')} description={account.plan.name}>
+        {billingButtons({ status, billing: account.billing, source, t })}
+      </SettingRow>}
+      {manageUrl && <SettingRow item="plus.relays" label={t('settings.plus.account')}>
+        <ExternalButton className="btn btn-quiet" focusKey="manage" onClick={() => openExternal(manageUrl)}>{t('settings.plus.manage')}</ExternalButton>
+      </SettingRow>}
       <PlusRemoteLink t={t} />
     </section>
+    <PlusOperatorRow t={t} />
+    <SettingSection>
+      <SettingRow item="plus.relays" label={t('settings.plus.signOut')}>{signOut}</SettingRow>
+    </SettingSection>
   </>;
 }
 
@@ -135,16 +146,17 @@ function Plan({ state, retry, t, billing }: { state: ReturnType<Source['getSnaps
 
 function HostState({ host, confirming, source, t }: { host: Status['host']; confirming: boolean; source: Source; t: Translate }) {
   switch (host?.state) {
-    case 'taken': return <><p className="rm-warn">{t('settings.plus.hostTaken')}</p>
+    case 'taken': return <SettingRow item="plus.relays" strong wide label={t('settings.plus.sectionPc')} description={t('settings.plus.hostTaken')}>
       {confirming ? <div className="rm-confirm"><p>{t('settings.plus.rebindConfirm')}</p><div className="rm-acts">
         <Button className="btn btn-quiet" data-fk="rebindNo" onClick={source.cancelRebind}>{t('settings.plus.cancel')}</Button>
         <Button className="btn btn-primary" data-fk="rebindYes" onClick={() => source.send('plusHostRebind')}>{t('settings.plus.rebindYes')}</Button>
       </div></div> : <div className="rm-acts"><Button className="btn btn-quiet" data-fk="rebind" onClick={source.askRebind}>{t('settings.plus.rebind')}</Button></div>}
-    </>;
+    </SettingRow>;
     case 'limit': return <p className="rm-warn">{t('settings.plus.hostLimit')}</p>;
     case 'update': return <p className="rm-warn">{t('settings.plus.needsUpdate')}</p>;
-    case 'removed': return <><p className="rm-warn">{t('settings.plus.hostRemoved')}</p><div className="rm-acts">
-      <Button className="btn" data-fk="hostReregister" onClick={source.hostReregister}>{t('settings.plus.hostReregister')}</Button></div></>;
+    case 'removed': return <SettingRow item="plus.relays" strong wide label={t('settings.plus.sectionPc')} description={t('settings.plus.hostRemoved')}>
+      <Button className="btn" data-fk="hostReregister" onClick={source.hostReregister}>{t('settings.plus.hostReregister')}</Button>
+    </SettingRow>;
     default: return host?.notice === 'reregistered' && <p className="rm-weak">{t('settings.plus.hostReregistered')}</p>;
   }
 }
@@ -154,8 +166,6 @@ export function PlusSettings({ source, openExternal, t }: PlusSettingsOptions & 
   const root = useRef<HTMLDivElement>(null);
   const lastFocus = useRef(state.focusRequest);
   useEffect(() => { void source.refresh(); }, [source]);
-  useEffect(() => { source.openMain(); }, [source]);
-  const status = state.status as Status | null;
   useLayoutEffect(() => {
     const request = state.focusRequest;
     if (!root.current || !request || request === lastFocus.current) return;
@@ -168,10 +178,19 @@ export function PlusSettings({ source, openExternal, t }: PlusSettingsOptions & 
       <div className="mp-card-actions"><Button className="btn btn-icon" aria-label={t('voice.note.close')} onClick={source.dismissAutoNotice}><CloseIcon /></Button></div>
     </div></div>}
     <AccountSettings {...{ source, openExternal, state, t }} />
-    {status?.signedIn && status.account?.status === 'plus' && !status.needsUpdate && status.state !== 'maintenance'
-      && <PlusSync view={state.sync} />}
     {state.message && <p className="rm-err" role="alert">{state.message}</p>}
   </div>;
+}
+
+export function PlusDataSync({ source }: Pick<PlusSettingsOptions, 'source'>) {
+  const state = useSyncExternalStore(source.subscribe, source.getSnapshot);
+  useEffect(() => { void source.refresh(); }, [source]);
+  useEffect(() => { source.openMain(); }, [source]);
+  const status = state.status as Status | null;
+  const progress = status && loginProgress(source, status, translate);
+  if (progress) return progress;
+  return status?.signedIn && status.account?.status === 'plus' && !status.needsUpdate && status.state !== 'maintenance'
+    ? <PlusSync view={state.sync} /> : null;
 }
 
 /** 設定 › ワークスペース（デスクトップ版）。アカウントから移したプラン・使用量・請求と、ワークスペースの各グループを並べる。 */

@@ -60,8 +60,10 @@ export function PlusAccountRow({ displayName, email, provider, avatar, profile, 
       src={avatar && avatar.version !== null ? avatar.actions.url(avatar.uid, avatar.version) : undefined} />
     <span className="rm-rt">
       <span className="rm-nm rm-strong">{shown}</span>
-      {showEmailBelow && <span className="rm-sub">{mail}</span>}
-      {provider === 'google.com' && <span className="rm-sub">{t('settings.plus.providerGoogle')}</span>}
+      {(showEmailBelow || provider === 'google.com' || provider === 'apple.com') && <span className="rm-sub">
+        {[showEmailBelow && mail, provider === 'google.com' && t('settings.plus.providerGoogle'),
+          provider === 'apple.com' && t('settings.plus.providerApple')].filter(Boolean).join(' · ')}
+      </span>}
     </span>
     {avatar
       ? <AvatarControls actions={avatar.actions} hasImage={avatar.version !== null} googlePhoto={avatar.googlePhoto} name={shown} t={t}
@@ -233,11 +235,10 @@ export function PlusBrowserPage({ t }: { t: Translate }) {
   if (!page) return null;
   const { plus } = page;
   return <>
-    <section id="plusAccount">
-      <div className="rm-gh">{t('settings.plus.account')}</div>
+    <section className="setting-section" id="plusAccount">
       {plus.connected
         ? <PlusAccountRow displayName={plus.displayName} email={plus.email} t={t} />
-        : <div className="rm-mrow"><span className="rm-lbl rm-plain">{t('settings.plus.signedOut')}</span></div>}
+        : <SettingRow item="plus.relays" label={t('settings.remote.groups.plus')} description={t('settings.plus.signedOut')} />}
     </section>
     <PlusOperatorRow t={t} />
   </>;

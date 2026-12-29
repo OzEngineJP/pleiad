@@ -113,9 +113,9 @@ try {
   ok('起動直後: 出来事を起こさなくても Pleiad Plus の項目が出る', true);
   const openPlus = async () => { await openTab(page, 'plusTab'); await page.waitForSelector('#plusPanel:not([hidden])'); };
   // 未ログイン: 「同期」のまとまりは無い
-  await openPlus();
+  await openTab(page, 'syncTab');
   ok('未ログイン: 「同期」のまとまりは出さない', !(await page.locator('#plusSyncSection').count()), '');
-  await openPlus();
+  await openTab(page, 'syncTab');
 
   // ---- ログイン（free）→「同期」は出さない ----
   plus.state.accounts[UID] = { uid: UID, email: 'user@example.com', provider: 'google.com', status: 'free', plan: null, limits: null, usage: null, sync: null };
@@ -136,7 +136,7 @@ try {
   await page.locator('#settings-category-workspace').click();
   await page.waitForSelector('#workspacePanel :text("無料")', { timeout: 15_000 });
   await ext.close();
-  await openPlus();
+  await openTab(page, 'syncTab');
   ok('free: 同期は出さない', !(await page.locator('#plusSyncSection').count()), '');
   await openPlus();
 
@@ -158,7 +158,7 @@ try {
   }
   await openPlus();
   await page.waitForSelector('#plusSyncSection', { timeout: 20_000 });
-  ok('plus: 「同期」のまとまりが出る（見出し・スイッチ・同期するもの）', (await syncText(page)).includes('同期') && (await syncText(page)).includes('設定と Pleiad の skill を同期する'));
+  ok('plus: 「同期」のまとまりが出る（見出し・スイッチ・同期するもの）', (await syncText(page)).includes('同期') && (await syncText(page)).includes('設定と Skill を同期する'));
   const waitTx = await waitText('#plusSyncSection', 'ほかの PC の許可を待っています', 60_000);
   ok('前の api の許可待ち: PC の名前を案内し、リセットの操作は出さない',
     waitTx.includes('other-pc で Pleiad を開いてください') && !waitTx.includes('同期をリセット'), waitTx);
@@ -288,8 +288,8 @@ try {
         if (!done) await new Promise(r => setTimeout(r, 500));
       }
       if (!done) throw new Error('open-external のページを開けない');
-      await openTab(page2, 'plusTab');
-      await page2.waitForSelector('#plusPanel:not([hidden])', { timeout: 15_000 });
+      await openTab(page2, 'syncTab');
+      await page2.waitForSelector('#syncPanel:not([hidden])', { timeout: 15_000 });
       await page2.waitForSelector('#plusSyncSection', { timeout: 30_000 });
     } catch (e) {
       console.log(`  page2 の失敗（loads=${loads}）: ${pageErrs.join(' | ') || '画面のエラーなし'}`);

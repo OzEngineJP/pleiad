@@ -7,11 +7,21 @@
 .hs-sub-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); margin-bottom: var(--sp-1); }
 .hs-sub-head > h4 { margin: 0; font-size: var(--fs-meta); font-weight: 600; color: var(--ink-weak); }
 .hs-gated { opacity: .45; }
-.hs-gate-note { margin: var(--sp-2) 0; color: var(--ink-weak); font-size: var(--fs-meta); }
+.hs-section > .hs-sub:has(> .setting-section) { margin-top: 10px; }
+.hs-revoked { margin-top: 28px; }
+.hs-revoked summary { cursor: pointer; padding-block: 8px; }
+.hs-revoked summary:hover { color: var(--ink-strong); }
+.hs-other .rm-group { margin-top: 18px; }
+.hs-other .rm-group + .rm-group { margin-top: 28px; }
+.hs-other .rm-gh { min-height: 30px; padding-inline: 0; color: var(--ink-strong); letter-spacing: normal; }
+.hs-other .rm-row { padding: 4px 0; }
+.hs-host { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; justify-content: flex-end; }
+.hs-host > .rm-row { flex: 1 1 140px; min-width: 0; }
+.hs-host .rm-nm { font-size: var(--fs-target); overflow-wrap: anywhere; white-space: normal; }
+.hs-other .rm-group:last-child { margin-bottom: 12px; }
 .hs-empty { margin: var(--sp-2) 0; color: var(--ink-weak); font-size: var(--fs-meta); }
 .hs-warn { font-weight: 600; color: var(--ink-strong); }
-.hs-devices { padding-inline-start: 30px; }
-.hs-state-online { color: var(--ink-weak); }
+.setting-row-desc > .hs-warn { display: block; }
 .hs-icon { display: block; }
 .hs-icon-fill-ink { fill: var(--ink); stroke: none; }
 .hs-icon-fill-accent { fill: var(--ink-blue); stroke: none; } /* allow-blue: Pleiad Plus のロゴの色 */
@@ -22,12 +32,12 @@
 .hs-dialog-body { display: flex; flex-direction: column; gap: var(--sp-3); margin-top: var(--sp-3); min-width: 0; }
 .hs-dialog-body > p { margin: 0; }
 .hs-add-dialog .setting-row-info { min-width: 0; }
-.hs-detail { margin: 0 0 var(--sp-2); padding-inline-start: 30px; display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--fs-meta); }
-.hs-detail > div { display: flex; gap: var(--sp-3); flex-wrap: wrap; }
-.hs-detail dt { min-width: 8em; color: var(--ink-weak); }
+.hs-detail { margin: 0 0 8px 12px; padding: 10px 14px; display: grid; gap: 2px; background: var(--surface-1); border-radius: var(--r-m); font-size: var(--fs-s); }
+.hs-detail > div { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 12px; line-height: 1.7; }
+.hs-detail dt { color: var(--ink-weak); overflow-wrap: anywhere; }
 .hs-detail dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-.hs-workspaces { margin: 0 0 var(--sp-2); padding: 0 0 0 30px; border: 0; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
-.hs-workspace { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.hs-workspaces { margin: 0 0 var(--sp-4); padding: 0; border: 0; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
+.hs-workspace { min-height: 40px; display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
 .hs-workspace > small { color: var(--ink-weak); }
 .hs-other { min-width: 0; }
 .hs-other-ws-head { display: flex; align-items: center; gap: var(--sp-2); }
@@ -45,7 +55,10 @@
 .hs-relay > .setting-row-actions { margin-inline-start: auto; flex-wrap: wrap; justify-content: flex-end; }
 
 @media (max-width: 700px) {
-  .hs-devices { padding-inline-start: 18px; }
-  .hs-relay > .setting-row-actions { gap: var(--sp-2); }
+  .hs-host > .rm-row { flex-basis: 100%; }
+  .hs-other-ws-head:has(> .hs-host) { align-items: flex-end; }
+  .hs-host { padding-top: 8px; }
+  .hs-relay { row-gap: 0; }
+  .hs-relay > .setting-row-actions { flex-basis: 100%; }
   .hs-qr-row { flex-direction: column; align-items: flex-start; }
 }

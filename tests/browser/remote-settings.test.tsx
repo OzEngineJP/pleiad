@@ -227,7 +227,8 @@ test('a relay set by an environment variable has no remove button and says why',
   open({ ...base, relayUrlFromEnv: true, enrollSecretFromEnv: true });
   await screen.findByText('Test phone');
   const group = document.querySelector('[data-relay="own"]') as HTMLElement;
-  expect(within(group).queryByRole('button', { name: 'settings.remote.relays.detach' })).not.toBeNull(); // 端末の外す
+  const device = screen.getByText('Test phone').closest('.setting-row') as HTMLElement;
+  expect(within(device).getByRole('button', { name: 'settings.remote.relays.detach' })).toBeDefined();
   const relayRow = group.querySelector('.hs-relay') as HTMLElement;
   expect(within(relayRow).queryByRole('button', { name: 'settings.remote.relays.detach' })).toBeNull();
   expect(within(group).getByText(/settings\.remote\.relays\.removeRelayEnv/)).toBeDefined();
