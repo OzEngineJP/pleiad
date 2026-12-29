@@ -91,18 +91,16 @@ export function storedRead(items, hosts, hostId, op, args = {}) {
 
 /**
  * ホストの routines.list が読めないときの、保存先のルーティン定義の一覧。
- * 写しには last・armedAt が無いので、次の時刻は定義の作られた・移った時刻（ほかのホストが動かすものは今）から数える。
+ * 写しには last・armedAt が無いので、次の時刻はどのホストの分も今から数える。
  * @returns {object[]|null} null は使う保存先が無い。空配列は保存先にルーティンが無い
  */
 export function storedRoutines(items, hostId, now = Date.now()) {
   return items?.list('routine')?.map(routine => {
     const timed = isTimed(routine.trigger);
-    const own = routine.hostId === hostId;
-    const baseline = own ? Math.max(routine.createdAt ?? 0, routine.movedAt ?? 0) : now;
     return {
       ...routine,
-      runsHere: own,
-      nextAt: routine.paused || !timed ? null : nextFireAt(routine.trigger, baseline),
+      runsHere: routine.hostId === hostId,
+      nextAt: routine.paused || !timed ? null : nextFireAt(routine.trigger, now),
       timeZone: timed ? zoneOf(routine.trigger) : null,
     };
   }) ?? null;

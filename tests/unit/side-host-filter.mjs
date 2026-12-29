@@ -562,7 +562,7 @@ export default async function (t) {
       find(secRt, n => n.dataset?.id === 'r_copy') && copied?.runsHere === false && copied.nextAt > Date.now()
       && !sent.slice(before).some(s => s.op === 'routines.list'));
     copy = null;
-    await routineStore.refresh();
+    await routineStore.invalidate({ reset: true });
     const empty = () => find(secRt, n => n.textContent === translate('channels:side.routinesEmpty'));
     const retry = find(secRt, n => n.textContent === translate('channels:feed.retry'));
     t.ok('写しも読めないときは失敗と再試行だけを出す', retry && !empty()

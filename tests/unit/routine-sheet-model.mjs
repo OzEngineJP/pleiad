@@ -146,6 +146,26 @@ export default async function (t) {
   t.ok('removed・put・drop', store.list().length === 1 && store.get('r_1').name === 'a2' && store.get('r_1').nextAt === 5);
   off();
 
+  fail = true;
+  store.put({ id: 'r_1', last: { state: 'working' } });
+  await store.refresh();
+  t.ok('一覧の一時的な失敗では表示も所属の判定も保つ', store.get('r_1')?.name === 'a2' && store.loaded && !store.failed && store.hasCurrentList);
+  await store.invalidate();
+  t.ok('再接続後は前の行を表示しても所属の判定は待つ', store.list().length === 1 && !store.failed && !store.hasCurrentList);
+  host.items = { list: () => [
+    { id: 'r_1', hostId: store.hostId, name: 'updated', createdAt: 0, trigger: { kind: 'interval', minutes: 60 } },
+    { id: 'r_2', hostId: store.hostId, createdAt: 0, trigger: { kind: 'daily', at: '08:00' } },
+  ] };
+  clock = Date.UTC(2026, 0, 10);
+  await store.refresh();
+  t.ok('写しの定義に同じ行の最後の実行だけを残す', store.get('r_1')?.name === 'updated'
+    && store.get('r_1')?.last?.state === 'working' && !store.get('r_2')?.last);
+  t.ok('停止中のホスト自身が動かす定間隔・毎日の次回は今から数える',
+    store.list().length === 2 && store.list().every(r => r.runsHere && r.nextAt > clock));
+  await store.invalidate({ reset: true });
+  t.ok('ワークスペースを変えたら前の行も所属も捨てる', !store.list().length && !store.loaded && !store.hasCurrentList);
+  delete host.items;
+
   const timerCalls = [];
   const timerStore = createRoutineStore({ invoke: async (op) => { timerCalls.push(op); throw new Error('unknown op'); } }, { backoff: [5] });
   const offTimer = timerStore.subscribe(() => {});

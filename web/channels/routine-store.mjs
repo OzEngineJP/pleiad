@@ -111,15 +111,26 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
         try { got = storedRoutines(host.items, at, now()); } catch { got = null; }
         if (fails < backoff.length) scheduleReload(backoff[fails]);
         fails += 1;
-        // 初回の写しが届くまでは、直前の表示（読み込み中・失敗・一覧）を保つ。
-        if (!got && (failed || host.items?.pending?.() === 'loading')) return;
-        fromPlace = Boolean(got);
+        if (!got) {
+          // 読み直しの失敗では行も所属判定用の世代も変えない。
+          if (listedGeneration === null && !failed && host.items?.pending?.() !== 'loading') {
+            failed = true;
+            emit('load');
+          }
+          return;
+        }
+        const previous = new Map(rows.map(r => [r.id, r.last]));
+        for (const row of got) {
+          const last = previous.get(row.id);
+          if (last) row.last = last;
+        }
+        fromPlace = true;
       } finally {
         if (asked === generation) loading = null;
       }
-      failed = !got;
-      rows = got ?? [];
-      listedGeneration = got ? asked : null;
+      failed = false;
+      rows = got;
+      listedGeneration = asked;
       emit('load');
     })();
     return loading;
