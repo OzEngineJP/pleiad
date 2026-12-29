@@ -2778,6 +2778,8 @@
       "unknownReason": "unknown reason",
       "modeSaveFailed": "Couldn't save the approval mode: {{error}}",
       "historyFailed": "Couldn't load the history: {{error}}",
+      "pcDisconnected": "This PC lost its connection. Reconnecting…",
+      "pcReconnecting": "Reconnecting…",
       "hostOffline": "{{host}} is offline",
       "bodyUnavailable": "Can't load the conversation body: {{reason}} · Sending starts the cloud",
       "bodyReason": {

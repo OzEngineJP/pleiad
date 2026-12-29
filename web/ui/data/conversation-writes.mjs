@@ -16,7 +16,8 @@ import { requestConversationMessage } from '../../conversation-message-request.m
 import { childRoute } from '../../child-route.mjs';
 import { startHistoryOpen } from '../../history-open.mjs';
 import { t } from '../../i18n.mjs';
-import { keepsSourceSession } from '../../workspace-hosts.mjs';
+import { retryBeforeRead } from '../../host-router.mjs';
+import { hostStatusText, keepsSourceSession } from '../../workspace-hosts.mjs';
 import { fitChangesToHost, fitChoiceToHost, newConversationCwd } from '../../host-agents.mjs';
 import { streamSkills } from './skill-stream.mjs';
 import { hostOrOwn, hostOrOwnOrNull, isNoHost, isOwnHost, ownHostIdOrNull } from '../../host-ref.mjs';
@@ -462,7 +463,7 @@ export function createMainConversationSelection(ports) {
       chatSuggestion.set(suggestions.get(id) ?? null);
     }
     try {
-      await loadAndPaint(id, { latest, jump, keepUpTo, quiet, fresh, from: viaOpen ? 'other' : 'list', stopped: stoppedCloud });
+      await loadAndPaint(id, { retry, latest, jump, keepUpTo, quiet, fresh, from: viaOpen ? 'other' : 'list', stopped: stoppedCloud });
     } finally { if (ports.freshSessionId === id) ports.freshSessionId = null; }
     if (jump && state.current === id && !state.loadingSession) ports.revealMessage(jump);
   }
@@ -582,7 +583,10 @@ export function createMainConversationSelection(ports) {
     for (const s of sessions) if (!s.bot && !s.delegation && !s.unsent && (!best || at(s) > at(best))) best = s;
     return best;
   }
-  async function loadAndPaint(id, { latest = false, jump = null, keepUpTo, quiet, fresh, from = 'list', stopped = false }) {
+  let stopOfflineNote;
+  async function loadAndPaint(id, { retry, latest = false, jump = null, keepUpTo, quiet, fresh, from = 'list', stopped = false }) {
+    stopOfflineNote?.();
+    stopOfflineNote = null;
     sessionLoads.cancel(state.displayLoad);
     // 開き直し・枝の切り替えは描き終えるまで「表示した」と言わない（静かな読み直しの間は、今の表示が映している位置のまま）
     if (!quiet) displayed.clearShown(id);
@@ -601,6 +605,13 @@ export function createMainConversationSelection(ports) {
     }) : null;
     let data, empty = false, draft, historyRequestId;
     try {
+      const retryHost = retry && ports.currentHostId?.();
+      const reconnecting = retryHost && retryBeforeRead(ports.hostConnections?.hostConnection(retryHost));
+      if (reconnecting) {
+        beginHistoryWait(wait);
+        await reconnecting;
+        if (state.displayLoad !== load || state.current !== id) return;
+      }
       // 初回の React の読み込みより先に履歴を要求する。静かな読み直しでは今の履歴の続きだけを頼む。
       if (fresh) {
         const watched = await conversationWrites.watchEmpty(id);
@@ -614,7 +625,7 @@ export function createMainConversationSelection(ports) {
       const history = empty ? { messages: [], presents: [], streamCursor: 0, draft } : loadHistory({ sessionId: id, live: true, watch: true, exact: true, tail: screenCount(log.clientHeight), ...(jump?.uuid ? { around: { uuid: jump.uuid, at: jump.at } } : {}) },
           !latest && quiet && state.messages.length ? { messages: state.messages, presents: state.presents, base: state.base, presentBase: state.presentBase } : null,
           { window: true, bulk: true, open: true, onRequest: key => { historyRequestId = key; }, current: () => state.displayLoad === load });
-      beginHistoryWait(wait);
+      if (!reconnecting) beginHistoryWait(wait);
       data = await history;
       if (quiet && keepUpTo === undefined && !latest && !jump && !empty) {
         data = await keepDepth(data,
@@ -636,7 +647,14 @@ export function createMainConversationSelection(ports) {
       if (keepUpTo === undefined) composerWait.failed(() => select(id, { retry: true }), draftAtOpen?.editable === false);
       ports.syncRunState();
       renderSessions(); // 一覧の選択は描き終わりに切り替わる。描かずに終わるので、ここで切り替える
-      return sys(e.state === 'offline' ? html.t("chat.sys.hostOffline", { host: ports.side.hostName(e.hostId) }) : html.t("chat.sys.historyFailed", { error: e.message }));
+      if (e.state !== 'offline') return sys(html.t("chat.sys.historyFailed", { error: e.message }));
+      const text = () => hostStatusText('offline', { host: ports.side.hostName(e.hostId), reason: ports.hostConnections?.offlineReasonOf?.(e.hostId) });
+      const note = sys(escText(text()));
+      const connection = ports.hostConnections?.hostConnection(e.hostId);
+      if (connection?.reason) stopOfflineNote = connection.onState(next => {
+        if (next === 'offline' && state.displayLoad === load) note.textContent = text();
+      });
+      return note;
     }
     try {
       if (state.displayLoad !== load || keepUpTo === undefined && state.current !== id) { probe?.cancel(); return; }

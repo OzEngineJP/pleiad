@@ -46,6 +46,7 @@ import { hostOrOwnOrNull, isOtherHost, ownHostIdOrNull } from '../host-ref.mjs';
 import { signalComposerSurfacesChanged } from '../rows-privacy-placement.mjs';
 import { hostAt } from './host-at.mjs';
 import { createFeedOthers, rowUnread } from './feed-others.mjs';
+import { failedLoad } from './retry-load.mjs';
 import { channelSchedules, startHostOf, startTarget } from './start-host.mjs';
 import { createWorkPlaces } from './work-places.mjs';
 
@@ -524,7 +525,7 @@ export function createFeed(services) {
       if (!around) toBottom();
       fillLog(seq);
       markRead();
-      if (stored) retryLoad = () => load(id, around);
+      if (stored) retryLoad = { ready: () => load(id, around) };
     } catch (err) {
       if (seq !== S.seq) return;
       showLoadError(err, () => load(id));
@@ -532,9 +533,9 @@ export function createFeed(services) {
   }
   let retryLoad = null;   // 読めなかった時の読み直し。ホストがつながったら呼ぶ（hostReady）
   function showLoadError(err, retry) {
-    retryLoad = retry;
-    posts.show({ error: { message: host.offlineText?.(err) ?? t('channels:feed.loadFailed', { error: err?.message ?? String(err) }),
-      retryLabel: t('channels:feed.retry'), retry } });
+    retryLoad = failedLoad({ host, state: S, error: err, pane: posts, read: retry,
+      loading: { loading: t('channels:feed.loading') },
+      message: () => host.offlineText?.(err) ?? t('channels:feed.loadFailed', { error: err?.message ?? String(err) }) });
   }
   const olderMark = () => `${S.nextBefore}\n${others.mark()}`;
   /** 低い投稿ばかりだとスクロールできず前の投稿に届かないので、画面が埋まるまで続きを読む（読めなければ止める） */
@@ -1724,7 +1725,8 @@ export function createFeed(services) {
     /** ホストの一覧が変わった: 始めるホストのチップと、送れるかを描き直す */
     hostsChanged() { startSig = ''; paintStart(); },
     reconnected() { if (boardOn()) void loadRows(); },
-    hostReady() { retryLoad?.(); },
+    hostOffline() { retryLoad?.paint?.(); startSig = ''; paintStart(); },
+    hostReady() { retryLoad?.ready(); },
     /** 予定（schedule.json）が動いた: 入力欄の上の「送信予定」（流れへの投稿の予定）を描き直す */
     schedulesChanged() { composer.paintSchedules(); },
     /** 接続先の登録が変わった（ログインが済んだ・切れた）: 切れているかの印と、待っている行の送り直し */

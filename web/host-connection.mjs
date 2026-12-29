@@ -31,7 +31,7 @@ const TABLES = Object.freeze({
   },
   device: {
     connecting: 'connecting', reconnecting: 'connecting',
-    paused: 'offline', offline: 'offline',
+    paused: 'offline', offline: 'offline', 'host-offline': 'offline',
     revoked: 'no-access', reapprove: 'no-access', removed: 'no-access',
     update: 'update-required',
     connected: HOST_READY, ready: HOST_READY,
@@ -246,7 +246,7 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
       else {
         const applyDesktopState = (raw) => {
           protocolVersion = peer.ready?.protocolVersion ?? protocolVersion;
-          set(raw === HOST_READY || HOST_STATES.includes(raw) ? raw : classifyHostState('device', raw));
+          set(raw === HOST_READY || HOST_STATES.includes(raw) ? raw : classifyHostState('device', raw), { force: raw === 'offline' });
           if (state === HOST_READY && !capabilities && peer) loadCapabilities(rawRequest);
         };
         if (peer.state) applyDesktopState(peer.state);
@@ -273,8 +273,8 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
       get capabilities() { return capabilities; },
       /** state が approval-required で、PC の許可を待っている間の確認コード（まだ頼んでいない・コードが無ければ null） */
       get approvalCode() { return state === 'approval-required' ? approvalCode : null; },
-      /** state が no-access のときの元の理由（デスクトップの端末の線だけ。'reapprove' など）。無ければ null */
-      get reason() { return kind === 'desktop' && state === 'no-access' ? peer?.reason ?? null : null; },
+      /** state が no-access / offline のときの元の理由（デスクトップの端末の線だけ。'reapprove' など）。無ければ null */
+      get reason() { return kind === 'desktop' && (state === 'no-access' || state === 'offline') ? peer?.reason ?? null : null; },
       /** クラウドを起こせなかった理由（Plus の reason）。分からなければ null */
       get wakeReason() {
         return (kind === 'peer' ? peerReason : kind === 'desktop' ? peer?.wakeReason : isBaseLink() ? plus?.status?.reason : null) ?? null;
@@ -384,9 +384,14 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
     hostStateIfOpen(hostId) {
       return entries.get(hostId)?.state;
     },
-    /** すでに張ってある口の no-access の元の理由（'reapprove' など。無ければ undefined） */
+    /** すでに張ってある口の no-access / offline の元の理由（'reapprove' など。無ければ undefined） */
     hostReasonIfOpen(hostId) {
       return entries.get(hostId)?.reason ?? undefined;
+    },
+    /** 一覧だけでは PC のどちら側が切れたか分からない。ブラウザーとクラウドは従来の表示。 */
+    offlineReasonOf(hostId) {
+      if (desktop && !plus && !isCloudHost?.(hostId)) return entries.get(hostId)?.reason ?? 'unknown';
+      return undefined;
     },
     /** すでに張ってある口の能力（未取得なら null） */
     capabilitiesOf(hostId) {

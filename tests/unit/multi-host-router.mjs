@@ -11,7 +11,8 @@ import { createTransport, createHostStartupOperations } from '../../web/transpor
 import { createDesktopHostConnection } from '../../web/desktop-host-transport.mjs';
 import { createHostConnections, resolveConversation, HOST_READY } from '../../web/host-connection.mjs';
 import { createHistoryApprovals } from '../../web/history-approvals.mjs';
-import { createHostRouter } from '../../web/host-router.mjs';
+import { failedLoad } from '../../web/channels/retry-load.mjs';
+import { createHostRouter, retryBeforeRead } from '../../web/host-router.mjs';
 import { createWorkspacePlace } from '../../web/workspace-place.mjs';
 import { hostStatusText, keepsSourceSession, pickerHosts } from '../../web/workspace-hosts.mjs';
 import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
@@ -78,6 +79,80 @@ export default async function (t) {
   globalThis.WebSocket = FakeWebSocket;
   setOwnHostSource(() => OWN);
   try {
+    {
+      const { FakeWebSocket: WS, sockets } = createFakeWsFactory();
+      const events = new EventTarget();
+      let notify, resume;
+      const status = state => notify({ hostId: HOST_B, status: { state } });
+      const bridge = {
+        onStatus(fn) { notify = fn; },
+        onResume(fn) { resume = fn; },
+        async open() {
+          status('connected');
+          return { ok: true, url: 'http://localhost/', status: { state: 'connected' } };
+        },
+      };
+      const connections = createHostConnections({ localHostId: OWN, local: {}, desktop: {
+        create: id => createDesktopHostConnection(id, { bridge, createTransport, message: k => k,
+          protocolVersion: 4, WebSocketCtor: WS, events }),
+      } });
+      const conn = connections.hostConnection(HOST_B);
+      const ready = () => {
+        sockets.at(-1).open();
+        sockets.at(-1).receive({ kind: 'ready', protocolVersion: 4 });
+      };
+      const label = () => hostStatusText(conn.state, { reason: connections.hostReasonIfOpen(HOST_B), host: 'Laptop' });
+      await settle();
+      ready();
+      status('offline');
+      sockets[0].close();
+      const first = label();
+      t.ok('短い切断中はつなぎ直しだけを伝える', conn.reason === 'reconnecting' && first !== hostStatusText('offline'));
+      status('connected');
+      await settle();
+      ready();
+      t.ok('線が戻れば時計を待たず 1 回だけ開く', sockets.length === 2 && conn.state === 'ready');
+      sockets.at(-1).close();
+      status('offline');
+      await new Promise(resolve => setTimeout(resolve, 1550));
+      status('offline');
+      const local = label();
+      const unknown = hostStatusText('offline', { reason: 'unknown', host: 'Laptop' });
+      t.ok('理由が未着なら相手が止まったと書かない', unknown === first && !unknown.includes('Laptop'));
+      status('host-offline');
+      const absent = label();
+      status('paused');
+      t.ok('理由だけ変わっても自分・相手・Plus の文を分ける',
+        new Set([first, local, absent, label()]).size === 4 && absent.includes('Laptop') && !local.includes('Laptop'));
+      sockets.at(-1).close();
+      let count = sockets.length;
+      events.dispatchEvent(new Event('online'));
+      await settle();
+      t.ok('ネットワーク復帰で待ちを打ち切る', sockets.length === count + 1);
+      sockets.at(-1).close();
+      count = sockets.length;
+      resume?.();
+      await settle();
+      t.ok('スリープ復帰で待ちを打ち切る', sockets.length === count + 1);
+      sockets.at(-1).close();
+      count = sockets.length;
+      const reads = [];
+      let shown;
+      const retry = failedLoad({ host: { hostConnections: connections }, state: { seq: 1 },
+        error: { hostId: HOST_B }, pane: { show(value) { shown = value; } },
+        loading: { loading: 'wait' }, message: label, read: () => reads.push(conn.state) });
+      conn.onState(next => { if (next === 'ready') retry.ready(); });
+      const request = shown.error.retry();
+      await settle();
+      t.ok('読み直しはまず再接続だけを始める', sockets.length === count + 1 && reads.length === 0 && shown.loading === 'wait');
+      ready();
+      await request;
+      t.ok('つながってから読む', reads.join() === 'ready');
+      sockets.at(-1).close();
+      await retryBeforeRead(conn, 5);
+      t.ok('上限が来たら、つながらなくても待ちを終える', conn.state === 'offline');
+      connections.closeAll();
+    }
     // ---------------------------------------------------------------- 1. createDesktopHostConnection
     {
       const { FakeWebSocket: WS, sockets } = createFakeWsFactory();
@@ -89,7 +164,7 @@ export default async function (t) {
           return { ok: true, url: 'http://localhost/' };
         },
       };
-      const conn = createDesktopHostConnection(HOST_CLOUD, {
+      const conn = createDesktopHostConnection(HOST_CLOUD, { isCloud: () => true,
         bridge, createTransport, message: k => k, canSend: () => true, protocolVersion: 4, WebSocketCtor: WS,
       });
       const available = () => pickerHosts({

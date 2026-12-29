@@ -692,7 +692,10 @@ async function boot() {
       worker.postMessage({ type: message.type, id: message.id, ...reply });
     });
   });
-  powerMonitor.on('resume', () => worker?.postMessage({ type: 'wake' }));
+  powerMonitor.on('resume', () => {
+    worker?.postMessage({ type: 'wake' });
+    remoteWindows?.resume();
+  });
   powerMonitor.on('shutdown', () => { exitInProgress = true; });
   // 外部 MCP の秘密は safeStorage で暗号化する。safeStorage は main でしか使えないので、サーバーの依頼をここで受ける
   // MCP の OAuth の同意画面も、サーバー（utilityProcess）はブラウザを開けないので頼まれて開く

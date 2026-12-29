@@ -303,6 +303,9 @@ function createRemoteWindows(deps) {
 
   return {
     attach,
+    resume() {
+      for (const win of hosts.localWindows()) win.webContents.send('pleiad:host-connection-resume');
+    },
     attachWorker: worker => hosts.attachWorker(worker),
     openHost,
     listHosts: opts => hosts.listHosts({ ...opts, isWindowOpen: hostId => windows.has(hostId) }),
