@@ -6,12 +6,12 @@
  * 起きている時にしか組めない値を持つ op。ホストは画面が読んだ最後の答えを覚え（core/settings-last.mjs）、
  * 止まっている間はそれを時刻（lastReadAt）を付けて返す。context.scopes と apiKeys.list は、覚えた分をファイルからの答えに重ねる
  */
-export const REMEMBERED_OPS = Object.freeze(['delegation.routing', 'voice.status', 'agents.models', 'agents.modes',
+export const REMEMBERED_OPS = Object.freeze(['delegation.usage', 'delegation.routing', 'voice.status', 'agents.models', 'agents.modes',
   'agents.efforts', 'agents.authStatus', 'notify.status', 'context.scopes', 'apiKeys.list']);
 
 // 答えが引数のこの欄だけで決まる op（cwd・refresh・probe のような読み方の指定は鍵に入れない）
 const KEYED_ARGS = {
-  'delegation.routing': [], 'voice.status': [], 'notify.status': [], 'context.scopes': [], 'apiKeys.list': [],
+  'delegation.usage': ['backend'], 'delegation.routing': [], 'voice.status': [], 'notify.status': [], 'context.scopes': [], 'apiKeys.list': [],
   'agents.models': ['backend', 'account'], 'agents.modes': ['backend'], 'agents.authStatus': ['backend'],
   'agents.efforts': ['backend', 'model', 'account', 'endpoint'],
 };

@@ -148,7 +148,7 @@ export const STOPPED_OPS = {
   'delegation.status': 'unavailable',
   'delegation.taskCancel': 'unavailable',
   'delegation.tasks': 'background',
-  'delegation.usage': 'background',
+  'delegation.usage': 'read',
   'delegation.usageRefresh': 'unavailable',
   'drafts.load': 'background',
   'drafts.save': 'background',

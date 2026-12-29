@@ -167,10 +167,10 @@ export function SettingRow({
     <div className="setting-row-info nf-info">
       <span className="setting-row-label nf-label">{label}</span>
       {note && <span className="setting-row-note">{note}</span>}
+      {job?.error && <SaveResult job={job} />}
       {description && <small className="setting-row-desc">{description}</small>}
     </div>
     <div className="setting-row-actions">
-      {job?.error && <SaveResult job={job} />}
       {status}
       {pending && !toggle && <SaveResult job={job} />}
       {toggle ? (

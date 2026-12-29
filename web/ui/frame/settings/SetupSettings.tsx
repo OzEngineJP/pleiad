@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Button } from '../../components/Button';
 import type { Translate } from '../types';
 import { AgentConnections, type AgentConnectionsSource } from './AgentConnections';
@@ -15,6 +15,7 @@ export interface SetupSettingsOptions {
 export function SetupSettings({ options, usage, agent, t }: {
   options: SetupSettingsOptions; usage?: UsageSettingsOptions; agent?: string; t: Translate;
 }) {
+  const backends = useSyncExternalStore(options.connections.subscribe, () => usage?.backends);
   const usageRef = useRef<HTMLDivElement>(null);
   // 「使用量」へ飛んできたとき（path の 2 つ目が usage）は、接続先の一覧を飛ばして使用量の先頭に合わせる
   const toUsage = agent === 'usage';
@@ -72,7 +73,7 @@ export function SetupSettings({ options, usage, agent, t }: {
       </Button>
       <p id="setupError" role="status" aria-live="polite">{error}</p>
     </div>
-    {usage && <div id="agentUsage" ref={usageRef}><UsageSettings {...usage} t={t} /></div>}
+    {usage && <div id="agentUsage" ref={usageRef}><UsageSettings {...usage} backends={backends ?? usage.backends} t={t} /></div>}
     {options.shell && <ShellToolSettings source={options.shell} t={t} />}
   </div>;
 }

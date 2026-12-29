@@ -17,9 +17,9 @@ export const useSettingChanges = () => useContext(Context);
 
 export function SaveResult({ job }: { job?: Job }) {
   if (!job) return null;
-  return job.error ? <span role="alert" className="setting-save-error">{job.error}{' '}
-    <Button className="btn btn-quiet" onClick={job.retry}>{t('stopped.retry')}</Button>
-  </span> : <RunningMark title={t('pending.loading')} />;
+  return job.error ? <small className="setting-row-desc hs-warn" role="alert">{t('stopped.saveFailed', { reason: job.error })}{' '}
+    <Button className="btn" onClick={job.retry}>{t('stopped.retry')}</Button>
+  </small> : <RunningMark title={t('pending.loading')} />;
 }
 
 function KeepScopeBar() {
@@ -42,12 +42,11 @@ export function SettingSection({ connection, id, children }: {
   const refreshing = jobs.find(job => job.key === 'read/' + id);
   return <Context.Provider value={{ jobs, stopped: state.stopped, revision: state.revision, refresh }}>
     {read?.missing ? <KeepScopeBar /> : children}
-    {read?.at && <small className="mp-note">{t('stopped.lastRead', { time: new Date(read.at).toLocaleString() })}</small>}
     {(read?.missing || read?.unknown) && <div className="mp-note">{read.message ?? t('stopped.background')}{' '}
       {!refreshing && <Button className="btn" onClick={() => void refresh().catch(noop)}>{t('stopped.fetch')}</Button>}
     </div>}
     {jobs.filter(job => !job.row || job.separate).map(job => <div className="setting-row" key={job.key}>
-      <span className="setting-row-info">{job.label}</span><SaveResult job={job} />
+      <span className="setting-row-info">{job.label}<SaveResult job={job} /></span>
     </div>)}
   </Context.Provider>;
 }

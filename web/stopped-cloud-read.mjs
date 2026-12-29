@@ -229,11 +229,11 @@ export function createStoppedCloudAccess({ read, wait = pause, scope = () => '',
 
 // 設定のまとめ読みから引く op。裏で読むものは、読めないときの文言も「起動すると反映されます」にする
 const STOPPED_QUIET_OPS = new Set(['mcp.authStatus', 'agents.authStatus', 'notify.status']);
-const STOPPED_DATED_OPS = new Set(['delegation.routing', 'voice.status', 'notify.status', 'context.scopes', 'agents.authStatus']);
+const STOPPED_DATED_OPS = new Set(['delegation.routing', 'voice.status', 'notify.status', 'context.scopes', 'agents.authStatus', 'delegation.usage']);
 const STOPPED_SETTING_OPS = ['settings.list', 'settings.get', 'settings.schema', 'secrets.list', 'apiKeys.list', 'endpoints.list',
   'context.settings', 'context.plyInstructions', 'context.pleiadSkills', 'context.docMatrix', 'context.mcpMatrix', 'context.scopes',
   'mcp.list', 'mcp.read', 'hooks.matrix', 'hooks.list', 'hooks.readPly', 'hooks.scan', 'delegation.routing', 'voice.status',
-  'agents.models', 'agents.modes', 'agents.efforts', 'agents.authStatus', 'notify.status'];
+  'agents.models', 'agents.modes', 'agents.efforts', 'agents.authStatus', 'notify.status', 'delegation.usage'];
 
 /** 鍵を作る前に、止まっている間は効かない指定を落とす */
 function settingArgs(op, args) {
@@ -339,7 +339,7 @@ const STOPPED_LEGACY_OPS = {
   compatEndpoints: 'endpoints.list', contextSettings: 'context.settings', plyInstructions: 'context.plyInstructions',
   docMatrix: 'context.docMatrix', mcpMatrix: 'context.mcpMatrix', contextScopes: 'context.scopes', listPlyMcp: 'mcp.list',
   readPlyMcp: 'mcp.read', mcpAuthStatus: 'mcp.authStatus', hooksMatrix: 'hooks.matrix', plyHooks: 'hooks.list',
-  readPlyHook: 'hooks.readPly', scanHooks: 'hooks.scan', delegationRouting: 'delegation.routing', notifyStatus: 'notify.status',
+  readPlyHook: 'hooks.readPly', scanHooks: 'hooks.scan', providerUsage: 'delegation.usage', delegationRouting: 'delegation.routing', notifyStatus: 'notify.status',
 };
 
 /** 止まっているクラウドでも、起こさずに答えられる命令か（op ではない従来の命令名を含む。振り分けの門） */

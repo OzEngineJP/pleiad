@@ -281,7 +281,7 @@ export function createStoppedSettings({ dataDir, opRegistry = registry,
       const op = key.slice(0, key.indexOf(' '));
       if (op === 'voice.status') {
         await add(key, async () => ({ result: { ...entry.result, settings: normalizeVoiceSettings(prefs.voice) }, at: entry.at }));
-      } else if (['agents.models', 'agents.modes', 'agents.efforts', 'agents.authStatus'].includes(op)) {
+      } else if (['agents.models', 'agents.modes', 'agents.efforts', 'agents.authStatus', 'delegation.usage'].includes(op)) {
         await add(key, async () => ({ result: entry.result, at: entry.at }));
       }
     }

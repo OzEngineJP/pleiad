@@ -20,10 +20,11 @@ type Quota = {
 const metrics = ['inputTokens', 'outputTokens', 'costUsd'] as const;
 type Period = { turns: number } & Record<typeof metrics[number], { value: number | null; measured: number }>;
 type Local = { error?: string; since?: string; fiveHour: Period; sevenDay: Period };
-type Usage = { label: string; quota: Quota; held?: unknown[]; local: Local };
+type Usage = { lastReadAt?: number; label: string; quota: Quota; held?: unknown[]; local: Local };
 
 export type UsageSettingsOptions = {
   source: Source;
+  savedUsage?: (backend: string) => Promise<Usage>;
   backends: readonly Backend[];
   endpoints: (backend: string) => Promise<Endpoint[]>;
   onUsageLogin?: (account: string) => void;
@@ -123,7 +124,7 @@ function EndpointUsage({ endpoints, t }: { endpoints: Endpoint[]; t: Translate }
   </>;
 }
 
-export function UsageSettings({ source, backends, endpoints, onUsageLogin, onAccountLogin, current, t }: UsageSettingsOptions & { t: Translate }) {
+export function UsageSettings({ source, savedUsage, backends, endpoints, onUsageLogin, onAccountLogin, current, t }: UsageSettingsOptions & { t: Translate }) {
   const { stopped, refresh: wake } = useSettingChanges();
   const [results, setResults] = useState<Record<string, Usage>>({});
   const [endpointRows, setEndpoints] = useState<Record<string, Endpoint[]>>({});
@@ -131,8 +132,15 @@ export function UsageSettings({ source, backends, endpoints, onUsageLogin, onAcc
   const [refreshing, setRefreshing] = useState(false);
   const refresh = useRef<(force?: boolean) => Promise<void>>(async () => {});
   useEffect(() => {
-    if (stopped) return;
     let active = true;
+    if (stopped) {
+      for (const { id } of backends) {
+        void savedUsage?.(id).then((result: Usage | null) => {
+          if (active && result) setResults(old => ({ ...old, [id]: result }));
+        }).catch(() => {});
+      }
+      return () => { active = false; };
+    }
     let reading = false;
     const endpointRequests = new Map<string, number>();
     const loadEndpoints = async (id: string) => {
@@ -170,7 +178,7 @@ export function UsageSettings({ source, backends, endpoints, onUsageLogin, onAcc
       stopResults();
       stopState();
     };
-  }, [source, backends, endpoints, stopped]);
+  }, [source, savedUsage, backends, endpoints, stopped]);
   const fetchSaved = () => void wake?.().catch(() => {});
   const force = (backend: string) => stopped ? fetchSaved() : source.load(backend, { force: true }).catch(() => {});
   return <>
@@ -182,6 +190,7 @@ export function UsageSettings({ source, backends, endpoints, onUsageLogin, onAcc
       {backends.map(({ id, label }) => {
         const result: Usage | null = results[id] ?? source.get(id);
         const request = source.state(id);
+        const checkedAt = result?.quota.checkedAt ?? result?.lastReadAt;
         const held = result ? heldTexts(result.held, result.quota) : [];
         return <section className="usage-card" data-loaded={result ? '1' : ''} key={id}><h3>{result?.label ?? label}</h3>
           {result ? <>
@@ -191,8 +200,8 @@ export function UsageSettings({ source, backends, endpoints, onUsageLogin, onAcc
             <QuotaUsage quota={result.quota} request={request} t={t} model={current?.backend === id ? current.model : ''}
               retry={() => void force(id)} usageLogin={onUsageLogin}
               accountLogin={onAccountLogin && (account => onAccountLogin(id, account))} />
-            {result.quota.checkedAt && !(result.quota.accounts ?? [result.quota]).some(a => a.connections?.some(c => c.staleSince)) &&
-              <p className="usage-note">{t('usage.checkedAt', { when: fmt.dateTime(result.quota.checkedAt) })}</p>}
+            {checkedAt && !(result.quota.accounts ?? [result.quota]).some(a => a.connections?.some(c => c.staleSince)) &&
+              <p className="usage-note">{t('usage.checkedAt', { when: fmt.dateTime(checkedAt) })}</p>}
             <EndpointUsage endpoints={endpointRows[id] ?? []} t={t} /><LocalUsage local={result.local} t={t} />
           </> : stopped ? <Button className="btn" onClick={fetchSaved}>{t('stopped.fetch')}</Button>
             : <p className="usage-note">{request.failed ? t('usage.failed') : t('usage.loading')}</p>}

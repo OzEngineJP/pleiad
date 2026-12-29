@@ -10165,6 +10165,7 @@ function validateManagedOpInput(id, input) {
 // 読むのはクラウドの読み手だけなので、PC のホストは覚えない
 const settingsLast = createSettingsLast(store.dataDir, { log: (line, fields) => console.error(`  ${line} ${JSON.stringify(fields)}`) });
 function rememberSettingsRead(op, args, result) {
+  if (op === 'delegation.usageRefresh') op = 'delegation.usage';
   if (BOOT_ENV.PLEIAD_KIND === 'cloud' && REMEMBERED_OPS.includes(op)) void settingsLast.record(stoppedSettingKey(op, args), result);
 }
 

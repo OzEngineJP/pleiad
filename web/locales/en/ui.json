@@ -2,7 +2,8 @@
   "stopped": {
     "retry": "Try again",
     "fetch": "Refresh",
-    "rejected": "Could not save this change.",
+    "saveFailed": "Could not save: {{reason}}",
+    "rejected": "The change was rejected.",
     "lastRead": "Last checked {{time}}",
     "unavailable": "Unavailable while the cloud is stopped. Available once it starts.",
     "background": "Not updated while the cloud is stopped. Updates once it starts."

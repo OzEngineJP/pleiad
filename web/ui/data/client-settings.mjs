@@ -283,6 +283,7 @@ export function createClientSettings(dependencies) {
   function startSettingsSources() {
     usageSettings = {
       source: usageSource,
+      savedUsage: backend => settingsConnection.requestFor('')('providerUsage', { backend }),
       get backends() { return state.backends; },
       endpoints: async agent => (await compatEndpoints.load(true)).filter(e => e.agent === agent),
       onUsageLogin: usageLogin,
