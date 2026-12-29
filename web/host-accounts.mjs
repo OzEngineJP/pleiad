@@ -2,10 +2,10 @@
 import { CLAUDE_ACCOUNTS_KEY, composerAccount, connectionRequests } from './account-utils.mjs';
 import { connectionView } from './agent-connections.mjs';
 import { createUsageSource } from './usage-source.mjs';
-import { hostIdOf, isOwnHost } from './host-ref.mjs';
+import { isHostId, isOwnHost } from './host-ref.mjs';
 import { t } from './i18n.mjs';
 
-export function createHostAccounts({ local, connectionOf, agents, onChange, repaint }) {
+export function createHostAccounts({ local, hostConnections, agents, onChange, repaint }) {
   const hosts = new Map();
   function create(hostId, connection) {
     // 表示のための読み取りでは、起動を伴う送信処理を通らない。
@@ -81,10 +81,13 @@ export function createHostAccounts({ local, connectionOf, agents, onChange, repa
   return {
     of(hostId) {
       if (isOwnHost(hostId)) return local;
-      const connection = connectionOf(hostIdOf(hostId));
+      // 初回のクラウドにはまだ実 ID がない。表示のために口を張らない。
+      if (!isHostId(hostId)) return null;
+      const state = hostConnections.hostStateIfOpen(hostId);
       let entry = hosts.get(hostId);
-      if (entry?.connection === connection && entry.cached()) return entry;
-      if (connection.state !== 'ready') return null;
+      if (state === 'cloud-stopped' && entry?.cached()) return entry;
+      if (state !== 'ready') return null;
+      const connection = hostConnections.hostConnection(hostId);
       if (entry?.connection !== connection) {
         entry?.usageSource.dispose();
         entry = create(hostId, connection);

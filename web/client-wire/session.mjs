@@ -161,7 +161,7 @@ export function wireSession() {
   app.usageSource = app.sessionStore.usage;
   app.hostAccounts = createHostAccounts({
     local: { ...app.connectionChoices, compatEndpoints: app.compatEndpoints, usageSource: app.usageSource, connections: app.sessionStore.connections },
-    connectionOf: id => app.hostConnections.hostConnection(id), agents: () => app.hostAgents,
+    hostConnections: app.hostConnections, agents: () => app.hostAgents,
     onChange: () => { app.sessionStore.invalidateHeader(); app.syncTopbar?.().catch(() => {}); },
     repaint: () => { if (app.controls?.panels.model.open) app.controls.paint(); },
   });

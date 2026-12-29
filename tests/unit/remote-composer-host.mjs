@@ -35,7 +35,7 @@ export default async function (t) {
         throw new Error('unsupported');
       },
     };
-    const hosts = createHostAccounts({ local, connectionOf: () => connection,
+    const hosts = createHostAccounts({ local, hostConnections: { hostStateIfOpen: () => connection.state, hostConnection: () => connection },
       agents: () => ({ capsOn: () => ({ accounts: 'agent', compatEndpoints: true }) }),
       onChange() {}, repaint() {} });
     t.ok('手元は同じ控え。会話だけの権限では登録も使用量も読まない',
@@ -503,7 +503,7 @@ async function mainControlsOnRemoteHost(t) {
     const { createMainControls } = await import('../../web/composer/main-controls.mjs');
     const vocabReads = [], effortReads = [];
     const hostRequests = [];
-    const hostAgents = createHostAgents({ request: async (command, args) => {
+    const hostAgents = createHostAgents({ hostStateIfOpen: id => hostConnections.hostStateIfOpen(id), request: async (command, args) => {
       hostRequests.push({ command, args });
       if (command === 'backends') return [{ id: 'codex', label: 'Codex (host-b)', capabilities: {} }];
       if (command === 'prefs') return { backend: 'codex', backends: { codex: { model: 'gpt-host' } } };
@@ -590,14 +590,42 @@ async function mainControlsOnRemoteHost(t) {
       hostRequests.filter(r => r.command === 'backends').length === 1);
 
     // 止まっているクラウド（一覧を読めない）: 読み込み中の印にせず、止まっていることを出す。ready になれば普段の欄に戻る
-    hostAgents.forget('hostbzzzzzzzzzzzzzzq4kuqxt');
     hostBState = 'cloud-stopped';
     ports.draft.changes = [];
+    const requests = [];
+    const stopped = {
+      state: hostBState, cloud: true, onState() {},
+      wake() { requests.push('wake'); }, connect() { requests.push('connect'); },
+      command(name) { requests.push(name); },
+    };
+    const previous = hostConnections.hostConnection;
+    hostConnections.hostConnection = id => id === 'hostownzzzzzzzzzzzzl56od73' ? previous(id) : stopped;
+    hostConnections.hostStateIfOpen = () => hostBState;
+    ports.hostAccounts = createHostAccounts({
+      hostConnections: { ...hostConnections, hostConnection: () => { requests.push('open'); return stopped; } },
+      agents: () => hostAgents, local: {},
+    });
+    hostRequests.length = vocabReads.length = effortReads.length = 0;
+    // 前の一覧が残る場合、実 ID がまだ無い場合、一覧が無い場合。
     controls.presetDraftHost('hostbzzzzzzzzzzzzzzq4kuqxt');
+    await controls.syncTopbar({ list: false });
+    mounted.get();
+    hostAgents.forget('hostbzzzzzzzzzzzzzzq4kuqxt');
+    controls.presetDraftHost('cloud:new');
+    await controls.syncTopbar({ list: false });
+    mounted.get();
+    controls.presetDraftHost('hostbzzzzzzzzzzzzzzq4kuqxt');
+    await controls.syncTopbar({ list: false });
     const stoppedBefore = mounted.get();
     t.ok('止まっているクラウドでは、一覧が未取得でもモデル・エフォート・モードを読み込み中にしない',
       stoppedBefore.cloudStopped === true && stoppedBefore.modelsPending === false && stoppedBefore.effortsPending === false && stoppedBefore.modesPending === false,
       JSON.stringify({ cloudStopped: stoppedBefore.cloudStopped, m: stoppedBefore.modelsPending, e: stoppedBefore.effortsPending, d: stoppedBefore.modesPending }));
+    await settle();
+    t.ok('停止中の新規作成先を表示しても接続・起動・読み取りを頼まない',
+      !requests.length && !hostRequests.length && !vocabReads.length && !effortReads.length,
+      JSON.stringify([...requests, ...hostRequests.map(r => r.command)]));
+    hostConnections.hostConnection = previous;
+    delete ports.hostAccounts;
     hostBState = 'ready';
     hostAgents.forget('hostbzzzzzzzzzzzzzzq4kuqxt');
     await controls.syncTopbar({ list: false });

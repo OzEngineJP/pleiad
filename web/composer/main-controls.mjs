@@ -322,6 +322,15 @@ export function createMainControls(ports) {
 
     ports.cwd = cwd;
     controls.paint();
+    // 止まる前のエージェントが分かっていても、表示には登録と使用量の控えだけを使う。
+    if (hostId && connections.hostStateIfOpen?.(hostId) === 'cloud-stopped') {
+      await Promise.all([
+        syncEndpoint(s, bid, { value: selectedEndpoint, visible: true, current }),
+        syncAccount(s, bid, { value: selectedAccount, current }),
+      ]);
+      if (current()) controls.paint();
+      return;
+    }
     ports.refreshGit().catch(() => {});
 
     // 語彙はエージェントごとに違う。切り替えたら取り直す。互いに待たない問い合わせ（語彙・接続先・アカウント）は一緒に出す
