@@ -1,4 +1,4 @@
-import { pickerHosts, workspaceScope } from '../../workspace-hosts.mjs';
+import { workspaceHosts, workspaceScope } from '../../workspace-hosts.mjs';
 import { t } from '../../i18n.mjs';
 import { connectionRequests, CLAUDE_ACCOUNTS_KEY, composerAccount } from '../../account-utils.mjs';
 import { createSettingsOperations } from '../../settings-operations.mjs';
@@ -39,7 +39,7 @@ export function settingsHosts({ connection, dependencies, own, cloud, admit, cre
     const remoteHosts = state.work?.remoteHosts;
     const plusHosts = plusHost?.status?.hosts ?? dependencies.plusHosts?.();
     const local = { id: own(), name: cloud ? t('settingsHost.cloud') : t('pattern.scope.host'), cloud };
-    const rows = pickerHosts({ local, remoteHosts, plusHosts, workspace: workspaceScope(dependencies.workspace?.()),
+    const rows = workspaceHosts({ local, remoteHosts, plusHosts, workspace: workspaceScope(dependencies.workspace?.()),
       stateOf: id => hostConnections.hostStateIfOpen(id) });
     return rows.map(row => ({ ...row, status: row.cloudStopped || row.state === 'cloud-stopped' ? t('composer.place.status.cloudStopped') : row.status, cloud: row.id === local.id ? cloud :
       remoteHosts?.[row.id]?.cloud || plusHosts?.some(host => host.id === row.id && host.kind === 'cloud'),

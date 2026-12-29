@@ -18,7 +18,9 @@ test.each([true, false])('設定のホストの表示（Plus ブラウザー版 
   const hosts = settingsHosts({
     cloud: browser, own: () => 'a', connection: {},
     dependencies: { workspace: () => ({ localShared: true, hosts: [{ id: 'b', name, kind: browser ? 'pc' : 'cloud' }] }),
-      state: {}, hostConnections: { hostStateIfOpen: () => 'ready' } },
+      state: { work: { remoteHosts: { private: { name: '個人の PC' } } } },
+      plusHosts: () => [{ id: 'other', name: '別の組織の PC' }],
+      hostConnections: { hostStateIfOpen: () => 'ready' } },
   } as any);
   expect(hosts.list().map(row => row.name)).toEqual([host, name]);
   expect(t('settings.plugins.skillLayer.host')).toBe(host);

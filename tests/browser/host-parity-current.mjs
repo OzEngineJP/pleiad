@@ -290,10 +290,12 @@ try {
     }
   });
 
+  // 古い通知（発生元なし）は受信箱を開く。今の通知は手元の PC も発生元を持つ。
+  const openChildNotice = at => page.evaluate(([id, hostId]) => window.__notify(id, hostId), [at.child, at.host.hostId]);
   await scenario('33 子の会話の欄の最近の作業場所は、その子のホストの場所', async () => {
     for (const at of [A, B]) {
       await select(at, `ext-${at.side}`, `外で進めた作業 ${at.side}`);
-      await page.evaluate(([id, hostId]) => window.__notify(id, hostId ?? undefined), [at.child, at === A ? null : at.host.hostId]);
+      await openChildNotice(at);
       await page.locator('#workDialog[open]').waitFor(WAIT);
       await page.locator('#workDialog').getByText(`parity child ${at.side}`).first().waitFor(WAIT);
       await page.locator('#wkCwdChip').click();
@@ -312,7 +314,7 @@ try {
   await scenario('32 子の会話の通知は、B でも親の会話の上に重ねて開く', async () => {
     for (const at of [A, B]) {
       await select(at, `ext-${at.side}`, `外で進めた作業 ${at.side}`);
-      await page.evaluate(([id, hostId]) => window.__notify(id, hostId ?? undefined), [at.child, at === A ? null : at.host.hostId]);
+      await openChildNotice(at);
       await page.locator('#workDialog[open]').waitFor(WAIT);
       await page.locator('#workDialog').getByText(`parity child ${at.side}`).first().waitFor(WAIT);
       await titleIs(`会話 ${at.side}`);
