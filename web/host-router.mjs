@@ -57,6 +57,12 @@ const STARTING_STATES = new Set(['connecting', 'cloud-stopped']);
 // 送る命令（会話を始める・続きを送る・添付を始める）。止まったクラウドを起こして待ってから届ける。
 // op（invoke）のうち何を起こすかは、各 op の whenStopped（web/stopped-treatment.mjs）が決める。ここに op の名前の表は持たない
 const SENDING = new Set(['newSession', 'sendMessage', 'attachStart', 'uploadStart', 'attachImport']);
+// 一覧から従来の命令で送る書き込みもクラウドを起こす。PC への接続待ちは変えないので SENDING とは分ける。
+const SIDEBAR_WRITES = new Set([
+  'deleteSession', 'deleteUnsentSession', 'setTitle', 'setStatus', 'setGrouped',
+  'createStatus', 'renameStatus', 'setStatusIcon',
+  'compactConversation', 'setConversationAutoCompaction', 'setTurnSettings', 'setMode',
+]);
 // connecting の間に待つのはクラウドの口だけ（PC の口は今までどおり、待たずに失敗させる）
 const CONNECTING_WAIT = new Set(['connecting']);
 /** 口が ready になる（または起動の途中をやめる）まで、上限つきで待つ。先に今の状態を見る */
@@ -349,7 +355,7 @@ export function createHostRouter({
     // 止まったクラウドへ送るときは、起こして起動の終わりまで待ってから届ける（送った文は失わない）。
     // 起動の途中なら、クラウドの口だけは待つ（起こしはしない）
     const treatment = command === 'invoke' ? stoppedTreatment(payload?.op, payload?.args, options) : null;
-    const sending = SENDING.has(command) || treatment === 'wake';
+    const sending = SENDING.has(command) || SIDEBAR_WRITES.has(command) || treatment === 'wake';
     // 読むだけの op は、止まっていると分かっている口を人が操作して読む時だけ起こす。つなぎ直し中の読み直しと、画面の描き直しは起こさない
     const query = treatment === 'wake' && isWakingQuery(payload.op);
     const settling = (connection) => ({ wakeReadyLimitMs, setTimer, clearTimer, now, cause: payload?.op ?? command,
