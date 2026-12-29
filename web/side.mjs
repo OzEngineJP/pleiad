@@ -1098,12 +1098,12 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       buildHomeStatuses(wanted, homeRowsOf(matchesFilter));
       return;
     }
+    const filtered = filtering();
+    if (!filtered && directory.pending !== "loading") putExtra(wanted, "routines");
     if (directory.pending) {
       addTo(wanted, emptyRow(t(directory.pending === "down" ? "dataLocation.row.down" : "channels:side.loading")));
       return;
     }
-    const filtered = filtering();
-    if (!filtered) putExtra(wanted, "routines");
     const allChannels = [...directory.channels.values()].filter((c) => c.kind === "channel" && !c.home && placePass(c))
       .sort((a, b) => String(a.name).localeCompare(String(b.name), undefined, { numeric: true, sensitivity: "base" }));
     const channels = allChannels.filter(c => !c.archivedAt);
