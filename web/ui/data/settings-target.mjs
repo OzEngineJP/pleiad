@@ -1,6 +1,5 @@
 import { hostAccessLost } from '../../host-connection.mjs';
 import { isHostId, noHost } from '../../host-ref.mjs';
-import { t } from '../../i18n.mjs';
 import { createStoppedSettings } from './stopped-settings.mjs';
 
 /** 設定の読み書きと変更の知らせを受け取る出来事。ほかのホストの分は、そのホストの口からだけ取る */
@@ -48,12 +47,6 @@ export function createSettingsTargets({ hostConnections, send, settle, reason, i
       if (hostAccessLost(connection.state)) return Promise.reject(noHost('settings'));
       return send(command, { ...args, hostId: targetHostId }, connection.state === 'cloud-stopped' ? { ...options, settingsPage: true } : options);
     };
-    // 起動待ちの列に並べない送り（ログイン。web/ui/data/connections/away-login.mjs）。止まったクラウドは先に起こす
-    const direct = async (command, args) => {
-      await settle?.(connection);
-      if (connection.state === 'cloud-stopped') throw new Error(reason?.(connection) ?? t('stopped.unavailable'));
-      return sendToHost(command, args);
-    };
     const pending = createStoppedSettings({
       host: valid ? connection : null,
       settle,
@@ -79,7 +72,6 @@ export function createSettingsTargets({ hostConnections, send, settle, reason, i
         return { prefs, backends, locale };
       },
       request,
-      direct,
       invoke: (op, args = {}, options) => request('invoke', { op, args }, options),
       subscribe(listener) {
         listeners.add(listener);

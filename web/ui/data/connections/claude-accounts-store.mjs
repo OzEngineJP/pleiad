@@ -1,6 +1,6 @@
 // Claude のアカウントの管理の面の状態（DOM に触らない。旧 web/claude-accounts.mjs の setupClaudeAccounts と同じ動き）。表示は web/ui/agents/ClaudeAccountsPanel.tsx。
 // createClaudeAccountsStore({ cmd | request, requests?, openSettings?, onChange?, isDefault?, makeDefault?, onAddEnd?, away?, openUrl? })
-//   away: 命令の送り先が、この画面の PC と別のホスト（設定の見出しで選んだ別の PC・クラウド）。そのホストでは何も開かせず、PC 版は openUrl(url) でこの PC のブラウザーに開く。
+//   away: 命令の送り先が、この画面の PC と別のホスト（設定の見出しで選んだ別の PC）。そのホストでは何も開かせず、PC 版は openUrl(url) でこの PC のブラウザーに開く。
 //   request(name, args): claudeAccounts / saveClaudeAccount / deleteClaudeAccount / claudeLoginStart / claudeLoginCode / claudeLoginCancel を送る。requests は一覧の取得の共有。
 //   onChange(): 名前の保存・ログイン済み・削除の後（一覧が変わった）にだけ呼ぶ。isDefault(id) / makeDefault(id): 新しい会話の既定（無ければ［既定にする］を出さない）。
 //   openSettings(): open が設定の画面を開く。onAddEnd(): 追加のカードを閉じた（焦点を一覧の［＋ 接続先を追加］へ戻す）。

@@ -9,8 +9,7 @@ import { ClaudeAccountsPanel } from './ClaudeAccountsPanel';
 import { AgentAccountsPanel } from './AgentAccountsPanel';
 import { CompatEndpointsPanel } from './CompatEndpointsPanel';
 import { KIND, KIND_LABEL, PRESETS } from '../../compat-presets.mjs';
-import { useContext } from 'react';
-import { SelectedHostKind, useShows } from '../patterns/useShows';
+import { useShows } from '../patterns/useShows';
 import { accountLoginShown } from '../../setting-shows.mjs';
 import type { Translate } from '../frame/types';
 
@@ -44,8 +43,6 @@ function LogoutGuide({ b, t }: { b: Backend; t: Translate }) {
 function CliLoginCard({ b, st, source, t }: { b: Backend; st: Auth; source: ConnectionPanelsSource; t: Translate }) {
   const c = source.conn;
   const remote = source.isRemote();
-  // クラウドには「ホストの PC」が無い（理由は行の文が持つ）
-  const cloud = useContext(SelectedHostKind) === 'cloud';
   const isDef = c.connIsDefault(b.id, 'cli');
   if (b.defaultConnectionLabel) {
     const signedIn = b.managedConnection || source.plusSignedIn();
@@ -62,7 +59,7 @@ function CliLoginCard({ b, st, source, t }: { b: Backend; st: Auth; source: Conn
     : st.loggedIn ? st.account || t('conn.signedIn')
     : st.checkFailed ? t('settings.agents.checkFailed')
     : st.unconfirmed ? t('settings.agents.unconfirmed')
-    : remote && !cloud ? `${t('conn.signedOut')} · ${t('remote.loginOnHostShort')}` : t('conn.signedOut');
+    : remote ? `${t('conn.signedOut')} · ${t('remote.loginOnHostShort')}` : t('conn.signedOut');
   // 直しが要ると数えるのと同じ条件（connection-controller の connCounts）。既定でないログインの切れは、使っていないので強くしない
   const warn = Boolean(isDef && st.supported && !st.pending && !st.unconfirmed && (!st.loggedIn || st.expired));
   // ログインを待っている間の［やめる］は頭の行（初回の案内の行と同じ部品）が持つ
@@ -142,7 +139,7 @@ export function ConnectionPanels({ b, st, accounts, endpoints, source, t }: {
   const { claudeAccounts, agentAccounts, compatEndpoints } = source.stores;
   useStore(claudeAccounts); useStore(agentAccounts); useStore(compatEndpoints);
   const kind = b.capabilities?.accounts;
-  // 別のホストを選んでいる間は、手元のブラウザーで終えられる方式のアカウントのログインだけを出す（CLI のログインは相手の前でだけ）
+  // 別の PC を選んでいる間は、手元のブラウザーで終えられる方式のアカウントのログインだけを出す（CLI のログインは相手の前でだけ）
   const canLogin = accountLoginShown(b, useShows());
   // 環境変数の API キーは、どの接続先を選んでもそちらが使われる（事故になるので、そのときだけ 1 行）
   const envKey = kind === 'token' && claudeAccounts.envApiKey();

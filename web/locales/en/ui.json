@@ -14,8 +14,6 @@
     "detach": "Remove {{device}} from {{host}}? This device will lose access to {{host}}.",
     "auth": "Sign in or out on {{name}}",
     "cliAuth": "Sign in or out of the CLI on {{name}}",
-    "cloudCliAuth": "CLI sign-in is not available here. Add an account to sign in",
-    "cloudAuth": "Signing in to {{name}} with this agent is not available here",
     "install": "Install on {{name}}",
     "chrome": "Change Chrome connections and allowed profiles on {{name}}",
     "app": "Add apps on {{name}}",

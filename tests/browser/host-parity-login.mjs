@@ -1,12 +1,14 @@
-// 設定 › 接続先 › エージェントで別の PC・クラウドを選んでいる間のアカウントのログイン。
+// 設定 › 接続先 › エージェントで別の PC を選んでいる間のアカウントのログイン。
 // 手元のブラウザーで終えられる方式（accountLoginAway: コードを貼る・端末コード）だけを出し、相手には open: false を送って URL は手元で開く。
 // 知らせとコードは選んだホストの中だけで通る。相手が切れた・宛先を替えたときは取り消しを送る。ほかの方式は出さずに理由を出す。
 // ログインの要らない操作は使え、手元では今までどおり出る。別の PC の一覧は、変わった便りで読み直す。本物の CLI は使わない。
+// クラウドは Pleiad Agent だけを動かすので、ログインのボタンも案内も出ない。
 import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
 import { startMultiHostScreenFixture, multiHostInitScript } from '../lib/multi-host-screen.mjs';
+import { STOPPED_CLOUD_AGENTS } from '../../web/stopped-agents.generated.mjs';
 
 const shots = process.env.PLEIAD_PARITY_SHOTS;
 const prefs = { rowsNoticeShown: ['relay'] };
@@ -52,6 +54,9 @@ try {
     const side = sideOf(id);
     const lists = data[side];
     received.push({ side, command, args });
+    // クラウドは実物と同じ一覧（Pleiad Agent だけ。認証の口を持たない）
+    if (side === 'cloud' && command === 'backends') return STOPPED_CLOUD_AGENTS;
+    if (side === 'cloud' && command === 'authStatus') return { supported: false };
     if (command === 'backends') return BACKENDS;
     // Copilot は CLI の状態が確かめられていない（行は未ログインと言わないので、理由は開いた中のアカウントに付く）
     if (command === 'authStatus') return args.backend === 'copilot' ? { supported: true, installed: true, loggedIn: false, unconfirmed: true }
@@ -83,7 +88,6 @@ try {
   for (const { width, theme } of cases) {
     data.local = seed();
     data.remote = seed();
-    data.cloud = seed();
     const page = await browser.newPage({ viewport: { width, height: 900 }, colorScheme: theme, locale: 'ja-JP' });
     page.setDefaultTimeout(10000); // wait: ホストの設定の描画
     page.on('pageerror', e => errors.push(e.message));
@@ -102,11 +106,11 @@ try {
     if (await later.isVisible()) await later.click();
     const lane = page.locator('.settings-lane');
     const card = id => lane.locator('.agent-card[data-agent="' + id + '"]');
-    const go = async host => {
+    const go = async (host, first = 'claude') => {
       await page.evaluate(hash => { location.hash = hash; }, '#pleiad/settings/' + (host ? 'host/' + host.hostId + '/' : '') + 'connections/agents');
       await lane.locator('[data-page="connections"]').waitFor({ state: 'attached' });
       await lane.locator('.settings-host').filter({ hasText: host ? host.name : 'この PC' }).waitFor();
-      await card('claude').locator('.connect').waitFor();
+      await card(first).locator('.connect').waitFor();
     };
     const open = async (id, ready) => {
       const toggle = card(id).locator('.connect');   // 開いたカードは複数残る
@@ -221,9 +225,8 @@ try {
     assert.equal(started.args.open, false, 'the other PC opens nothing');
     await askCode(remote.hostId);
     assert.deepEqual(await page.evaluate(() => window.__opened), [CLAUDE_URL], 'URL opens here, once');
-    // 手元・クラウドから同じ loginId の知らせが来ても、この宛先の画面は動かない
+    // 手元から同じ loginId の知らせが来ても、この宛先の画面は動かない
     emitLogin('local', 'L1', { phase: 'error', message: 'noise-from-local' });
-    emitLogin(cloud.hostId, 'L1', { phase: 'error', message: 'noise-from-cloud' });
     await delay(300); // wait: 届いた知らせの描き直し
     assert.equal(await card('claude').getByText(/noise-from/).count(), 0, 'events of other hosts');
     await shot('別のPC-claude-コード', 'claude');
@@ -231,7 +234,7 @@ try {
     await claudePanel.locator('[data-flowform] button[type="submit"]').click();
     await until(() => of('remote', from, 'claudeLoginCode').length === 1, 'code to the other PC');
     assert.equal(of('remote', from, 'claudeLoginCode')[0].args.code, CODE);
-    assert.equal(of('local', from, 'claudeLoginCode').length + of('cloud', from, 'claudeLoginCode').length, 0, 'code only to the chosen host');
+    assert.equal(of('local', from, 'claudeLoginCode').length, 0, 'code only to the chosen host');
     emitLogin(remote.hostId, 'L1', { phase: 'done' });
     await codeInput.waitFor({ state: 'detached' });
     await claudePanel.locator('[data-toggle="a1"]').click();   // 流れで開いたカードを閉じる（完了）
@@ -261,43 +264,42 @@ try {
     await askCode(remote.hostId);
     await codeInput.fill(CODE);
     from = received.length;
-    await go(cloud);
+    await go(cloud, 'pleiad-agent');
     await until(() => of('remote', from, 'claudeLoginCancel').some(c => c.args.loginId === 'L1'), 'cancel claude on switch');
     await until(() => of('remote', from, 'invoke', 'accounts.cancel').some(c => c.args.args.attempt === login.attempt), 'cancel copilot on switch');
     assert.equal(of('cloud', from, 'claudeLoginCancel').length + of('local', from, 'claudeLoginCancel').length, 0);
 
-    // ---- クラウド ----
+    // ---- クラウド: Pleiad Agent だけの一覧で、ログインも追加も「〜の前で」の案内も出ない ----
+    await open('pleiad-agent', '[data-conn="cli"]');
+    assert.deepEqual(await lane.locator('.agent-card').evaluateAll(nodes => nodes.map(n => n.dataset.agent)), ['pleiad-agent']);
+    await noLoginButtons('pleiad-agent');
+    assert.equal(await card('pleiad-agent').locator('[data-add]').count(), 0, 'no account add on a cloud');
+    assert.equal(await lane.getByText(/の前で|ホストの PC|ログインできません/).count(), 0, 'no guidance on a cloud');
+    await shot('クラウド-一覧', 'pleiad-agent');
+
+    // 宛先を戻しても、前のログインと貼ったコードは残らない
+    await go(remote);
     await open('claude', '[data-account="a1"]');
     assert.equal(await codeInput.count(), 0, 'no flow carried over');
-    await reasonShown('claude', 'CLI のログインはここからできません。アカウントを追加してログインします');
-    assert.equal(await card('claude').getByText(/ホストの PC|の前で行います/).count(), 0, 'no "in front of" for a cloud');
-    await shot('クラウド-claude', 'claude');
     from = received.length;
-    started = await startClaude('cloud');
-    assert.equal(started.args.open, false);
-    await askCode(cloud.hostId);
+    await startClaude('remote');
+    await askCode(remote.hostId);
     assert.equal(await codeInput.inputValue(), '', 'pasted code is not carried over');
-    assert.equal(of('remote', from, 'claudeLoginStart').length + of('local', from, 'claudeLoginStart').length, 0);
-    await shot('クラウド-claude-コード', 'claude');
     await claudePanel.locator('[data-flow="cancel"]').click();
-    await until(() => of('cloud', from, 'claudeLoginCancel').length === 1, 'cancel on the cloud');
-    await open('codex', '#agentAccountsPanel [data-account="c1"]');
-    await noLoginButtons('codex');
-    await reasonShown('codex', 'このエージェントは、ここから クラウド にログインできません');
-    await shot('クラウド-codex', 'codex');
+    await until(() => of('remote', from, 'claudeLoginCancel').length === 1, 'cancel claude by button');
 
     // 途中で相手が切れる: つなぎ直した後に取り消しが届き、始め直せる
     await open('copilot', '#agentAccountsPanel [data-account="p1"]');
-    login = await startCopilot('cloud');
+    login = await startCopilot('remote');
     from = received.length;
-    await proxy.whileDisconnected(cloud.hostId, () => delay(500)); // wait: 画面が切断を受け取る
-    await until(() => of('cloud', from, 'invoke', 'accounts.cancel').some(c => c.args.args.attempt === login.attempt), 'cancel after reconnect');
+    await proxy.whileDisconnected(remote.hostId, () => delay(500)); // wait: 画面が切断を受け取る
+    await until(() => of('remote', from, 'invoke', 'accounts.cancel').some(c => c.args.args.attempt === login.attempt), 'cancel after reconnect');
     await open('copilot', '#agentAccountsPanel [data-account="p1"]');
     assert.equal(await card('copilot').locator('#aaFlow #aaFlowBody').getByText(/ABCD-1234/).count(), 0);
-    const again = await startCopilot('cloud');
+    const again = await startCopilot('remote');
     assert.notEqual(again.attempt, login.attempt);
     await card('copilot').locator('#aaFlowBody').getByRole('button', { name: 'やめる' }).click();
-    await until(() => of('cloud', from, 'invoke', 'accounts.cancel').some(c => c.args.args.attempt === again.attempt), 'cancel by button');
+    await until(() => of('remote', from, 'invoke', 'accounts.cancel').some(c => c.args.args.attempt === again.attempt), 'cancel by button');
 
     // コードと URL の中の値は、画面の記録（console・保存領域）に残らない
     const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));
@@ -331,7 +333,6 @@ try {
   BACKENDS.forEach(b => delete b.accountLoginAway);
   data.local = seed();
   data.remote = seed();
-  data.cloud = seed();
   const old = await browser.newPage({ viewport: { width: 1280, height: 900 }, locale: 'ja-JP' });
   old.setDefaultTimeout(10000); // wait: ホストの設定の描画
   old.on('pageerror', e => errors.push(e.message));
