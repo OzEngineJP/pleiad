@@ -24,7 +24,7 @@ import { AskBox, CloseButton, RowGlyph, useStatus } from './plugins/shared';
 import { ImportDialog, ItemDialog } from './SecretsDialogs';
 import './secrets-settings.css';
 import {
-  FOLD_AT, FOLD_SHOWN, MASK, PROVIDER_CHOICES, arrangeRows, draftOf, emptyDraft, labelOf, layerOf, nothingToSave, rowTitle, saveArgs,
+  FOLD_AT, FOLD_SHOWN, MASK, PROVIDER_CHOICES, arrangeRows, draftOf, draftSaveError, emptyDraft, labelOf, layerOf, nothingToSave, rowTitle, saveArgs,
   scopeText, useEffectText, useLabel, usePage,
   type ApiKeyInfo, type ApiUse, type Draft, type Kind, type Layer, type Row, type Scope, type ShownRow,
 } from './secrets-view';
@@ -248,7 +248,7 @@ export function SecretsSettings({ options, t }: { options: SecretsSettingsOption
     leavingRef.current = true;
     setLeaving(true);
     try { await saveItem(draft, row, true); }
-    catch { if (alive.current) setDialog({ type: 'edit', row, draft, error: t('stopped.rejected') }); }
+    catch (e) { if (alive.current) setDialog({ type: 'edit', row, draft, error: draftSaveError(e, draft, t) }); }
     finally { leavingRef.current = false; if (alive.current) setLeaving(false); }
   }
 

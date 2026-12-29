@@ -257,6 +257,21 @@ test('an API key is added from the same dialog; its value is masked and it stays
   expect(document.body.innerHTML).not.toContain(FAKE_KEY);
 });
 
+test('a scope error echoing a credential never reaches the dialog', async () => {
+  const value = crypto.randomUUID();
+  const { request } = host(call => call.op === 'secrets.save'
+    ? Object.assign(new Error(value), { code: 'INVALID_SCOPE' }) : {});
+  mount(request);
+  await ready();
+  fireEvent.click(screen.getByRole('button', { name: 'secrets.add.title' }));
+  type('secrets.fields.envName', 'EXAMPLE_TOKEN');
+  type('secrets.fields.value', value);
+  fireEvent.click(within(dialog()).getByRole('button', { name: 'secrets.add.submit' }));
+  const alert = await within(dialog()).findByRole('alert');
+  expect(alert.textContent?.includes(value)).toBe(false);
+  expect(document.body.textContent?.includes(value)).toBe(false);
+});
+
 test('a rejected scope is shown in the dialog and the dialog stays open', async () => {
   const { request } = host(call => (call.op === 'secrets.save' ? Object.assign(new Error('bad scope text'), { code: 'INVALID_SCOPE' }) : {}));
   mount(request);

@@ -254,7 +254,10 @@ export function McpSettings({ source }: { source: PluginsSource }) {
       else await reload();
       status.say(t('context.saved'));
       return null;
-    } catch { return t('stopped.rejected'); }
+    } catch (error) {
+      return value.token || value.clientSecret || value.headers.length || value.env.length || value.commandLine
+        ? t('stopped.rejected') : (error as Error).message;
+    }
   };
 
   const registered = new Map((registry?.servers ?? []).map(s => [s.name, s]));

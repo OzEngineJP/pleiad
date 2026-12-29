@@ -3,6 +3,17 @@
 import { ENV_NAME, reservedName } from '../../../dotenv.mjs';
 import type { Translate } from '../types';
 
+/** 秘密を送ったときは、値を含まない範囲の検査結果だけを具体的に出す。 */
+export function draftSaveError(error: unknown, draft: Draft, t: Translate) {
+  const message = (error as Error)?.message ?? '';
+  const privateValues = [draft.value, draft.password].map(value => value.trim()).filter(Boolean);
+  const scopeError = (error as { code?: string })?.code === 'INVALID_SCOPE';
+  if (!message || (privateValues.length && (!scopeError || privateValues.some(value => message.includes(value))))) {
+    return t('stopped.rejected');
+  }
+  return message;
+}
+
 export type Layer = 'host' | 'account';
 export type Scope = 'all' | { folders: string[] };
 export type Kind = 'apiKey' | 'secret' | 'var' | 'login';

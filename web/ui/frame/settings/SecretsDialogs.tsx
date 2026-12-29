@@ -8,7 +8,7 @@ import { useShows } from '../../patterns/useShows';
 import { parseDotenv, looksSecret, reservedName } from '../../../dotenv.mjs';
 import type { Translate } from '../types';
 import {
-  KINDS, NONE, PROVIDER_CHOICES, draftProblem, folderCandidates, sameScope, scopeOfKey, scopeText, sitesOf,
+  KINDS, NONE, PROVIDER_CHOICES, draftProblem, draftSaveError, folderCandidates, sameScope, scopeOfKey, scopeText, sitesOf,
   type ApiKeyInfo, type Draft, type Kind, type Layer, type Row, type Scope,
 } from './secrets-view';
 
@@ -105,7 +105,7 @@ export function ItemDialog({ mode, initial, initialError, rowId, rows, keys, rec
     if (problem) { setError(problem); return; }
     setBusy(true);
     try { await onSubmit(draft); }
-    catch { setError(t('stopped.rejected')); }
+    catch (e) { setError(draftSaveError(e, draft, t)); }
     finally { setBusy(false); }
   };
   const valueLabel = apiKey ? t('apiKeys.add.key') : login ? t('secrets.fields.password') : t('secrets.fields.value');
