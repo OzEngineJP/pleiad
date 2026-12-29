@@ -578,7 +578,7 @@ test('Hooks: 追加は PC 全体の範囲だけ。フォルダーで変えた行
 
 test('Hooks: 行が 1 つも無いときは、未保存の選択の案内を出さない', async () => {
   band.current = HOST;
-  const empty = makeSource({ hooksMatrix: () => ({ agents: ['claude'], rows: [], adopted: false }), plyHooks: () => ({ hooks: [] }) });
+  const empty = makeSource({ hooksMatrix: () => ({ agents: ['claude'], rows: [{ key: 'place', group: 'place', name: 'place', event: 'Stop', on: true, cells: {} }], adopted: false }), plyHooks: () => ({ hooks: [] }) });
   const first = render(<HooksSettings source={empty.source} />);
   await screen.findByText('hooks.matrix.regEmpty');
   expect(first.container.textContent).not.toContain('hooks.matrix.adopted');
