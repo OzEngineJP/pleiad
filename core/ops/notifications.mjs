@@ -94,6 +94,7 @@ export const notificationOps = [
     id: 'notifications.count',
     summary: 'agent:ops.notifications.count.summary',
     risk: 'read',
+    paging: { fixed: 'Current counts and all shared pending waits visible to the caller, needed together to deduplicate across hosts' },
     input: z.object({}),
     output: z.object(counts),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['notifications', 'count'] } },
