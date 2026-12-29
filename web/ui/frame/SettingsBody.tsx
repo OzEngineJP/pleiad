@@ -111,8 +111,8 @@ export function SettingsBody({ hostId, place, plus, plusSections, scopeSource, t
     if (page.id === 'access' && host.remote) return item.id === 'browser' || (host.kind === 'pc' &&
       (item.id === 'computer' || host.sources?.setup?.shell?.agents().some(agent => agent.capabilities?.nativeShellOff)));
     return entry?.tabVisible?.(item.id, scopes && scopeOfPage(scopes, choice)) !== false;
-  }).map(item => page.id === 'remote' && item.id === 'allow' && host.button
-    ? { ...item, label: t('settingsHost.connect', { name: host.name }) } : item);
+  }).map(item => page.id === 'remote' && item.id === 'allow' && host.picked
+    ? { ...item, label: t('settingsHost.connect', { name: host.picked }) } : item);
   const tab = !tabs.length || tabs.some(item => item.id === place.tab) ? place.tab : tabs[0].id;
   const details: FrameSectionProps = {
     // 全部の節を並べる本文（古い Plus）は、道筋の先頭で節を受け取り、自分で送る
