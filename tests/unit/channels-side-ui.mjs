@@ -963,7 +963,7 @@ export default async function (t) {
       ...ui, channelRoots: new Map(), channelTaskListeners: new Set(), backgroundItems: () => [],
       usageSource: { onResult() {}, get() {} }, setupComposerUsage: () => null,
       $: id => document.getElementById(id), sessionStore: {}, transport: {}, runtime: {},
-      state: { sessions: [], backends: [] }, side: {}, narrowView: { matches: false },
+      state: { sessions: [], backends: [] }, side: { refreshChannelExtras() {} }, narrowView: { matches: false },
       conversationSupport: {}, watchSessions() {}, paintDelegateCards() {},
       channelActions: { invoke: async () => ({}), invokeOn: async (_, op) => {
         if (op === 'channels.get') return { id: 'c-b', kind: 'channel', name: 'daily', members: [] };
