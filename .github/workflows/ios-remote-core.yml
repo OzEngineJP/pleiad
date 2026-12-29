@@ -30,7 +30,8 @@ concurrency:
 jobs:
   test:
     # ランナーの版と Xcode の版を固定する（swift-crypto 4.5.2 は Swift 6.1 以上 = Xcode 16.3 以上）
-    runs-on: macos-15
+    # Apple シリコンの実行機（macos-15・macos-26）は GitHub の空きが無く、割り当てられずに終わることがあるので Intel で回す
+    runs-on: macos-15-intel
     timeout-minutes: 30
     env:
       XCODE_VERSION: '16.4'
