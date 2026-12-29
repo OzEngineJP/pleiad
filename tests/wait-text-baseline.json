@@ -1241,6 +1241,10 @@
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
     },
+    "ui:updates.stage.downloadingTarget": {
+      "kind": "state",
+      "reason": "どの版をどこまで取り込んだか（版の名前と %）を示す、バージョン情報の行。数字が進み、終わると「再起動すると更新できます」と更新のボタンに替わる"
+    },
     "ui:updates.stage.installing": {
       "kind": "debt",
       "reason": "既存の待ちの文言。置き換えるまで残す"
