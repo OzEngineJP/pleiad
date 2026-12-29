@@ -161,7 +161,8 @@ jobs:
       matrix:
         arch: [x64, arm64]
     name: mac (${{ matrix.arch }})
-    runs-on: ${{ matrix.arch == 'x64' && 'macos-15-intel' || 'macos-15' }}
+    # arm64 の macos-15 は GitHub の空きが無く、割り当てられずに終わることがあるので macos-26 で組む
+    runs-on: ${{ matrix.arch == 'x64' && 'macos-15-intel' || 'macos-26' }}
     # 手元（Apple Silicon）で 1 つの CPU の署名・公証・dmg・zip が約 4.5 分（2026-10-17）。公証の待ちは Apple 次第で揺れるので余裕を持たせる
     timeout-minutes: 45
     permissions:
@@ -198,9 +199,10 @@ jobs:
           [ "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$SOURCE_SHA" ] || { echo 'Release tag moved after the source job resolved it'; exit 1; }
           version="$(node -p "require('./package.json').version")"
           [ "v$version" = "$RELEASE_TAG" ] || [ "alpha-v$version" = "$RELEASE_TAG" ] || { echo 'Tag must match package version'; exit 1; }
-      # 同梱する Swift のヘルパー（scripts/build-computer-mac.cjs）を computer-mac-helper.yml と同じ Xcode で作る
+      # 同梱する Swift のヘルパー（scripts/build-computer-mac.cjs）を作る Xcode。macos-26 には 16.4 が入っていない。
+      # 動く最低の macOS は Xcode ではなく desktop/computer/mac/Package.swift の platforms で決まる
       - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode_16.4.app
+        run: sudo xcode-select -s /Applications/Xcode_${{ matrix.arch == 'x64' && '16.4' || '26.0.1' }}.app
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22.16"
