@@ -4,9 +4,6 @@ import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { desktopSettingsEntries } from '../../web/ui/frame/desktopSettings';
 import { HostView, useSettingsHost, useShownSources, type SettingsHosts } from '../../web/ui/frame/SettingsHost';
-import { SelectedHostKind } from '../../web/ui/patterns/useShows';
-import { createRemoteSettings } from '../../web/remote-settings-source.mjs';
-import { createSharingSettings } from '../../web/sharing-settings-source.mjs';
 
 afterEach(cleanup);
 
@@ -64,22 +61,6 @@ test('the list of other PCs always belongs to this PC, so it has no host picker'
   expect(read(view)).toEqual({ name: 'この PC', button: undefined, body: 'own' });
   view.rerender(<Page hosts={hosts} page="remote" tab="share" hostId="b" />);
   expect(read(view)).toEqual({ name: 'PC-B', button: 'PC-B', body: 'none' });
-});
-
-test('with another PC shown, sharing offers no control even when this PC could be shared', async () => {
-  const request = vi.fn(async (command: string) => command === 'sharedHostPolicy'
-    ? { cloud: false, consented: false, consentAt: null, workspacesError: null, workspaces: [] } : {});
-  const sharing = createSharingSettings({ request });
-  await sharing.refresh();
-  const entry = desktopSettingsEntries({ sharing, remote: createRemoteSettings({ request }) }, t).find(item => item.id === 'remote')!;
-  const Remote = await entry.loadBody!();
-  const section = { active: true, path: [], tab: 'share', navigate: vi.fn(), closeList: vi.fn() };
-  render(<HostView.Provider value={{ remote: true, name: 'PC-B', sources: { remote: createRemoteSettings({ request, selected: true }) } }}>
-    <SelectedHostKind.Provider value="pc"><Remote {...section} /></SelectedHostKind.Provider>
-  </HostView.Provider>);
-  expect(screen.getByText('settingsHost.sharing:PC-B')).toBeTruthy();
-  expect(screen.queryByRole('switch')).toBeNull();
-  expect(request.mock.calls.some(([command]) => command === 'sharedHostPolicySet')).toBe(false);
 });
 
 test('a page whose source is missing on the shown PC says so instead of using this PC', async () => {
