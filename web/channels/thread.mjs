@@ -422,6 +422,12 @@ export function createThread(host) {
   composer.bindDropZone(root);
   wireAttachmentZoom(log, host);
   const deck = createDeck({ view, body, feed: feedRoot, thread: root, top, resizeLabel: () => t('channels:thread.width'), subscribe: onLanguageChange });
+  // 一覧に戻るときは見出しを再利用する。ページ自体を破棄するときだけ購読を外す。
+  addEventListener('pagehide', event => {
+    if (event.persisted) return;
+    deck.dispose();
+    head.unmount();
+  });
   const calls = host.conversationCalls;
   const callRoom = () => conversationRoom(S.channel, S.threadId, S.posts[0]);
   calls?.subscribe(() => { if (S.ready && S.threadId && !root.hidden) { paintHead(); paintAll(); } });

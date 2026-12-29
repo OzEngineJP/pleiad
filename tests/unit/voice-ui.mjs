@@ -1,4 +1,5 @@
 import { bootDesktop } from '../lib/desktop-boot.mjs';
+import { settleReactViews } from '../lib/react-views.mjs';
 import { parse } from 'yaml';
 import { xml, plist } from '../lib/platform-xml.mjs';
 import { VAD_THRESHOLD as hostThreshold } from '../../core/voice/pcm.mjs';
@@ -620,7 +621,7 @@ async function testCallScreen(t) {
   const globals = {
     window, document, location, MutationObserver, AudioContext: class {}, AudioWorkletNode: class {},
     addEventListener: window.addEventListener.bind(window), removeEventListener: window.removeEventListener.bind(window),
-    navigator: { mediaDevices: { getUserMedia() {} }, serviceWorker: new window.EventTarget() },
+    navigator: { userAgent: window.navigator.userAgent, mediaDevices: { getUserMedia() {} }, serviceWorker: new window.EventTarget() },
     requestAnimationFrame: fn => frames.push(fn), cancelAnimationFrame() {}, matchMedia: () => ({ matches: reduced }),
   };
   const restore = keepProps(globalThis, Object.keys(globals));
@@ -754,7 +755,7 @@ async function testCallScreen(t) {
     }
   } finally {
     slot?.destroy();
-    await new Promise(resolve => setImmediate(resolve));
+    await settleReactViews();
     window.close();
     restore();
   }

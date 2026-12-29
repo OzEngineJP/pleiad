@@ -1,6 +1,6 @@
 // 設定 › バージョンと更新 › リリースノート（web/release-notes.mjs）: 節の組み立て・畳み・ページング・本文の入れ方・作り直しの保ち方（DOM の代役）
 import { createElement } from 'react';
-import { createRoot } from 'react-dom/client';
+import { createRoot } from '../lib/react-views.mjs';
 import { flushSync } from 'react-dom';
 import { makeEnv } from '../lib/window-env.mjs';
 import { loadReactView } from '../lib/load-react-view.mjs';
@@ -222,7 +222,6 @@ export default async function (t) {
     for (const root of roots) flushSync(() => root.unmount());
     env.window.HTMLElement.prototype.focus = focusOrig;
     env.window.HTMLElement.prototype.scrollIntoView = scrollOrig;
-    await new Promise(resolve => setImmediate(resolve));
-    env.restore();
+    await env.restore();
   }
 }

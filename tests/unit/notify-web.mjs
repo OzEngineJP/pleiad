@@ -3,7 +3,7 @@
 import { createRequire } from 'node:module';
 import { EventEmitter } from 'node:events';
 import { flushSync } from 'react-dom';
-import { createRoot } from 'react-dom/client';
+import { createRoot } from '../lib/react-views.mjs';
 import { makeEnv } from '../lib/window-env.mjs';
 import { loadReactView } from '../lib/load-react-view.mjs';
 import { createCompletionNotifications, createClientCompletionNotifications, desktopFront } from '../../web/notifications.mjs';
@@ -452,7 +452,7 @@ export default async function (t) {
     } finally {
       mounted?.presenceReporter.stop(); mounted?.channelPresence.stop();
       if (previousAdd) Object.defineProperty(globalThis, 'addEventListener', previousAdd); else delete globalThis.addEventListener;
-      env.restore();
+      await env.restore();
     }
   }
   const failing = createPresenceReporter({ send: () => Promise.reject(new Error('not connected')), current: () => 's1', visible: () => true, now: () => clock });
@@ -475,6 +475,7 @@ export default async function (t) {
   const opened = [];
   const { createMobileNotifyBand } = await loadReactView(new URL('../../web/ui/conversation-support/MobileNotifyBand.tsx', import.meta.url));
   const env = makeEnv();
+  let bandRoot;
   try {
     const bandEl = env.side;
     bandEl.hidden = true;
@@ -487,7 +488,7 @@ export default async function (t) {
       location: { href: 'http://127.0.0.1:41000/?token=abc&open=sess-9' },
       history: { replaceState: (_s, _t, url) => { shellHost.location.href = 'http://127.0.0.1:41000' + url; } },
     };
-    const mobile = setupMobileNotify({ host: shellHost, present: createMobileNotifyBand(bandEl, createRoot), openSession: id => opened.push(id) });
+    const mobile = setupMobileNotify({ host: shellHost, present: createMobileNotifyBand(bandEl, host => (bandRoot = createRoot(host))), openSession: id => opened.push(id) });
     await mobile.completed(true);
     t.ok('帯: 履歴の再生（リプレイ）の完了では出さない', bandEl.hidden === true);
     await mobile.completed(false);
@@ -514,8 +515,8 @@ export default async function (t) {
     await plain.completed(false);
     t.ok('スマホのアプリでなければ何もしない', plain.available === false && plain.takeOpenRequest() === null);
   } finally {
-    await new Promise(resolve => setImmediate(resolve));
-    env.restore();
+    bandRoot?.unmount();
+    await env.restore();
   }
   void EventEmitter;
 }

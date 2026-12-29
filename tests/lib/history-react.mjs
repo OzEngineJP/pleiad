@@ -1,13 +1,10 @@
 import { build } from 'esbuild';
 import { JSDOM } from 'jsdom';
-import { createRoot } from 'react-dom/client';
-import { createRequire } from 'node:module';
+import { createRoot, settleReactViews } from './react-views.mjs';
 export { flushSync } from 'react-dom';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { renderToolCall as createToolRow } from '../../web/render.mjs';
 
-// react-dom が使うものと同じキューを参照する（依存が入れ子でも別の scheduler を使わない）。
-const scheduler = createRequire(import.meta.resolve('react-dom/client'))('scheduler');
 let presentation;
 let current;
 
@@ -54,11 +51,7 @@ export function withReactHistory(run) {
     } finally {
       current = undefined;
       bodies.dispose();
-      // HistoryBodies.release は取り外した行のアンマウントを setTimeout に積む。
-      await new Promise(resolve => setTimeout(resolve, 0));
-      // アンマウント後の React の処理も window.event を読む。同じ優先度でその後ろに並び、
-      // 負荷で処理が次のイベントループに持ち越されても、先に window を消さない。
-      await new Promise(resolve => scheduler.unstable_scheduleCallback(scheduler.unstable_NormalPriority, () => resolve()));
+      await settleReactViews();
       dom.window.close();
       for (const [name, descriptor] of saved) {
         if (descriptor) Object.defineProperty(globalThis, name, descriptor);

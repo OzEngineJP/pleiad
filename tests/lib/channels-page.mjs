@@ -1,3 +1,4 @@
+import { settleReactViews } from './react-views.mjs';
 import { JSDOM } from 'jsdom';
 import { fileURLToPath } from 'node:url';
 import { rememberComposerTemplate } from '../../web/composer/composer.mjs';
@@ -33,6 +34,8 @@ export async function withPage(run) {
     rememberComposerTemplate(document.getElementById('composer'));
     await run(ui);
   } finally {
+    window.dispatchEvent(new window.PageTransitionEvent('pagehide'));
+    await settleReactViews();
     setOwnHostSource(() => previousOwn ?? '');
     window.close();
     for (const [key, desc] of previous) {
@@ -90,7 +93,6 @@ export async function withChannel(run, { thread = {}, derived = [], channel = {}
       // 見出しを外した後の一覧更新で、ルーティンの時刻表示の購読を解除する。
       getRoutineStore(host).drop('removed');
       for (const { view } of composers) view.destroy();
-      await new Promise(resolve => setImmediate(resolve));
     }
   });
 }
