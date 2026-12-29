@@ -2,6 +2,7 @@
 // existing backends: { uuid, role, text, thinking?, toolCalls? }.
 import crypto from 'node:crypto';
 import { MAX_RESULT_CHARS, cutText } from './shared.mjs';
+import { beforeCut } from '../../web/before-cut.mjs';
 import { normalizeLegacyToolName } from '../legacy-names.mjs';
 import { computerResult, computerFailed, acpComputerText } from './computer-delivery.mjs';
 
@@ -12,6 +13,7 @@ export const MAX_DEVIN_TOOL_CHARS = 16 * 1024;
 function compactToolValue(value) {
   let remaining = MAX_DEVIN_TOOL_CHARS, nodes = 256, truncated = false;
   function text(value) {
+    if (value.length > remaining) value = beforeCut(value);   // 切れ目にまたがる秘密の値の前半を残さない
     const kept = Buffer.from(value.slice(0, remaining), 'utf8').toString('utf8');
     remaining -= kept.length;
     if (kept.length === value.length) return kept;
@@ -25,7 +27,7 @@ function compactToolValue(value) {
     let source = value;
     if (typeof value.oldText === 'string' && typeof value.newText === 'string'
       && value.oldText.length + value.newText.length > MAX_DEVIN_TOOL_CHARS) {
-      const before = value.oldText, after = value.newText;
+      const before = beforeCut(value.oldText), after = beforeCut(value.newText);
       let prefix = 0, suffix = 0;
       while (prefix < Math.min(before.length, after.length) && before[prefix] === after[prefix]) prefix++;
       while (suffix < Math.min(before.length, after.length) - prefix
@@ -36,7 +38,7 @@ function compactToolValue(value) {
         return `${start ? '…' : ''}${str.slice(start, stop)}${stop < str.length ? '…' : ''}`;
       };
       source = { ...value, oldText: excerpt(before), newText: excerpt(after), truncated: true,
-        oldLength: before.length, newLength: after.length };
+        oldLength: value.oldText.length, newLength: value.newText.length };
       truncated = true;
     }
     const out = Array.isArray(source) ? [] : {};
