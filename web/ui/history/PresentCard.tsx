@@ -193,7 +193,7 @@ function VisualizationTools({ event, open, panel, label, copy, comment }: { even
         click.stopPropagation();
         copy();
       }}><Icon html={copyIcon} /></Button>
-    {path && visualizationOsAllowed() && <Button className="btn btn-icon visualize-external" title={t('browser.openExternal')}
+    {path && visualizationOsAllowed(presentSession(event)) && <Button className="btn btn-icon visualize-external" title={t('browser.openExternal')}
       aria-label={t('browser.openExternal')} onClick={click => {
         click.stopPropagation();
         emit(click.currentTarget, 'pleiad-visualize-external', { path });
@@ -264,7 +264,7 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
   // 500 MB を超えた可視化は保存していない（束も無い）。枠を出さず［保存］だけにする
   const visualization = kind === 'visualization' && !event.error && !event.truncated && !file?.tooLarge;
   // 原本を持つ可視化で、隔離の origin が束を URL で配れるもの: 本文は取らず、枠が URL で読む（本文は「一度だけ読み込む」の印を作れないときだけ取る）
-  const direct = visualization && file !== null && isolatedVisualizationUrl(event.bundle) !== null;
+  const direct = visualization && file !== null && isolatedVisualizationUrl(event.bundle, { hostId: event.mediaHost }) !== null;
   // 文字として描けない原本だけを持つ提示（ホストの PDF・圧縮などの添付）: 以前の記録（本文を外した印）と同じく「省略」の札にする
   const unreadable = file !== null && (kind === 'file' || kind === 'text' || kind === 'html') && event.content === undefined && !contentUrl;
   // 可視化は大きくても今までどおり枠で描く（押して開く対象ではないので、ボタンだけの行にしない）
@@ -295,7 +295,7 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
   const askChatPreview = useCallback((target: EventTarget, tool?: 'comment') => {
     const emit = (detail: object) => target.dispatchEvent(new CustomEvent('pleiad-chat-preview', { bubbles: true, detail: { ...(tool ? { tool } : {}), caption: file?.name ?? event.caption ?? event.path?.split(/[\\/]/).at(-1), what: chatWhat, ...detail } }));
     if (chatWhat === 'image') return emit({ image: picture.current });
-    if (chatWhat === 'visual') return emit({ content: contentUrl ? loadContent : event.content ?? '', bundle: event.bundle });
+    if (chatWhat === 'visual') return emit({ content: contentUrl ? loadContent : event.content ?? '', bundle: event.bundle, hostId: event.mediaHost });
     const show = (text: string) => emit({ text });
     if (contentUrl) void loadContent().then(show, () => {});
     else show(event.content ?? '');
@@ -438,8 +438,8 @@ export function PresentContents({ event, card }: { event: PresentEvent; card: HT
           loading="lazy" style={{ height }} srcDoc={withCsp(content)} />} />
           : kind === 'visualization' ? event.error ? <div className="present-note">{event.error}</div> : <>
             {direct
-              ? <WhenNear>{() => <VisualizationFrame frameRef={frameRef} content={loadContent} title={event.caption} conversation bundle={event.bundle} />}</WhenNear>
-              : <DeferredContent key={contentUrl} url={contentUrl} content={event.content} scope={scope} render={content => <VisualizationFrame frameRef={frameRef} content={content} title={event.caption} conversation bundle={event.bundle} />} />}
+              ? <WhenNear>{() => <VisualizationFrame frameRef={frameRef} content={loadContent} title={event.caption} conversation bundle={event.bundle} hostId={event.mediaHost} />}</WhenNear>
+              : <DeferredContent key={contentUrl} url={contentUrl} content={event.content} scope={scope} render={content => <VisualizationFrame frameRef={frameRef} content={content} title={event.caption} conversation bundle={event.bundle} hostId={event.mediaHost} />} />}
             {notice && <p className="present-note">{notice}</p>}
           </> : <DeferredContent key={contentUrl} url={contentUrl} content={event.content} scope={scope} render={content => <div style={{ display: 'contents' }}
             ref={node => { if (node) mountRenderedMarkdown(node, codeBlock(content, langFromPath(event.path))); }} />} />;

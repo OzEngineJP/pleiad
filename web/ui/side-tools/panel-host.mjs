@@ -9,7 +9,11 @@ export function panelHostKey(hostId, sessionId) {
   return isHostId(hostId) ? placeKey(hostId, sessionId) : null;
 }
 
+/**
+ * pages: 右パネルに埋め込めるか。window: プレビューの窓（OS の窓）で開けるか（無ければ pages と同じ）。
+ * ほかのホストのページは、右パネルの枠では読めない（プロキシが断る）が、窓には main がそのホストの行き先で開ける（desktop/host-pages.cjs）
+ */
 export function pageCapsForHost(caps, hostId) {
   if (!caps || isOwnHost(hostId)) return caps;
-  return typeof caps === 'object' ? { ...caps, pages: false } : { pages: false };
+  return typeof caps === 'object' ? { ...caps, pages: false, window: Boolean(caps.pages) } : { pages: false, window: false };
 }

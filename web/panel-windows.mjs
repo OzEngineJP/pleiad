@@ -6,6 +6,7 @@ import { desktopBridge, remoteBridge } from './shell-bridge.mjs';
 import { attachTabDrag } from './tab-drag.mjs';
 import { pageRequestOf } from './page-request.mjs';
 import { browserButton } from './tab-strip.mjs';
+import { isHostId } from './host-ref.mjs';
 
 export const PREVIEW_CHANNEL = 'pleiad.preview';
 const POPUP_SIZE = { width: 880, height: 760 };
@@ -73,31 +74,43 @@ const windowSessionIds = (bridge, ids) => {
  * 窓の中のページの頼み（pageOpen など）は主の画面の接続から届く。主の画面が別の会話へ移っても、窓のタブの会話は
  * この接続が見ている会話に数えてもらう（core/browser-unify-ws.mjs の関所。宣言しないと「この会話からは開けませんでした」）。
  * 一覧は main（desktop/preview-windows.cjs）が持ち、変わるたびに知らせる。つなぎ直した接続は枠を持たないので reconnected で送り直す。
- * 宛先は手元のホスト（窓に入るページは手元のホストのものだけ。web/preview-tab-rule.mjs の frameUrlAllowed）
+ * 一覧の文字は手元のホストの会話、{ hostId, sessionId } は主の画面から開いた別ホストのページの会話。ホストごとに分けて、そのホストの接続へ宣言する
  * @param {object} o
  * @param {any} o.bridge  橋の previewWindows（sessions・onSessions の無い橋では何もしない）
- * @param {(sessionIds: string[]) => Promise<unknown>} o.declare  一覧ごと宣言する（空で外す）
+ * @param {(sessionIds: string[], hostId: string | null) => Promise<unknown>} o.declare  ホストごとに一覧ごと宣言する（空で外す。hostId が null なら手元）
  */
 export function createWindowSessionWatch({ bridge, declare }) {
   if (typeof bridge?.sessions !== 'function' || typeof bridge?.onSessions !== 'function') return { reconnected() {}, dispose() {} };
   const NONE = '[]';   // つないだばかりの接続の枠（空）
-  let ids = [], sent = NONE, disposed = false;
+  let ids = [], hostRows = [], disposed = false;
+  const sent = new Map([[null, NONE]]);   // ホスト（手元は null）-> 最後に宣言した一覧
+  const sendTo = (hostId, list) => {
+    const key = JSON.stringify(list);
+    if (disposed || key === (sent.has(hostId) ? sent.get(hostId) : NONE)) return;
+    sent.set(hostId, key);
+    new Promise(resolve => resolve(declare([...list], hostId))).catch(() => { if (sent.get(hostId) === key) sent.set(hostId, null); });   // 届かなければ、次の知らせで送り直す
+  };
   const send = () => {
-    const merged = windowSessionIds(bridge, ids);
-    const key = JSON.stringify(merged);
-    if (disposed || key === sent) return;
-    sent = key;
-    new Promise(resolve => resolve(declare([...merged]))).catch(() => { if (sent === key) sent = null; });   // 届かなければ、次の知らせで送り直す
+    sendTo(null, windowSessionIds(bridge, ids));
+    for (const hostId of new Set([...sent.keys(), ...hostRows.map(row => row.hostId)])) {
+      if (hostId) sendTo(hostId, hostRows.filter(row => row.hostId === hostId).map(row => row.sessionId));
+    }
   };
   let watches = windowSessionWatches.get(bridge);
   if (!watches) windowSessionWatches.set(bridge, watches = new Set());
   watches.add(send);
-  const receive = list => { ids = Array.isArray(list) ? list.filter(id => typeof id === 'string' && id) : []; send(); };
+  const receive = list => {
+    const rows = Array.isArray(list) ? list : [];
+    ids = rows.filter(id => typeof id === 'string' && id);
+    hostRows = rows.filter(row => isHostId(row?.hostId) && typeof row.sessionId === 'string' && row.sessionId);
+    send();
+  };
   const off = bridge.onSessions(receive);
   const load = () => Promise.resolve(bridge.sessions()).then(receive, () => {});
   void load();
   return {
-    reconnected() { sent = NONE; void load(); },
+    /** つなぎ直した接続（手元は null）は枠を持たないので送り直す */
+    reconnected(hostId = null) { sent.set(hostId, NONE); void load(); },
     dispose() {
       disposed = true; off?.();
       const registered = windowSessionWatches.get(bridge);
@@ -114,7 +127,7 @@ const isVideo = tab => !tab?.local || tab.mode === 'chrome';
  * 窓へ渡す形。端末内のページ（iframe で映せるもの）と、PC 版（chrome: true）では映像のタブ（kind: 'chrome'。会話の AI のブラウザーを窓で映す）。
  * ブラウザー版の popup はサーバーにつながっていないので、映像のタブは持ち出せない
  */
-export function windowTab(tab, label, { chrome = false, sessionId = null } = {}) {
+export function windowTab(tab, label, { chrome = false, sessionId = null, hostOf = () => null, origin = globalThis.location?.origin } = {}) {
   if (!tab) return null;
   if (isVideo(tab)) {
     const target = tab.chromeId ?? tab.targetId, session = tab.sessionId ?? sessionId;
@@ -123,6 +136,13 @@ export function windowTab(tab, label, { chrome = false, sessionId = null } = {})
   }
   // Chrome のタブとつないだ端末内のページ（ページで表示中）は、閉じると Chrome のタブも閉じるので持ち出さない（前と同じ）
   if (tab.chromeId || typeof tab.url !== 'string' || !tab.url) return null;
+  const hostId = hostOf(tab.sessionId ?? sessionId);
+  if (hostId) {
+    // 別ホストの会話のページ: ファイルのページは行き先を含まないパスだけを渡し、main がそのホストの接続の記録から行き先を付ける
+    // （desktop/preview-windows-logic.cjs の hostTab）。隔離のページ（HTML・可視化）は、そのホストの応答の URL のまま渡して main が確かめる
+    const url = new URL(tab.url);
+    return { url: url.origin === origin ? url.pathname + url.search + url.hash : tab.url, title: label(tab) || '', sessionId: tab.sessionId ?? null, hostId };
+  }
   return { url: tab.url, title: label(tab) || '', sessionId: tab.sessionId ?? null };
 }
 
@@ -169,7 +189,7 @@ export function createWindowPage({ pageRequest, notify = () => {} }) {
     };
     const reply = (ok, value) => { if (request.requestId) respond({ kind: 'reply', tabId: message.tabId, requestId: request.requestId, ok,
       ...(ok ? { result: value ?? null } : { error: String(value?.message ?? value ?? 'unavailable').slice(0, 200) }) }); };
-    try { reply(true, await pageRequest(request, { sessionId: message.sessionId, targetId: message.tabId, menu,
+    try { reply(true, await pageRequest(request, { sessionId: message.sessionId, ...(message.hostId ? { hostId: message.hostId } : {}), targetId: message.tabId, menu,
       menuError: text => respond({ kind: 'menu-error', text }) })); }
     catch (error) { reply(false, error); }
   };
@@ -187,9 +207,10 @@ export function createWindowPage({ pageRequest, notify = () => {} }) {
  * @param {() => string | null} [o.session]  帯が映している会話（映像のタブの行は会話を持たない）
  * @param {(text: string) => void} o.notify
  * @param {() => boolean} [o.phone]
+ * @param {(sessionId: string | null) => string | null} [o.hostOf]  会話が別ホストのものなら、そのホスト（自分のホストは null）
  * @param {() => number[]} [o.framePorts]  隔離のリスナーのポート（窓の iframe に入れてよい localhost のポート。主のポートのほかはこれだけ）
  */
-export function createPanelWindows({ strip, tabs, current, label, release, receive, notify, session = () => null, pageRequest = null, phone = () => false, framePorts = () => [], host = globalThis }) {
+export function createPanelWindows({ strip, tabs, current, label, release, receive, notify, session = () => null, pageRequest = null, phone = () => false, framePorts = () => [], hostOf = () => null, host = globalThis }) {
   const shell = desktopBridge(host);
   const remote = Boolean(remoteBridge(host));
   const bridge = shell?.previewWindows ?? null;
@@ -197,7 +218,7 @@ export function createPanelWindows({ strip, tabs, current, label, release, recei
   const blocked = remote && !bridge;
   // 映像のタブは、この画面が映像を窓へ中継できる PC 版（橋に chromeSend がある）だけ窓へ出せる。
   // つなぎ先の画面も、PC 版が中継の口を渡していれば出せる（web/chrome-window-relay.mjs。映像はこの画面の接続から main を通って窓へ）
-  const shape = tab => windowTab(tab, label, { chrome: Boolean(bridge?.chromeSend), sessionId: session() });
+  const shape = tab => windowTab(tab, label, { chrome: Boolean(bridge?.chromeSend), sessionId: session(), hostOf, origin: host.location?.origin });
   const channel = typeof BroadcastChannel === 'function' && !bridge ? new BroadcastChannel(PREVIEW_CHANNEL) : null;
   const popups = new Set();   // 開いたブラウザー版の popup（ページの頼みを受ける相手）
 
@@ -245,10 +266,10 @@ export function createPanelWindows({ strip, tabs, current, label, release, recei
   const openCurrent = () => { const tab = current(); return tab ? openTabs([tab]) : Promise.resolve(false); };
 
   // ---- 窓から戻ってくる（右パネルに入れる） ----
-  const offReceive = bridge?.onReceive?.(({ url, title, sessionId, kind }) => {
-    const releaseHold = kind === 'chrome' ? null : holdWindowSession(bridge, sessionId);
+  const offReceive = bridge?.onReceive?.(({ url, title, sessionId, kind, hostId }) => {
+    const releaseHold = kind === 'chrome' || hostId ? null : holdWindowSession(bridge, sessionId);
     let result;
-    try { result = receive(url, title ?? '', sessionId ?? null, kind === 'chrome' ? 'chrome' : null); }
+    try { result = receive(url, title ?? '', sessionId ?? null, kind === 'chrome' ? 'chrome' : null, ...(hostId ? [hostId] : [])); }
     catch (error) { releaseHold?.(); throw error; }
     void Promise.resolve(result).finally(() => releaseHold?.());
   });
@@ -260,6 +281,7 @@ export function createPanelWindows({ strip, tabs, current, label, release, recei
   // 窓のタブを落としたが、この右パネルでは受けなかった（落としても何も起きない、を作らない）。foreign: ほかの画面で開いたタブ
   const offNotice = bridge?.onNotice?.(notice => {
     if (notice?.reason === 'foreign') notify(t('tabs:address.dropForeign'));
+    if (notice?.reason === 'host-page') notify(t('tabs:strip.remotePagesUnavailable'));
   });
 
   // ---- タブの帯の位置を main に知らせる（ほかの窓から drag してきたタブの落とし先） ----

@@ -151,7 +151,7 @@ function ViewerBody({ event, active, source, onReady }: { event: PresentEvent; a
   let body: ReactNode;
   if (kind === 'visualization') {
     body = text !== undefined || event.content !== undefined
-      ? <VisualizationFrame content={text ?? event.content ?? ''} title={event.caption} conversation bundle={event.bundle} />
+      ? <VisualizationFrame content={text ?? event.content ?? ''} title={event.caption} conversation bundle={event.bundle} hostId={event.mediaHost} />
       : <div className="present-viewer-state">{t('timeline.present.truncated')}</div>;
   } else if (kind === 'image') {
     const src = original.imageSrc?.startsWith('data:') || original.imageSrc?.startsWith('blob:') ? original.imageSrc : hosted.src;

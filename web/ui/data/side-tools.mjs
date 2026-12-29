@@ -43,7 +43,8 @@ export function createSideToolOperations({ request, deviceOperating }) {
   return {
     browser, files,
     git: (command, args) => request(command, args, { timeoutMs: 30_000 }),
-    visualizationToken: async (origins) => (await request('vizOnce', { origins }))?.token ?? null,
+    // hostId: ほかのホストの記録の印は、束を配るそのホストに作らせる
+    visualizationToken: async (origins, hostId = null) => (await request('vizOnce', { origins, ...(hostId ? { hostId } : {}) }))?.token ?? null,
     context: {
       load: call('sessionContext'),
       backends: call('backends'),
@@ -78,10 +79,16 @@ export function createSideToolOperations({ request, deviceOperating }) {
 
 /** Dispatch requests after the browser layer has verified their source and origin. */
 export function createPageRequestHandler({
-  operations, currentSession, currentRevision = () => 0, knownSession, fileMenu, openVisualization, useFile, useText, jump, worktrees, mermaid,
+  operations, currentSession, currentRevision = () => 0, knownSession: known, hostOfSession = () => null, fileMenu, openVisualization, useFile, useText, jump, worktrees, mermaid,
 }) {
-  return async (request, { sessionId, menu, menuError } = {}) => {
+  const hostOf = id => { try { return hostOfSession(id) ?? null; } catch { return null; } };
+  /** hostId: 窓で開いた別ホストのページの頼みに main が付ける、そのページのホスト（desktop/preview-windows.cjs） */
+  return async (request, { sessionId, hostId = null, menu, menuError } = {}) => {
     if (!request || typeof sessionId !== 'string' || !sessionId) return false;
+    // 会話の印だけで手元の会話として扱わない。ページのホストと、この画面が知っている会話のホストが違えば断る
+    if (hostId && hostOf(sessionId) !== hostId) throw new Error('unavailable');
+    // ページが指せるほかの会話も、同じホストのものだけ（別ホストのページから手元の会話へ送らせない）
+    const knownSession = id => known(id) && hostOf(id) === hostOf(sessionId);
     const revision = currentRevision();
     const here = () => currentSession() === sessionId && currentRevision() === revision;
     const path = typeof request.path === 'string' && request.path ? request.path : null;

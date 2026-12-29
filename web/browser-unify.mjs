@@ -663,7 +663,8 @@ export function createBrowserUnify(deps = {}) {
   // [窓で開く]（頭の右端）・タブを外へ drag して窓にする・窓から「右パネルに入れる」で戻ってくる（web/panel-windows.mjs）
   const panelWindows = createPanelWindows({
     strip:strip.root, tabs, current, label:tabLabel, notify, phone, session,
-    framePorts:() => Number.isInteger(isolatedPort) ? [isolatedPort] : [],   // 窓の iframe に入れてよい隔離のリスナーのポート
+    framePorts:() => { const port = deps.ownIsolatedPort ? deps.ownIsolatedPort() : isolatedPort; return Number.isInteger(port) ? [port] : []; },   // 窓の iframe に入れてよい隔離のリスナーのポート（手元のホストのもの）
+    hostOf:id => deps.otherHostOf?.(id) ?? null,
     pageRequest:deps.onPageRequest ? (request, scope) => deps.onPageRequest(request, scope) : null,   // 窓の中のページの頼み（右パネルの iframe と同じ処理へ）
     release:async tab => {
       // AI のブラウザーのタブ: 会話の Chrome のタブは閉じず、映像を窓へ移す（右パネルの列から外れる）
@@ -674,7 +675,9 @@ export function createBrowserUnify(deps = {}) {
       await navigate('close', { targetId:tab.targetId, sessionId:owner });
       if (only && owner === session()) chrome()?.close();   // 最後の 1 枚が窓へ出たら、空のパネルは残さない
     },
-    receive:async (url, title, sessionId, kind = null) => {
+    receive:async (url, title, sessionId, kind = null, hostId = null) => {
+      // 別ホストのページは右パネルに埋め込めないので、ファイルの簡易表示で出す
+      if (hostId) { const path = new URL(url, location.href).searchParams.get('path'); if (path) deps.receiveHostFile?.({ path, sessionId, hostId }); return; }
       if (kind === 'chrome') { if (sessionId) relay?.release(sessionId); return; }   // AI のブラウザーのタブが戻ってきた（右パネルで開き直す）
       const owner = typeof sessionId === 'string' && sessionId ? sessionId : session();
       const openForOwner = () => Boolean(owner && owner !== session() && commentScopeOf(owner));
