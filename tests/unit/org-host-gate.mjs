@@ -265,6 +265,9 @@ async function personalCloudChannelCreate(t) {
     PLEIAD_CLOUD_HOST_ID: 'cloud-personal', PLEIAD_CLOUD_GENERATION: '1', PLEIAD_CLOUD_RUNTIME_TOKEN: 'r'.repeat(43), PLEIAD_CLOUD_UID: 'user-admin' } });
   const client = await open({ port: server.port, token: server.token, headers: { [BROWSER_SCOPE_HEADER]: await fs.readFile(handle, 'utf8') } });
   try {
+    const mine = await client.cmd('newSession', { backend: 'pleiad-agent', workspaceId: null });
+    const mismatch = await client.cmd('newSession', { backend: 'pleiad-agent', workspaceId: PERSONAL }).catch(error => error);
+    t.ok('ブラウザー版の個人は null で作成でき、個人の識別子を直接渡すと断る', mine.sessionId && mismatch.code === 'WORKSPACE_MISMATCH');
     const created = await client.cmd('invoke', { op: 'channels.create', args: { name: 'personal-cloud' } });
     t.ok('個人クラウドでは組織の people を付けずにチャンネルを作れる',
       created?.createdBy === 'user-admin' && !created?.people, JSON.stringify(created));
@@ -280,7 +283,9 @@ async function remoteNewSession(t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-org-host-new-'));
   await fs.writeFile(path.join(dir, 'plus-workspace.json'),
     JSON.stringify({ version: 1, uid: PLUS_ACCOUNT.uid, tenantId: TEAM, kind: 'organization' }) + '\n', 'utf8');
-  const server = await startPlusHost({ env: ENV, dataDir: dir });
+  const server = await startPlusHost({ env: ENV, dataDir: dir, plusOptions: { tenants: [
+    { id: PERSONAL, own: true, kind: 'personal' }, { id: TEAM, own: false, kind: 'organization' },
+  ] } });
   const local = await open({ port: server.port, token: server.token });
   // 中継越しの端末の画面（接続口 core/remote/forward.mjs と同じ印）
   const remote = await open({ port: server.port, token: server.token, headers: { 'x-forwarded-for': 'pleiad-remote' } });
@@ -290,7 +295,23 @@ async function remoteNewSession(t) {
     const fromPhone = (await remote.cmd('newSession', { backend: 'fake', cwd: dir })).sessionId;
     const fromPhoneWithId = (await remote.cmd('newSession', { backend: 'fake', cwd: dir, requestId: 'phone-request-0001' })).sessionId;
     const personal = (await remote.cmd('newSession', { backend: 'fake', cwd: dir, workspaceId: null })).sessionId;
+    const earlier = (await local.cmd('newSession', { backend: 'fake', cwd: dir, workspaceId: null, requestId: 'before-switch' })).sessionId;
+    await local.runTurn({ sessionId: earlier, prompt: 'before-switch', cwd: dir, backend: 'fake', mode: 'bypass' }, { ms: 30_000 });
+    const history = await local.cmd('loadSession', { sessionId: earlier });
+    t.ok('切り替え前の個人の会話に本文が一度だけ届く', history.messages.filter(m => m.role === 'user' && m.text === 'before-switch').length === 1);
+    server.plus.state.down = true;
+    const offline = await local.cmd('newSession', { backend: 'fake', cwd: dir, workspaceId: null }).catch(error => error);
+    server.plus.state.down = false;
+    const other = await local.cmd('newSession', { backend: 'fake', cwd: dir, workspaceId: randomUUID() }).catch(error => error);
+    const refused = other.sessionId && await local.cmd('sendMessage', {
+      sessionId: other.sessionId, messageId: randomUUID(), prompt: 'unshared',
+    }).catch(error => error);
     const rows = await listed();
+    t.ok('PC で組織へ切り替えた後も個人宛ての作成要求は組織に入らない', earlier && !rows.includes(earlier));
+    t.ok('組織を選んだまま Plus が読めない PC でも個人宛てに作れる', offline.sessionId && !rows.includes(offline.sessionId));
+    t.ok('共有していない組織の会話は作成後の送信で断る', refused?.code === 'HOST_NOT_IN_WORKSPACE', refused?.code);
+    const unsent = (await local.cmd('listSessions')).find(row => row.id === fromPhoneWithId);
+    t.ok('未送信の行は作成要求の識別子を返す', unsent?.unsent && unsent.creationRequestId === 'phone-request-0001');
     t.ok('デスクトップで組織を選んでいれば、画面の新しい会話はその組織の一覧に出る', rows.includes(fromDesk), JSON.stringify(rows));
     t.ok('中継越しの端末が workspaceId を渡さずに作った会話も、選んでいる組織に入る（個人にしない）',
       rows.includes(fromPhone) && rows.includes(fromPhoneWithId), JSON.stringify({ rows, fromPhone, fromPhoneWithId }));

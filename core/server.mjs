@@ -16914,10 +16914,9 @@ wss.on("connection", (ws, req) => {
         // Allocate the host identity before the native engine has a first turn.
         case "newSession": {
           const { includeSession, requestId, workspaceId, ...request } = args ?? {};
-          // ブラウザー版はその窓の所、workspaceId を渡した端末はその所に作る。渡さない接続（画面・中継越しの端末の今の版）は
-          // 前と同じく関所の値（opts.workspaceId）か、無ければデスクトップで選んでいる所（個人にはしない）
-          const claimed = local ? undefined : workspaceId;
-          const target = browserScope || claimed !== undefined ? resolveStatusWorkspace({ scope: browserScope, claimed, local }) : null;
+          // ブラウザー版は窓の所属と照合する。持ち主の接続は指定した宛先、未指定なら接続の選択に従う。
+          // 組織にホストを共有しているかは送信時に確かめる。
+          const target = browserScope || workspaceId !== undefined ? resolveStatusWorkspace({ scope: browserScope, claimed: workspaceId, local }) : null;
           if (target && !target.ok) return reply(false, target.code, target.code);
           if (requestId != null && (typeof requestId !== 'string' || !/^[a-zA-Z0-9-]{8,80}$/.test(requestId))) {
             return reply(false, t('queue.idConflict'));

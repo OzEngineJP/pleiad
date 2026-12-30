@@ -15,6 +15,7 @@ function setup({ sendFails = false, waitForAcceptance = async () => {} } = {}) {
   const outbox = new Map();   // 会話 -> 送信待ち（sendMessage で入る）
   let n = 0;
   const sender = createSender({
+    destination: () => ({ workspaceId: 'team' }),
     t: (k) => `[${k}]`,
     cmd: async (command, args) => {
       calls.push([command, args]);
@@ -38,6 +39,28 @@ function setup({ sendFails = false, waitForAcceptance = async () => {} } = {}) {
 const base = { agentLang: 'ja', attachedKey, attachmentLine, inDoc: new Set(), ordered: [] };
 
 export default async function (t) {
+  {
+    const calls = [];
+    let here = 'team';
+    const sender = createSender({
+      t: k => k, receipts: new Map(), saveReceipts() {}, destination: () => ({ workspaceId: here }),
+      accept: async request => calls.push(request.sessionId),
+    });
+    for (const workspaceId of ['other', 'unknown', undefined]) {
+      const result = await sender.sendCaptured('other', { sessionId: null, workspaceId, messageId: 'first', prompt: 'private' },
+        async () => { calls.push('create'); return 'new'; }).catch(error => error);
+      t.ok('画面を通さず再送しても、別の所・印なしなら作成前に断る ' + workspaceId, result.message === 'chat.send.destinationChanged' && !calls.length);
+    }
+    const wrongHost = await sender.sendCaptured('team', { workspaceId: here, hostId: 'elsewhere', messageId: 'second' },
+      async () => { calls.push('create'); return 'new'; }).catch(error => error);
+    t.ok('同じワークスペースでもホストが異なれば送らない', wrongHost.message === 'chat.send.destinationChanged' && !calls.length);
+    const wrongRow = await sender.sendCaptured('unknown', { workspaceId: 'unknown', messageId: 'first', creationRequest: { requestId: 'lost' } },
+      async () => { calls.push('create'); }, undefined, 'unrelated').catch(error => error);
+    t.ok('所属不明の文を作成要求の一致しない会話へ直接再送できない', wrongRow.message === 'chat.send.destinationChanged' && !calls.length);
+    const switched = await sender.sendCaptured('team', { workspaceId: here, messageId: 'second' },
+      async () => { here = 'other'; return 'created'; }).catch(error => error);
+    t.ok('会話を作る間に切り替わっても作った会話へ一度だけ送る', switched.sessionId === 'created' && calls.join() === 'created');
+  }
   {
     const models = [];
     let model = 'first';

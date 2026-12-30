@@ -1,4 +1,5 @@
 import { shortPath } from './worktree-ui.mjs';
+import { writeClipboard } from './code-copy.mjs';
 import { t } from './i18n.mjs';
 import { whenText } from './schedule-times.mjs';
 import { setShownOnChange } from './ui/shown-state.mjs';
@@ -40,7 +41,8 @@ export function createChatOutbox(ports, renderOutbox) {
     }
     const local = ports.unsentLocal.get(receipt.messageId) ?? { kind: 'unknown' };
     if (row.dataset.unsent === local.kind) return;
-    view.paintUnsentRow(row, local.kind, { error: local.error, leave: ['cancel'], act: { retry, cancel: () => ports.cancelReceipt(receipt) } });
+    const action = !receipt.sessionId && !receipt.workspaceId ? { copy: () => writeClipboard(receipt.prompt) } : { retry };
+    view.paintUnsentRow(row, local.kind, { error: local.error, leave: ['cancel'], act: { ...action, cancel: () => ports.cancelReceipt(receipt) } });
   }
 
   function restoreScheduled(entry) {

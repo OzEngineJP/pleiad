@@ -144,6 +144,8 @@ export function createSessionList({ ownsChats = () => true, backends, backendOf,
     }
     if (backend?.isDeletedNative(id)) backend = null;
     const composed = backend ? compose(backend, info, meta, id) : null;
+    // 作成の応答を失った画面が、再読み込み後も同じ会話を見つけられるようにする。
+    if (composed?.unsent && record?.info?.creation?.requestId) composed.creationRequestId = record.info.creation.requestId;
     const hidden = isInternal(meta) || isInternal(side.get(owners.get(id)));
     if (old && composed && hidden === old.hidden && isDeepStrictEqual(old.composed, composed)) return false;
     if (old && (!composed || old.place !== composed.place)) detachPlace(old);

@@ -23,6 +23,10 @@ import { createComposerWait } from '../../web/composer-wait.mjs';
 import { createComposerAttachments } from '../../web/composer/attachments.mjs';
 import { createMainComposer } from '../../web/composer/main-composer.mjs';
 import { createChatDelivery } from '../../web/composer/chat-delivery.mjs';
+import { createChatOutbox } from '../../web/outbox.mjs';
+import { blankKey } from '../../web/window-drafts.mjs';
+import { PERSONAL } from '../../web/workspace-key.mjs';
+import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
 import { createChatAttachments } from '../../web/composer/chat-attachments.mjs';
 import { createMainControls } from '../../web/composer/main-controls.mjs';
 import { retainPlan } from '../../web/history-sync.mjs';
@@ -41,6 +45,14 @@ export const name = 'composer-new-session';
 export const title = '新しい会話を作っている間に書いた字が消えない・作成中の送信の予約・作成中の作業場所と設定の反映・読み込み失敗で欄が戻る';
 
 export default withReactHistory(async function (t) {
+  let workspace = null, changed, availability = 'ready';
+  const stop = watchCurrentWorkspace({
+    getState: () => availability === 'unreachable'
+      ? { status: 'ready', current: workspace, fallback: 'unreachable' }
+      : { status: availability, current: workspace },
+    subscribe: fn => { changed = fn; return () => {}; },
+  });
+  t.after?.(stop);
   setOwnHostSource(() => 'hostlocalzzzzzzzzzzuqtvcue');
   t.after?.(() => setOwnHostSource(null));
   const noop = () => {};
@@ -333,6 +345,7 @@ export default withReactHistory(async function (t) {
   // ---------------------------------------------------------------- 作っている間の送信
   prompt.value = '';
   const making2 = context.startNew();
+  t.ok('送信前から作り始めた会話にも作成先を付ける', waiting.find(w => w.command === 'newSession')?.args.workspaceId === null);
   type('送る字');
   const sending = context.submit();
   t.ok('作っている間に送信を押すと、その瞬間に欄が空になる（書けるまま。無効にも readonly にもしない）', prompt.value === '' && !prompt.readOnly && !prompt.disabled);
@@ -976,7 +989,8 @@ export default withReactHistory(async function (t) {
       savedCalls.length = 0;
       state.current = null;
       state.draft = { status: null, cwd: state.homeDir, changes: [], childHosts: null, base: null, created: null };
-      context.receipts.set('', {
+      context.receipts.set(blankKey(context.mainHostId(), PERSONAL), {
+        workspaceId: PERSONAL, hostId: context.mainHostId(),
         id: 'm_retry_cross', messageId: 'm_retry_cross', prompt: '再送', settings: { cwd: state.homeDir }, revision: 'rev-cross',
         creationRequest: { requestId: 'req-cross', includeSession: true, sourceSessionId: a.id, hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt', cwd: state.homeDir },
       });
@@ -992,7 +1006,8 @@ export default withReactHistory(async function (t) {
       savedCalls.length = 0;
       state.current = null;
       state.draft = { status: null, cwd: state.homeDir, changes: [], childHosts: null, base: null, created: null };
-      context.receipts.set('', {
+      context.receipts.set(blankKey(context.mainHostId(), PERSONAL), {
+        workspaceId: PERSONAL, hostId: context.mainHostId(),
         id: 'm_retry_same', messageId: 'm_retry_same', prompt: '同ホスト再送', settings: { cwd: state.homeDir }, revision: 'rev-same',
         creationRequest: { requestId: 'req-same', includeSession: true, sourceSessionId: 'host-b-src', hostId: 'hostbzzzzzzzzzzzzzzq4kuqxt', cwd: state.homeDir },
       });
@@ -1042,7 +1057,7 @@ export default withReactHistory(async function (t) {
         state.cwd = draft.cwd;
         state.draft = { status: null, childHosts: null, base: null, created: null, ...draft };
         drafts.discard('');
-        context.receipts.delete('');
+        context.receipts.clear();
         hostCalls.length = 0;
       };
 
@@ -1268,6 +1283,186 @@ export default withReactHistory(async function (t) {
     } finally {
       Object.assign(context, prev);
     }
+  }
+  // 作成は届いたが応答を失った。別の所で同じホストを使っていても、送りかけは混ざらない。
+  {
+    context.readStorage = context.localStorage;
+    const reload = () => {
+      Object.assign(context, delivery.initDelivery());
+      delivery.initSender();
+      Object.assign(context, createMainConversationSelection(context));
+    };
+    const blank = async id => {
+      workspace = id;
+      changed();
+      mountedDrafts.switchBlankDraft(id);
+      await context.startNew({ lazy: true });
+      calls.length = 0;
+    };
+    const fail = async text => {
+      type(text);
+      const sending = context.submit();
+      await reply('newSession', 'lost', true);
+      await sending;
+      return calls.find(c => c.command === 'newSession').args.requestId;
+    };
+    const outbox = createChatOutbox(ports, noop);
+    const paint = id => {
+      let painted;
+      outbox.paintReceiptRow({
+        messageRow: noop, ensureMessageRow: (_, text) => ({ dataset: {}, text }),
+        paintUnsentRow: (row, kind, { act }) => { painted = { text: row.text, act }; },
+      }, id, () => context.submit({ retry: true }));
+      return painted;
+    };
+    reload();
+    await blank(null);
+    const requestId = await fail('first A');
+    await blank('team');
+    t.ok('別のワークスペースの新規欄に前の文を表示しない', !paint(null));
+    type('first B');
+    const sending = context.submit();
+    await reply('newSession', { sessionId: 'created-b' });
+    await reply('watchSession', { empty: true });
+    await sending;
+    t.ok('別のワークスペースの最初の発言はその文だけ届く', sends().length === 1 && sends()[0].args.prompt === 'first B');
+    await blank('team');
+    await fail('second B');
+    reload();
+    t.ok('読み直しても組織の送りかけが残る', paint(null)?.text === 'second B');
+    await blank(null);
+    reload();
+    state.sessions = [{ ...a, id: 'created-a', creationRequestId: requestId }];
+    await switchTo('created-a');
+    const row = paint('created-a');
+    t.ok('個人に戻って未送信の行を開くと元の文と再送・取り消しが出る。自動送信しない',
+      row?.text === 'first A' && row.act.retry && row.act.cancel && !sends().length);
+    await row?.act.retry();
+    t.ok('作成済みの会話へ一度だけ再送し、新しい会話を作らない',
+      sends().length === 1 && sends()[0].args.sessionId === 'created-a' && sends()[0].args.prompt === 'first A'
+      && !calls.some(c => c.command === 'newSession') && !paint('created-a'));
+    await blank('team');
+    t.ok('個人の再送後も組織の文は残る', paint(null)?.text === 'second B');
+    const legacy = { messageId: 'old', sessionId: null, prompt: 'old text', creationRequest: { requestId } };
+    storage.set('pleiad-message-receipts', JSON.stringify([['', legacy]]));
+    reload();
+    t.ok('印のない文は組織に出ない', !paint(null));
+    await blank(null);
+    context.plusHost = { status: { tenant: { id: 'guest', kind: PERSONAL, own: false } } };
+    t.ok('他人の個人ワークスペースでも印のない文は出ない', !paint(null));
+    context.plusHost.status.tenant = { id: 'mine', own: true };
+    const old = paint(null);
+    t.ok('印のない文は個人でコピーと取り消しだけ。作成要求では結び付けない',
+      old?.text === legacy.prompt && old.act.copy && old.act.cancel && !old.act.retry && !paint('created-a'));
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    let copied;
+    try {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { copied = text; } } });
+      await old.act.copy();
+      t.ok('コピーは本文だけを渡し、作成も送信もしない', copied === legacy.prompt && !calls.some(c => ['newSession', 'sendMessage'].includes(c.command)));
+    } finally {
+      if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+      else delete navigator.clipboard;
+    }
+    type('next');
+    const next = context.submit();
+    await reply('newSession', { sessionId: 'next' });
+    await reply('watchSession', { empty: true });
+    await next;
+    t.ok('印のない文があっても新しい文を送れる', sends().length === 1 && sends()[0].args.prompt === 'next');
+    await old?.act.cancel();
+    t.ok('取り消した文は残らない', !paint(null));
+    await blank(null);
+    await fail('mine');
+    const scoped = context.receiptFor(null);
+    t.ok('ブラウザー版の初回送信はワークスペースとホストを記録する',
+      scoped?.workspaceId === 'mine' && scoped.hostId === 'hostlocalzzzzzzzzzzuqtvcue');
+    t.ok('ブラウザー版の本人の個人は作成時に null を渡す', scoped.creationRequest.workspaceId === null);
+    context.plusHost.status.tenant = { id: 'other' };
+    t.ok('ブラウザー版で別のワークスペースを開いても前の文は出ない', !paint(null));
+    // 別窓が書いた後に、この窓の古い一覧で上書きしない。
+    const other = createConversationDelivery({ storage: context.localStorage, settleSend: noop });
+    await blank('other');
+    await fail('other');
+    t.ok('ブラウザー版の組織は作成時に組織を渡す', context.receiptFor(null).creationRequest.workspaceId === 'other');
+    other.settleReceipt(scoped.messageId);
+    reload();
+    t.ok('別窓で個人の文を片付けても組織の文が残る', paint(null)?.text === 'other');
+    context.plusHost.status.tenant = null;
+    type('keep');
+    await context.submit();
+    t.ok('ブラウザー版で所属が読めなければ入力を残す', $('prompt').value === 'keep' && !sends().length);
+    context.plusHost = null;
+    storage.set('pleiad-message-receipts', JSON.stringify([['', { ...legacy, sessionId: 'old-team' }]]));
+    reload();
+    await blank(null);
+    t.ok('旧版で会話が決まった文は個人の新規欄に出さない', !paint(null));
+    await blank('team');
+    state.sessions = [{ ...a, id: 'old-team' }];
+    await switchTo('old-team');
+    const oldTeam = paint('old-team');
+    t.ok('旧版で作成要求と会話が残った文はその会話で再送できる', oldTeam?.text === legacy.prompt && oldTeam.act.retry);
+    await oldTeam?.act.retry();
+    reload();
+    t.ok('旧版の文を元の会話へ一度だけ届けて片付ける', sends().length === 1 && sends()[0].args.sessionId === 'old-team'
+      && sends()[0].args.prompt === legacy.prompt && sends()[0].args.messageId === legacy.messageId
+      && !calls.some(c => c.command === 'newSession') && !paint('old-team'));
+    for (const [before, after] of [
+      ['loading', 'loading'], ['unavailable', 'unavailable'], ['unreachable', 'unreachable'],
+      ['loading', 'ready'], ['ready', 'unreachable'], ['ready', 'switch'], ['team', 'switch'],
+    ]) {
+      storage.delete('pleiad-message-receipts');
+      reload();
+      availability = before === 'team' ? 'ready' : before;
+      await blank(before === 'team' ? 'team' : null);
+      const label = before + ' → ' + after;
+      type(label);
+      const send = context.submit();
+      await settle();
+      availability = after === 'switch' ? 'ready' : after;
+      if (after === 'switch') workspace = workspace ? null : 'team';
+      changed();
+      await reply('newSession', { sessionId: label });
+      await reply('watchSession', { empty: true });
+      await send;
+      const creates = calls.filter(c => c.command === 'newSession');
+      const expected = before === 'team' ? 'team' : before === 'ready' ? null : undefined;
+      t.ok('PC の初回送信は書いた先にだけ会話と本文が届く ' + label,
+        creates.length === 1 && creates[0].args.workspaceId === expected
+        && sends().length === 1 && sends()[0].args.prompt === label && sends()[0].args.sessionId === label);
+    }
+    storage.delete('pleiad-message-receipts');
+    reload();
+    availability = 'unavailable';
+    await blank(null);
+    const lostId = await fail('offline');
+    reload();
+    const unconfirmed = context.receiptFor(null);
+    t.ok('所属不明の印を保存し、読めない間は新規欄で再送できる', unconfirmed?.workspaceId === 'unknown' && paint(null)?.act.retry);
+    availability = 'ready';
+    await blank(null);
+    const copy = paint(null);
+    t.ok('所属が読めた後は個人の新規欄でコピーと取り消しだけ', copy?.text === 'offline' && copy.act.copy && copy.act.cancel && !copy.act.retry);
+    type('online');
+    const online = context.submit();
+    await reply('newSession', { sessionId: 'online' });
+    await reply('watchSession', { empty: true });
+    await online;
+    t.ok('所属不明の文があっても個人の新規送信を止めない', sends().length === 1 && sends()[0].args.prompt === 'online');
+    await blank('team');
+    state.sessions = [{ ...a, id: 'offline-row', creationRequestId: lostId }, a];
+    t.ok('組織の新規欄と無関係な行には所属不明の文を出さない', !paint(null) && !paint(a.id));
+    await switchTo('offline-row');
+    const offline = paint('offline-row');
+    t.ok('所属不明でも作成要求の一致した行で再送できる', offline?.text === 'offline' && offline.act.retry && !sends().length);
+    await offline?.act.retry();
+    t.ok('所属不明の文は一致した会話へ一度だけ再送する', sends().length === 1 && sends()[0].args.sessionId === 'offline-row'
+      && !calls.some(c => c.command === 'newSession') && !paint('offline-row'));
+    storage.set('pleiad-message-receipts', JSON.stringify([[blankKey(unconfirmed.hostId, unconfirmed.workspaceId),
+      { ...unconfirmed, sessionId: 'offline-row' }]]));
+    reload();
+    await blank(null);
+    t.ok('所属不明でも会話が決まった文はその会話だけに出す', !paint(null) && paint('offline-row')?.act.retry);
   }
   mainView.dispose();
 });

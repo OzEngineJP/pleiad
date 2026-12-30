@@ -3159,6 +3159,7 @@
     "send": {
       "inkNotAttached": "Some annotations could not be attached as images and were kept in the draft.",
       "unknownPrevious": "The previous message isn't settled yet. Use Resend or Cancel under it.",
+      "destinationChanged": "Couldn't verify the destination. Select the original workspace and host.",
       "failed": "Couldn't confirm the send. Your text is kept: {{error}}"
     }
   },
