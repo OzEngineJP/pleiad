@@ -1183,12 +1183,6 @@ plusSecrets.migrate().catch(() => {});
 let plusEntrance = false;
 const plusConfig = createPlusConfig({ env: process.env, dataDir: store.dataDir, appVersion: APP_VERSION, log: line => console.log(`  ${line}`),
   optIn: () => plusEntrance });
-const plusSession = createPlusSession({ config: plusConfig, secrets: plusSecrets, openExternal, appVersion: APP_VERSION, lang: () => currentLocale() });
-/** ホストのオーナーの Plus の uid（ログインしていなければ null）。人の投稿・作ったチャンネル・承認の答えに「誰が」を残す（第 2 段 A3） */
-function hostOwnerUid() {
-  const snap = plusSession.snapshot?.();
-  return snap?.signedIn ? snap.account?.uid ?? null : null;
-}
 // 組織のクラウドのホストの身元（起動時に main・クラウドの起動から受け取る。PC では空）
 const cloudRuntime = {
   uid: BOOT_ENV.PLEIAD_CLOUD_UID,
@@ -1197,6 +1191,15 @@ const cloudRuntime = {
   generation: Number(BOOT_ENV.PLEIAD_CLOUD_GENERATION || NaN),
   token: BOOT_ENV.PLEIAD_CLOUD_RUNTIME_TOKEN,
 };
+const plusSession = createPlusSession({ config: plusConfig, secrets: plusSecrets, openExternal, appVersion: APP_VERSION, lang: () => currentLocale() });
+/**
+ * ホストのオーナーの Plus の uid（ログインしていなければ null）。クラウドには人のサインインが無いので起動時の uid
+ * （持ち主の接続の券の uid と同じ。別の人はメンバーとして入り自分の uid を使う）。人の投稿・作ったチャンネル・承認の答えに「誰が」を残す（第 2 段 A3）
+ */
+function hostOwnerUid() {
+  const snap = plusSession.snapshot?.();
+  return snap?.signedIn ? snap.account?.uid ?? null : cloudRuntime.uid ?? null;
+}
 // 組織の名簿の読み手。組織のクラウドのホストはホストの資格情報で、PC はオーナーのサインインで読む（core/plus/org-roles.mjs の orgRosterReader）。
 // 承認のカードに答えられる人（cardRoster）と bot の管理の関所（orgRoles）が使う
 const readOrgRoster = orgRosterReader(cloudRuntime, (...args) => plusSession.client.request(...args));
@@ -1868,7 +1871,7 @@ async function requireThreadHost(workspaceId, channel) {
   if (!workspaceId) return;
   await requireWorkspaceHost(workspaceId);
   if (!sharedHostOn()) throw new OpError('HOST_NOT_IN_WORKSPACE', t('remote.hostConsentRequired'));
-  const uid = hostOwnerUid() ?? cloudRuntime.uid;   // クラウドには人のサインインが無い
+  const uid = hostOwnerUid();
   if (channel.kind === 'dm' ? channelCreatedBy(channel, uid) === uid : channelPeople(channel, uid).some(p => p.uid === uid)) return;
   const role = await orgRoles.roleOf(workspaceId, uid);
   if (!isTeamHost({ shared: true, role })) throw new OpError('HOST_NOT_IN_WORKSPACE', t('remote.channelHostRequired'));
