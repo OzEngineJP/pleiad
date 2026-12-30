@@ -79,7 +79,7 @@ import { publishedWebFile } from './published-web.mjs';
 import { BUNDLE_PATH, STATIC_FILES_HEADER, STATIC_FILES_PREFIX, isStaticDocument } from './remote/static-bundle.mjs';
 import { BROWSER_SCOPE_HEADER, takeBrowserScope, browserWorkspaceKey, browserPartition,
   createVoiceScreens, browserChatVisible, browserCommandTarget, browserHttpResource, browserAccess, avatarUid, avatarVisible,
-  CLAIMED_WORKSPACE_OPS, claimedWorkspace, resolveStatusWorkspace, WORKSPACE_MISMATCH } from './remote/browser-workspace.mjs';
+  CLAIMED_WORKSPACE_OPS, claimedWorkspace, resolveStatusWorkspace } from './remote/browser-workspace.mjs';
 import { isLocalRequest, defaultOpener, createRateLimit, OPENABLE, defaultAppAllowed } from './os-open.mjs';
 import { watchWsBacklog } from './ws-backlog.mjs';
 import { readPreview, listTreeFolder, resolveReference, cwdAt, inspectFile, previewFailure, PreviewError } from './file-preview.mjs';
@@ -193,7 +193,7 @@ import { createTicketIssuer, createTicketVerifier } from './plus/tickets.mjs';
 import { answerPlusTicket } from './plus/ticket-bridge.mjs';
 import { createPlusHost } from './plus/hosts.mjs';
 import { cloudFromApi, personalTenantId } from './plus/cloud-desktop.mjs';
-import { isPersonalKind, ownPersonalTenant, recordWorkspace, storedWorkspace, tenantWorkspace } from '../web/workspace-key.mjs';
+import { isPersonalKind, ownPersonalTenant, recordWorkspace, storedWorkspace } from '../web/workspace-key.mjs';
 import { createPlusSync } from './plus/sync/index.mjs';
 import { createSyncSettings } from './plus/sync/settings.mjs';
 import { createPlusLink } from './remote/plus-link.mjs';
@@ -16914,17 +16914,10 @@ wss.on("connection", (ws, req) => {
         // Allocate the host identity before the native engine has a first turn.
         case "newSession": {
           const { includeSession, requestId, workspaceId, ...request } = args ?? {};
-          // 未指定なら従来どおり接続の選択に従う。ブラウザー版は窓の所属と照合する。
+          // ブラウザー版は窓の所属と照合する。持ち主の接続は指定した宛先、未指定なら接続の選択に従う。
+          // 組織にホストを共有しているかは送信時に確かめる。
           const target = browserScope || workspaceId !== undefined ? resolveStatusWorkspace({ scope: browserScope, claimed: workspaceId, local }) : null;
           if (target && !target.ok) return reply(false, target.code, target.code);
-          // PC で送信後に切り替えた場合だけ、元の所もこの人が選べることを確かめる。
-          if (local && target && target.workspaceId !== desktopWorkspaceNow()) {
-            const { uid, signedIn } = plusSession.snapshot();
-            const tenants = signedIn && uid ? await listWorkspaceTenants(plusSession.client, uid) : [];
-            if (uid !== plusSession.snapshot().uid || !tenants.some(row => storedWorkspace(tenantWorkspace(row)) === target.workspaceId)) {
-              return reply(false, t('statuses.workspaceMismatch'), WORKSPACE_MISMATCH);
-            }
-          }
           if (requestId != null && (typeof requestId !== 'string' || !/^[a-zA-Z0-9-]{8,80}$/.test(requestId))) {
             return reply(false, t('queue.idConflict'));
           }

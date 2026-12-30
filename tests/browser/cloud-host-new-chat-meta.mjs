@@ -61,10 +61,12 @@ try {
   await cloud.ready();
   await page.locator('#thread').getByText(text, { exact: false }).first().waitFor(WAIT);
 
+  // 直接接続の listSessions は個人の一覧になる。組織の一覧から会話を探し、モデルも含む行を読む。
   const created = await until(async () => {
-    const listed = await fixture.cloud.client.cmd('listSessions', { limit: 50 });
-    const row = listed.find(item => item.id !== fixture.cloud.sharedId && !item.unsent);
-    return row?.title ? row : null;
+    const { rows } = await fixture.cloud.client.cmd('invoke', { op: 'rows.list', workspaceId: fixture.tenantId, args: { limit: 50 } });
+    const row = rows.find(item => item.id !== fixture.cloud.sharedId && item.workspaceId === fixture.tenantId);
+    if (!row?.title) return null;
+    return fixture.cloud.client.cmd('invoke', { op: 'sessions.get', args: { sessionId: row.id } });
   }, 'created cloud session with its generated title');
 
   // 開き直さず、上の題・返事のエージェント・モデル・頭の ToDo が実際の会話の値になる

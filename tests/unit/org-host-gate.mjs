@@ -299,10 +299,17 @@ async function remoteNewSession(t) {
     await local.runTurn({ sessionId: earlier, prompt: 'before-switch', cwd: dir, backend: 'fake', mode: 'bypass' }, { ms: 30_000 });
     const history = await local.cmd('loadSession', { sessionId: earlier });
     t.ok('切り替え前の個人の会話に本文が一度だけ届く', history.messages.filter(m => m.role === 'user' && m.text === 'before-switch').length === 1);
-    const invalid = await local.cmd('newSession', { backend: 'fake', cwd: dir, workspaceId: randomUUID() }).catch(error => error);
+    server.plus.state.down = true;
+    const offline = await local.cmd('newSession', { backend: 'fake', cwd: dir, workspaceId: null }).catch(error => error);
+    server.plus.state.down = false;
+    const other = await local.cmd('newSession', { backend: 'fake', cwd: dir, workspaceId: randomUUID() }).catch(error => error);
+    const refused = other.sessionId && await local.cmd('sendMessage', {
+      sessionId: other.sessionId, messageId: randomUUID(), prompt: 'unshared',
+    }).catch(error => error);
     const rows = await listed();
     t.ok('PC で組織へ切り替えた後も個人宛ての作成要求は組織に入らない', earlier && !rows.includes(earlier));
-    t.ok('PC で選べない組織には会話を作れない', invalid.code === 'WORKSPACE_MISMATCH');
+    t.ok('組織を選んだまま Plus が読めない PC でも個人宛てに作れる', offline.sessionId && !rows.includes(offline.sessionId));
+    t.ok('共有していない組織の会話は作成後の送信で断る', refused?.code === 'HOST_NOT_IN_WORKSPACE', refused?.code);
     const unsent = (await local.cmd('listSessions')).find(row => row.id === fromPhoneWithId);
     t.ok('未送信の行は作成要求の識別子を返す', unsent?.unsent && unsent.creationRequestId === 'phone-request-0001');
     t.ok('デスクトップで組織を選んでいれば、画面の新しい会話はその組織の一覧に出る', rows.includes(fromDesk), JSON.stringify(rows));
