@@ -2,6 +2,8 @@
 // 返す行・並び順・項目は、全件を記録に入った順にならべて絞ったときと同じにする（Issue #466）。
 import { registry } from '../../core/ops/index.mjs';
 import { taskRow } from '../../core/ops/delegation.mjs';
+import { createTaskIndex } from '../../core/agent-tasks-index.mjs';
+import { narrowDelegation } from '../../core/ops/workspace-scope.mjs';
 
 export const name = 'ops-delegation-tree';
 export const title = 'delegation.tasks の tree: 全件を読まず索引で子孫だけを引く・返す行と順は今と同じ・親を複数まとめて指定できる';
@@ -62,6 +64,34 @@ const run = (who, args, deps) => registry.invoke(who, 'delegation.tasks', args, 
 export default async function (t) {
   const d = fakeDelegation();
   const expected = referenceDescendants(['P']).map((r) => r.taskId).join();
+
+  const screen = fakeDelegation();
+  screen.screenParent = id => id === 'other' ? 'P' : id;
+  const index = createTaskIndex({ get: screen.get, isHot: () => false });
+  rows.forEach(index.add);
+  screen.screenRoots = roots => index.parentGroups(roots, screen.screenParent);
+  screen.byIds = index.byIds;
+  const list = screen.list;
+  screen.list = owner => Array.isArray(owner) ? index.childrenOfMany(owner) : list(owner);
+  const merged = await run(human, { parentSessionIds: ['P', 'other'], tree: true }, screen);
+  t.ok('画面は新旧の親から索引で子孫を引き、孫の親は変えない', screen.calls.descendants === 1
+    && idsOf(merged) === rows.map(r => r.taskId).join() && merged.result.find(r => r.taskId === 'tX').parentSessionId === 'P'
+    && merged.result.find(r => r.taskId === 'tE').parentSessionId === 'S9');
+  const current = await run(human, { parentSessionId: 'P', tree: true }, screen);
+  t.ok('今の親だけでも前の会話の子と孫が入る', idsOf(current) === idsOf(merged));
+  const children = await run(human, { parentSessionId: 'P' }, screen);
+  t.ok('画面の直接の子は新旧を合わせて記録順', idsOf(children) === 'tA,tB,tX,tF');
+  const cards = await run(human, { taskIds: ['tX', 'tA', 'tX'] }, screen);
+  t.ok('指定の行だけを重複なく記録順で引く', idsOf(cards) === 'tA,tX' && cards.result[1].parentSessionId === 'P');
+  const scoped = narrowDelegation(screen, id => id === 'P', { workspaceId: 'W', agent: false });
+  const allowed = await run(human, { taskIds: ['tX', 'tA'] }, scoped);
+  t.ok('指定の行は表示の親に替える前に元の親で権限を絞る', idsOf(allowed) === 'tA');
+  const page = await run(human, { parentSessionIds: ['P', 'other'], tree: true, outline: true, page: { size: 2 } }, screen);
+  const [now, old] = page.result.groups;
+  t.ok('前の親も指定したページで子孫を二重に数えない', now.live === 1 && now.ended === 7
+    && old.live + old.ended === 0 && page.result.next === 2 && now.rows.map(r => r.taskId).join() === 'tF,tX');
+  t.ok('画面の木・直接の子・指定の行で全記録を読まない', screen.calls.all === 0, JSON.stringify(screen.calls));
+  t.ok('表示で記録の親は変わらない', rows.find(r => r.taskId === 'tX').parentSessionId === 'other');
 
   // ── 木は索引から引く（全件を読まない）──
   d.reset();

@@ -42,6 +42,19 @@ export function createTaskIndex({ get, isHot }) {
 
   return {
     add, remove, track, rankOf,
+    // スレッドの会話を作り直すと、同じ根に記録上の親が複数ある。親のキーだけを逆引きする。
+    parentGroups(roots, currentOf) {
+      const groups = new Map(roots.map(id => [id, [id]]));
+      for (const parent of children.keys()) {
+        const current = currentOf(parent);
+        if (current === parent) continue;
+        groups.delete(parent);
+        groups.get(current)?.push(parent);
+      }
+      return [...groups.values()];
+    },
+    byIds: ids => rowsOf(new Set(ids.filter(id => rank.has(id)))),
+    childrenOfMany: owners => rowsOf(new Set(owners.flatMap(id => [...(children.get(id) ?? [])]))),
     /** 動きのある行（と extraIds の行）を、記録に入った順で返す */
     rows(extraIds = []) { return rowsOf(extraIds.length ? new Set([...hot, ...extraIds]) : hot); },
     /** 動きのある行のどれかが条件に合うか（順番は問わない） */

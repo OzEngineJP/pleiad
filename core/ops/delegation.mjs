@@ -62,17 +62,21 @@ function subtree(rows, roots) {
 function selectTasks(ctx, { parentSessionId, parentSessionIds, tree = false, taskIds }, screenParent) {
   const roots = [...new Set([...(parentSessionIds ?? []), ...(parentSessionId ? [parentSessionId] : [])])].filter(Boolean);
   let rows;
-  if (screenParent && (tree || roots.length || taskIds)) {
-    // 権限で絞った後、画面の木だけ親を今の会話に合わせる。ページの件数もこの木で数える。
-    rows = ctx.delegation.list(undefined).map(row => {
-      const id = screenParent(row.parentSessionId);
-      return id === row.parentSessionId ? row : { ...row, parentSessionId: id };
-    });
-    if (roots.length) rows = tree ? subtree(rows, roots) : rows.filter(row => roots.includes(row.parentSessionId));
-  } else if (!roots.length) rows = ctx.delegation?.list(undefined) ?? [];
-  else if (tree) rows = ctx.delegation?.descendants?.(roots) ?? subtree(ctx.delegation?.list(undefined) ?? [], roots);
-  else rows = roots.flatMap((id) => ctx.delegation?.list(id) ?? []);
+  const d = ctx.delegation;
+  if (!roots.length) rows = taskIds && d?.byIds ? d.byIds(taskIds) : d?.list(undefined) ?? [];
+  else {
+    const groups = screenParent && d.screenRoots ? d.screenRoots(roots) : roots.map(id => [id]);
+    if (tree) {
+      const parents = groups.flat();
+      rows = d?.descendants?.(parents) ?? subtree(d?.list(undefined) ?? [], parents);
+    } else rows = groups.flatMap(ids => d?.list(ids.length === 1 ? ids[0] : ids) ?? []);
+  }
   if (taskIds) { const ids = new Set(taskIds); rows = rows.filter((r) => ids.has(r.taskId)); }
+  // 権限で絞った後、ページを数える前に表示用の親へ寄せる。
+  if (screenParent && (tree || roots.length || taskIds)) return rows.map(row => {
+    const id = screenParent(row.parentSessionId);
+    return id === row.parentSessionId ? row : { ...row, parentSessionId: id };
+  });
   return rows;
 }
 

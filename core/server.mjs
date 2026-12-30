@@ -10379,7 +10379,12 @@ function rememberSettingsRead(op, args, result) {
 
 /** 委譲のタスクの操作（ctx.delegation。core/ops/delegation.mjs）。所で狭めるのは関所（core/ops/workspace-scope.mjs） */
 function opsDelegation() {
-  return { screenParent, list: (owner) => withWorktreeLive(agentTasks?.list(owner) ?? []).map(withTaskAccount), get: (taskId, offset) => withTaskAccount(agentTasks?.get(taskId, offset) ?? null),
+  const displayRows = rows => withWorktreeLive(rows ?? []).map(withTaskAccount);
+  return { screenParent, screenRoots,
+    list: owner => displayRows(Array.isArray(owner) ? agentTasks?.childrenOf(owner) : agentTasks?.list(owner)),
+    descendants: roots => displayRows(agentTasks?.descendants(roots)),
+    byIds: ids => displayRows(agentTasks?.byIds(ids)),
+    get: (taskId, offset) => withTaskAccount(agentTasks?.get(taskId, offset) ?? null),
     owns: (owner, taskId) => agentTasks?.owns(owner, taskId) ?? false,
     call: (owner, name, args, locale) => callAgentOp(owner, name, args, { locale }),
     instructions: (taskId) => agentTasks.instructions(taskId),
@@ -10985,10 +10990,16 @@ function withWorkOwner(row, id) {
   return isChannelThreadConversation(bot) ? { ...row, workSessionId: screenParent(id), workChannelId: bot.channelId, workThreadId: bot.threadId } : row;
 }
 
+// 根ごとに記録上の親をまとめる。作り直されるのはスレッドの bot だけで、委譲された子の会話は替わらない。
+function screenRoots(roots) {
+  return agentTasks && roots.some(id => isChannelThreadConversation(store.peek(id)?.bot))
+    ? agentTasks.parentGroups(roots, screenParent) : roots.map(id => [id]);
+}
+
 function screenChildren(id, display) {
-  return (agentTasks?.rowsWhere(row => {
+  const parents = display ? screenRoots([id]).flat() : [id];
+  return (agentTasks?.childrenOf(parents, row => {
     if (!row.sessionId || row.host) return false;
-    if (row.parentSessionId !== id && (!display || screenParent(row.parentSessionId) !== id)) return false;
     const d = store.peek(row.sessionId)?.delegation;
     return d?.taskId === row.taskId && d.parentSessionId === row.parentSessionId;
   }) ?? []).map(row => ({ ...row, parentSessionId: id }));
