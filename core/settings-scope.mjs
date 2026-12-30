@@ -34,7 +34,8 @@ export const FOLDER_LIMIT_REACHED = 'FOLDER_LIMIT_REACHED';
 /** 済んだ移行の印（prefs.json の migrations。core/prefs-migrations.mjs） */
 export const SETTING_SCOPES = 'settings-scopes';
 /** エージェントごとにも覚えるキー（backends[id] に写す。core/store.mjs の setPref と同じ） */
-export const PER_BACKEND_KEYS = ['mode', 'model', 'effort', 'account'];
+import { PER_BACKEND_KEYS, folderRowFor } from '../web/chat-defaults.mjs';
+export { PER_BACKEND_KEYS, folderRowFor, folderChoice } from '../web/chat-defaults.mjs';
 
 const A = [ACCOUNT];
 const AH = [ACCOUNT, HOST];
@@ -533,24 +534,6 @@ export function withoutScopedValue(prefs, keys, backendId, { scope, folder, item
 
 // ---- 読む（範囲ごとの見え方と、値の出どころ）
 
-/** フォルダーの行の、エージェント 1 つ分の値（mode・model・effort・account・endpoint）。無ければ null */
-export function folderRowFor(row, backendId) {
-  if (!isObject(row)) return null;
-  if (isObject(row.backends)) return isObject(row.backends[backendId]) ? row.backends[backendId] : null;
-  if (row.backend !== backendId) return null;
-  return Object.fromEntries([...PER_BACKEND_KEYS, 'endpoint'].filter((key) => own(row, key) && row[key] !== undefined).map((key) => [key, row[key]]));
-}
-
-/**
- * フォルダー（repoDefaultKey でまとめたパス）の設定。新しい会話の既定・送る前の予約に使う。無ければ null。
- * { backend, worktree, rowFor(backendId) }。rowFor はそのエージェントの値（無ければ null）
- */
-export function folderChoice(prefs, folder) {
-  const row = layersOf(prefs).folders[folder];
-  if (!isObject(row)) return null;
-  return { backend: row.backend, worktree: row.worktree, rowFor: (backendId) => folderRowFor(row, backendId) };
-}
-
 /** 前の版の送ったリポジトリの記憶（repoDefaults の 1 行）を、フォルダーの層の行へ。値はそのエージェントの行に入れる */
 export function folderFromRepoDefault(row) {
   if (!isObject(row)) return null;
@@ -581,7 +564,7 @@ export function foldersAsRepoDefaults(prefs) {
  * 範囲ごとの見え方（設定の読みに渡す prefs）。host は頂そのもの。account は A の値か既定。
  * folder は頂にフォルダーの値を重ねたもの（エージェントごとの値は、そのフォルダーで選ぶエージェントの行から）
  */
-export function viewAt(prefs, scope = HOST, folder) {
+export function viewAt(prefs, scope = HOST, folder, fallbackBackend) {
   if (scope === HOST || !scope || !scoped(prefs)) return prefs ?? {};
   const layers = layersOf(prefs);
   const view = { ...prefs };
@@ -605,7 +588,7 @@ export function viewAt(prefs, scope = HOST, folder) {
     }
     view[key] = copy(value);
   }
-  const backendId = view.backend;
+  const backendId = view.backend || fallbackBackend;
   const picked = folderRowFor(row, backendId);
   if (picked) {
     for (const key of PER_BACKEND_KEYS) if (present(picked[key])) view[key] = copy(picked[key]);

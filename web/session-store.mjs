@@ -40,14 +40,15 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
   const restricted = typeof conversationOnly === 'function' ? conversationOnly : () => Boolean(conversationOnly);
   const candidates = createCandidateQueries(queryClient);
   // モードの鍵は手元ならエージェントの id のまま、ほかのホストなら [エージェント, ホスト]（そのホストへ問い合わせる）
+  const readChoice = (command, args) => request(command, args, { settingsPage: true });
   const modesKey = (backend, hostId) => (hostId ? JSON.stringify([backend, hostId]) : backend);
   const modes = candidates('modes', key => {
     const [backend, hostId] = key.startsWith('[') ? JSON.parse(key) : [key];
-    return request('modes', hostId ? { backend, hostId } : { backend });
+    return readChoice('modes', hostId ? { backend, hostId } : { backend });
   });
   const models = candidates('models', key => {
     const [backend, account, cwd, hostId] = JSON.parse(key);
-    return request('models', modelsRequest({ backend, account, cwd, hostId }));
+    return readChoice('models', modelsRequest({ backend, account, cwd, hostId }));
   }, { accept: value => Boolean(Object.keys(value ?? {}).length) });
   const modesOfKey = key => { const [backend, , , hostId] = JSON.parse(key); return modesKey(backend, hostId); };
   const vocab = {
@@ -69,7 +70,7 @@ export function createSessionStore({ cmd: request, conversationOnly = false, que
       return { modes: modeRows ?? {}, models: modelRows ?? {} };
     },
   };
-  const efforts = createEffortsLoader({ cmd: request, candidates });
+  const efforts = createEffortsLoader({ cmd: readChoice, candidates });
   const usageReads = candidates('usage', args => request('providerUsage', args), { staleTime: 0, gcTime: 0 });
   const usage = createUsageSource((command, args) => restricted() ? Promise.resolve(null) : request(command, args), {
     readUsage: args => restricted() ? Promise.resolve(null) : usageReads.get(args),

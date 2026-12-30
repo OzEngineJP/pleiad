@@ -687,8 +687,8 @@ function topView(ctx) {
   const contextFollow = d.context && !d.context.managed && !d.context.loading ? ctx.contextControl?.follow : null;
   // 承認モード（常に最後）
   if (d.modesPending) rows.push(navRow({ key: "nav:mode", ic: glyph(SHIELD), label: t("chat.composer.mode"), value: "…" }));
-  else if (Object.keys(d.modes ?? {}).length) {
-    const m = d.modes[d.mode], danger = isDanger(m);
+  else if (d.hostMode || Object.keys(d.modes ?? {}).length) {
+    const m = d.hostMode ?? d.modes[d.mode], danger = isDanger(m);
     const name = m?.label ?? d.mode;
     rows.push(navRow({ key: "nav:mode", ic: glyph(...(danger ? WARN : [SHIELD])), label: t("chat.composer.mode"), value: name, danger,
       title: d.modeDisabled ? d.lockedNote : danger ? t("composer.mode.dangerTitle") : null,
@@ -726,7 +726,7 @@ function subView(ctx) {
           usable.push(optRow({ key: `backend:${b.id}`, sel: b.id === d.backend, ic: logo(b.id), name: b.label,
             meta: weekMeta(agentRowUsage(d, b.id)),
             disabledReason: b.id === d.backend ? null : ctx.blocked?.("agent", b.id),
-            onPick: () => ctx.pick("agent", () => { if (b.id !== d.backend) ctx.on.backend(b.id); }) }));
+            onPick: () => ctx.pick("agent", () => { if (d.newChat || b.id !== d.backend) ctx.on.backend(b.id); }) }));
         } else other.push(unusableAgentRow(b, v));
       }
       // このホストで選べない担当の案内（agentHint）。訳と、取れるなら次の一手
@@ -779,7 +779,7 @@ function subView(ctx) {
         const danger = isDanger(m), sel = id === d.mode;
         return optRow({ key: `mode:${id}`, sel, ic: danger ? glyph(...WARN) : null, name: m.label ?? id, note: m.note, two: true, danger: danger && sel,
           tag: id === def ? DEFAULT_TAG() : "", aria: danger ? t("composer.mode.chipAriaDanger", { mode: m.label ?? id }) : null,
-          onPick: () => ctx.pick("mode", () => { if (!sel) ctx.on.mode(id); }) });
+          onPick: () => ctx.pick("mode", () => { if (d.newChat || !sel) ctx.on.mode(id); }) });
       }), t("chat.composer.mode"))]);
     }
     default:
@@ -829,7 +829,7 @@ function officialModelView(ctx) {
   const hits = (id) => { const m = models[id] ?? {}; const s = `${m.label ?? ""} ${m.note ?? ""} ${id}`.toLowerCase(); return words().every((w) => s.includes(w)); };
   const blocked = id => id === selected ? null : ctx.blocked?.("model", id);
   const choose = (v, id) => {
-    if (!blocked(id)) ctx.pick("model", () => { if (v !== d.model && id !== selected) ctx.on.model(v); });
+    if (!blocked(id)) ctx.pick("model", () => { if (d.newChat || (v !== d.model && id !== selected)) ctx.on.model(v); });
   };
   const modelRow = (id, showNote) => {
     const m = models[id];
@@ -837,7 +837,7 @@ function officialModelView(ctx) {
       disabledReason: blocked(id),
       note: showNote ? m.note : "", tag: tagOf(id), title: id,
       // 既定の行を選ぶと '' を保存する（既定が変われば追従する）。選んでいる系統の行は何もしない
-      onPick: () => choose(!ctx.explicitModels && id === def ? "" : id, id) });
+      onPick: () => choose(!d.newChat && !ctx.explicitModels && id === def ? "" : id, id) });
   };
   const box = el("div", "plist-wrap");
   const list = () => {
@@ -845,7 +845,7 @@ function officialModelView(ctx) {
     const top = main.filter(hits), old = other.filter(hits);
     const rows = [];
     if (follow && !q) rows.push(optRow({ key: "model:", sel: !d.model, name: models[""]?.resolvedLabel ?? models[""]?.label ?? t("chat.next.useDefault"),
-      note: models[""]?.note, tag: DEFAULT_TAG(), onPick: () => ctx.pick("model", () => { if (d.model) ctx.on.model(""); }) }));
+      note: models[""]?.note, tag: DEFAULT_TAG(), onPick: () => ctx.pick("model", () => { if (d.newChat || d.model) ctx.on.model(""); }) }));
     rows.push(...top.map((id) => modelRow(id, true)));
     if (old.length) rows.push(inHead(t("composer.model.other")), ...old.map((id) => modelRow(id, q || !quiet.has(id))));
     const parts = [plist(rows, t("composer.model.title"))];
@@ -945,7 +945,7 @@ function effortRow(d, onPick, control) {
     at = k;
     const v = stops[k];
     const next = v === def ? "" : v;
-    if (control || next !== (d.effort ?? "")) onPick(next);
+    if (d.newChat || control || next !== (d.effort ?? "")) onPick(next);
   };
   const indexAt = (x) => { const box = slider.getBoundingClientRect(); return Math.max(0, Math.min(n - 1, Math.floor(((x - box.left) / box.width) * n))); };
   slider.addEventListener("keydown", (e) => {
@@ -1169,10 +1169,10 @@ export function setupComposerControls({ listFolders, get, on, agentCard = null, 
     // Bypass は盾を ⚠ の線画に替え、強い字にする（字の頭に ⚠ は書かない・太字にしない）。
     // 狭い行では短い名前（サーバーの short。「都度」など）に替える（fitRow）。読み上げは長い名前のまま。
     // 切り替えた直後でモードの一覧が取れるまでは、前のエージェントのモードを出さない
-    const m = d.modesPending ? null : d.modes?.[d.mode];
+    const m = d.modesPending ? null : d.hostMode ?? d.modes?.[d.mode];
     const danger = isDanger(m);
     chips.model.dataset.mode = d.mode ?? "";
-    const baseLabel = d.cloudStopped ? t("composer.model.cloudStoppedChip") : autoPickOn(d) ? t("composer.autoPick.chip") : epLabel ? epLabel.full : label;
+    const baseLabel = d.cloudStopped && !d.unknownModel ? t("composer.model.cloudStoppedChip") : autoPickOn(d) ? t("composer.autoPick.chip") : epLabel ? epLabel.full : label;
     chips.model.setAttribute("aria-label", t("composer.model.chipTitle", { label: baseLabel }));
     chips.model.title = epLabel ? t("composer.model.chipTitle", { label: epLabel.full }) : "";
     if (m) {

@@ -189,11 +189,19 @@ export function createChatDelivery(ports) {
     };
   }
 
-  async function refreshSendSettings(request, read, { retry, cold, waited, createdSession }) {
+  async function refreshSendSettings(request, read, { retry, cold, waited, createdSession, firstChat }) {
     const { sessionId, settings } = request;
     // ほかのホストの会話: 押した時の設定がそのホストで使えるか、毎回そのホストの一覧で確かめる（手元の一覧で選んだものを送らない）
     const host = ports.hostOfSession?.(sessionId) ?? ownHostIdOrNull();
-    if (ports.hostAgents?.isRemote(host)) return settings?.backend ? remoteSendSettings(settings, await read('backends', {}), host) : settings;
+    const remote = ports.hostAgents?.isRemote(host);
+    if (remote || firstChat) {
+      const usable = remote && settings?.backend ? remoteSendSettings(settings, await read('backends', {}), host) : settings;
+      if (!firstChat || usable?.backend) return usable;
+      // 初回接続までエージェントが不明、または送信先に無い場合も、表示した承認モードは守る。
+      const row = createdSession ?? ports.conversationRows.find(sessionId);
+      if (!row?.backend) throw new Error(t('app.noReply'));
+      return { ...captureSendSettings({ session: row, backend: row.backend, account: row.claudeAccount, endpoint: row.compatEndpoint }), mode: settings.mode };
+    }
     if (!retry && !cold && !waited && (!settings || settings.backend)) return settings;
     const backends = await read('backends', {});
     const available = (id) => Boolean(id && backends.some(backend => backend.id === id));
@@ -302,7 +310,13 @@ export function createChatDelivery(ports) {
     ports.completionNotifications.requestPermission();
     ports.slashSkills.close();
     const revision = ports.draftRevision;
-    const settings = pending ? pending.settings : captureSendSettings();
+    const choice = pending ? null : ports.composerSelection();
+    const firstChat = !target && (pending ? !pending.creationRequest?.sourceSessionId && Boolean(pending.settings) : choice?.newChat);
+    const settings = pending ? pending.settings : captureSendSettings(choice);
+    if (firstChat && settings) {
+      // 作成前に失敗した再送では、選び直したときだけ受け取りの値を替える。
+      settings.mode = pending ? ports.draftView(ports.draft?.changes ?? []).mode ?? settings.mode : choice.mode;
+    }
     const destination = !target && (pending?.creationRequest?.hostId ?? ports.mainHostId?.());
     const status = ports.plusHost?.status;
     const fresh = status?.freshCloud && destination === status.host?.id;
@@ -373,7 +387,8 @@ export function createChatDelivery(ports) {
       let id;
       if (pending?.creationRequest && !ports.creatingSession) {
         const creationHost = hostOrOwn(pending.hostId ?? pending.creationRequest.hostId);
-        const result = await conversationWrites.create({ ...pending.creationRequest, ...claim, hostId: creationHost });
+        const result = await conversationWrites.create({ ...pending.creationRequest, ...claim, hostId: creationHost,
+          ...(firstChat && settings.mode ? { mode: settings.mode } : {}) });
         id = result.sessionId;
         createdSession = result.session;
         ports.noteSessionHost?.(id, creationHost);
@@ -392,7 +407,12 @@ export function createChatDelivery(ports) {
       }
       if (captured?.settings) {
         // 作成中に画面に出ていなかったリポジトリの初期設定だけを補う。
-        const row = ports.conversationRows.find(id) ?? createdSession;
+        const row = createdSession ?? ports.conversationRows.find(id);
+        // モデル未指定なら作成したホストの決定を使う。起動を待っても画面の選択は取り直さない。
+        if (firstChat && choice?.unknownModel && row?.backend === captured.settings.backend) {
+          captured.settings.model = row.model ?? '';
+          captured.settings.effort ||= row.effort ?? '';
+        }
         captured.settings.worktreePending = Boolean(row?.worktreePending && row.cwd === captured.settings.cwd);
       }
       // 会話を作ると画面が開き直る（吹き出しが消える）。受け取りが会話の id を持った後に、吹き出しを置き直す
@@ -413,7 +433,7 @@ export function createChatDelivery(ports) {
         const key = captured.workspaceId ? delivery.firstKey(captured) : target;
         // 受け取りは同期で置かれる。応答を待たずに、会話の中へ「送信中」の吹き出しを出す
         const sending = conversationWrites.send(captured.messageId, captured, () => chatSender.sendCaptured(key, captured, resolveSession,
-          (request, read, waited) => refreshSendSettings(request, read, { retry, cold, waited, createdSession }), target));
+          (request, read, waited) => refreshSendSettings(request, read, { retry, cold, waited, createdSession, firstChat }), target));
         ports.paintOutbox();
         if (cold && ports.plusHost) ports.renderSessions();
         const receipt = await sending;

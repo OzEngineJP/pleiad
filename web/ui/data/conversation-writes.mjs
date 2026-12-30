@@ -307,14 +307,17 @@ export function createMainConversationSelection(ports) {
       hostHome: remoteCreation ? ports.hostConnections?.hostConnection(creationHost)?.ready?.homeDir ?? '' : '' });
     const carried = fitChangesToHost(lazy && backend ? [{ backend }, ...draftChanges] : draftChanges, hostList);
     const chosen = draftView(carried);
-    const base = sourceRow && requestedCwd === (sourceRow.nextSettings?.cwd ?? sourceRow.cwd) && (!backend || backend === shownBackend)
+    // 送信まで作成を待つ欄は、送信時に sourceSessionId を渡さない。直前の会話の値で作業場所の設定を覆わない。
+    const base = !lazy && sourceRow && requestedCwd === (sourceRow.nextSettings?.cwd ?? sourceRow.cwd) && (!backend || backend === shownBackend)
       ? { backend: shownBackend, model: state.model ?? '', effort: state.effort ?? '', mode: state.mode, endpoint: state.endpoint ?? '', account: state.account ?? '' }
       : null;
+    const mode = source ? chosen.mode : firstSend?.settings?.mode ?? chosen.mode;
     const creationRequest = previousRequest ?? fitChoiceToHost({ requestId: randomId(), includeSession: true, sourceSessionId: source,
       ...claim,
       hostId: isOwnHost(creationHost) ? undefined : creationHost,
       backend: backend ?? chosen.backend, cwd: requestedCwd, status,
-      ...Object.fromEntries(['model', 'effort', 'mode', 'endpoint'].filter(k => chosen[k] !== undefined).map(k => [k, chosen[k]])) }, hostList);
+      ...Object.fromEntries(['model', 'effort', 'endpoint'].filter(k => chosen[k] !== undefined).map(k => [k, chosen[k]])),
+      ...(mode ? { mode } : {}) }, hostList);
     // lazy の欄は作成の約束（requestId）をまだ持たない。送信の時に startNew が作り、その約束で受け取りと作成が揃う
     const draft = { status, creationHost, cwd: requestedCwd, cwdHost: remoteCreation && requestedCwd ? creationHost : ownHostIdOrNull(), changes: [...carried],
       childHosts: carriedChildHosts ? [...carriedChildHosts] : null, base, created: null, ...(lazy ? {} : { creationRequest }) };

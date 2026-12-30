@@ -5005,7 +5005,7 @@ function dictationPolish({ scope, local = false, screen = null }) {
     const read = (workspaceId) => async (opId, input) => {
       if (input.sessionId && !await readable(input.sessionId)) throw new Error('not readable');
       const result = await opsRegistry.invoke({ by: 'human', via: 'ui', local }, opId, input,
-        opsDeps(currentLocale(), { workspaceId, nonOwner: isNonOwnerScope(scope), actor: actorOf(scope), browserUid: scope?.uid }));
+        opsDeps(currentLocale(), { workspaceId, nonOwner: isNonOwnerScope(scope), workspaceRole: scope?.workspaceRole, actor: actorOf(scope), browserUid: scope?.uid }));
       if (!result.ok) throw new Error(result.code ?? 'failed');
       return result.result;
     };
@@ -5436,9 +5436,12 @@ async function pickBackend(sessionId, given) {
 /** サブフォルダーと worktree を本体のリポジトリへまとめる。Git 管理外はそのフォルダー。 */
 async function repoDefaultKey(cwd) {
   const entry = worktreeHost.worktrees.lookup(cwd);
-  if (entry?.repoDir) return entry.repoDir;
-  const info = await worktreeHost.repoOf(cwd);
-  return info ? worktreeHost.repoDirOf(info) : path.resolve(cwd);
+  const info = entry?.repoDir ? null : await worktreeHost.repoOf(cwd);
+  const key = entry?.repoDir || (info ? worktreeHost.repoDirOf(info) : path.resolve(cwd));
+  if (process.platform !== 'win32') return key;
+  // Git とフォルダー選択の区切り・大文字小文字が違っても、保存済みの同じ場所を使う。
+  const folders = layersOf(await store.getPrefs()).folders;
+  return Object.keys(folders).find(folder => path.relative(folder, key) === '') ?? key;
 }
 /** そのフォルダーで人が選んだ設定（フォルダーの範囲。core/settings-scope.mjs の folderChoice）。無ければ null */
 async function repoDefaultFor(cwd) {
@@ -10480,7 +10483,9 @@ const opsBelongings = {
   routineWorkspace: (routine) => botHost.opsDeps().routines.workspaceOf(routine),
 };
 
-function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor = null, browserUid = null, windowOwner } = {}) {
+function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, workspaceRole, actor = null, browserUid = null, windowOwner } = {}) {
+  // 組織のクラウドではホスト本人の接続でも、組織での役割がメンバーのことがある。
+  const member = nonOwner || workspaceRole === 'member';
   // 前の窓の pagehide から遅れて来る書き込みも、次の人の物にはしない。
   const draftOwner = () => {
     if (nonOwner) return browserUid ? 'member:' + browserUid : null;
@@ -10547,8 +10552,9 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
       },
     },
     delegation,
-    conversations: actor ? {
+    conversations: actor || member ? {
       ...opsConversations,
+      ...(member ? { setTurnSettings: args => reserveTurnSettings({ ...args, keepPrefs: true }) } : {}),
       compact: (sessionId) => requestCompaction({ sessionId, actor }),
       messageAction: (sessionId, messageId, action) => outbox.action(sessionId, messageId, action, { actor }),
       applyTurnSettings: (args) => applyTurnSettingsNow(args, { actor }),
@@ -10691,6 +10697,7 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
       // settings.set の plyInstructions は「この PC の層」への変更（アカウントの層は context.setPlyInstructions の scope: account）
       changePlyInstructions: (action) => changeHostInstructions(hostInstructionsCache, accountInstructionsCache, action, currentLocale()),
       // フォルダーの範囲のキー（本体のリポジトリへまとめたパス。新しい会話の既定を引くときと同じ）
+      firstBackend: () => listBackends()[0]?.id,
       folderKey: (folder) => repoDefaultKey(folder),
       // 実行ファイルの選択を持つバックエンドの probe（設定 <agent>CliPath の検査。core/backends/ 側の知識）
       cliSelectionProbe: (id) => cliSelectionBackend(id)?.cliSelection?.probe ?? null,
@@ -16195,7 +16202,7 @@ wss.on("connection", (ws, req) => {
         workspaceId = r.workspaceId;
       } else if (browserScope) workspaceId = browserWorkspaceKey(browserScope);
       if (workspaceId === undefined) workspaceId = switched ? connectedWorkspace : await desktopWorkspaceId({ wait: id === 'sessions.new' });
-      return { workspaceId, nonOwner: isNonOwnerScope(browserScope), actor: actorOf(browserScope), browserUid: browserScope?.uid, windowOwner };
+      return { workspaceId, nonOwner: isNonOwnerScope(browserScope), workspaceRole: browserScope?.workspaceRole, actor: actorOf(browserScope), browserUid: browserScope?.uid, windowOwner };
     };
     const known = (id, raw) => {
       const shape = opsRegistry.get(id)?.input?.shape;

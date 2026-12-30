@@ -13,14 +13,15 @@ import { dh, generateKeyPair, hkdfLabel, hostIdFor } from '../../core/remote/noi
 import { createJtiStore, createTicketVerifier, TicketError } from '../../core/plus/tickets.mjs';
 import { createRelay } from '../../relay/server.mjs';
 import { SAMPLES } from '../../relay/items/conformance.mjs';
-import { startFakePlus } from './fake-plus.mjs';
+import { installFakePlusModels, startFakePlus } from './fake-plus.mjs';
+import { startPleiadAgentFixture } from './pleiad-agent-fixture.mjs';
 import { installPlusPlace } from './plus-place.mjs';
 import { createPlusRelayAuthz } from './plus-relay-authz.mjs';
 import { ROOT, startServer } from './server.mjs';
 import { open } from './ws-client.mjs';
 
 const uid = 'user-1';
-const tenant = { id: '10000000-0000-0000-0000-000000000001', kind: 'personal', own: true, name: 'Personal', role: 'owner', pcAllowed: true };
+const personal = { id: '10000000-0000-0000-0000-000000000001', kind: 'personal', own: true, name: 'Personal', role: 'owner', pcAllowed: true };
 const release = 'c'.repeat(64);
 const RELAY_PROTOCOL = 'pleiad-browser-v1';
 const b64url = bytes => Buffer.from(bytes).toString('base64url');
@@ -43,7 +44,7 @@ async function until(read, label, ms = 20_000) {
   throw new Error('Timed out waiting for ' + label + (last ? ': ' + JSON.stringify(last).slice(0, 500) : ''));
 }
 
-function fixtureServer({ app, relayWs, plus, hosts, challenges, web }) {
+function fixtureServer({ tenant, app, relayWs, plus, hosts, challenges, web }) {
   const server = httpServer(async (req, res) => {
     const url = new URL(req.url, app);
     const json = (status, body) => res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(body));
@@ -104,7 +105,7 @@ function fixtureServer({ app, relayWs, plus, hosts, challenges, web }) {
         const base = { iss: 'pleiad-tickets', uid, iat: now, jti: jti() };
         const relayTicket = plus.signTicket({ ...base, aud: 'relay', exp: now + 300, role: 'device', sub, hostId, lim: {} });
         const admission = plus.signTicket({ ...base, aud: 'pleiad-host', exp: now + 55, jti: jti(), hostId, devicePub,
-          deviceKind: 'browser', origin: app, tenantId: tenant.id, workspaceKind: tenant.kind,
+          deviceKind: 'browser', origin: app, tenantId: tenant.id, workspaceKind: tenant.kind, ...(tenant.kind === 'organization' ? { workspaceRole: tenant.role } : {}),
           ...(hosts.get(hostId)?.kind === 'cloud' ? { cloudGeneration: 1 } : {}) });
         return json(200, { relay: relayTicket, admission, actorProof: plus.actorProof({ uid, tenantId: tenant.id, hostId }) });
       }
@@ -169,7 +170,8 @@ function fixtureServer({ app, relayWs, plus, hosts, challenges, web }) {
 }
 
 // cloudHost: false は、クラウドを持たないワークスペース（PC だけ。画面のファイルは PC から配る）
-export async function startPlusBrowser(t, { locale = 'en', cloudHost = true } = {}) {
+export async function startPlusBrowser(t, { locale = 'en', cloudHost = true, reply, organization = false, role = 'owner' } = {}) {
+  const tenant = organization ? { ...personal, kind: 'organization', own: false, role } : personal;
   const scratch = await mkdtemp(path.join(os.tmpdir(), 'pleiad-plus-host-transport-'));
   const stops = [];
   t.after(async () => {
@@ -217,12 +219,17 @@ export async function startPlusBrowser(t, { locale = 'en', cloudHost = true } = 
   // PC hosts append their route to this base URL. Browser tickets carry the complete device WebSocket URL.
   plus = await startFakePlus({ relayUrl: `http://127.0.0.1:${relayPort}` });
   stops.push(() => plus.close());
+  const agent = reply && await startPleiadAgentFixture({ token: 'fixture-key-only', reply });
+  if (agent) stops.push(() => agent.close());
   const place = installPlusPlace(plus, path.join(scratch, 'plus-place'));
   stops.push(() => place.close());
   plus.state.accounts[uid] = { uid, status: 'plus', plan: { id: 'plus' }, limits: { hosts: 4, devicesPerHost: 16 }, sync: { enabled: false } };
   // The personal cloud host opens the owner's Plus place. The row endpoints tell it that the tenant is personal.
   const cloudHostId = randomUUID();
   if (cloudHost) plus.state.cloudHosts[tenant.id] = { uid, cloudHostId, generation: 1 };
+  if (agent) installFakePlusModels({ ...plus, route: (m, p, h) => (p === '/v1/tenants' ? null : plus.route(m, p, h)) }, {
+    upstream: agent.model.baseUrl + '/chat/completions', upstreamKey: 'fixture-key-only',
+    runtime: { tenantId: tenant.id, cloudHostId, generation: 1, token: 'r'.repeat(43), ownerUid: uid } });
   for (const name of ['check', 'put', 'remove']) {
     plus.route('POST', `/v1/rows/${name}`, (req, res) => {
       req.resume();
@@ -251,7 +258,7 @@ export async function startPlusBrowser(t, { locale = 'en', cloudHost = true } = 
   await new Promise(resolve => probe.close(resolve));
   const app = `http://app.localhost:${fixturePort}`;
   const webUpstream = { current: null };
-  const appServer = fixtureServer({ app, relayWs, plus, hosts: hostRows, challenges, web: webUpstream });
+  const appServer = fixtureServer({ tenant, app, relayWs, plus, hosts: hostRows, challenges, web: webUpstream });
   await listen(appServer, fixturePort);
   stops.push(() => new Promise(resolve => { appServer.close(resolve); appServer.closeAllConnections?.(); }));
 
@@ -262,7 +269,7 @@ export async function startPlusBrowser(t, { locale = 'en', cloudHost = true } = 
         PLEIAD_REMOTE_BROWSER_ORIGIN: app, ...(kind === 'cloud' ? { PLEIAD_KIND: 'cloud',
           PLEIAD_CLOUD_TENANT_ID: tenant.id, PLEIAD_CLOUD_HOST_ID: cloudHostId, PLEIAD_CLOUD_GENERATION: '1',
           PLEIAD_CLOUD_RUNTIME_TOKEN: 'r'.repeat(43), PLEIAD_CLOUD_UID: uid,
-          PLUS_SERVER_ENTRY: pathToFileURL(path.join(ROOT, 'tests', 'lib', 'cloud-host-main.mjs')).href } : {}) } });
+          ...agent?.env, ...(agent ? { HOME: path.join(scratch, label + '-data'), USERPROFILE: path.join(scratch, label + '-data') } : {}), ...(!agent ? { PLUS_SERVER_ENTRY: pathToFileURL(path.join(ROOT, 'tests', 'lib', 'cloud-host-main.mjs')).href } : {}) } : {}) } });
     stops.push(() => host.stop());
     const client = await open(host);
     stops.push(() => client.terminate());

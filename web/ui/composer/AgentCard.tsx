@@ -191,7 +191,7 @@ function EffortRow({ d, onPick, render }: { d: Loose; onPick: (v: string) => voi
   const commit = (k: number) => {
     if (k < 0 || k >= n) return;
     const next = stops[k] === def ? '' : stops[k];
-    if (next !== (d.effort ?? '')) onPick(next);
+    if (d.newChat || next !== (d.effort ?? '')) onPick(next);
     render();
   };
   return <div className="prow erow"><Icon><Glyph paths={GAUGE} /></Icon><span className="lb">{t('composer.effort.label')}</span>
@@ -206,7 +206,7 @@ function EffortRow({ d, onPick, render }: { d: Loose; onPick: (v: string) => voi
 // 1 段目から開ける一覧だけ、設定の更新後も開いたままにする。
 function navigation(state: CardState) {
   const d = state.target, automatic = autoOn(d), conn = connShown(d);
-  const mode = Boolean(Object.keys(d.modes ?? {}).length || d.modesPending);
+  const mode = Boolean(d.hostMode || Object.keys(d.modes ?? {}).length || d.modesPending);
   return { automatic, conn, mode, canOpen: {
     agent: !automatic && Boolean(d.backendSwitchable || d.agentHint),
     conn: conn && !automatic && !d.connLocked,
@@ -255,7 +255,7 @@ function TopView({ state, render }: { state: CardState; render: () => void }) {
     ? <NavRow key="effort" k="nav:effort" icon={<Glyph paths={GAUGE} />} label={t('composer.effort.label')} value={autoValue} onClick={null} />
     : <EffortRow key="effort" d={d} onPick={v => state.on.effort?.(v)} render={render} />);
   if (mode) {
-    const m = d.modes?.[d.mode], danger = isDanger(m);
+    const m = d.hostMode ?? d.modes?.[d.mode], danger = isDanger(m);
     rows.push(<NavRow key="mode" k="nav:mode" icon={<Glyph paths={danger ? WARN : [SHIELD]} />} label={t('chat.composer.mode')} value={d.modesPending ? '…' : m?.label ?? d.mode} danger={danger}
       title={d.modeDisabled ? d.lockedNote : danger ? t('composer.mode.dangerTitle') : undefined} onClick={open('mode')} />);
   }
@@ -279,7 +279,7 @@ function SearchRow({ state, render, onCommit }: { state: CardState; render: () =
 function ModelView({ state, render, back, pick }: { state: CardState; render: () => void; back: () => void; pick: (fn: () => void) => void }) {
   const d = state.target, ep = d.endpoint;
   if (d.modelsPending && !ep?.row) return <div className="view-in"><BackHead title={t('composer.model.title')} back={back} /><div className="cskel" role="status" aria-busy="true" aria-label={t('composer.model.loading')}>{[0, 1, 2].map(i => <span key={i} className="cskel-row" aria-hidden="true" />)}</div></div>;
-  const choose = (value: string) => pick(() => { if (value !== (d.model ?? '')) state.on.model?.(value); });
+  const choose = (value: string) => pick(() => { if (d.newChat || value !== (d.model ?? '')) state.on.model?.(value); });
   if (!ep?.row) {
     const models = d.models ?? {}, resolved = resolvedModel(models, d.model), selected = resolved.id, def = models['']?.resolvesTo;
     const ids = modelRowIds(models, d.model), { main, other, quiet } = splitModelRows(models, ids);
@@ -288,7 +288,7 @@ function ModelView({ state, render, back, pick }: { state: CardState; render: ()
     const row = (id: string, note: boolean) => {
       const m = models[id] ?? {}, familySel = Boolean(m.family && m.family === (resolved.entry as Loose | null)?.family);
       return <OptRow key={id} k={`model:${id}`} sel={id === selected || familySel} name={m.label ?? id} note={note ? m.note : ''} tag={holdsDefault(models, id) ? DEFAULT_TAG() : ''} title={id}
-        onPick={() => choose(id === def ? '' : id)} />;
+        onPick={() => choose(!d.newChat && id === def ? '' : id)} />;
     };
     const rows: ReactNode[] = [];
     if (!words.length) rows.push(<OptRow key="def" k="model:" sel={!d.model} name={models['']?.resolvedLabel ?? models['']?.label ?? t('chat.next.useDefault')} note={models['']?.note} tag={DEFAULT_TAG()} onPick={() => choose('')} />);
@@ -332,7 +332,7 @@ function SubView({ state, render }: { state: CardState; render: () => void }) {
       const v = d.agentView?.(b.id) ?? null;
       if (!v || v.usable) {
         usable.push(<OptRow key={b.id} k={`backend:${b.id}`} sel={b.id === d.backend} icon={<BackendMark id={b.id} label={b.label} />} name={b.label}
-          meta={<WeekMeta usage={agentRowUsage(d, b.id)} />} onPick={() => pick(() => { if (b.id !== d.backend) state.on.backend?.(b.id); })} />);
+          meta={<WeekMeta usage={agentRowUsage(d, b.id)} />} onPick={() => pick(() => { if (d.newChat || b.id !== d.backend) state.on.backend?.(b.id); })} />);
       } else {
         other.push(<UnusableAgentRow key={b.id} id={b.id} label={b.label} view={v} />);
       }
@@ -378,7 +378,7 @@ function SubView({ state, render }: { state: CardState; render: () => void }) {
   if (state.view === 'mode') {
     const def = defaultModeOf(d.modes), rows = (Object.entries(d.modes ?? {}) as [string, Loose][]).map(([id, m]) => <OptRow key={id} k={`mode:${id}`} sel={id === d.mode}
       icon={isDanger(m) ? <Glyph paths={WARN} /> : undefined} name={m.label ?? id} note={m.note} two tag={id === def ? DEFAULT_TAG() : ''}
-      onPick={() => pick(() => { if (id !== d.mode) state.on.mode?.(id); })} />);
+      onPick={() => pick(() => { if (d.newChat || id !== d.mode) state.on.mode?.(id); })} />);
     return <div className="view-in"><BackHead title={t('chat.composer.mode')} back={back} /><PList rows={rows} label={t('chat.composer.mode')} /></div>;
   }
   return null;
@@ -390,7 +390,7 @@ export function AgentCardPop({ state, render }: { state: CardState; render: () =
 
 function AgentCardChip({ target: d }: { target: Loose }) {
   // 止まっているクラウド: エージェント・モデルを読めない。読み込み中の印（◇ …）でなく、止まっていることを出す
-  if (d.cloudStopped) return <><span className="v split"><span className="mn">{t('composer.model.cloudStoppedChip')}</span></span><Glyph paths={[CARET]} className="i caret" /></>;
+  if (d.cloudStopped && !d.unknownModel) return <><span className="v split"><span className="mn">{t('composer.model.cloudStoppedChip')}</span></span><Glyph paths={[CARET]} className="i caret" /></>;
   const row = d.endpoint?.row;
   const epModel = row ? compatModelLabel(d.model || row.roles?.main || '') : null;
   const label = modelChipLabel(d.models, d.model, d.efforts, d.effort), { head: modelHead, tail: modelTail } = splitChipLabel(label);
@@ -400,7 +400,7 @@ function AgentCardChip({ target: d }: { target: Loose }) {
     effort: row ? effortStops(d.efforts, d.effort).current : modelTail }) : null;
   // splitChipLabel の tail は「 · 段」と区切りを含み、endpointChipLabel の tail は段だけ。区切りは下で 1 回だけ付ける。
   const head = epLabel ? epLabel.head : modelHead, tail = (epLabel ? epLabel.tail : modelTail).replace(/^\s*·\s*/, '');
-  const mode = d.modesPending ? null : d.modes?.[d.mode], danger = isDanger(mode), showMode = mode && (danger || d.mode !== defaultModeOf(d.modes));
+  const mode = d.modesPending ? null : d.hostMode ?? d.modes?.[d.mode], danger = isDanger(mode), showMode = mode && (d.showMode || danger || d.mode !== defaultModeOf(d.modes));
   const backendLabel = d.destination?.backendLabel?.(d.backend) ?? d.backend;
   return <>
     {d.destination?.bot ? <span className="av xs" aria-hidden="true">{d.destination.bot.avatar ?? d.destination.bot.name?.slice(0, 1) ?? '◇'}</span>

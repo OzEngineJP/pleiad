@@ -3992,6 +3992,8 @@
       },
       "cloudStopped": "The cloud is stopped · It starts when you send a message. Once it is running, you can choose the agent and model.",
       "cloudStoppedChip": "Cloud stopped",
+      "afterStart": "Decided after sending",
+      "hostSettings": "Uses the host's settings",
       "chipTitle": "{{label}} (agent, model, effort; applies from the next turn)",
       "switchedTitle": "{{model}} is answering because of a safeguard",
       "loading": "Loading the model list",

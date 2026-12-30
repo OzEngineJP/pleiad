@@ -22,6 +22,8 @@ export function prefsForScreen(prefs, { hasBackend, compaction }) {
   // 既定のエージェントが無くなっていたら（対応を終えた・無効にした）載せない。web は有効なものへ落とす
   if (prefs.backend && !hasBackend(prefs.backend)) delete prefs.backend;
   prefs.autoCompaction = compaction;
+  // 初回接続の前でも作業場所を照合できるよう、ready と同じホームを画面用の写しだけに付ける。
+  prefs.homeDir = os.homedir();
   return prefs;
 }
 
