@@ -11,6 +11,7 @@ import { ATTACHMENT_LINE } from '../timeline.mjs';
 import { createSuggestion } from './suggestion.mjs';
 import { setShownOnChange } from '../ui/shown-state.mjs';
 import { hostOrOwn } from '../host-ref.mjs';
+import { workspaceClaim } from '../current-workspace.mjs';
 
 export function createMainComposer(ports) {
   let chatComposer, chatAttach, composerEditor, composerWait, chatEdit, chatRecall, chatSuggestion;
@@ -142,6 +143,7 @@ export function createMainComposer(ports) {
         host: { operations: ports.conversationRequests.attachments, whenOnline: (err) => ports.whenOnline(err), openImage: (src, name, path) => ports.openLightbox(src, name, path),
           filePreview: { open: (...a) => ports.filePreview.open(...a) },
           // 新しい会話の下書きの添付は、会話を作るホストへ置く（chat-delivery.mjs の作るホストと同じ選び方）
+          draftWorkspace: () => workspaceClaim(ports.plusHost).workspaceId ?? '',
           draftHost: () => {
             const request = ports.draft?.creationRequest;
             return hostOrOwn(request ? request.hostId : ports.mainHostId?.());
@@ -154,7 +156,7 @@ export function createMainComposer(ports) {
         onChange: ports.saveDraftSoon,
         changeOnAtoms: false,
         onRender: () => syncRunState(),
-        adopt: (owner, item) => ports.adoptAttachment(owner, item),
+        adopt: (...args) => ports.adoptAttachment(...args),
         thumbnails: true,
         locale: () => ports.composerAgentLang(),
       },

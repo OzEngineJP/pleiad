@@ -26,7 +26,7 @@ import { createChatDelivery } from '../../web/composer/chat-delivery.mjs';
 import { createChatOutbox } from '../../web/outbox.mjs';
 import { blankKey } from '../../web/window-drafts.mjs';
 import { PERSONAL } from '../../web/workspace-key.mjs';
-import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
+import { watchCurrentWorkspace, workspaceClaim } from '../../web/current-workspace.mjs';
 import { createChatAttachments } from '../../web/composer/chat-attachments.mjs';
 import { createMainControls } from '../../web/composer/main-controls.mjs';
 import { retainPlan } from '../../web/history-sync.mjs';
@@ -203,7 +203,6 @@ export default withReactHistory(async function (t) {
     chatRecall: { release: noop, reset: noop, sent: noop, input: noop, active: false }, chatSuggestion: { set: noop, refresh: noop }, suggestions: new Map(), dropSuggestion: noop, noteSent: noop, inputSettings: { paint: noop },
     // 中断と再開（web/interrupt.mjs・client.mjs の syncResume / paintInterruptLine）。ここでは中断していない会話だけ
     syncResume: noop, syncWorkResume: noop, syncSendMore: noop, syncWorkStop: noop, paintInterruptLine: noop, isInterrupted: () => false, interruptReadPoint: () => 0, resumeSettled: () => false,
-    // 送信予定（日時を指定した送信。web/client.mjs の submit が引く）。このテストは日時を指定しない
     schedules: createConversationSchedules({ invoke: async () => fetchedSchedules, generation: () => 1 }),
     scheduleAttempt: null, limitOp: async () => ({}), paintArmed: noop,
     // 使えるエージェントが無いときの案内（web/no-agent.mjs）。このテストは使える状態だけ
@@ -256,9 +255,10 @@ export default withReactHistory(async function (t) {
     setTimer: (fn) => { const h = { fn }; timers.push(h); return h; }, clearTimer: (h) => { timers = timers.filter(x => x !== h); } });
   // 添付（web/composer/attachments.mjs）は client.mjs と同じ引数で作る。断片の送り手は手で終わらせる
   context.chatAttach = createComposerAttachments({
-    host: { cmd, draftHost: () => 'hostbzzzzzzzzzzzzzzq4kuqxt' }, owner: () => state.current ?? null, store: { get: () => state.attached, set: (items) => { state.attached = items; } },
+    host: { cmd, draftHost: () => context.mainHostId?.() ?? 'hostbzzzzzzzzzzzzzzq4kuqxt', draftWorkspace: () => workspaceClaim(context.plusHost).workspaceId ?? '' },
+    owner: () => state.current ?? null, store: { get: () => state.attached, set: (items) => { state.attached = items; } },
     accepts: () => context.composerWait.accepts(), say: noop, onChange: () => { context.saveDraft().catch(() => {}); }, changeOnAtoms: false,
-    onRender: () => context.syncRunState(), adopt: (owner, item) => context.adoptAttachment(owner, item),
+    onRender: () => context.syncRunState(), adopt: (...args) => context.adoptAttachment(...args),
     sendFile: (o) => new Promise((res, rej) => uploading.push({ o, res, rej })),
   });
   context.attachFiles = (...args) => context.chatAttach.attachFiles(...args);
@@ -1463,6 +1463,74 @@ export default withReactHistory(async function (t) {
     reload();
     await blank(null);
     t.ok('所属不明でも会話が決まった文はその会話だけに出す', !paint(null) && paint('offline-row')?.act.retry);
+
+    const planned = [];
+    context.applyNewChildHosts = async () => {};
+    context.schedules = createConversationSchedules({ hostFor: id => id ? context.hostOfSession(id) : context.mainHostId() });
+    context.limitOp = async (op, args) => { if (op === 'sessions.scheduleSend') planned.push(args); };
+    context.uploadBlockReason = uploadBlockReason;
+    reload();
+    const sendFirst = async (sessionId, at) => {
+      const sending = context.submit(at ? { at } : {});
+      await reply('newSession', { sessionId });
+      await reply('watchSession', { empty: true });
+      await sending;
+    };
+    for (const browser of [false, true]) for (const otherHost of [false, true]) {
+      const label = `${browser ? 'ブラウザー' : 'PC'}・${otherHost ? '別ホスト' : '同じホスト'}`;
+      const open = async team => {
+        context.mainHostId = () => team && otherHost ? 'hostbzzzzzzzzzzzzzzq4kuqxt' : 'hostlocalzzzzzzzzzzuqtvcue';
+        context.sessionHost = context.hostOfSession = context.mainHostId;
+        context.plusHost = browser ? { status: { tenant: team ? { id: 'team' } : { id: 'mine', own: true } } } : null;
+        await blank(team ? 'team' : null);
+      };
+      await open(false);
+      const at = Date.now() + 600000;
+      type('later');
+      const id = 'planned-' + planned.length;
+      await sendFirst(id, at);
+      t.ok(label + '・時刻を決めると作成した会話に予約する', planned.at(-1)?.sessionId === id && planned.at(-1).at === at);
+      await open(true);
+      t.ok(label + '・組織の新規欄に時刻は残らない', !context.schedules.armed(null));
+      type('draft');
+      const originalHost = context.mainHostId();
+      const uploadingFile = context.attachFiles(['one.txt', 'two.txt'].map(name => ({ name, size: 4, type: 'text/plain' })));
+      await open(false);
+      const blocked = context.uploadsHere().length;
+      uploading.at(-1).res({ path: 'one.txt', kind: 'file' });
+      await settle();
+      t.ok(label + '・順番待ちの添付も元のホストへ送る', uploading.at(-1).o.hostId === originalHost);
+      uploading.at(-1).res({ path: 'two.txt', kind: 'file' });
+      await uploadingFile;
+      t.ok(label + '・個人の新規欄に組織の添付を出さない', !blocked && !state.attached.length);
+      type('now');
+      const before = planned.length;
+      await sendFirst('now-' + id);
+      t.ok(label + '・個人からは予約せずに送る', planned.length === before && sends().length === 1);
+      t.ok(label + '・個人からは添付なしで本文だけ送る', sends().length === 1
+        && sends()[0].args.prompt === 'now' && !sends()[0].args.attachments?.length);
+      // 送信で作られた会話から新規欄へ戻して、再び新規欄同士を切り替える。
+      await context.startNew({ lazy: true });
+      await open(true);
+      t.ok(label + '・組織に戻ると元の文と添付が戻る', prompt.value === 'draft' && state.attached.map(a => a.path).join() === 'one.txt,two.txt');
+      prompt.value = '';
+      state.attached = [];
+      context.saveDraftSoon();
+      await open(false);
+      const pendingFile = context.attachFiles([{ name: 'pending.txt', size: 1, type: 'text/plain' }]);
+      await open(true);
+      type('team');
+      await sendFirst('team-' + id);
+      t.ok(label + '・個人のアップロード中も組織から即時送信できる', sends().length === 1 && sends()[0].args.prompt === 'team');
+      uploading.at(-1).res({ path: 'pending.txt', kind: 'file' });
+      await pendingFile;
+      await context.startNew({ lazy: true });
+      await open(false);
+      t.ok(label + '・組織で作った会話に引き継がず個人の新規欄に添付だけ戻る',
+        !prompt.value && state.attached.length === 1 && state.attached[0].path === 'pending.txt');
+      state.attached = [];
+      context.saveDraftSoon();
+    }
   }
   mainView.dispose();
 });

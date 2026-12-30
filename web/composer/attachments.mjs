@@ -39,7 +39,7 @@ export async function thumbnailOf(file) {
 
 /**
  * @param {object} o
- * @param {{ cmd: Function, whenOnline?: Function, openImage?: Function, filePreview?: object, draftHost?: () => string|null }} o.host
+ * @param {{ cmd: Function, whenOnline?: Function, openImage?: Function, filePreview?: object, draftHost?: () => string|null, draftWorkspace?: () => string }} o.host
  *   draftHost は持ち主（会話）がまだ無い下書きの添付を置くホスト（新しい会話を作るホスト）
  * @param {() => string|null} o.owner いまの下書きの持ち主。送っている間に別の持ち主へ移っても、届いたものは元の持ち主へ入れる
  * @param {() => string|null} [o.bucket] 置き場の分け先（チャンネルの id）。省けば持ち主（会話の id）を置き場の分け先にする
@@ -50,7 +50,7 @@ export async function thumbnailOf(file) {
  * @param {() => void} [o.onChange] 添付が増減した（下書きの保存）
  * @param {boolean} [o.changeOnAtoms] 字の欄の札の出入り（Backspace・元に戻す）でも onChange を呼ぶか
  * @param {() => void} [o.onRender] 添付の状態を描き直したあと（送信ボタンの状態を合わせる）
- * @param {(owner: string|null, item: object) => void|Promise<void>} o.adopt 別の持ち主へ移った後に届いた添付を、その持ち主の下書きへ入れる
+ * @param {(owner: string|null, item: object, blank?: { workspace: string, hostId: string }) => void|Promise<void>} o.adopt 別の持ち主へ移った後に届いた添付を、その持ち主の下書きへ入れる
  * @param {boolean} [o.controls] クリップのボタンと隠した file input を自分で作るか
  * @param {boolean} [o.thumbnails] 画像の縮小を作るか（下書きと送った直後の吹き出しの枠に使う）
  * @param {() => string} [o.locale] 添付の印の言語
@@ -68,9 +68,15 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
   const bucketOf = (u) => (bucket ? u.bucket : u.owner);
   // 置き場の分け先が無い（新しい会話の下書き）ときは、会話を作るホストへ置く（会話はそのホストで作られ、添付をそこから読む）。
   // チャンネルは、送り始めたときに見ていた面のホスト（u.hostId）へ置く（ほかのホストのチャンネルの添付を手元の uploads に溜めない）
-  const hostOf = (u) => u.hostId ?? (bucketOf(u) ? null : host.draftHost?.() ?? null);
-  /** 送り始めたときの置き場のホスト。チャンネル（置き場の分け先がある面）だけ。会話は持ち主の会話のホストへ送るので持たない */
-  const bucketHost = () => (bucket && host.mediaHost ? host.mediaHost() ?? null : null);
+  const hostOf = (u) => (bucket || !u.owner) ? u.hostId : null;
+  // 複数選んだときは、順番待ちの間に画面が替わっても最初のホストへ送る。
+  function destination() {
+    const id = owner() ?? null;
+    if (bucket) return { owner: id, bucket: bucket(), hostId: host.mediaHost?.() ?? null };
+    return id ? { owner: id } : { owner: id, hostId: host.draftHost?.() ?? null, workspace: host.draftWorkspace?.() };
+  }
+  const sameWorkspace = u => u.workspace === undefined || u.workspace === host.draftWorkspace();
+  const here = u => u.owner === (owner() ?? null) && sameWorkspace(u);
 
   let button = null, fileInput = null;
   if (controls) {
@@ -92,7 +98,7 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
    * この持ち主の、まだ届いていない添付（送信中・失敗）。札を外した（やめた）ものは数えない。
    * 持ち主がまだ無い間（新しい会話を作っている）に始めたものは owner が null で、できたら adoptOwner が付け替える
    */
-  const mine = () => [...uploads.values()].filter((u) => !u.gone && u.owner === (owner() ?? null) && (!u.cancelled || editor?.hasAttachment(`i:${u.id}`)));
+  const mine = () => [...uploads.values()].filter((u) => !u.gone && here(u) && (!u.cancelled || editor?.hasAttachment(`i:${u.id}`)));
 
   // ---------------------------------------------------------------- 字の欄へ渡すもの（createMarkdownEditor の引数）
   /** 送っている途中の添付（仮の ID）の見え方。札が進み具合（%）と失敗の理由を出す */
@@ -202,7 +208,7 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
     const queue = [];
     for (const file of files) {
       if (file.size > ATTACH_MAX_BYTES) { say(t('chat.attach.tooLarge', { name: file.name, limit: `${ATTACH_MAX_BYTES / 1e6} MB` })); continue; }
-      const u = { id: randomId(), file, name: file.name, size: file.size, sent: 0, owner: owner() ?? null, bucket: bucket?.() ?? null, hostId: bucketHost(), cancelled: false, failed: null, placed: false };
+      const u = { id: randomId(), file, name: file.name, size: file.size, sent: 0, ...destination(), cancelled: false, failed: null, placed: false };
       uploads.set(u.id, u);
       u.placed = editor.insertAttachment({ pid: u.id }, { at }) === 'inserted';
       at = null;
@@ -256,7 +262,7 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
       item.uploadHost = u.hostId;
       if (u.file) item[deviceFile] = u.file;
     }
-    if (u.owner === (owner() ?? null)) {
+    if (here(u)) {
       uploads.delete(u.id);
       attached().push(item);
       editor.resolvePending(u.id, item.path);
@@ -264,7 +270,8 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
       onChange();
     } else {
       // 送っている間に別の持ち主へ移った。持ち主の下書きへ積む（位置は持たない: 文末に付く）。保存できたら札を消す
-      await adopt(u.owner, item);
+      const blank = u.workspace === undefined ? undefined : { workspace: u.workspace, hostId: u.hostId };
+      await adopt(u.owner, item, blank);
       uploads.delete(u.id);
       render();
     }
@@ -275,7 +282,7 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
     operations: host.operations ?? createAttachmentOperations((name, args) => host.cmd(name, args)),
     editor: () => editor,
     entry: (base) => {
-      const u = { sent: 0, owner: owner() ?? null, bucket: bucket?.() ?? null, hostId: bucketHost(), cancelled: false, failed: null, placed: true, ...base };
+      const u = { sent: 0, ...destination(), cancelled: false, failed: null, placed: true, ...base };
       uploads.set(u.id, u);
       return u;
     },
@@ -404,7 +411,13 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
     },
     compose: (value) => composeBody(value, attached(), editor.attachmentKeys(), locale()),
     /** 持ち主の付け替え（新しい会話の欄で始めた添付 → できた会話・切り離した "" の欄） */
-    adoptOwner(from, to) { for (const u of uploads.values()) if (u.owner === from) u.owner = to; },
+    adoptOwner(from, to) {
+      for (const u of uploads.values()) {
+        if (u.owner !== from || !sameWorkspace(u)) continue;
+        u.owner = to;
+        if (to) delete u.workspace;
+      }
+    },
     /** 下書きを入れ替えた: 失敗・取り消した送信中のものを捨てる */
     dropFailed() { for (const [id, u] of uploads) if (u.cancelled || u.failed) uploads.delete(id); },
     /**

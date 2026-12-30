@@ -79,7 +79,8 @@ export function createChatAttachments(ports) {
    * 送っている間に別の会話へ移った添付を、その会話の下書きに積む（位置は持たない: 文末に付く）。"" は持ち主の会話が無い欄の下書き。
    * 保存できなければ例外のまま返す（部品が札を消さず、本当の理由つきの失敗にする）
    */
-  async function adoptAttachment(owner, item) {
+  async function adoptAttachment(owner, item, blank) {
+    if (blank && ports.drafts.parkAttachment(blank, item)) return;
     const key = owner ?? "";
     const draft = ports.drafts.get(key) ?? { text: "", attached: [] };
     await ports.persistDraft(key, { ...draft, attached: [...(draft.attached ?? []), item], version: 2, dirty: true });

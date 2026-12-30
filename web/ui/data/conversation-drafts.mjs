@@ -353,6 +353,15 @@ export function mountMainConversationDrafts(ports) {
   function writeBlankBook(book) {
     try { storage.setItem(blankBookKey, JSON.stringify(book)); } catch { /* 預けられなくても今の欄は残る */ }
   }
+  // 切り替え後に届いた添付だけを、預けてある本文に足す。まだ元の欄なら通常の下書きへ。
+  function parkAttachment({ workspace, hostId }, item) {
+    const book = readBlankBook();
+    if (book.owner === workspace) return false;
+    const draft = book.parked[workspace] ?? { text: "", version: 2, dirty: false };
+    book.parked[workspace] = { ...draft, hostId, attached: [...(draft.attached ?? []), item], revision: randomId() };
+    storage.setItem(blankBookKey, JSON.stringify(book));
+    return true;
+  }
   /** 今の "" の持ち主がまだ決まっていなければ、今のワークスペースにする（起動して最初にワークスペースが読めたとき） */
   function claimBlankDraft(workspaceId) {
     const book = readBlankBook();
@@ -447,7 +456,7 @@ export function mountMainConversationDrafts(ports) {
   $("draftFailRetry").onclick = () => { $("prompt").focus(); saveDraft().catch(() => {}); };
 
   return {
-    drafts, saveDraftSoon, flushDraft, saveDraft, persistDraft,
+    drafts: { ...drafts, parkAttachment }, saveDraftSoon, flushDraft, saveDraft, persistDraft,
     dropBlankDraft, loadDraft, switchBlankDraft, selectBlankHost, takeWindowDrafts,
   };
 }
