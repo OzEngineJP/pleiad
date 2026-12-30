@@ -730,7 +730,11 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
         closeBundle();                                // ターンが終わったら、最新の行を残さず見出しだけにする
         // 終わったことは稼働表示が消えれば分かる。通ったターンでは、主だけの仕事（設定の行の期限切れの読み直し）をして終わる
         if (catchingUp) return;
-        if (ev.outcome === "ok") { hooks.onTurnOk?.(); return; }
+        if (ev.outcome === "ok") {
+          hooks.onTurnOk?.();
+          if (ev.toolLoss) hooks.turnFailedRow({ error: ev.toolLoss });
+          return;
+        }
         closeTurnEl();
         // 作業中の設定の変更のために止めた（すぐ新しい設定で続く）。止めたことは出さず、「変えました」の跡の行だけを残す
         if (ev.outcome === 'aborted' && ev.reason === 'settings') return;

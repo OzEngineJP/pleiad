@@ -56,6 +56,14 @@ export function eventsNotice(lng, task) {
         attachments: e.attachments > 0 ? agentT(lng, 'delegation.eventAttachments', { count: e.attachments }) : '' }));
       return;
     }
+    if (e.kind === 'toolLoss') {
+      const separator = agentT(lng, 'delegation.wakeSeparator');
+      const jobs = e.jobs.join(separator);
+      lines.push(agentT(lng, 'delegation.eventToolLoss', { then,
+        reason: agentT(lng, 'delegation.toolLossError', { calls: e.calls.join(separator) }),
+        jobs: jobs ? agentT(lng, 'delegation.eventToolLossJobs', { jobs }) : '' }));
+      return;
+    }
     // 圧縮が空回りして線を自動で広げた（agent-tasks の lineWidened）。広げたことだけを、次の知らせに添える
     if (e.kind === 'line') {
       // i18n-dynamic: agent:delegation.eventLine
