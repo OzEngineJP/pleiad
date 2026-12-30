@@ -1,3 +1,4 @@
+import { createWorkspaceHostGate } from '../../web/workspace-host-gate.mjs';
 import { wireSession } from '../../web/client-wire/session.mjs';
 import { app } from '../../web/client-app.mjs';
 import { wireHosts } from '../../web/client-wire/hosts.mjs';
@@ -206,7 +207,83 @@ const ALL_HOSTS = [HOST_A, HOST_B, HOST_C, OWN].join();
 const AB_OWN = [HOST_A, HOST_B, OWN].join();
 
 
+// PC 版の起動時。ログイン待ちの一覧と、停止を返すデスクトップの接続を別々に進める。
+async function restoreStopped(t, { early = false, thread = false, empty = false, mine = true }) {
+  await withPage(async ui => {
+    const before = { ...app };
+    const off = watchCurrentWorkspace({ getState: () => ({ current: 'org', status: 'ready' }) });
+    const channel = { id: 'stored', kind: 'channel', name: 'test', members: [], createdAt: 1 };
+    const post = { id: 'root', channelId: channel.id, author: { kind: 'human' }, text: '保存済みの本文', at: 1 };
+    const reads = [], opens = [];
+    const cloud = { id: CLOUD_ID, kind: 'cloud', status: 'stopped', mine, workspaces: [{ tenantId: 'org', shared: true }] };
+    let channels, listed = early, active = true;
+    const gate = createWorkspaceHostGate({
+      enabled: () => active, target: null, onChange: () => channels?.hostsChanged(),
+      request: async () => listed ? { workspaceId: 'org', hosts: [cloud] } : { pending: true },
+    });
+    const plusHosts = () => gate.value?.hosts;
+    const text = () => document.querySelector(thread ? '#chThread' : '#channelsView')?.textContent.replaceAll(/\s+/g, '') ?? '';
+    const settle = () => new Promise(resolve => setImmediate(resolve));
+    try {
+      window.pleiadDesktop = { hostConnections: { async open(id, options) {
+        opens.push(options);
+        return { ok: false, code: 'cloud-stopped' };
+      } } };
+      app.state = { work: { remoteHosts: {} }, sessions: [], backends: [] };
+      app.mainControls = { plusHosts };
+      app.transport = { helloHostId: OWN };
+      app.requestHost = async (command, args) => {
+        if (command !== 'plusCloudStoppedRead') throw new Error(command);
+        reads.push(args);
+        return { state: 'ready', sessions: [], channels: empty ? [] : [channel], bots: [], posts: empty ? [] : [post] };
+      };
+      wireHosts({ protocolVersion: 1 });
+      const { hostConnections } = app;
+      void gate.load();
+      await gate.settled();
+      channels = setupChannels({
+        ...ui, ...createChannelActions(app.requestHost), hostConnections, state: app.state,
+        ownHostId: () => OWN, defaultHost: () => CLOUD_ID, plusHosts, workspace: () => gate.value,
+        hostStateOf: id => id === OWN ? 'ready' : hostConnections.hostStateIfOpen(id),
+        items: { current: () => true, list: kind => kind === 'channel' ? [channel] : [], onChange: () => () => {},
+          localOnly: () => false, workspaceId: () => 'org', withHeadings: rows => rows, sync: async () => {}, close() {} },
+        botEnablement: { check: async () => 'enabled' }, side: { refreshChannelExtras() {} },
+        forgetViews() {}, createDeleteConfirmation: () => ({}), noteView() {}, onOpenView() {}, openSidebar() {},
+        navigate() {}, openSession() {}, loadModes: async () => ({}), loadSkills: async () => [], renderAssistantMarkdown: value => value,
+      }, { legacyEvents: false });
+      await channels.show({ kind: 'channel', id: channel.id, hostId: CLOUD_ID, ...(thread && { threadId: post.id }) });
+      await settle();
+      if (!early) {
+        t.ok('一覧が来ない間は停止の理由と再読み込みを出し、宛先を推測しない',
+          !reads.length && text().includes('停止中') && text().includes('もう一度読む'), text());
+        listed = true;
+        await gate.load();
+        await settle();
+      }
+      t.ok('停止したクラウドの復元 ' + JSON.stringify({ early, thread, empty, mine }),
+        text().includes('#test') && text().includes(empty ? '今使えるホストから読める投稿はありません' : post.text),
+        JSON.stringify({ text: text().slice(0, 100), reads }));
+      t.ok('起こさず、共有ならホストを指定して読む', opens.length && opens.every(o => !o.wake)
+        && reads.length && reads.every(r => r.hostId === (mine ? null : CLOUD_ID)), JSON.stringify({ opens, reads }));
+    } finally {
+      active = false;
+      channels?.dispose();
+      channels = null;
+      app.hostConnections?.closeAll();
+      installHostMedia(before.hostRouter);
+      for (const key of Object.keys(app)) if (!Object.hasOwn(before, key)) delete app[key];
+      Object.assign(app, before);
+      off();
+    }
+  });
+}
+
 export default async function (t) {
+  await restoreStopped(t, { early: true });
+  await restoreStopped(t, { early: true, empty: true });
+  await restoreStopped(t, { empty: true });
+  await restoreStopped(t, { mine: false });
+  await restoreStopped(t, { thread: true });
   for (const kind of ['personal', 'organization']) await withPage(async () => {
     const cloud = creationCloud(kind);
     const access = createStoppedCloudAccess({ read: async () => ({

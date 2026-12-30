@@ -81,6 +81,10 @@ export function failedLoad({ host, state, error, pane, loading, message, read, o
     pane.show({ error: found ? approvalView(found) : { message: message(), retryLabel: t('channels:feed.retry'), retry } });
   };
   const finish = () => { done = true; stopWatching?.(); read(); };
+  // PC 版は停止の返事より後に一覧が届くと、接続状態は変わらず読み取りだけが可能になる。
+  // 断られてからここに届く間に一覧が来た場合も拾う。操作自体の失敗（code 付き）は再送しない。
+  const readable = () => connection?.kind === 'desktop' && error.state === 'cloud-stopped' && !error.code && connection.canReadStopped;
+  if (readable()) { finish(); return null; }
   paint();
   stopWatching = connection?.onState?.(() => {
     if (waiting || !current()) { stopWatching(); return; }
@@ -92,5 +96,6 @@ export function failedLoad({ host, state, error, pane, loading, message, read, o
       if (connection.state === 'connecting') pane.show(loading); else finish();
     }
   });
-  return { paint, approving: () => Boolean(step()), ready() { if (!waiting && current()) finish(); } };
+  const ready = () => { if (!waiting && current()) finish(); };
+  return { paint, approving: () => Boolean(step()), ready, hostsChanged() { if (readable()) ready(); } };
 }

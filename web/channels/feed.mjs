@@ -1778,7 +1778,7 @@ export function createFeed(services) {
     /** 走っている・待っている会話の集合が動いた: 投稿の足元とボードの印を描き直す（変わったものだけ） */
     workChanged,
     /** ホストの一覧が変わった: 始めるホストのチップと、送れるかを描き直す */
-    hostsChanged() { startSig = ''; paintStart(); },
+    hostsChanged() { retryLoad?.hostsChanged?.(); startSig = ''; paintStart(); },
     reconnected() { if (boardOn()) void loadRows(); },
     hostOffline() { retryLoad?.paint?.(); startSig = ''; paintStart(); },
     hostReady() { retryLoad?.ready(); },
