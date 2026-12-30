@@ -70,6 +70,7 @@ export class HolderClient extends EventEmitter {
     this.byeReason = null;
     this.waiters = new Map();  // 答えの待ち（attached:<id>・detached:<id>・replay:<reqId>）
     this.reqSeq = 0;
+    this.liveChildren = new Set(); // welcome 以後の起動・終了も含める（更新でポートを預かる子が必要か）
     this.spawned = new Map();  // この接続が起こした子の id -> cwd（cwd が載る前の版の保持役も cwd で選べるように）
     this.attached = new Set(); // この接続が生きている sub を持つ子（保持役側で kill が届く条件）
   }
@@ -99,6 +100,7 @@ export class HolderClient extends EventEmitter {
           if (!settled) {
             if (frame?.t === 'welcome') {
               this.welcome = frame;
+              this.liveChildren = new Set((frame.children ?? []).filter(c => c.alive).map(c => c.id));
               this.connected = true;
               settle(resolve, frame);
             } else if (frame?.t === 'reject') {
@@ -128,6 +130,8 @@ export class HolderClient extends EventEmitter {
   }
 
   onFrame(frame) {
+    if (frame?.t === 'spawned' && frame.alive) this.liveChildren.add(frame.id);
+    if (frame?.t === 'exit') this.liveChildren.delete(frame.id);
     switch (frame?.t) {
       case 'out': case 'err': case 'exit': case 'overflow': this.emit(frame.t, frame); break;
       case 'spawned': this.emit('spawned', frame); break;
@@ -221,7 +225,7 @@ export class HolderClient extends EventEmitter {
   mark(id, name, seq) { return this.send({ t: 'mark', id, name, ...(seq ? { seq } : {}) }); }
   unmark(id, name) { return this.send({ t: 'unmark', id, name }); }
   label(id, label) { return this.send({ t: 'label', id, label }); }
-  release(id) { this.spawned.delete(id); this.attached.delete(id); return this.send({ t: 'release', id }); }
+  release(id) { this.liveChildren.delete(id); this.spawned.delete(id); this.attached.delete(id); return this.send({ t: 'release', id }); }
   /** 手を離す（id 無しは全部）。答えが来た時点で、この親からの write・end・kill は転送されない。その後に SDK の query を閉じる */
   detach(id) {
     const answer = this.wait(`detached:${id ?? '*'}`);

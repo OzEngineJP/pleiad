@@ -303,6 +303,12 @@ async function installUpdate(action = 'install', requestId) {
   try {
     if (linkedServer) {
       updateInProgress = true;
+      const installRequest = action === 'install' && process.platform === 'win32' ? requestId : undefined;
+      let timing;
+      const capture = message => {
+        if (message.type === 'mcp-closed' && message.requestId === installRequest) timing = message;
+      };
+      messages.on('message', capture);
       await new Promise((resolve, reject) => {
         const fail = () => { clearTimeout(timer); worker.off('exit', exited); reject(new Error(t('lifecycle.stopFailed'))); };
         const timer = setTimeout(fail, 30_000);
@@ -312,9 +318,10 @@ async function installUpdate(action = 'install', requestId) {
           else fail();
         };
         worker.once('exit', exited);
-        if (worker.postMessage({ type: 'shutdown' }) === false) fail();
-      });
+        if (worker.postMessage({ type: 'shutdown', installRequest }) === false) fail();
+      }).finally(() => messages.off('message', capture));
       stopped = true;
+      if (installRequest) await lifecycle.recordClose(installRequest, timing).catch(() => log('could not save MCP shutdown timing'));
       const deadline = Date.now() + 30_000;
       while (oldPid && serverBoot().isAlive(oldPid)) {
         if (Date.now() >= deadline) throw new Error(t('lifecycle.stopFailed'));
@@ -962,6 +969,9 @@ async function boot() {
   if (switchNotice) updates.patch({ serverSwitch: switchNotice });
   lifecycle = createLifecycle({
     dir: lifecycleDir, updates,
+    mcpTiming: linked && process.platform === 'win32'
+      ? requestId => workerRequest('mcp-timing', { requestId }, { timeoutMs: 130_000 }) : null,
+    logTiming: log,
     unsupported: () => updates.state.store ? t('lifecycle.store')
       : !app.isPackaged || !pkg.pleiadRelease ? t('lifecycle.distribution')
       : !linked ? t('lifecycle.independent')

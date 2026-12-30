@@ -40,7 +40,7 @@ async function claimQueuedResume({ dir, requestId, action, version, isAlive }) {
 
 // Each accepted request keeps its own receipt across both process lifetimes.
 // Request IDs are supplied before the call so a lost reply can be recovered.
-function createLifecycle({ dir, updates, unsupported, flush, lock, unlock, stop, boot, log, now = Date.now }) {
+function createLifecycle({ dir, updates, unsupported, flush, lock, unlock, stop, boot, log, mcpTiming, logTiming, now = Date.now }) {
   let operation = null;
   let nextSweep = 0;
   const pending = new Set();
@@ -52,7 +52,31 @@ function createLifecycle({ dir, updates, unsupported, flush, lock, unlock, stop,
     if (receipt.state === 'accepted') pending.add(receipt.requestId);
     else pending.delete(receipt.requestId);
   }
-  const publicResult = ({ owner, previous, schemaVersion, queuedResumeClaimed, ...result }) => result;
+  const publicResult = ({ owner, previous, schemaVersion, queuedResumeClaimed, mcp, ...result }) => result;
+  const number = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
+  async function recordClose(id, { closedAt, guardAt } = {}) {
+    const receipt = await read(id);
+    if (receipt?.state !== 'accepted' || receipt.action !== 'install') return;
+    await save({ ...receipt, mcp: { closedAt: number(closedAt), guardAt: number(guardAt) } });
+  }
+  async function measure(receipt, restarted) {
+    const result = restarted ? await mcpTiming(receipt.requestId).catch(() => null) : null;
+    const closedAt = number(receipt.mcp?.closedAt);
+    const guardAt = number(receipt.mcp?.guardAt);
+    const listeningAt = number(result?.listeningAt);
+    const openedAt = number(result?.openedAt);
+    const held = number(result?.held), forwarded = number(result?.forwarded), gone = number(result?.gone);
+    // i18n-ignore: updater.log の計測行
+    const elapsed = closedAt !== null && openedAt !== null && openedAt >= closedAt ? (openedAt - closedAt) + ' ms' : '不明';
+    // i18n-ignore: updater.log の計測行
+    logTiming(`道具に答えられなかった時間 ${elapsed}（保留 ${held ?? '不明'}、転送 ${forwarded ?? '不明'}、呼び出し側の切断 ${gone ?? '不明'}）`);
+    await save({ ...receipt, mcp: { closedAt, guardAt, listeningAt, openedAt, held, forwarded, gone } });
+  }
+  async function complete(receipt, restarted) {
+    await save(receipt);
+    // 付け直し中のターンも更新結果を問い合わせられるよう、門を開くのは結果を確定した後に別途待つ。
+    if (receipt.action === 'install' && mcpTiming) void measure(receipt, restarted).catch(log);
+  }
   async function quarantined(id) {
     return Boolean(await fs.stat(invalidFile(id)).catch(error => { if (error.code !== 'ENOENT') throw error; }));
   }
@@ -111,7 +135,10 @@ function createLifecycle({ dir, updates, unsupported, flush, lock, unlock, stop,
       async function finish() {
         try { await stop(action, receipt.requestId); }
         catch (error) {
-          try { await save({ ...receipt, state: 'failed', error: String(error.message ?? error).slice(0, 500) }); }
+          try {
+            const saved = await read(receipt.requestId);
+            await complete({ ...receipt, mcp: saved?.mcp, state: 'failed', error: String(error.message ?? error).slice(0, 500) }, Boolean(saved?.mcp));
+          }
           catch (writeError) { log(writeError); }
           return error;
         } finally { operation = null; }
@@ -183,12 +210,12 @@ function createLifecycle({ dir, updates, unsupported, flush, lock, unlock, stop,
         const expectedLaunch = receipt.action === 'restart' ? current.restartRequest === id : current.updateRequest === id;
         const succeeded = expectedLaunch && restarted &&
           current.version === receipt.targetVersion && current.serverVersion === receipt.targetVersion;
-        await save({ ...receipt, state: succeeded ? 'succeeded' : 'failed', version: current.version,
-          serverVersion: current.serverVersion, ...(succeeded ? {} : { error: t('lifecycle.bootMismatch') }) });
+        await complete({ ...receipt, state: succeeded ? 'succeeded' : 'failed', version: current.version,
+          serverVersion: current.serverVersion, ...(succeeded ? {} : { error: t('lifecycle.bootMismatch') }) }, restarted && expectedLaunch);
       } catch (error) { await isolateDamagedReceipt(id, error); }
     }
   }
-  return { request, reconcile,
+  return { request, reconcile, recordClose,
     get busy() { return operation !== null; },
     get stopping() { return operation === 'install' || operation === 'restart'; },
   };

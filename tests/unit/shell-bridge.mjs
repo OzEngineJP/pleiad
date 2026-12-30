@@ -445,6 +445,27 @@ export default async function (t) {
       await b2.b.closeAll();
       b2.srv.close();
     }
+
+    {
+      mode = { scope: 'workspace', autonomy: 'never' };
+      useHolder = true;
+      heldEnd = null;
+      heldLabels.length = 0;
+      const turn = new AbortController();
+      turnSignal = turn.signal;
+      const waiting = call('run', { command: 'held-at-update', timeoutMs: 60_000 });
+      t.ok('更新を始める前に保持役で run が動いている', await until(() => heldEnd));
+      bridge.prepareRestart();
+      turn.abort();
+      const moved = await waiting;
+      const movedId = jobIdIn(moved.text);
+      t.ok('更新で切れる前にジョブ ID と途中出力を返し、切断でも止めない',
+        !moved.isError && moved.text.includes('held-out') && jobOf(movedId)?.running && heldLabels.join() === 'start');
+      heldEnd();
+      await until(() => !jobOf(movedId)?.running);
+      useHolder = false;
+      turnSignal = null;
+    }
   } finally {
     await bridge.closeAll();
     await longBridge.closeAll();

@@ -44,8 +44,6 @@ export const RUN_WAIT_MS = 30_000;
 export const RUN_WAIT_MAX_MS = 240_000;
 /** 待っている run を、裏の一覧に出し始めるまでの時間（短い run で一覧がちらつかないように。人が止められるのは出てから） */
 export const RUN_LISTED_AFTER_MS = 3_000;
-/** エージェントの MCP の呼び出しの待ちの上限（承認を待つ時間と run の待ちを足したもの） */
-export const CALL_TIMEOUT_MS = 11 * 60_000;
 // ジョブの上限（止め忘れの保険。run から裏に移ったものも含め、これを過ぎたら止める）は core/execution-limits.mjs の台帳
 export { JOB_TIMEOUT_MS };
 export const OUTPUT_KEEP = 256 * 1024;
@@ -109,6 +107,7 @@ function outputBuffer() {
 }
 
 export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways, rememberAlwaysAllow: givenRemember, onJobStart = () => {}, onJobChange = () => {}, onJobPlacement = () => {}, onJobEnd = () => {}, now = Date.now, holder = null, withSessionWrite = (_id, fn) => fn(), listedAfterMs = RUN_LISTED_AFTER_MS } = {}) {
+  let restarting = false;
   const sessions = new Map();   // sessionId -> Map(jobId -> job)
   const memoryAlways = new Set();
   const isAlwaysAllowed = givenAlways ?? ((sessionId) => memoryAlways.has(sessionId));
@@ -270,7 +269,7 @@ export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways,
       const waitMs = Math.min(RUN_WAIT_MAX_MS, Math.max(1000, Number.isFinite(args.timeoutMs) ? args.timeoutMs : RUN_WAIT_MS));
       const job = launch(owner.sessionId, plan, { timeoutMs: JOB_TIMEOUT_MS, kind: 'run' });
       // 待っているあいだにターンが止まった・呼び出した側が切れたら、走らせたコマンドも止める（エージェントが戻りを受け取れない。裏へ移した後は止めない）
-      const abort = () => { job.stoppedBy ??= 'turn'; job.ac.abort(); };
+      const abort = () => { if (restarting) return; job.stoppedBy ??= 'turn'; job.ac.abort(); };
       signal?.addEventListener?.('abort', abort, { once: true });
       owner.signal?.addEventListener?.('abort', abort, { once: true });
       let waitTimer = null, listedTimer = null;
@@ -278,9 +277,14 @@ export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways,
         // 少し走ったら裏の一覧に出す（人が 1 本だけ止められるように）。短い run ではちらつかせない
         listedTimer = setTimeout(() => { if (job.endedAt == null && job.kind === 'run') { job.listed = true; onJobChange(owner.sessionId, viewOf(job)); } }, listedAfterMs);
         listedTimer.unref?.();
-        const outcome = await Promise.race([job.done.then(() => 'done'), new Promise((resolve) => { waitTimer = setTimeout(() => resolve('wait'), waitMs); })]);
+        const outcome = await Promise.race([job.done.then(() => 'done'), new Promise(resolve => {
+          job.moveToBackground = () => resolve('wait');
+          if (restarting) job.moveToBackground();
+          else waitTimer = setTimeout(job.moveToBackground, waitMs);
+        })]);
         if (outcome === 'wait' && job.endedAt == null) { promote(job); return { text: noted(resultText(job, lng, { moved: true })), isError: false }; }
       } finally {
+        delete job.moveToBackground;
         clearTimeout(waitTimer); clearTimeout(listedTimer);
         signal?.removeEventListener?.('abort', abort); owner.signal?.removeEventListener?.('abort', abort);
       }
@@ -371,6 +375,11 @@ export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways,
 
   const bridge = createMcpBridge({ path: SHELL_MCP_PATH, serverName: SHELL_SERVER, tools: (locale) => shellTools(locale), call });
   const api = {
+    // 元の HTTP 接続が生きているうちに、待ち時間を過ぎたときと同じ結果を返す。
+    prepareRestart() {
+      restarting = true;
+      for (const jobs of sessions.values()) for (const job of jobs.values()) job.moveToBackground?.();
+    },
     ...bridge,
     jobs: (sessionId) => [...(sessions.get(sessionId)?.values() ?? [])].map(viewOf),
     job: (sessionId, jobId) => { const job = sessions.get(sessionId)?.get(jobId); return job ? { ...viewOf(job), output: job.out.tail(OUTPUT_RETURN) } : null; },

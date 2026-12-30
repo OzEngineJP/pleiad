@@ -1,12 +1,11 @@
 // pleiad_computer（コンピューターの操作）をエージェントへ渡す形と、結果の正規化（docs/specs/desktop.md）。
 // 値は 2026-10-01 の実測で決めた。
 import { computerDisplay, computerToolInput, COMPUTER_TOOL_PREFIX } from '../computer-use/display.mjs';
+import { MCP_TOOL_TIMEOUT_SEC } from '../execution-limits.mjs';
 import { agentT } from '../i18n.mjs';
 
 export { computerToolInput, COMPUTER_TOOL_PREFIX };
 export const COMPUTER_SERVER = 'pleiad_computer';
-// 1 回の呼び出しの上限（秒）。ロックの待ち（最長 10 分）より少し長くする。Claude は既定 60 秒・無通信 300 秒、Codex は既定 300 秒で切る
-export const COMPUTER_CALL_TIMEOUT_SEC = 660;
 // agy は MCP の呼び出しを 3 分で切り、設定では伸びない。ロックの待ちはこの長さごとに分けて返す（橋の waitSliceMs）。
 // 能力の印（core/backends/agent-marks.mjs）と同じ値を使うので、値は computer-timing.mjs に置く
 export { AGY_WAIT_SLICE_MS } from './computer-timing.mjs';
@@ -68,7 +67,7 @@ export function codexComputerConfig(runtime) {
   if (!runtime) return {};
   return {
     [`mcp_servers.${COMPUTER_SERVER}`]: { url: runtime.url, http_headers: runtime.headers, enabled: true, required: false,
-      default_tools_approval_mode: 'approve', startup_timeout_sec: 20, tool_timeout_sec: COMPUTER_CALL_TIMEOUT_SEC },
+      default_tools_approval_mode: 'approve', startup_timeout_sec: 20, tool_timeout_sec: MCP_TOOL_TIMEOUT_SEC },
     // 同梱の computer use を切る。cua_repl を出す側とスキルを出す側の 2 つとも要る。features.computer_use は効かず、
     // mcp_servers.cua_repl.enabled は app-server が拒否する。node_repl は利用者の設定なので触らない
     'plugins.unified-computer-use@openai-bundled.enabled': false,

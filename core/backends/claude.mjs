@@ -40,13 +40,14 @@ import { createTranscriptReader, statTranscriptFile, readAppendedText, trackTail
 import { classifySystemMessages } from "../system-messages.mjs";
 import { promptTitle } from "../prompt-title.mjs";
 import { createTurnTracker, createInputQueue, createInputCloser, createHostCalls, createStderrLog, RESUME_GRACE_MS } from "./claude-background.mjs";
-import { COMPUTER_CALL_TIMEOUT_SEC, COMPUTER_SERVER, computerPrompt, isComputerTool } from "./computer-delivery.mjs";
+import { COMPUTER_SERVER, computerPrompt, isComputerTool } from "./computer-delivery.mjs";
 import { BROWSER_SERVER } from "../browser-bridge.mjs";
 import { promptHash } from "../turn-card.mjs";
 import { ADOPT_TURN_MARK, replayLines } from "../adopt.mjs";
 import { createHeldCli, heldPlan, cliVersion } from "./claude-held.mjs";
 import { CONTROL_SERVER } from "../ops/surfaces/mcp.mjs";
-import { SHELL_SERVER, CALL_TIMEOUT_MS } from "../shell-bridge.mjs";
+import { MCP_TOOL_TIMEOUT_SEC } from "../execution-limits.mjs";
+import { SHELL_SERVER } from "../shell-bridge.mjs";
 import { stripAnsi } from "../claude-login.mjs";
 import { CAPABILITY_STATES, AGENT_TRAITS } from './agent-marks.mjs';
 import { claudeOwnDirEnv } from "../claude-connectors-auth.mjs";
@@ -1147,23 +1148,24 @@ export const backend = {
     const closeInput = () => closer.now();
 
     // Pleiad 自身が渡す MCP。MCP を Pleiad が担当するときの「ネイティブ MCP を止められたか」の確認でも、これらは除く
-    // pleiad_computer はロックを最長 10 分待つ。HTTP の MCP は既定で 60 秒（と無通信 300 秒）で切れるので、timeout で両方を上げる（実測 2026-10-01）
     const runtimeServers = { host: buildToolServer(ctx, api), ...(agentRuntime ? { pleiad_agents: { type: "http", url: agentRuntime.url, headers: agentRuntime.headers } } : {}), ...(contextRuntime ? { pleiad_context: { type: 'http', url: contextRuntime.url, headers: contextRuntime.headers } } : {}),
-      ...(computerRuntime ? { [COMPUTER_SERVER]: { type: 'http', url: computerRuntime.url, headers: computerRuntime.headers, timeout: COMPUTER_CALL_TIMEOUT_SEC * 1000 } } : {}),
+      ...(computerRuntime ? { [COMPUTER_SERVER]: { type: 'http', url: computerRuntime.url, headers: computerRuntime.headers } } : {}),
       // エージェントのブラウザー操作（core/browser-bridge.mjs）。hand_to_user は人が戻すまで最長 BROWSER_WAIT_SLICE_MS（600 秒）待つので、pleiad_computer と同じ上限にする
-      ...(browserRuntime ? { [BROWSER_SERVER]: { type: 'http', url: browserRuntime.url, headers: browserRuntime.headers, timeout: COMPUTER_CALL_TIMEOUT_SEC * 1000 } } : {}),
+      ...(browserRuntime ? { [BROWSER_SERVER]: { type: 'http', url: browserRuntime.url, headers: browserRuntime.headers } } : {}),
       // Pleiad の操作の一覧（core/ops/surfaces/control.mjs）。全会話に渡す
-      // 承認が要る呼び出しも待たずに返るので、待ちの上限はほかの Pleiad の MCP と同じ既定
       ...(controlRuntime ? { [CONTROL_SERVER]: { type: 'http', url: controlRuntime.url, headers: controlRuntime.headers } } : {}),
       // Pleiad のシェルのツール（core/shell-bridge.mjs）。承認を待つ時間と run の待ちを足した分より、待ちの上限を長くする。
       // ネイティブのシェルを切った会話（nativeOff）では pleiad_shell が唯一のシェルなので、ツール検索の後ろに回さず最初から読み込む（alwaysLoad。
       // 後ろに回すと、スキーマを読む前に呼んで一度失敗する・検索の 1 手が増える。2026-11-25 の実測）。切っていない会話は今のまま（ネイティブの Bash がある）
-      ...(shellRuntime ? { [SHELL_SERVER]: { type: 'http', url: shellRuntime.url, headers: shellRuntime.headers, timeout: CALL_TIMEOUT_MS, ...(shellRuntime.nativeOff ? { alwaysLoad: true } : {}) } } : {}) };
+      ...(shellRuntime ? { [SHELL_SERVER]: { type: 'http', url: shellRuntime.url, headers: shellRuntime.headers, ...(shellRuntime.nativeOff ? { alwaysLoad: true } : {}) } } : {}) };
     // SDK がインプロセスで持つ sdk 型（host）と、CLI の設定に載るもの（HTTP。トークンを headers に持つ）に分ける。
     // mcpServers に入れたものは SDK が --mcp-config の JSON に直列化して argv に載せるので、
     // HTTP 系は 0600 のファイルに書き、--mcp-config にはパスだけを渡す（core/claude-mcp-file.mjs）
     const sdkServers = {}, httpServers = {};
-    for (const [name, s] of Object.entries(runtimeServers)) (s && s.type === 'sdk' && s.instance ? sdkServers : httpServers)[name] = s;
+    for (const [name, s] of Object.entries(runtimeServers)) {
+      if (s?.type === 'sdk' && s.instance) sdkServers[name] = s;
+      else httpServers[name] = { ...s, timeout: MCP_TOOL_TIMEOUT_SEC * 1000 };
+    }
     const computerInstructions = computerPrompt(computerRuntime, { locale, agent: 'claude' });
     // 互換の接続先（core/compat-endpoints.mjs）。env を組み替え（親の ANTHROPIC_* と OAuth トークンを外して接続先の値を入れる）、
     // 同じ値をフラグ設定のファイルにも書く（ユーザーの settings.json の env が options.env に勝つため。オブジェクトで渡すと argv にキーが載る）。
