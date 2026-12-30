@@ -874,6 +874,30 @@ export default withReactHistory(async function (t) {
     const previous = context.mainHostId;
     let host = local;
     context.mainHostId = () => host;
+    now += 400;
+    prompt.value = '書き始め';
+    context.saveDraftSoon();
+    host = remote;
+    prompt.value += 'と続き';
+    context.saveDraftSoon();
+    draftTimer.fn();
+    prompt.value = '';
+    const reopened = mountMainConversationDrafts(context);
+    reopened.drafts.selectBlank(host);
+    reopened.loadDraft();
+    t.ok('送り先が自動で替わった後に書き足すと、新しい送り先で読み直して全文が戻る',
+      saved()?.hostId === remote && prompt.value === '書き始めと続き');
+    drafts.discard('');
+    prompt.value = '切り替え前';
+    await context.saveDraft();
+    prompt.value = '切り替え直前';
+    context.saveDraftSoon();
+    host = local;
+    context.flushDraft();
+    await context.saveDraft();
+    t.ok('ワークスペースを切り替える途中の保存では元の送り先を守る',
+      saved()?.hostId === remote && saved().text === '切り替え直前');
+    drafts.discard('');
     prompt.value = '送り先を選ぶ';
     state.attached = [file];
     await context.saveDraft();

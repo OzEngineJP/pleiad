@@ -341,8 +341,15 @@ export function mountMainConversationDrafts(ports) {
     // 最後の文字・添付を人が消したときは、画面を離れる前にその場で確定する。
     if (!state.current && !$("prompt").value && !state.attached.length) return saveDraft({ edited: true }).catch(() => {});
     const wait = draftSavedAt + DRAFT_THROTTLE_MS - clock.now();
-    if (wait <= 0) saveDraft().catch(() => {});
-    else if (draftTimer === null) draftTimer = clock.setTimeout(() => saveDraft().catch(() => {}), wait);
+    if (wait <= 0) saveInput();
+    else if (draftTimer === null) draftTimer = clock.setTimeout(saveInput, wait);
+  }
+  function saveInput() {
+    // 起動中に送り先が決まり直したら、次の入力で移す。切り替えに伴う保存では移さない。
+    const previous = !state.current && drafts.get('')?.hostId;
+    const host = previous && ports.mainHostId?.();
+    const moveTo = isHostId(host) && host !== previous ? host : undefined;
+    saveDraft({ moveTo }).catch(() => {});
   }
   /** 間引いて待っている保存があれば、いま保存する */
   function flushDraft() { if (draftTimer !== null) saveDraft().catch(() => {}); }
