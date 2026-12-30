@@ -103,13 +103,21 @@ async function attachMain(dataDir, server) {
 export default async function (t) {
   // 自分で止めて起こし直す（環境変数の仕掛け PLEIAD_TEST_RESTART が入っていても外す。偽の main の口は付け直さない）
   uninstallRestartMode();
-  // ---- 1. 保持役に載ったジョブだけを待つ子: 門は通り、起こし直した先で結果が決まる
-  {
+  // ---- 1. ジョブだけを待つ間と、終了通知で再開したターンの途中でそれぞれ更新する
+  for (const duringReply of [false, true]) {
     const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ply-restart-delegation-shell-')));
     const dataDir = path.join(scratch, 'data');
     const root = path.join(scratch, 'runtime');
     const gate = path.join(scratch, 'gate').replace(/\\/g, '/');
     const env = { PLEIAD_BACKENDS: 'fake', PLEIAD_RUNTIME_ROOT: root };
+    if (duringReply) {
+      env.PLEIAD_FAKE_VOICE_REPLY = path.join(scratch, 'reply.json');
+      await fs.writeFile(env.PLEIAD_FAKE_VOICE_REPLY, JSON.stringify({
+        prefix: '[Pleiad シェルのジョブの終わり /', script: 'held:bg 1 gate:finish auto-compact',
+      }));
+      env.PLEIAD_FAKE_GATE_DIR = scratch;
+      env.PLEIAD_FAKE_STEER_CONFIRM_MS = '10';
+    }
     let holderPid = null, a = null, b = null, ca = null, cb = null, link = null;
     const childPids = new Set();
     try {
@@ -121,8 +129,23 @@ export default async function (t) {
       ca = await open({ port: a.port, token: a.token, autoAllow: true });
       const { parent, task } = await delegateWaitingChild(ca, gate, '保持役のジョブを待つ子').catch(error => { throw new Error(`${error.message}\n${a.tail(60)}`); });
 
+      const sendDuringReply = async (client, message) => {
+        await client.runTurn({ sessionId: parent, prompt: tool('pleiad_task_send', { taskId: task.taskId, message }) }, { ms: WAIT_MS });
+        return until(() => readAgentTasks(dataDir)[task.taskId].instructions?.find(i =>
+          i.text === message && i.state === 'delivered' && i.deliveryId), WAIT_MS, `途中送信 ${message}`);
+      };
+      if (duringReply) {
+        const from = ca.mark();
+        await fs.writeFile(gate, 'open');
+        await ca.waitFor(e => e.sessionId === task.sessionId && e.type === 'compaction' && e.phase === 'complete', { from, ms: WAIT_MS });
+        const delivered = await sendDuringReply(ca, 'follow-up');
+        await until(async () => !(await ca.cmd('running')).turns.some(row => row.sessionId === parent), WAIT_MS, '親の返答が終わる');
+        t.ok('ジョブの通知で起きた子へ自動圧縮後も途中送信できる', delivered.deliveryId === `task-send-${delivered.id}`);
+        const running = await ca.cmd('running');
+        t.ok('引き継げる子の返答中に更新を止める予告がない', running.turns.some(row => row.sessionId === task.sessionId && row.held) && running.updateStops.count === 0, JSON.stringify(running.updateStops));
+      }
       const lock = await link.lock();
-      t.ok('返答を終えて保持役のジョブだけを待つ子は、更新の門を止めない', lock.ok === true && lock.reason === null && Array.isArray(lock.sessions) && lock.sessions.length === 0,
+      t.ok(duringReply ? 'ジョブの通知で起きた子が返答中でも更新できる' : '返答を終えて保持役のジョブだけを待つ子は、更新の門を止めない', lock.ok === true && lock.reason === null && Array.isArray(lock.sessions) && lock.sessions.length === 0,
         JSON.stringify({ ok: lock.ok, reason: lock.reason, sessions: lock.sessions, tail: lock.ok ? undefined : a.tail(20) }));
 
       // 更新と同じく普通に止め、同じ置き場・ポート・トークンで起こし直す（ジョブのプロセスは保持役の子として残る）
@@ -135,11 +158,16 @@ export default async function (t) {
       const from = cb.mark();
       const adopted = await until(async () => {
         const row = (await cb.cmd('agentTasks')).find(item => item.taskId === task.taskId);
+        if (duringReply) return row?.status === 'running' && (await cb.cmd('running')).turns.some(x => x.sessionId === task.sessionId && x.held);
         return row?.status === 'running' && row.backgroundWaiting?.tasks?.some(x => x.kind === 'shell') ? row : null;
-      }, WAIT_MS, '起こし直した先で子が running のままジョブを待つ');
-      t.ok('起こし直した先でも子は running のまま（interrupted にしない）で、ジョブを待っている', Boolean(adopted), JSON.stringify(adopted));
+      }, WAIT_MS, '起こし直した先で子が running のまま続く');
+      t.ok(duringReply ? '更新後も通知で始まったターンが続く' : '更新後も子がジョブを待っている', Boolean(adopted));
+      if (duringReply) {
+        const delivered = await sendDuringReply(cb, 'after-update');
+        t.ok('更新後も同じターンへ途中送信できる', delivered.deliveryId === `task-send-${delivered.id}`);
+      }
 
-      await fs.writeFile(gate, 'open');
+      await fs.writeFile(duringReply ? path.join(scratch, 'finish') : gate, 'open');
       const notice = await cb.waitFor(event => event.type === 'taskNotice' && event.sessionId === parent && String(event.text).includes(task.taskId), { ms: WAIT_MS, from });
       const saved = await until(() => {
         const row = readAgentTasks(dataDir)[task.taskId];

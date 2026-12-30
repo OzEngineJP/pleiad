@@ -251,14 +251,15 @@ function nextPulseAnswer() {
 
 /**
  * 通話の確認用の返事（環境変数 PLEIAD_FAKE_VOICE_REPLY）。本文が when と一致したら、steps: の台本（steps）か、そのままの台本（script。"bg 1 14" など）にして返す。
- * ファイルは 1 つの { when, steps | script } か、その配列（発言ごとに別の台本）。無ければ null
+ * ファイルは 1 つの { when, steps | script } か、その配列（発言ごとに別の台本）。通知など本文に可変の部分があるときは when の代わりに prefix で前方一致。無ければ null
  */
 function voiceReplyFor(text) {
   const file = process.env.PLEIAD_FAKE_VOICE_REPLY;
   if (!file) return null;
   try {
     const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
-    const spec = (Array.isArray(parsed) ? parsed : [parsed]).find((x) => String(text).trim() === x.when);
+    const spec = (Array.isArray(parsed) ? parsed : [parsed]).find((x) =>
+      x.prefix ? text.trim().startsWith(x.prefix) : text.trim() === x.when);
     if (!spec) return null;
     return typeof spec.script === "string" ? spec.script : `steps:${JSON.stringify({ steps: spec.steps })}`;
   } catch { return null; }
@@ -292,7 +293,7 @@ export function scriptOf(prompt) {
  * 中断されたら true（呼び出し側はそこで終わる）。
  */
 async function background(text, { s, out, emit, signal, control, runtimeReply }) {
-  const [, nArg, secArg] = text.split(/\s+/);
+  const [, nArg, secArg, option] = text.split(/\s+/);
   const lead = /\ssay:([\s\S]+)$/.exec(text)?.[1]?.trim() || null;   // 最初の一言（既定は「裏で n 本を動かした」）
   const n = Math.max(1, Math.min(5, Math.floor(Number(nArg)) || 2));
   const gate = /^gate:(.+)$/.exec(secArg ?? "")?.[1] ?? null;
@@ -345,6 +346,10 @@ async function background(text, { s, out, emit, signal, control, runtimeReply })
   let gateOpen = !gate;
   const stopGate = gate ? watchGate(gate, () => { gateOpen = true; poke(); }) : () => {};
   const shown = () => live.map(({ agent, ...x }) => ({ ...x }));
+  if (option === "auto-compact") {
+    emit({ type: "compaction", phase: "start", trigger: "auto" });
+    emit({ type: "compaction", phase: "complete", trigger: "auto", beforeTokens: 182_000, afterTokens: 21_000 });
+  }
   emit({ type: "background", tasks: shown() });
   await reply(lead ?? `裏で ${n} 本を動かした`);
   const started = Date.now();

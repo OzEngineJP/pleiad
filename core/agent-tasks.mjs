@@ -1561,6 +1561,13 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
       else if (event === 'unknown') await resolveClaim(taskId, instructionId, 'dropped');
       else await unclaim(taskId, instructionId);
     },
+    /** 裏の作業や孫の通知で同じ実行の中に次のターンが始まる場合も、前のターンの途中送信の締めを解く。 */
+    beginChildTurn(sessionId) {
+      const r = bySession.get(sessionId);
+      if (!r || !live.has(r.taskId) || closing.has(r.taskId)) return null;
+      settlingInstructions.delete(r.taskId);
+      return r.taskId;
+    },
     /** 子のターンが終わった。渡った合図が来ないままの途中送信は読まれたか分からない（読まれていれば合図が先に来ている）ので待機へ戻し、次のターンで送る */
     async settleSteers(sessionId) {
       const r = bySession.get(sessionId);
