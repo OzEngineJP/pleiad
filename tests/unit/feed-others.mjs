@@ -419,6 +419,10 @@ function starting(t) {
   const picked = first(ownless({ otherRows: () => down2 }), { chosen: 'cloud:new' });
   t.ok('人がクラウドを選べば送れる', picked.id === 'cloud:new' && !picked.blocked, JSON.stringify(picked));
   t.ok('PC を持たない人は、まだ作っていないクラウドのまま', first(ownless({ plusHosts: () => [] })) === null);
+  // 自分のホストがまだ分からない・無い画面。空の id の口を引くと NO_HOST で、開いたチャンネルごと「読み込めませんでした」になる
+  const nobody = first(ownless({ ownHostId: () => '', defaultHost: () => null, otherRows: () => down2,
+    hostConnections: { hostConnection: (id) => { if (!id) throw new Error('NO_HOST: hostConnection'); return null; } } }), { usual: MAC });
+  t.ok('自分のホストが無くても落ちず、無いホストへ自動で替えない', nobody.id === MAC && Boolean(nobody.blocked), JSON.stringify(nobody));
   const second = first(ownless({ otherRows: () => down2,
     plusHosts: () => [{ id: MAC, name: 'Mac', kind: 'pc', status: 'online' }, { id: HERE, name: 'Win', kind: 'pc', status: 'online' }] }));
   t.ok('つながっている PC があれば、それを最初の値にする', second.id === HERE && !second.blocked, JSON.stringify(second));

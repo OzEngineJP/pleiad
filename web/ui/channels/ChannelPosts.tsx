@@ -15,12 +15,13 @@ type SystemPart = string | { logo?: string; value: string };
 // saved: 通話の終わりの行の下の「開く」の行（自分の PC に写したページ。web/call/pages.mjs）
 type SavedPage = { title: string; where: string; openLabel: string; open: () => void };
 type SystemPost = { call?: HistoryLine; text: string; time?: string; parts?: SystemPart[]; logo?: (id: string) => HTMLElement; trace?: boolean; saved?: SavedPage };
-type LoadErrorProps = { message?: string; retryLabel: string; retry: () => void; className?: string };
+// retryLabel が無ければボタンを出さない（PC の許可の返事待ちなど、押すものが無い間）
+type LoadErrorProps = { message?: string; retryLabel?: string; retry?: () => void; className?: string };
 
 export function LoadError({ message, retryLabel, retry, className = 'ch-failed' }: LoadErrorProps) {
   return <div className={className}>
     {message && <p>{message}</p>}
-    <Button className="btn" onClick={retry}>{retryLabel}</Button>
+    {retryLabel && <Button className="btn" onClick={retry}>{retryLabel}</Button>}
   </div>;
 }
 

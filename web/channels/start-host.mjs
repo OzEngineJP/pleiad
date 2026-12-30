@@ -69,9 +69,9 @@ function noHostReason(scope, hasShared) {
   return { title: t('channels:feed.composer.noSharedHost'), noSharedHost: true };
 }
 
-/** 自動では振り替え先にしないクラウド（まだ作っていない仮の行と、止まっている物）。人が選べば送る時に起こす */
+/** 自動では振り替え先にしない行（自分のホストが無い画面の空の行・まだ作っていない仮のクラウド・止まっているクラウド）。クラウドは、人が選べば送る時に起こす */
 function asleep(host, row) {
-  if (row.id.startsWith('cloud:')) return true;
+  if (!row.id || row.id.startsWith('cloud:')) return true;
   // この画面の土台の行は、一覧の状態がいつも ready なので口を見る
   const base = row.id === host.ownHostId?.() ? host.hostConnections?.hostConnection(row.id) : null;
   if (base) return base.cloud && base.state === 'cloud-stopped';
