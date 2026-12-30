@@ -1396,6 +1396,9 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     },
     get busy() { return live.size > 0 || notices.size > 0 || silenceNotices.size > 0 || commandNotices.size > 0 || backgroundNotices.size > 0 || index.some(r => (ACTIVE.has(r.status) && !r.host) || r.notification === 'pending'); },
     list(owner) { return (owner ? index.childrenOf(owner) : Object.values(records)).map(r => view(r)); },
+    parentGroups: index.parentGroups,
+    byIds(ids) { return index.byIds(ids).map(r => view(r)); },
+    childrenOf(owners, matches = () => true) { return index.childrenOfMany(owners).filter(matches).map(r => view(r)); },
     /**
      * 委譲ごとの「選んだもの」と「結果」の素材（core/delegation-stats.mjs が使用量と結んで集計する）。依頼の本文・文脈・結果は返さない。
      * 期間は作った時刻（createdAt）で絞る。taskKey は同じ依頼の出し直しを見分けるための本文の短い指紋

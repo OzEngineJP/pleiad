@@ -46,8 +46,8 @@ export function createBrowserUnifyWs(deps = {}) {
   // windows（PC 版のプレビューの窓のタブの会話。窓の頼みは主の画面の接続から届く）の 4 枠。届け先はその和
   const isId = id => typeof id === 'string' && id !== '';
   // 子孫は agent-tasks の全件の走査なので、要るときだけ引く
-  const childrenOf = id => (deps.descendants?.(id) ?? []).filter(value => isId(value) && value !== id);
-  const scopeOf = id => isId(id) ? [id, ...childrenOf(id)] : [];
+  // 作り直した親へはタブの表示だけを中継する。コマンドの許可は記録の親で確かめる。
+  const childrenOf = (id, display) => (deps.descendants?.(id, display) ?? []).filter(value => isId(value) && value !== id);
   // 4 枠の会話そのもの（子孫を含まない）
   const roots = client => [...new Set([
     deps.watching?.(client),
@@ -56,15 +56,15 @@ export function createBrowserUnifyWs(deps = {}) {
     ...(deps.watchingWindows?.(client) ?? []),
   ].filter(isId))];
   // 枠の会話そのものなら子孫を引かずに通す。そうでなければ枠ごとに子孫を引き、当たった所で止める
-  const allowed = (client, id) => {
+  const allowed = (client, id, display = false) => {
     if (!id || !deps.clients?.().has(client)) return false;
     const list = roots(client);
-    return list.includes(id) || list.some(root => childrenOf(root).includes(id));
+    return list.includes(id) || list.some(root => childrenOf(root, display).includes(id));
   };
   const unsubscribe = relay?.onTabEvent((type, payload) => {
     if (!['tab:info', 'tab:holder', 'tab:page-request', 'tab:viewport', 'tab:downloads'].includes(type)) return;
     for (const client of deps.clients?.() ?? []) {
-      if (!allowed(client, payload.sessionId)) continue;
+      if (!allowed(client, payload.sessionId, true)) continue;
       if (type === 'tab:page-request' && (!payload.by || payload.by !== clientId(client))) continue;
       send(client, { ...payload, type });
     }
@@ -336,7 +336,7 @@ export function createBrowserUnifyWs(deps = {}) {
     snapshot(client, sessionId) {
       if (!allowed(client, sessionId)) return;
       // 空のときも親のリセットを一度送り、タブのある子だけを添える。
-      const ids = scopeOf(sessionId);
+      const ids = [sessionId, ...childrenOf(sessionId, true)];
       const children = [];
       for (const id of ids.slice(1)) {
         const tabs = relay?.unify.tabInfo.list(id) ?? [];

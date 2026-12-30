@@ -15,7 +15,7 @@ if (shots) mkdirSync(shots, { recursive: true });
 // node は PATH から（撮った画面に手元のパスを写さない）
 const forever = 'shell:' + JSON.stringify({ name: 'start', arguments: { command: 'node -e "setInterval(() => {}, 1000)"' } });
 
-const rig = await startRig({ tag: 'channels-work-marks', gates: true });
+const rig = await startRig({ tag: 'channels-work-marks', gates: true, env: { FAKE_REWIND: 'off' } });
 try {
   const { client } = rig;
   // 撮るときは 2 倍で描く（衛星は 1 倍だと小さくて読めない）
@@ -130,6 +130,56 @@ try {
   await waitGone(`${row} :is(.run, .wait)`, '脇のチャンネルの行: 弧と ◆');
   await shoot('posts-done');
 
+  // 返信から始まった会話を送り直しで外す。子を残し、古い投稿にも頼れない状態にする。
+  const target = { channelId: channel.id, threadId: run.id };
+  const fox = await invoke('bots.create', { name: 'Fox', backend: 'fake' });
+  await invoke('channels.update', { channelId: channel.id, members: [bot.id, fox.id] });
+  const delegate = task => 'ply:' + JSON.stringify({ name: 'pleiad_delegate', arguments: {
+    kind: 'mechanical', backend: 'fake', title: '確認', task,
+  } });
+  const reply = await invoke('channels.post', { ...target, text: '@Owl echo:ok' });
+  const thread = async () => (await invoke('channels.read', target)).threads[0];
+  await until(async () => (await invoke('channels.read', target)).posts.some(p => p.text === 'ok'), 'reply done');
+  await invoke('channels.post', { ...target, text: '@Fox ' + delegate('ask HOLD_TURN:child') });
+  const before = await until(async () => (await thread()).sessions[fox.id], 'first parent');
+  const children = async () => (await client.cmd('running')).tasks.filter(x => x.parentSessionId === before);
+  await until(async () => (await children()).length === 1 && (await thread()).state === 'idle', 'first child');
+  await invoke('channels.post', { ...target, text: '@Fox ' + delegate('echoing HOLD_TURN:second') });
+  await until(async () => (await children()).length === 2, 'second child');
+  await until(async () => (await thread()).state === 'idle', 'thread idle');
+  await invoke('channels.resend', { channelId: channel.id, postId: reply.id, text: '@Fox echo:again' });
+  const after = await until(async () => {
+    const { sessions, state } = await thread();
+    const id = sessions[fox.id];
+    return id && id !== before && state === 'idle' && id;
+  }, 'new parent');
+  await page.goto(rig.url + '#pleiad/channels/channel/' + channel.id + '/' + run.id);
+  await page.reload();
+  await page.locator('#chThread .post').first().waitFor();
+  const chip = '#thWorkEntryButton';
+  const two = ' .run.sat circle:nth-child(2):last-child';
+  await waitFor(post(run.id) + two, 'child satellites');
+  await waitFor(row + two, 'sidebar satellites');
+  await waitFor('#chThread .th-marks' + two, 'header satellites');
+  await waitFor(chip + '[aria-label*="2"]', 'child count');
+  const listed = await client.cmd('agentTasks', { sessionId: after, tree: true });
+  assert.equal(listed.length, 2);
+  assert.deepEqual(listed.map(x => x.taskId).sort(), (await children()).map(x => x.taskId).sort());
+  rig.gates.open('child');
+  const relay = await until(() => pending().find(c => c.targetSessionId), 'relay');
+  const perm = '#chThread [data-key="perm:' + relay.id + '"]';
+  assert.equal(relay.workSessionId, after);
+  await waitFor(perm, 'child approval');
+  await waitFor(post(run.id) + ' .wait.only', 'relay diamond');
+  await waitFor(row + ' .wait.only', 'sidebar diamond');
+  await waitFor('#chThread .th-marks .wait.only', 'header diamond');
+  await seg.locator('[data-view=board]').click();
+  await waitFor(card(run.id) + two, 'board satellites');
+  await waitFor(card(run.id) + ' .wait.only', 'board diamond');
+  await client.cmd('resolvePermission', { id: relay.id, allow: true });
+  await waitGone(perm, 'child approval');
+  await waitGone(card(run.id) + ' .wait', 'board diamond');
+  rig.gates.open('second');
   assert.deepEqual(rig.pageErrors, []);
   console.log('channels-work-marks: ok');
 } finally { await rig.close(); }

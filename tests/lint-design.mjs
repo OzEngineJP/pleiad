@@ -349,6 +349,21 @@ export function lint(files, opts) {
   const V = [];
   const add = (file, line, rule, message) => V.push({ file, line, rule, message });
 
+  // 同じ式・続く数行で、委譲の親やスレッドの会話を直接、実行の印に変えていないか。
+  for (const { name, text } of allFiles) {
+    if (!/\.(?:mjs|js|tsx?)$/.test(name) || /(?:^|[\\/])work-status\.mjs$/.test(name)) continue;
+    if (!/parentSessionId|\b(?:th|thread)\??\.sessions\b/.test(text)) continue;
+    const lines = text.replace(/\/\*[\s\S]*?\*\//g, s => s.replace(/[^\n]/g, '')).replace(/\/\/[^\n]*/g, '').split('\n');
+    const raw = /\bparentSessionId\b|\b(?:th|thread)\??\.sessions\b/;
+    const marks = /\b(?:runningIds|waitingIds|bgWaiting|answerWaitIds|behind|satMark|runMark|threadMarkNodes|channelWork|runningProjection|threadActivity)\b/;
+    for (const [index, line] of lines.entries()) {
+      // 会話一覧での親子の折り畳み（delegation.parentSessionId）や、中断の可否は対象外。
+      if (!raw.test(line.replace(/\.delegation\.parentSessionId/g, '')) || /^\s*grandchild:/.test(line)) continue;
+      if (marks.test(lines.slice(index, index + 4).join('\n')))
+        add(name, index + 1, 'work-owner', '実行の印は work-status.mjs の workOwner・threadActivity で集計する');
+    }
+  }
+
   /* --- A: color-literal / token-outside-root --- */
   for (const r of rules) for (const d of r.decls) {
     const isToken = d.prop.startsWith('--');
@@ -971,6 +986,9 @@ export function selftest(log = console.log) {
   const cursorCssWithoutWhere = cursorCss.replace(cursorEditable, cursorEditableInner);
   const cursorHtml = '<head><script>navigator.userAgentData?.platform;navigator.platform;navigator.userAgent;document.documentElement.dataset.os="windows"</script></head>';
   const cases = [
+    ['印を生の親で数えると落ちる', [{ name: 'web/list.mjs', text: 'behind.set(task.parentSessionId, 1)' }], {}, V => V.some(v => v.rule === 'work-owner')],
+    ['会話の一覧から印を作ると落ちる', [{ name: 'web/list.ts', text: 'const ids = Object.values(thread.sessions);\nreturn ids.some(id => runningIds.has(id))' }], {}, V => V.some(v => v.rule === 'work-owner')],
+    ['印に関係のない会話の参照は通る', [{ name: 'web/list.mjs', text: 'const parent = task.parentSessionId' }], {}, V => !V.some(v => v.rule === 'work-owner')],
     ['薄赤の面 + 濃赤の文字は落ちる', [{ name: 'a.css', text: chip }], {}, V => V.some(v => v.rule === 'same-hue-pair')],
     ['Windows のテキストカーソル: OS の印の下の SVG と fallback は通る',
       [{ name: 'web/style.css', text: cursorCss }, { name: 'web/index.html', text: cursorHtml }], {},

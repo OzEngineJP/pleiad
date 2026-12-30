@@ -852,6 +852,7 @@ export function createChannelService({ dir, places, chats, emit = () => {}, hook
             ...(th?.stopped ? { stopped: true } : {}),
             // 分けたスレッド（枝）の元・bot ごとの会話（脇の行の「枝」の札・作業フォルダーのコピー）
             ...(root.branchOf ? { branchOf: clone(root.branchOf) } : {}), sessions: clone(th?.sessions ?? {}),
+            ...(th?.sessionPredecessors ? { sessionPredecessors: clone(th.sessionPredecessors) } : {}),
           });
         }
         rows.sort((a, b) => b.activeAt - a.activeAt);
@@ -904,6 +905,7 @@ export function createChannelService({ dir, places, chats, emit = () => {}, hook
             createdAt: root.at, activityAt: lastAt, newsAt: (count || !fromOther(root) ? newsAt : Math.max(root.at, root.completedAt ?? 0)) || null, count, botIds: [...botIds], mentionAt: mentionAt || null,
             readAt: Math.max(count ? channelRead : feedRead, (personal ? personal.threads?.[threadKey(channel.id, root.id)] : th?.readAt) ?? 0), cwd: th?.initialCwd || null,
             state: th?.state, live: th?.live, sessions: th?.sessions, failed: Boolean(th?.stopped) || th?.state === 'failed', calling: openCalls.size > 0,
+            ...(th?.sessionPredecessors ? { sessionPredecessors: th.sessionPredecessors } : {}),
           };
         }));
       }
