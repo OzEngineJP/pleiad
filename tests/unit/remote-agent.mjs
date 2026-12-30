@@ -345,8 +345,12 @@ export default async function (t) {
     t.ok('完了すると task の便りで結果（最初のページ）が届く', done1.task.result === 'HELLO' && done1.task.resultLength === 5, JSON.stringify(done1.task).slice(0, 200));
     t.ok('承認モードは依頼元（都度確認）に合わせた', done1.task.mode === 'default');
     const wireKeys = Object.keys(done1.task), declared = new Set(REMOTE_TASK_FIELDS.map(f => f.wire));
-    t.ok('task の便りの項目は REMOTE_TASK_FIELDS の wire と一致する（telemetry は走っているときだけの任意の項目）',
-      wireKeys.every(k => declared.has(k)) && [...declared].every(k => k === 'telemetry' || wireKeys.includes(k)), wireKeys.sort().join());
+    t.ok('task の便りの項目は REMOTE_TASK_FIELDS の wire と一致する（optional の項目だけは載らないことがある）',
+      wireKeys.every(k => declared.has(k)) && REMOTE_TASK_FIELDS.every(f => f.optional || wireKeys.includes(f.wire)), wireKeys.sort().join());
+    // 名前の一覧を読み終えたホストは種類を必ず載せ、名前は登録の名前があるときだけ載せる
+    t.ok('task の便りはアカウントの種類を載せ、名前は named のときだけ載せる',
+      ['named', 'cli', 'unknown'].includes(done1.task.accountKind) && ('accountLabel' in done1.task) === (done1.task.accountKind === 'named'),
+      JSON.stringify([done1.task.accountKind, done1.task.accountLabel]));
     const rows1 = await hostRows();
     const row1 = rows1.find(r => r.taskId === taskId);
     t.ok('ホストの台帳の親は仮の ID（remote:<deviceId>:<端末の会話>）で、出どころ（requester）が残る',

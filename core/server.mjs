@@ -11584,6 +11584,15 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
   });
 };
 
+// コンピューターの操作の順番待ち（下の節）。端末への便り（remoteTaskEvent）も読むので、起動の途中の await より前に作る
+// （名前の一覧の変化は、起動が終わる前でも便りの組み立てに届く。tests/unit/server-boot-order.mjs）
+const computerLock = createComputerLock({
+  waitMs: Number(process.env.PLEIAD_COMPUTER_LOCK_WAIT_MS) > 0 ? Number(process.env.PLEIAD_COMPUTER_LOCK_WAIT_MS) : undefined,
+  onState: state => emitGlobal({ type: 'computer.state', ...state }),
+  onArm: owner => computerDriver?.arm(owner),
+  onStop: owner => computerDriver?.stop(owner),
+});
+
 // サイトの利用の確認。Chrome の中継が使う
 const browserSiteApprovals = createBrowserSiteApprovals({
   getPrefs: store.getPrefs,
@@ -11606,12 +11615,6 @@ const computerShots = createComputerShots({ dataDir: store.dataDir });
 // 画面の一覧の差分（接続ごとの写し）と、中継越しの大きい返事の置き場
 const listDeltas = createListDeltas();
 const bulkReplies = createBulkReplies();
-const computerLock = createComputerLock({
-  waitMs: Number(process.env.PLEIAD_COMPUTER_LOCK_WAIT_MS) > 0 ? Number(process.env.PLEIAD_COMPUTER_LOCK_WAIT_MS) : undefined,
-  onState: state => emitGlobal({ type: 'computer.state', ...state }),
-  onArm: owner => computerDriver?.arm(owner),
-  onStop: owner => computerDriver?.stop(owner),
-});
 // judge・computer・voice の料金の払い先（会話の属するワークスペース）と使った人（最後にターンを始めた共有ホストのメンバー）。
 // 券が取れなければ個人の口へは落とさない（core/api-keys.mjs の plusEndpoint）
 async function proxyBilling(sessionId, purpose) {
