@@ -65,6 +65,11 @@ body.settings .settings-menu{display:block;flex:1;min-height:0;overflow-y:auto;o
 /* 見出しと本文の間。最初の節が持つ同じ余白とは重なって 1 つになる */
 .settings-page-body{min-width:0;margin-top:18px}
 
+.vc-reply-focus{border-radius:var(--r-m)}
+.settings-lane :is(.vc-reply-focus,.oa-subhead:focus-visible,.oa-profiles-at:focus-visible,.rt-candidates:focus-visible){
+  outline:var(--ring-width) solid var(--line-focus); /* allow-outer-ring: 移動先の端の文字や選択欄に重ねず、本文の余白に描く */
+  outline-offset:var(--ring-width)}
+
 /* ---- 本文の中の灰色の面をなくす（項目の中の札・箱は本文の地に置き、区切りは余白で付ける） ---- */
 .settings-lane :is(.mp-panel,.cx-card,.agent-list,.mp-card,.rt-tier,.rm-group,.ps-section,
   .ta-panel,.tenant-billing,.billing-metrics,.st-col,.st-use,.t-head,.t-prefs,.rn-group,.cx-fold,.cx-block){

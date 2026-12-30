@@ -1184,12 +1184,6 @@ plusSecrets.migrate().catch(() => {});
 let plusEntrance = false;
 const plusConfig = createPlusConfig({ env: process.env, dataDir: store.dataDir, appVersion: APP_VERSION, log: line => console.log(`  ${line}`),
   optIn: () => plusEntrance });
-const plusSession = createPlusSession({ config: plusConfig, secrets: plusSecrets, openExternal, appVersion: APP_VERSION, lang: () => currentLocale() });
-/** ホストのオーナーの Plus の uid（ログインしていなければ null）。人の投稿・作ったチャンネル・承認の答えに「誰が」を残す（第 2 段 A3） */
-function hostOwnerUid() {
-  const snap = plusSession.snapshot?.();
-  return snap?.signedIn ? snap.account?.uid ?? null : null;
-}
 // 組織のクラウドのホストの身元（起動時に main・クラウドの起動から受け取る。PC では空）
 const cloudRuntime = {
   uid: BOOT_ENV.PLEIAD_CLOUD_UID,
@@ -1198,6 +1192,15 @@ const cloudRuntime = {
   generation: Number(BOOT_ENV.PLEIAD_CLOUD_GENERATION || NaN),
   token: BOOT_ENV.PLEIAD_CLOUD_RUNTIME_TOKEN,
 };
+const plusSession = createPlusSession({ config: plusConfig, secrets: plusSecrets, openExternal, appVersion: APP_VERSION, lang: () => currentLocale() });
+/**
+ * ホストのオーナーの Plus の uid（ログインしていなければ null）。クラウドには人のサインインが無いので起動時の uid
+ * （持ち主の接続の券の uid と同じ。別の人はメンバーとして入り自分の uid を使う）。人の投稿・作ったチャンネル・承認の答えに「誰が」を残す（第 2 段 A3）
+ */
+function hostOwnerUid() {
+  const snap = plusSession.snapshot?.();
+  return snap?.signedIn ? snap.account?.uid ?? null : cloudRuntime.uid ?? null;
+}
 // 組織の名簿の読み手。組織のクラウドのホストはホストの資格情報で、PC はオーナーのサインインで読む（core/plus/org-roles.mjs の orgRosterReader）。
 // 承認のカードに答えられる人（cardRoster）と bot の管理の関所（orgRoles）が使う
 const readOrgRoster = orgRosterReader(cloudRuntime, (...args) => plusSession.client.request(...args));
@@ -1869,7 +1872,7 @@ async function requireThreadHost(workspaceId, channel) {
   if (!workspaceId) return;
   await requireWorkspaceHost(workspaceId);
   if (!sharedHostOn()) throw new OpError('HOST_NOT_IN_WORKSPACE', t('remote.hostConsentRequired'));
-  const uid = hostOwnerUid() ?? cloudRuntime.uid;   // クラウドには人のサインインが無い
+  const uid = hostOwnerUid();
   if (channel.kind === 'dm' ? channelCreatedBy(channel, uid) === uid : channelPeople(channel, uid).some(p => p.uid === uid)) return;
   const role = await orgRoles.roleOf(workspaceId, uid);
   if (!isTeamHost({ shared: true, role })) throw new OpError('HOST_NOT_IN_WORKSPACE', t('remote.channelHostRequired'));
@@ -2403,7 +2406,7 @@ async function callAgentOp(owner, name, args, { locale } = {}) {
 /** pleiad_task_send の contextLimit（子の自動圧縮の線）を確かめる。自分が委譲した子だけ。線を受け取れないエージェントの子は断る */
 async function taskLinePlan(owner, args, lng) {
   const task = agentTasks.get(String(args.taskId ?? ''));
-  if (!task || task.parentSessionId !== owner) throw new Error(agentT(lng, 'tasks.notOwned'));
+  if (!task || !await agentTasks.owns(owner, task.taskId)) throw new Error(agentT(lng, 'tasks.notOwned'));
   if (task.status === 'cancelling') throw new Error(agentT(lng, 'tasks.stopping'));
   if (!validContextLimit(args.contextLimit)) throw new Error(agentT(lng, 'tasks.contextLimitInvalid', { min: CONTEXT_LIMIT_MIN, max: CONTEXT_LIMIT_MAX }));
   if (childStarting(task.sessionId)) throw new Error(agentT(lng, 'tasks.childStarting'));
@@ -2598,7 +2601,7 @@ const childStarting = sessionId => forking.has(sessionId) || (switching.has(sess
  */
 async function taskSettingsPlan(owner, args, lng, turn) {
   const task = agentTasks.get(String(args.taskId ?? ''));
-  if (!task || task.parentSessionId !== owner) throw new Error(agentT(lng, 'tasks.notOwned'));
+  if (!task || !await agentTasks.owns(owner, task.taskId)) throw new Error(agentT(lng, 'tasks.notOwned'));
   if (task.status === 'cancelling') throw new Error(agentT(lng, 'tasks.stopping'));
   for (const k of TASK_SETTINGS) {
     if (args[k] !== undefined && (typeof args[k] !== 'string' || (['backend', 'account'].includes(k) && !args[k]) || args[k].length > 200)) throw new Error(agentT(lng, 'tasks.textLength', { name: k, max: 200 }));
@@ -2949,7 +2952,7 @@ async function remoteAgentInvoke({ device, requester, op, args, signal, valid = 
   // 子の会話の一覧は共通部分へ狭めるだけで広げない。終わった子を起こし直す send は、このホストが今の一覧に無ければ断る（走っている間の send・status・wait・cancel は通す）
   if (Array.isArray(requester.childHosts)) {
     const task = agentTasks.get(String(args.taskId ?? ''));
-    if (task && task.parentSessionId === owner) {
+    if (task && await agentTasks.owns(owner, task.taskId)) {
       if (task.sessionId) await narrowRemoteChildHosts(task.sessionId, requester.childHosts);
       if (op === 'send' && !REMOTE_ACTIVE.has(task.status)) {
         const own = remote.hostInfo()?.hostId ?? null;
@@ -10378,6 +10381,7 @@ function rememberSettingsRead(op, args, result) {
 /** 委譲のタスクの操作（ctx.delegation。core/ops/delegation.mjs）。所で狭めるのは関所（core/ops/workspace-scope.mjs） */
 function opsDelegation() {
   return { list: (owner) => withWorktreeLive(agentTasks?.list(owner) ?? []).map(withTaskAccount), get: (taskId, offset) => withTaskAccount(agentTasks?.get(taskId, offset) ?? null),
+    owns: (owner, taskId) => agentTasks?.owns(owner, taskId) ?? false,
     call: (owner, name, args, locale) => callAgentOp(owner, name, args, { locale }),
     instructions: (taskId) => agentTasks.instructions(taskId),
     // 委譲ごとの選択と結果（delegation.stats。core/delegation-stats.mjs）。使用量は子の会話 id で引く（ホストの子は手元に無い）

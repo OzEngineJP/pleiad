@@ -6,7 +6,6 @@
 .oa-subbar{display:flex;align-items:center;gap:4px;min-height:30px}
 .oa-subhead{min-width:0;margin:0;font-size:var(--fs-s);font-weight:600;color:var(--ink-strong)}
 .oa-subhead:focus{outline:none}
-.oa-subhead:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
 .oa-add{flex:none;margin:0 -10px 0 auto;padding:3px 10px;font-size:var(--fs-s);color:var(--ink-blue)}
 .oa-add .i{width:14px;height:14px}
 .oa-lead{margin:6px 0 0;font-size:var(--fs-s);color:var(--ink-weak)}
@@ -25,7 +24,7 @@
 
 /* ---- 使うプロフィール ---- */
 .oa-profiles-at:focus{outline:none}
-.oa-profiles-at:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset);border-radius:var(--r-s)}
+.oa-profiles-at:focus-visible{border-radius:var(--r-s)}
 .oa-profile-row .setting-row-actions{flex:0 1 auto;min-width:0}
 .oa-profile-row .setting-row-info{flex:1 0 auto}
 .oa-profile-open{min-width:0;margin-right:-12px;gap:6px;color:var(--ink-weak);text-align:end}

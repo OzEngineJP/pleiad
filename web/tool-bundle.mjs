@@ -413,19 +413,26 @@ export class Bundle {
       const was = w.classList.contains("hid") ? "hid" : w.classList.contains("ghost") ? "ghost" : "shown";
       const now = shown ? "shown" : ghost ? "ghost" : "hid";
       // 最新に近い行から少しずつ遅らせて出す（上へ向かって順に伸びる）
-      w.style.transitionDelay = stagger && now === "shown" && was !== "shown" && !reducedMotion()
+      const delay = stagger && now === "shown" && was !== "shown" && !reducedMotion()
         ? `${Math.min(fromEnd - Math.max(0, this.k - 3), MAX_STAG) * STAG}ms` : "";
-      w.classList.toggle("hid", now === "hid");
-      w.classList.toggle("ghost", now === "ghost");
-      if (now === "hid") w.setAttribute("inert", ""); else w.removeAttribute("inert");
-      // 薄い行は「押すと遡る」1 つの部品。中のリンクや開閉に Tab で入れない
-      const inner = w.firstChild;
-      if (inner) { if (now === "ghost") inner.setAttribute("inert", ""); else inner.removeAttribute("inert"); }
+      if (w.style.transitionDelay !== delay) w.style.transitionDelay = delay;
+      // 状態が変わらない行は書き直さない（道具が 1 つ増えるたびに、全部の行の属性を書くことになる）。
+      // close() は薄い行の class だけを先に替えるので、inert もそろっているかを見る
+      if (was !== now || w.hasAttribute("inert") !== (now === "hid")) {
+        w.classList.toggle("hid", now === "hid");
+        w.classList.toggle("ghost", now === "ghost");
+        if (now === "hid") w.setAttribute("inert", ""); else w.removeAttribute("inert");
+        // 薄い行は「押すと遡る」1 つの部品。中のリンクや開閉に Tab で入れない
+        const inner = w.firstChild;
+        if (inner) { if (now === "ghost") inner.setAttribute("inert", ""); else inner.removeAttribute("inert"); }
+        if (now === "ghost") w.tabIndex = 0;
+        else { w.removeAttribute("tabindex"); w.removeAttribute("aria-label"); }
+      }
       if (now === "ghost") {
-        w.tabIndex = 0;
         const it = itemOf(card);
-        w.setAttribute("aria-label", t("timeline.bundle.ghost", { verb: it.verb, target: it.main }));
-      } else { w.removeAttribute("tabindex"); w.removeAttribute("aria-label"); }
+        const label = t("timeline.bundle.ghost", { verb: it.verb, target: it.main });
+        if (w.getAttribute("aria-label") !== label) w.setAttribute("aria-label", label);
+      }
     });
     this.hiddenCount = pick ? n - pick.size : 0;
     this.laying = true;
@@ -440,7 +447,9 @@ export class Bundle {
     this.el.classList.toggle("tools-away", this.cards.length > 0 && this.cards.every(c => c.toolHome));
     const items = this.items;
     const st = bundleStats(items);
-    this.el.dataset.n = String(st.count);   // 1 件の間は見出しを出さない（tools.css）
+    this.el.dataset.n = String(st.count);
+    // 1 件の間は見出しを出さない（tools.css）。件数の属性で選ぶと、増えるたびに中の全カードの見た目を計算し直す
+    this.el.classList.toggle("single", st.count === 1);
     this.updateControls(st, items, countAnimation);
   }
 

@@ -967,6 +967,126 @@ export default async function (t) {
           items.close();
         }
       }
+      // 止まっている組織のクラウドだけがある。保存先を読み終えて 0 件なら失敗にしない。保存先の失敗は隠さない。
+      for (const fail of [false, true]) {
+        const page = { epoch: 'test', seq: 0, items: [], removed: [] };
+        const place = { watch: () => () => {}, read: async () => {
+          if (fail) throw new Error('offline');
+          return page;
+        } };
+        const items = createScreenItems({ workspaceId: () => 'org', places: async () => [{ via: 'plus', key: 'test', place }] });
+        await items.sync();
+        const rows = [{ id: CLOUD, kind: 'cloud', name: 'Agent', status: 'stopped', workspaces: [{ tenantId: 'org' }] }];
+        let failure;
+        const host = { ...sidebarHost, items, remoteHosts: () => ({}),
+          workspace: () => workspaceHostsFromPlus({ workspaceId: 'org', hosts: rows, localId: OWN }),
+          defaultHost: () => CLOUD,
+          hostStateOf: id => id === CLOUD ? 'cloud-stopped' : 'ready',
+          invokeOn: async () => { throw new Error('stopped'); },
+          invokeBase: async () => { throw new Error('stopped'); },
+        };
+        const sidebar = createChannelsSidebar(host, () => ({ tab: 'channels', setDot() {} }), props => { failure = props; return new N('div'); });
+        try {
+          sidebar.openRoutines();
+          for (let i = 0; i < 20 && items.pending() === 'loading'; i++) await new Promise(resolve => setImmediate(resolve));
+          const store = getRoutineStore(host, CLOUD);
+          await store.refresh();
+          const shown = key => find(secRt, n => n.textContent === translate('channels:side.' + key));
+          if (fail) {
+            t.ok('止まっているクラウドで保存先も読めなければ失敗と再試行を出す', failure?.message === translate('ui:settings.plus.loadFailed')
+              && failure.retryLabel === translate('channels:feed.retry') && !shown('routinesEmpty') && store.failed,
+              JSON.stringify({ failure, pending: items.pending(), failed: store.failed }));
+          } else {
+            t.ok('止まっているクラウドだけの空の組織は失敗ではなく 0 件', Boolean(shown('routinesEmpty')) && !failure && !store.failed,
+              JSON.stringify({ failure, pending: items.pending(), failed: store.failed }));
+          }
+        } finally {
+          sidebar.dispose();
+          items.close();
+        }
+      }
+      // 書き込みのない組織でも、一度ホストから読めた行は、あとの一時的な失敗で消さない。
+      {
+        const page = { epoch: 'test', seq: 0, items: [], removed: [] };
+        const place = { watch: () => () => {}, read: async () => page };
+        const items = createScreenItems({ workspaceId: () => 'org', places: async () => [{ via: 'plus', key: 'test', place }] });
+        await items.sync();
+        for (let i = 0; i < 20 && items.pending() === 'loading'; i++) await new Promise(resolve => setImmediate(resolve));
+        let failList = false;
+        const host = { items,
+          hostStateOf: () => 'ready',
+          invokeOn: async () => {
+            if (failList) throw new Error('offline');
+            return { routines: [{ id: 'r_live', name: 'Live' }] };
+          },
+          invokeBase: async () => ({}),
+        };
+        try {
+          const store = createRoutineStore(host, { hostId: CLOUD });
+          await store.refresh();
+          failList = true;
+          await store.refresh();
+          t.ok('未書き込みの組織で一度読めた行は失敗後も残る', store.get('r_live')?.name === 'Live' && store.list().length === 1,
+            JSON.stringify({ rows: store.list(), failed: store.failed }));
+        } finally {
+          items.close();
+        }
+      }
+      // 動いているホストの初回の失敗は、書き込みのない組織でも空の表示に隠さない。
+      {
+        const page = { epoch: 'test', seq: 0, items: [], removed: [] };
+        const place = { watch: () => () => {}, read: async () => page };
+        const items = createScreenItems({ workspaceId: () => 'org', places: async () => [{ via: 'plus', key: 'test', place }] });
+        await items.sync();
+        const rows = [{ id: CLOUD, kind: 'cloud', name: 'Agent', status: 'online', workspaces: [{ tenantId: 'org' }] }];
+        let failure;
+        const host = { ...sidebarHost, items, remoteHosts: () => ({}),
+          workspace: () => workspaceHostsFromPlus({ workspaceId: 'org', hosts: rows, localId: OWN }),
+          defaultHost: () => CLOUD,
+          hostStateOf: () => 'ready',
+          invokeOn: async () => { throw new Error('offline'); },
+          invokeBase: async () => { throw new Error('offline'); },
+        };
+        const sidebar = createChannelsSidebar(host, () => ({ tab: 'channels', setDot() {} }), props => { failure = props; return new N('div'); });
+        try {
+          sidebar.openRoutines();
+          for (let i = 0; i < 20 && items.pending() === 'loading'; i++) await new Promise(resolve => setImmediate(resolve));
+          const store = getRoutineStore(host, CLOUD);
+          await store.refresh();
+          const empty = find(secRt, n => n.textContent === translate('channels:side.routinesEmpty'));
+          t.ok('動いているホストの初回の失敗は失敗と再試行を出す', failure?.message === translate('ui:settings.plus.loadFailed')
+            && failure.retryLabel === translate('channels:feed.retry') && !empty && store.failed,
+            JSON.stringify({ failure, failed: store.failed, empty: Boolean(empty) }));
+        } finally {
+          sidebar.dispose();
+          items.close();
+        }
+      }
+      // 止まっている間に 0 件と出した後、ホストが動いて失敗したら、失敗に切り替える。
+      {
+        const page = { epoch: 'test', seq: 0, items: [], removed: [] };
+        const place = { watch: () => () => {}, read: async () => page };
+        const items = createScreenItems({ workspaceId: () => 'org', places: async () => [{ via: 'plus', key: 'test', place }] });
+        await items.sync();
+        for (let i = 0; i < 20 && items.pending() === 'loading'; i++) await new Promise(resolve => setImmediate(resolve));
+        let state = 'cloud-stopped';
+        const host = { items,
+          hostStateOf: () => state,
+          invokeOn: async () => { throw new Error('offline'); },
+          invokeBase: async () => ({}),
+        };
+        try {
+          const store = createRoutineStore(host, { hostId: CLOUD });
+          await store.refresh();
+          const stoppedEmpty = store.loaded && !store.failed;
+          state = 'ready';
+          await store.invalidate();
+          t.ok('0 件と出した後に動いたホストが失敗したら失敗に切り替わる', stoppedEmpty && store.failed && !store.loaded && !store.fromPlace,
+            JSON.stringify({ stoppedEmpty, failed: store.failed, loaded: store.loaded, fromPlace: store.fromPlace }));
+        } finally {
+          items.close();
+        }
+      }
       for (const own of [PRIVATE, CLOUD]) {
         const ownName = own === CLOUD ? 'cloud' : 'private';
         for (const shared of [false, true]) {

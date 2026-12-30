@@ -517,10 +517,29 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     await record(r.taskId, row => { if (!quitStops.has(row.taskId)) (uncertain ? setStopUnconfirmed : interrupt)(row); }, 'adopt.abandon');
     if (uncertain) await reportUnconfirmedStop(r);
   }
-  const owned = (owner, id, locale) => {
+  // 子の持ち主は、記録の親そのものか、親が置き換えられたときは supersededBy の鎖をたどった今の会話。
+  // 鎖をたどるのは通知と同じ ownerOf（core/bots/supersede.mjs）だけ。輪・読めない鎖では ownerOf が元へ戻るので、元の会話だけが持ち主になる。
+  const ownerMatches = async (owner, parentSessionId) => {
+    if (!parentSessionId) return false;
+    if (owner === parentSessionId) return true;
+    if (!ownerOf) return false;
+    const current = await Promise.resolve(ownerOf(parentSessionId)).catch(() => parentSessionId);
+    return typeof current === 'string' && current === owner;
+  };
+  const owned = async (owner, id, locale) => {
     const r = records[id];
-    if (!r || r.parentSessionId !== owner) throw new Error(agentT(locale, 'tasks.notOwned'));
+    if (!r || !await ownerMatches(owner, r.parentSessionId)) throw new Error(agentT(locale, 'tasks.notOwned'));
     return r;
+  };
+  const ownedRows = async (owner) => {
+    const rows = Object.values(records);
+    const checks = new Map();
+    const matches = parent => {
+      if (!checks.has(parent)) checks.set(parent, ownerMatches(owner, parent));
+      return checks.get(parent);
+    };
+    const keep = await Promise.all(rows.map(r => matches(r.parentSessionId)));
+    return rows.filter((_, i) => keep[i]);
   };
   // 期限（分）から本当の期限（ms）を作る。省けば undefined。1 以上の整数で、日時として表せる範囲だけ
   const deadlineOf = (locale, minutes, createdAt) => {
@@ -1459,6 +1478,12 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
       return r?.host?.hostId === hostId && ev.updatedAt != null && r.hostUpdatedAt === ev.updatedAt
         && r.resultLength === ev.resultLength && r.result?.startsWith(ev.result) ? r.result : ev.result;
     },
+    /** owner が taskId の持ち主か（記録の親、または親から supersededBy の鎖をたどった今の会話） */
+    async owns(owner, taskId) {
+      const r = records[taskId];
+      if (!r) return false;
+      return ownerMatches(owner, r.parentSessionId);
+    },
     get(taskId, offset = 0) { return records[taskId] ? view(records[taskId], offset) : null; },
     /** リモート依頼元へ周期的に渡す小さな活動の写し。活動イベントごとの保存・送信はしない */
     remoteTelemetry(taskId) {
@@ -1585,7 +1610,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
      * 返すのは { task, changed, previous }。previous は書く前の値で、後の失敗で戻すとき（untarget）に使う
      */
     async retarget(owner, taskId, { backend, model, effort, mode, account, accountLabels = {}, pinTarget = false }, locale) {
-      const r = owned(owner, taskId, locale);
+      const r = await owned(owner, taskId, locale);
       if (r.status === 'cancelling') throw new Error(agentT(locale, 'tasks.stopping'));
       if (r.status === 'stopUnconfirmed' && (live.has(taskId) || await stopUnconfirmed(r))) throw new Error(agentT(locale, 'tasks.stopUnconfirmed'));
       // アカウントは両方がアカウントを持てるとき（null でない）だけ比べる。from に account が無い（前の版で残した印）なら比べない
@@ -1958,8 +1983,11 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
       }
       // 読み取りは保存障害の間も答える。状態はメモリのもので、障害中なら storageFault を添える
       // 一覧は短く保つ。拒否は件数だけ（中身は pleiad_task_status）
-      if (name === 'pleiad_task_list') return { tasks: Object.values(records).filter(r => r.parentSessionId === owner).map(r => { const { result, rejections, ...rest } = shown(r); return { ...rest, rejectionCount: rejections.length }; }), ...storage(locale) };
-      const r = owned(owner, text(locale, args.taskId, 'taskId', 100), locale);
+      if (name === 'pleiad_task_list') {
+        const rows = await ownedRows(owner);
+        return { tasks: rows.map(r => { const { result, rejections, ...rest } = shown(r); return { ...rest, rejectionCount: rejections.length }; }), ...storage(locale) };
+      }
+      const r = await owned(owner, text(locale, args.taskId, 'taskId', 100), locale);
       if (name === 'pleiad_task_status') {
         const offset = args.offset ?? 0;
         if (!Number.isInteger(offset) || offset < 0) throw new Error(agentT(locale, 'tasks.offsetInvalid'));

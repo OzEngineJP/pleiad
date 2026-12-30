@@ -203,7 +203,7 @@
 .rhead:hover .tc-chev,.rhead:focus-visible .tc-chev,.rhead[aria-expanded="true"] .tc-chev{opacity:1}
 .rhead[aria-expanded="true"] .tc-chev{transform:rotate(90deg)}
 /* 1 件の間は見出しを出さない（行そのものが見出し）。2 件目が始まったところで現れる */
-.bundle[data-n="1"]>.rhead{display:none}
+.bundle.single>.rhead{display:none}
 .hist,.latest{min-width:0}
 .hi{display:grid;grid-template-rows:1fr;opacity:1;transition:grid-template-rows var(--dur) var(--ease-out),opacity var(--dur) var(--ease-out)}
 .hi>.in{min-height:0;overflow:hidden;margin:0 -8px;padding:0 8px}
@@ -304,8 +304,8 @@
    沈める側は :where() で詳細度を 0 にし、戻す側（触れる・焦点）が必ず勝つようにする */
 .rhead>.verb,.tc-line>:not(.tc-chev),.tc-head>:not(.tc-line),.m.sys.task-notice .sys-fold>summary>:not(.tc-chev),.tn-res>*{transition:opacity var(--dur-fast) var(--ease-out)}
 :where(.bundle:not(.live)>.rhead[aria-expanded="false"]>.verb),
-:where(.tc:not(.tc-error,.tc-running,.tc-waiting,[data-dstate="running"],[data-dstate="waiting"],[data-dstate="failed"],.bundle:not([data-n="1"]) .tc,.bundle.live .tc)>.tc-details:not([open])>.tc-head>.tc-line>:not(.tc-chev)),
-:where(.tc:not(.tc-error,.tc-running,.tc-waiting,[data-dstate="running"],[data-dstate="waiting"],[data-dstate="failed"],.bundle:not([data-n="1"]) .tc,.bundle.live .tc)>.tc-details:not([open])>.tc-head>:not(.tc-line)),
+:where(.tc:not(.tc-error,.tc-running,.tc-waiting,[data-dstate="running"],[data-dstate="waiting"],[data-dstate="failed"],.bundle:not(.single) .tc,.bundle.live .tc)>.tc-details:not([open])>.tc-head>.tc-line>:not(.tc-chev)),
+:where(.tc:not(.tc-error,.tc-running,.tc-waiting,[data-dstate="running"],[data-dstate="waiting"],[data-dstate="failed"],.bundle:not(.single) .tc,.bundle.live .tc)>.tc-details:not([open])>.tc-head>:not(.tc-line)),
 :where(.m.sys.task-notice:not(.failed) .sys-fold:not([open])>summary>:not(.tc-chev,.tn-res)),
 :where(.m.sys.task-notice:not(.failed) .sys-fold:not([open])>summary>.tn-res>:not(.t,.tc-go-slot)){opacity:.7}
 @media (hover:hover){
@@ -330,7 +330,7 @@
 
 /* 塊: 1 件でも見出しを出す。走っている間は右に「止める」（ボタンの中にボタンは置けないので見出しの上に重ねる） */
 .bundle.cu{position:relative}
-.bundle.cu[data-n="1"]>.rhead{display:flex}
+.bundle.cu.single>.rhead{display:flex}
 .bundle.cu:has(>.rstop:not([hidden]))>.rhead{padding-right:calc(var(--stop-w,48px) + 20px)}
 .rstop{position:absolute;top:2px;right:8px;min-width:48px;padding:2px 10px;font-size:var(--fs-xs)}
 .rstop[hidden]{display:none}

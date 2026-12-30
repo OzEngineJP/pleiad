@@ -20,6 +20,7 @@ export const name = 'org-host-gate';
 export const title = '組織の会話の関所: 新しく確かめた共有先は Plus を待たず、古ければ読み直し、読めなければ断る。中継越しの端末の新しい会話は選んでいる所に作る';
 
 const TEAM = randomUUID();
+const PERSONAL = randomUUID();
 const FRESH_MS = 1500;   // 共有先の見直しの間隔（PLEIAD_SHARED_RECHECK_MS）。これより新しい確かめは使い回す
 const ROUND_TRIP_MS = 400;   // Plus との往復を装う遅れ
 const ENV = { PLEIAD_BACKENDS: 'fake', PLEIAD_BIND: '127.0.0.1', PLEIAD_SHARED_RECHECK_MS: String(FRESH_MS) };
@@ -220,6 +221,60 @@ async function cloudThreadGate(t, role) {
   }
 }
 
+// 組織のクラウドでチャンネルを作ると、作った人（持ち主か、共有で入った別のメンバー）が入る。
+// 持ち主の接続の券の uid は起動の時の uid と同じ。ほかの人はメンバーの接続になる
+async function cloudChannelCreate(t, scope) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-org-cloud-channel-'));
+  await fs.writeFile(path.join(dir, 'prefs.json'), JSON.stringify({ botEnablement: { enabled: true, since: 0 } }));
+  const plus = await startFakePlus();
+  plus.route('POST', '/v1/cloud-runtime/directory', (_req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ tenantId: TEAM, members: [{ uid: 'cloud-owner', role: 'owner' }, { uid: 'user-x', role: 'member' }] }));
+  });
+  const handle = path.join(dir, 'browser-handle');
+  const server = await startServer({ dataDir: dir, entry: fileURLToPath(new URL('../lib/cloud-browser-server.mjs', import.meta.url)), env: { ...ENV,
+    TEST_BROWSER_HANDLE: handle, TEST_BROWSER_SCOPE: JSON.stringify(scope),
+    PLEIAD_PLUS_API: plus.url, PLEIAD_KIND: 'cloud', PLEIAD_CLOUD_TENANT_ID: TEAM,
+    PLEIAD_CLOUD_HOST_ID: 'cloud-a', PLEIAD_CLOUD_GENERATION: '1', PLEIAD_CLOUD_RUNTIME_TOKEN: 'r'.repeat(43), PLEIAD_CLOUD_UID: 'cloud-owner' } });
+  const client = await open({ port: server.port, token: server.token, headers: { [BROWSER_SCOPE_HEADER]: await fs.readFile(handle, 'utf8') } });
+  try {
+    const invoke = (op, args) => client.cmd('invoke', { op, args }).catch(e => ({ code: e.code ?? e.message }));
+    const who = scope.owner ? 'ホストの持ち主' : '別のメンバー';
+    const created = await invoke('channels.create', { name: 'made-in-cloud' });
+    const uids = created?.people?.map(p => p.uid).sort().join();
+    t.ok(`組織のクラウドで${who}がチャンネルを作れて、作った人とホストの持ち主が入る`,
+      created?.createdBy === scope.uid && uids === [...new Set(['cloud-owner', scope.uid])].sort().join(), JSON.stringify(created));
+    const posted = await invoke('channels.post', { channelId: created?.id, text: 'hello' });
+    t.ok(`組織のクラウドの投稿の書き手は${who}`, posted?.author?.uid === scope.uid, JSON.stringify(posted));
+  } finally {
+    client.close();
+    await server.stop();
+    await plus.close();
+  }
+}
+
+// 個人のクラウドは、組織の people を付けずに今までどおり作れる
+async function personalCloudChannelCreate(t) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-personal-cloud-channel-'));
+  await fs.writeFile(path.join(dir, 'prefs.json'), JSON.stringify({ botEnablement: { enabled: true, since: 0 } }));
+  const plus = await startFakePlus();
+  const handle = path.join(dir, 'browser-handle');
+  const server = await startServer({ dataDir: dir, entry: fileURLToPath(new URL('../lib/cloud-browser-server.mjs', import.meta.url)), env: { ...ENV,
+    TEST_BROWSER_HANDLE: handle, TEST_BROWSER_SCOPE: JSON.stringify({ uid: 'user-admin', owner: true, workspaceKind: 'personal', workspaceRole: null, tenantId: PERSONAL }),
+    PLEIAD_PLUS_API: plus.url, PLEIAD_KIND: 'cloud', PLEIAD_CLOUD_TENANT_ID: PERSONAL,
+    PLEIAD_CLOUD_HOST_ID: 'cloud-personal', PLEIAD_CLOUD_GENERATION: '1', PLEIAD_CLOUD_RUNTIME_TOKEN: 'r'.repeat(43), PLEIAD_CLOUD_UID: 'user-admin' } });
+  const client = await open({ port: server.port, token: server.token, headers: { [BROWSER_SCOPE_HEADER]: await fs.readFile(handle, 'utf8') } });
+  try {
+    const created = await client.cmd('invoke', { op: 'channels.create', args: { name: 'personal-cloud' } });
+    t.ok('個人クラウドでは組織の people を付けずにチャンネルを作れる',
+      created?.createdBy === 'user-admin' && !created?.people, JSON.stringify(created));
+  } finally {
+    client.close();
+    await server.stop();
+    await plus.close();
+  }
+}
+
 // 中継越しの端末（今の版は newSession に workspaceId を渡さない）が作る会話は、デスクトップで選んでいる組織に入る
 async function remoteNewSession(t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-org-host-new-'));
@@ -269,5 +324,8 @@ export default async function (t) {
   const [member, admin] = [await cloudThreadGate(t, 'member'), await cloudThreadGate(t, 'admin')];
   t.ok('普通のメンバーのクラウドでは、持ち主の入っている所だけで始められる', member.join() === 'started,HOST_NOT_IN_WORKSPACE', JSON.stringify(member));
   t.ok('管理者のクラウドでは、持ち主の入っていない所でも始められる', admin.join() === 'started,started', JSON.stringify(admin));
+  await cloudChannelCreate(t, { uid: 'cloud-owner', owner: true, workspaceRole: 'owner' });
+  await cloudChannelCreate(t, { uid: 'user-x', owner: false, workspaceRole: 'member', cloudShared: true });
+  await personalCloudChannelCreate(t);
   await remoteNewSession(t);
 }

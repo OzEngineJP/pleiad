@@ -31,5 +31,6 @@
   "multi-host-screen.mjs": 15,
   "cloud-host-screen.mjs": 15,
   "cloud-host-new-chat-meta.mjs": 12,
-  "rows-privacy-notice.mjs": 20
+  "rows-privacy-notice.mjs": 20,
+  "pages.cjs": {"seconds": 60, "suite": "pages-routes", "env": {"BROWSER_PAGES_TEST": "1"}}
 }
