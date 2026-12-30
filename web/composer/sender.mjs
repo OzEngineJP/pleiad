@@ -24,7 +24,8 @@ export const sendAttachments = (ordered) => ordered.map((a) => ({ path: a.path, 
  * @param {(op: string, args: object) => Promise<any>} d.limitOp
  * @param {() => string} d.randomId
  * @param {Map<string, object>} d.receipts 会話 id → 送りかけの要求（再読み込みを越えて持つ。saveReceipts で保存）
- * @param {() => void} d.saveReceipts
+ * @param {(messageId: string) => void} d.saveReceipts
+ * @param {(id?: string) => object | null} [d.destination] 今選んでいるワークスペースとホスト
  * @param {(sessionId: string) => Promise<object[]>} [d.refreshOutbox] 送信待ちを読み直す
  * @param {(sessionId: string) => void} d.scheduled 予定を置いた（時刻のチップを外す）
  * @param {(sessionId: string, text: string, attachments: object[]) => void} d.clearSent 送った分の下書きを片付け、保存は裏で進める
@@ -36,33 +37,49 @@ export function createSender(d) {
   const accept = d.accept ?? ((request, options) => d.cmd('sendMessage', request, options));
   const scheduleSend = d.scheduleSend ?? (request => d.limitOp('sessions.scheduleSend', request));
   const scheduleAttempts = new Map();   // 予定を置く応答が届かず送り直しても、同じ予定を二重に作らない
+  function checkDestination(receipt) {
+    if (receipt.sessionId && !receipt.workspaceId && !receipt.creationRequest) return; // 既存の会話への発言
+    const current = d.destination?.(receipt.sessionId);
+    if (!receipt.workspaceId || receipt.workspaceId !== current?.workspaceId ||
+        (receipt.hostId && receipt.hostId !== current.hostId) ||
+        (receipt.creationRequest?.hostId && receipt.creationRequest.hostId !== current.hostId)) {
+      throw new Error(d.t('chat.send.destinationChanged'));
+    }
+  }
   return {
     capture({ sessionId, text, ordered, agentLang, inDoc, attachedKey, attachmentLine, settings, revision }) {
       const attachments = sendAttachments(ordered);
       const prompt = composeSend({ text, attachments, inDoc, attachedKey, attachmentLine, agentLang });
-      return { sessionId, messageId: d.randomId(), prompt, ...(attachments.length ? { attachments } : {}), settings, revision };
+      const destination = sessionId ? null : d.destination?.();
+      if (!sessionId && !destination?.workspaceId) throw new Error(d.t('chat.send.destinationChanged'));
+      const scope = destination && { workspaceId: destination.workspaceId, hostId: destination.hostId };
+      return { sessionId, ...scope, messageId: d.randomId(), prompt, ...(attachments.length ? { attachments } : {}), settings, revision };
     },
     async sendCaptured(key, captured, resolveSession, refreshSettings) {
+      if (!key && !captured.workspaceId) throw new Error(d.t('chat.send.destinationChanged'));
       let receipt = d.receipts.get(key);
-      if (!refreshSettings && receipt && receipt.revision === undefined) {
+      checkDestination(captured);
+      if (receipt) checkDestination(receipt);
+      if (!refreshSettings && receipt && !receipt.workspaceId && receipt.revision === undefined) {
         const { sessionId, messageId } = receipt;
         await accept(receipt, { timeoutMs: 15_000 });
         d.receipts.delete(key);
-        d.saveReceipts();
+        d.saveReceipts(messageId);
         return { sessionId, messageId, revision: undefined };
       }
       if (receipt && captured.messageId !== receipt.messageId) throw new Error(d.t('chat.send.unknownPrevious'));
       receipt ??= captured;
       d.receipts.set(key, receipt);
-      d.saveReceipts();
+      d.saveReceipts(receipt.messageId);
       const sessionId = receipt.sessionId ?? await resolveSession();
       if (!sessionId) throw new Error(d.t('app.noReply'));
       if (!receipt.sessionId) {
         receipt = { ...receipt, sessionId };
         d.receipts.set(key, receipt);
-        d.saveReceipts();
+        d.saveReceipts(receipt.messageId);
       }
-      const { revision, creationRequest, dispatchedSettings, ...request } = receipt;
+      checkDestination(receipt);
+      const { revision, creationRequest, dispatchedSettings, workspaceId, hostId, ...request } = receipt;
       // 失敗しても受け取りは残す。送れなかった発言は会話の中の吹き出しに残り、［再送する］は同じ発言（同じ messageId）として送り直す
       try {
         await accept(request, { timeoutMs: 15_000, ...(refreshSettings && {
@@ -71,20 +88,21 @@ export function createSender(d) {
             const settings = dispatchedSettings === undefined
               ? await refreshSettings(payload, read, waited)
               : dispatchedSettings ?? undefined;
+            checkDestination(receipt);
             receipt.dispatchedSettings = settings ?? null;
-            d.saveReceipts();
+            d.saveReceipts(receipt.messageId);
             return { ...payload, settings };
           },
         }) });
       } catch (error) {
         if (error.commandRejected && dispatchedSettings === undefined) {
           delete receipt.dispatchedSettings;
-          d.saveReceipts();
+          d.saveReceipts(receipt.messageId);
         }
         throw error;
       }
       d.receipts.delete(key);
-      d.saveReceipts();
+      d.saveReceipts(receipt.messageId);
       return receipt;
     },
     /**
@@ -102,6 +120,7 @@ export function createSender(d) {
      * @param {string} [o.mode]
      */
     async send({ sessionId, text, ordered, at = null, agentLang, inDoc, attachedKey, attachmentLine, cwd, mode, revision }) {
+      if (!sessionId) throw new Error(d.t('app.noReply'));
       const attachments = sendAttachments(ordered);
       const full = composeSend({ text, attachments, inDoc, attachedKey, attachmentLine, agentLang });
       const args = { sessionId, prompt: full, cwd: cwd || undefined, mode, ...(attachments.length ? { attachments } : {}) };
@@ -127,17 +146,17 @@ export function createSender(d) {
         if (!known && previous.prompt !== full) throw new Error(d.t('chat.send.unknownPrevious'));
         if (known && previous.prompt === full) {
           d.clearSent(sessionId, text, attachments, revision);
-          d.receipts.delete(sessionId); d.saveReceipts();
+          d.receipts.delete(sessionId); d.saveReceipts(previous.messageId);
           return true;
         }
       }
       const request = previous && previous.prompt === full ? previous : { ...args, messageId: d.randomId() };
-      d.receipts.set(sessionId, request); d.saveReceipts();
+      d.receipts.set(sessionId, request); d.saveReceipts(request.messageId);
       d.beforeSend(sessionId, request, full, ordered);
       await accept(request);
       d.afterSend(sessionId, request, full);
       d.clearSent(sessionId, text, attachments, revision);
-      d.receipts.delete(sessionId); d.saveReceipts();
+      d.receipts.delete(sessionId); d.saveReceipts(request.messageId);
       d.say('');
       return true;
     },

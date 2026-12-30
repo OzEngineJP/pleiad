@@ -291,6 +291,8 @@ async function remoteNewSession(t) {
     const fromPhoneWithId = (await remote.cmd('newSession', { backend: 'fake', cwd: dir, requestId: 'phone-request-0001' })).sessionId;
     const personal = (await remote.cmd('newSession', { backend: 'fake', cwd: dir, workspaceId: null })).sessionId;
     const rows = await listed();
+    const unsent = (await local.cmd('listSessions')).find(row => row.id === fromPhoneWithId);
+    t.ok('未送信の行は作成要求の識別子を返す', unsent?.unsent && unsent.creationRequestId === 'phone-request-0001');
     t.ok('デスクトップで組織を選んでいれば、画面の新しい会話はその組織の一覧に出る', rows.includes(fromDesk), JSON.stringify(rows));
     t.ok('中継越しの端末が workspaceId を渡さずに作った会話も、選んでいる組織に入る（個人にしない）',
       rows.includes(fromPhone) && rows.includes(fromPhoneWithId), JSON.stringify({ rows, fromPhone, fromPhoneWithId }));

@@ -61,6 +61,9 @@ export default withReactHistory(async t => {
         return status;
       };
       const act = { retry: async () => {}, cancel: async () => {}, edit: async () => {} };
+      const old = line("unknown", { act: { copy: async () => {}, cancel: act.cancel } });
+      t.ok("印のない文にはコピーと取り消しだけを出す", labels(old).join() === [tr("chat.message.copy"), cancel].join()
+        && !old.textContent.includes(tr("outbox.unknownHint")));
 
       const failed = line("failed", { error: "未接続", act });
       t.ok("送れなかった: 「✕ 送れませんでした · 理由」と［再送する］［取り消す］", failed.textContent.startsWith(tr("chat.delivery.failed")) && failed.textContent.includes(" · 未接続")

@@ -11,6 +11,7 @@ import { show, closeDialog } from '../../motion.mjs';
 import { ACTIVITY_LABEL } from '../../live-turn.mjs';
 import { commonPrefix } from '../../branches.mjs';
 import { createSaveOperation } from './save-operation.mjs';
+import { blankKey } from '../../window-drafts.mjs';
 import { createAttachmentOperations } from '../../attachment-operations.mjs';
 import { requestConversationMessage } from '../../conversation-message-request.mjs';
 import { childRoute } from '../../child-route.mjs';
@@ -104,7 +105,7 @@ export function createConversationRequests(request) {
 }
 
 /** Stores unconfirmed sends until history or the host outbox confirms them. */
-export function createConversationDelivery({ storage, commands, generation, settleSend, alive = () => true, changed }) {
+export function createConversationDelivery({ storage, commands, generation, settleSend, alive = () => true, changed, destination, rowFor }) {
   const outboxes = new Map();
   const receipts = new Map();
   const sending = new Set();
@@ -113,8 +114,14 @@ export function createConversationDelivery({ storage, commands, generation, sett
     for (const [id, value] of JSON.parse(storage?.getItem(receiptStorageKey) ?? '[]')) receipts.set(id, value);
   } catch { /* The host outbox remains available. */ }
 
-  function saveReceipts() {
-    try { storage?.setItem(receiptStorageKey, JSON.stringify([...receipts])); } catch { /* Keep the in-memory receipt. */ }
+  // 同じブラウザーの別窓で書いた分を、古い一覧で消さない。変更した発言だけを差し替える。
+  function saveReceipts(messageId) {
+    try {
+      const saved = new Map(JSON.parse(storage?.getItem(receiptStorageKey) ?? '[]'));
+      for (const [key, value] of saved) if (value.messageId === messageId) saved.delete(key);
+      for (const [key, value] of receipts) if (value.messageId === messageId) saved.set(key, value);
+      storage?.setItem(receiptStorageKey, JSON.stringify([...saved]));
+    } catch { /* Keep the in-memory receipt. */ }
   }
 
   function settleReceipt(messageId) {
@@ -125,7 +132,7 @@ export function createConversationDelivery({ storage, commands, generation, sett
     for (const [key, receipt] of receipts) {
       if (receipt.messageId === messageId) removed = receipts.delete(key);
     }
-    if (removed) saveReceipts();
+    if (removed) saveReceipts(messageId);
   }
 
   function publishOutbox(id, messages) {
@@ -147,9 +154,30 @@ export function createConversationDelivery({ storage, commands, generation, sett
     return messages;
   }
 
+  // 初回のクラウドは起動までホストが決まらない。その間もワークスペースは必須。
+  function firstKey({ hostId, workspaceId }) {
+    return hostId ? blankKey(hostId, workspaceId) : '\0' + workspaceId;
+  }
+
+  function getReceipt(id) {
+    if (id && receipts.has(id)) return receipts.get(id);
+    const here = destination?.(id);
+    if (here) {
+      const first = receipts.get(firstKey(here)) ?? receipts.get(firstKey({ workspaceId: here.workspaceId }));
+      const hostId = first?.hostId ?? first?.creationRequest?.hostId;
+      if (first && first.workspaceId === here.workspaceId && (!hostId || hostId === here.hostId)) {
+        if (!id || first.sessionId === id) return first;
+        const row = rowFor(id);
+        if (!first.sessionId && row?.unsent && row.creationRequestId && row.creationRequestId === first.creationRequest?.requestId) return first;
+      }
+    }
+    // 旧版の新規欄は所属が分からない。コピーと端末内の取り消しに必要な分だけ返す。
+    const old = !id && here?.personal && receipts.get('');
+    return old ? { messageId: old.messageId, prompt: old.prompt } : null;
+  }
+
   return {
-    outboxes, receipts, sending, local, saveReceipts, settleReceipt, publishOutbox, receiveOutbox, refreshOutbox,
-    getReceipt: id => receipts.get(id ?? '') ?? (id && receipts.get('')?.sessionId === id ? receipts.get('') : null),
+    outboxes, receipts, sending, local, saveReceipts, settleReceipt, publishOutbox, receiveOutbox, refreshOutbox, getReceipt, firstKey,
     async cancelReceipt(receipt) {
       if (receipt.sessionId) await commands.messageAction(receipt.sessionId, receipt.messageId, 'cancel').catch(() => {});
       settleReceipt(receipt.messageId);
@@ -206,7 +234,7 @@ export function createConversationSchedules({ invoke, generation, changed = () =
 export function createMainConversationSelection(ports) {
   const {
     state, uiStore, runtime, draftView,
-    receipts, saveReceipts, composerWait, $, clearThread,
+    saveReceipts, composerWait, $, clearThread,
     conversationWrites, side, sendDraftSettings, renderSessions, settingsWrites,
     modeWrites, conversationRequests, chatRecall, chatAttach, closedQuestions,
     paintContextStrip, syncSettingsHold, chatSuggestion, suggestions, connStatus,
@@ -224,7 +252,7 @@ export function createMainConversationSelection(ports) {
    * lazy: 起動で自動で開く新しい会話の欄（開くだけでは、サーバーに「未送信」の会話を作らない）。欄を整えるだけで作らず、
    * 最初の送信（chat-delivery の resolveSession が creatingSession ?? startNew() で作る）まで待つ。何も入れずに閉じれば何も残らない
    */
-  async function startNew({ status = null, cwd = "", backend, hostId, changes, childHosts, keepDrawer = false, retryRequest, lazy = false, keepInput = false, onCreated } = {}) {
+  async function startNew({ status = null, cwd = "", backend, hostId, changes, childHosts, keepDrawer = false, retryRequest, lazy = false, keepInput = false, onCreated, firstSend } = {}) {
     if (state.busy || ports.creatingSession) return ports.creatingSession;
     if (!keepDrawer) ports.setDrawer(false);   // keepDrawer: 起動で自動で作るとき（利用者が開いた脇のパネルを閉じない）
     ports.bootHold = null; uiStore.setState({ historyWait: null });
@@ -282,10 +310,10 @@ export function createMainConversationSelection(ports) {
     const draft = { status, creationHost, cwd: requestedCwd, cwdHost: remoteCreation && requestedCwd ? creationHost : ownHostIdOrNull(), changes: [...carried],
       childHosts: carriedChildHosts ? [...carriedChildHosts] : null, base, created: null, ...(lazy ? {} : { creationRequest }) };
     state.draft = draft;
-    const firstSend = !source && receipts.get('');
     if (!lazy && firstSend && !firstSend.sessionId && !firstSend.creationRequest) {
-      firstSend.creationRequest = creationRequest;
-      saveReceipts();
+      // 初めて起こしたクラウドはここでホストが分かる。再送先にも同じホストを残す。
+      firstSend.creationRequest = firstSend.hostId ? creationRequest : { ...creationRequest, hostId: creationHost };
+      saveReceipts(firstSend.messageId);
     }
     state.messages = [];
     state.base = 0;
@@ -310,6 +338,7 @@ export function createMainConversationSelection(ports) {
     ports.settleDrawer();   // 閉じた脇の背後の inert を、入力欄へ置く前に外す（setDrawer は後ろへ回している）
     $('prompt').focus();
     if (lazy) {
+      paintOutbox();
       // 送信まで作成後の一覧更新がないので、前の会話の選択をここで外す。
       renderSessions();
       return null;

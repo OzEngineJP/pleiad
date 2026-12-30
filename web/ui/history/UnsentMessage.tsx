@@ -3,7 +3,7 @@ import { Button } from '../components/Button';
 import { RunningMark } from '../components/RunningMark';
 import { t } from './history-text';
 
-type Operation = 'retry' | 'edit' | 'cancel';
+type Operation = 'retry' | 'edit' | 'copy' | 'cancel';
 type Waiting = { reason?: string; detail?: string };
 
 export type UnsentMessageProps = {
@@ -24,8 +24,8 @@ export function UnsentMessage({ kind, waiting, error, act }: UnsentMessageProps)
   const pending = useRef(new Set<Operation>());
   const [busy, setBusy] = useState<Operation[]>([]);
   const [actionError, setActionError] = useState('');
-  const operations: Operation[] = [kind === 'queued' ? 'edit' : 'retry', 'cancel'];
-  const labels = { retry: t('outbox.retry'), edit: t('schedule.rowEdit'), cancel: t('outbox.cancel') };
+  const operations: Operation[] = [act?.copy ? 'copy' : kind === 'queued' ? 'edit' : 'retry', 'cancel'];
+  const labels = { retry: t('outbox.retry'), copy: t('chat.message.copy'), edit: t('schedule.rowEdit'), cancel: t('outbox.cancel') };
 
   async function run(operation: Operation, action: () => Promise<unknown>) {
     if (pending.current.has(operation)) return;
@@ -42,7 +42,7 @@ export function UnsentMessage({ kind, waiting, error, act }: UnsentMessageProps)
 
   return <>
     {kind === 'failed' && <><b>{t('chat.delivery.failed')}</b>{error && ` · ${error}`}</>}
-    {kind === 'unknown' && <><b>{t('outbox.status.unknown')}</b><span className="hint">{t('outbox.unknownHint')}</span></>}
+    {kind === 'unknown' && <><b>{t('outbox.status.unknown')}</b>{!act?.copy && <span className="hint">{t('outbox.unknownHint')}</span>}</>}
     {kind === 'paused' && t('outbox.status.paused')}
     {kind === 'queued' && (waiting?.reason === 'preparing'
       ? <><RunningMark title={t('outbox.preparing')} /><span className="visually-hidden">{t('outbox.preparing')}</span></>
