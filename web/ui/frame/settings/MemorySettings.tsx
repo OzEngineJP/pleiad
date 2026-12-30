@@ -33,7 +33,7 @@ export function MemorySettings({ source, t }: { source: MemorySettingsSource; t:
   return <>
     <SettingRow item="botEnabled" label={t('settings.memory.botEnabled')}
       toggle={known ? { checked: botEnabled === true, disabled: busy, onChange: next => void change(next) } : undefined}
-      status={!known && !botReadFailed ? <DelayedWait as="span" label={t('pending.loading')}><span className="rm-skel" /></DelayedWait> : undefined} />
+      status={!known && !botReadFailed ? <DelayedWait as="span" label={t('pending.loading')}><span className="rm-skel cx-sw-wait" /></DelayedWait> : undefined} />
     {!known && botReadFailed && <p className="rm-state rm-strong" role="alert">{t('settings.plus.loadFailed')} <Button className="btn btn-quiet"
       onClick={() => void power.refreshBot()}>{t('stopped.retry')}</Button></p>}
     {error && <p className="setting-error" role="alert">{error}</p>}

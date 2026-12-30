@@ -40,7 +40,10 @@ test('until the current state is known the row shows a loading placeholder, not 
   const { source: view } = source(undefined);
   await act(async () => { render(<MemorySettings source={view} t={t} />); });
   expect(screen.queryByRole('switch')).toBeNull();
-  expect((await screen.findByRole('status')).getAttribute('aria-label')).toBe('pending.loading');
+  const wait = await screen.findByRole('status');
+  expect(wait.getAttribute('aria-label')).toBe('pending.loading');
+  // 場所取りはスイッチの寸法と角を取る（定義は web/context.css の 1 つ）
+  expect(wait.firstElementChild?.classList.contains('cx-sw-wait')).toBe(true);
 });
 
 test('a read that fails ends the wait and offers to read again', async () => {
