@@ -550,8 +550,8 @@ export function createMainControls(ports) {
     setCwd: (path) => ports.applyCwd(path),
     onDraftMainChange: (hostId, path) => {
       // メインを選び直したら、同じエージェントが両方にあっても前のホストの設定を引き継がない。
+      ports.selectBlankHost?.(hostId);
       if (!ports.plusHost) {
-        ports.selectBlankHost?.(hostId);
         ports.draft.cwdHost = hostId;
         ports.draft.cwd = path;
         ports.draft.changes = [];
@@ -792,7 +792,8 @@ export function createMainControls(ports) {
       const timeout = new Promise(resolve => { timer = setTimeout(resolve, limit); });
       try {
         await workspaceReadyWithin(limit);
-        if (deferDraft()) return true;
+        // 所属だけが分かった時点では、保存したクラウドがまだ一覧になく、手元の PC が選ばれる。
+        if (deferDraft() && !ports.drafts?.get('')?.hostId) return true;
         await Promise.race([gate.settled(), timeout]);
         return deferDraft();
       } finally {

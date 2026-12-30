@@ -22,7 +22,7 @@ import { createSessionLoads } from '../../web/session-stream.mjs';
 import { createOpenGate } from '../../web/child-route.mjs';
 import { createComposerWait } from '../../web/composer-wait.mjs';
 import { createComposerAttachments } from '../../web/composer/attachments.mjs';
-import { createMainComposer } from '../../web/composer/main-composer.mjs';
+import { createMainComposer, draftAttachmentHost } from '../../web/composer/main-composer.mjs';
 import { createChatDelivery } from '../../web/composer/chat-delivery.mjs';
 import { createChatOutbox } from '../../web/outbox.mjs';
 import { blankKey } from '../../web/window-drafts.mjs';
@@ -205,7 +205,7 @@ export default withReactHistory(async function (t) {
     chatRecall: { release: noop, reset: noop, sent: noop, input: noop, active: false }, chatSuggestion: { set: noop, refresh: noop }, suggestions: new Map(), dropSuggestion: noop, noteSent: noop, inputSettings: { paint: noop },
     // 中断と再開（web/interrupt.mjs・client.mjs の syncResume / paintInterruptLine）。ここでは中断していない会話だけ
     syncResume: noop, syncWorkResume: noop, syncSendMore: noop, syncWorkStop: noop, paintInterruptLine: noop, isInterrupted: () => false, interruptReadPoint: () => 0, resumeSettled: () => false,
-    // 送信予定（日時を指定した送信。web/client.mjs の submit が引く）
+    // 送信予定（日時を指定した送信）
     schedules: createConversationSchedules({ invoke: async () => fetchedSchedules, generation: () => 1 }),
     scheduleAttempt: null, limitOp: async (command, args) => { calls.push({ command, args }); return {}; }, paintArmed: noop,
     // 使えるエージェントが無いときの案内（web/no-agent.mjs）。このテストは使える状態だけ
@@ -258,9 +258,14 @@ export default withReactHistory(async function (t) {
     setTimer: (fn) => { const h = { fn }; timers.push(h); return h; }, clearTimer: (h) => { timers = timers.filter(x => x !== h); } });
   // 添付（web/composer/attachments.mjs）は client.mjs と同じ引数で作る。断片の送り手は手で終わらせる
   context.chatAttach = createComposerAttachments({
-    host: { cmd, draftHost: () => 'hostbzzzzzzzzzzzzzzq4kuqxt' }, owner: () => state.current ?? null, store: { get: () => state.attached, set: (items) => { state.attached = items; } },
+    host: { cmd, ...draftAttachmentHost({
+      get plusHost() { return context.plusHost; },
+      get hostConnections() { return context.hostConnections; },
+      mainHostId: () => context.mainHostId?.() ?? 'hostbzzzzzzzzzzzzzzq4kuqxt',
+    }) },
+    owner: () => state.current ?? null, store: { get: () => state.attached, set: (items) => { state.attached = items; } },
     accepts: () => context.composerWait.accepts(), say: noop, onChange: () => { context.saveDraft().catch(() => {}); }, changeOnAtoms: false,
-    onRender: () => context.syncRunState(), adopt: (owner, item) => context.adoptAttachment(owner, item),
+    onRender: () => context.syncRunState(), adopt: (...args) => context.adoptAttachment(...args),
     sendFile: (o) => new Promise((res, rej) => uploading.push({ o, res, rej })),
   });
   context.attachFiles = (...args) => context.chatAttach.attachFiles(...args);
@@ -300,7 +305,7 @@ export default withReactHistory(async function (t) {
   prompt.value = ''; restoredDraft = null;
   context.loadDraft();
   t.ok('下書き復元は編集APIへ境界情報を渡し2行を保つ', prompt.value === priorText && restoreEditing(prompt.value, restoredDraft.editing).length === 2);
-  drafts.replace('', { text: '古い仮置き', attached: [] });
+  drafts.replace('', { text: '', attached: [] });
   const making = context.startNew();
   t.ok('別の会話から移ったら欄を空にする', prompt.value === '');
   const parked = drafts.get('old');
@@ -851,12 +856,131 @@ export default withReactHistory(async function (t) {
     await context.startNew({ keepDrawer: true, lazy: true });
     t.ok('起動の欄の用意で新しい会話の欄に移る', state.current === null);
     // 再起動の後: 端末には前の回の '' の下書きが残っていて、欄は空から始まる（web/conversation-startup.mjs の openFallback が startNew を呼ぶ）
-    drafts.replace('', { text: '再起動をまたいだ書きかけ', attached: [] });
+    const file = { path: 'note.txt' };
+    await context.persistDraft('', { text: '再起動をまたいだ書きかけ', attached: [file], dirty: true, revision: 'before' });
     prompt.value = '';
+    await context.saveDraft();
+    const saved = () => new Map(JSON.parse(storage.get('pleiad-drafts-v1'))).get('');
+    t.ok('読み込み前に保存しても、端末の本文・添付・版は変わらない',
+      saved()?.revision === 'before' && saved().text === '再起動をまたいだ書きかけ' && saved().attached[0]?.path === file.path);
     await context.startNew({ keepDrawer: true, lazy: true });
     await settle();
     t.ok('起動で欄を整えても、残っていた下書きを空欄で上書きせず、欄に戻す',
-      prompt.value === '再起動をまたいだ書きかけ' && drafts.get('')?.text === '再起動をまたいだ書きかけ', prompt.value);
+      prompt.value === '再起動をまたいだ書きかけ' && state.attached[0]?.path === file.path, prompt.value);
+    await switchTo(a.id);
+    await context.startNew({ lazy: true });
+    t.ok('前の会話から戻っても本文と添付が戻る', prompt.value === '再起動をまたいだ書きかけ' && state.attached[0]?.path === file.path);
+    prompt.value = '';
+    state.attached = [];
+    context.saveDraftSoon();
+    await context.startNew({ lazy: true });
+    t.ok('人が消した本文も添付も戻らない', !prompt.value && !state.attached.length && !saved()?.text && !saved()?.attached.length);
+
+    const local = 'hostlocalzzzzzzzzzzuqtvcue';
+    const remote = 'hostbzzzzzzzzzzzzzzq4kuqxt';
+    const previous = context.mainHostId;
+    let host = local;
+    context.mainHostId = () => host;
+    now += 400;
+    prompt.value = '書き始め';
+    context.saveDraftSoon();
+    host = remote;
+    prompt.value += 'と続き';
+    context.saveDraftSoon();
+    draftTimer.fn();
+    prompt.value = '';
+    const reopened = mountMainConversationDrafts(context);
+    reopened.drafts.selectBlank(host);
+    reopened.loadDraft();
+    t.ok('送り先が自動で替わった後に書き足すと、新しい送り先で読み直して全文が戻る',
+      saved()?.hostId === remote && prompt.value === '書き始めと続き');
+    drafts.discard('');
+    prompt.value = '切り替え前';
+    await context.saveDraft();
+    prompt.value = '切り替え直前';
+    context.saveDraftSoon();
+    host = local;
+    context.flushDraft();
+    await context.saveDraft();
+    t.ok('ワークスペースを切り替える途中の保存では元の送り先を守る',
+      saved()?.hostId === remote && saved().text === '切り替え直前');
+    drafts.discard('');
+    prompt.value = '送り先を選ぶ';
+    state.attached = [file];
+    await context.saveDraft();
+    host = remote;
+    context.selectBlankHost(host);
+    const follows = () => prompt.value === '送り先を選ぶ' && state.attached[0]?.path === file.path
+      && saved()?.hostId === host && saved().text === prompt.value && saved().attached[0]?.path === file.path;
+    t.ok('PC 版で送り先を替えると本文と添付もそのホストへ移る', follows());
+    host = local;
+    await context.startNew({ hostId: host, lazy: true, keepInput: true });
+    t.ok('入力を引き継いで新しいホストを開くと保存先も替わる', follows());
+    context.plusHost = { status: { hosts: [{ id: local }, { id: remote }] } };
+    context.draftHosts = () => context.plusHost.status.hosts ?? [];
+    host = remote;
+    on.mainHost(host);
+    t.ok('ブラウザー版で作業場所を替えても本文と添付を保存先ごと引き継ぐ', follows());
+    await switchTo(a.id);
+    await context.startNew({ lazy: true });
+    t.ok('替えたホストの新規チャットで本文と添付が戻る', follows());
+    context.plusHost.status.tenant = { id: 'team' };
+    await context.startNew({ lazy: true });
+    const book = () => JSON.parse(storage.get('pleiad-blank-drafts-v1'));
+    t.ok('窓が組織なら個人の本文と添付を退避して所属を直す',
+      book().owner === 'team' && book().parked['']?.text === '送り先を選ぶ' && !prompt.value && !state.attached.length);
+    context.plusHost.status.tenant = { id: 'mine', own: true };
+    await context.startNew({ lazy: true });
+    t.ok('個人に戻ったときだけ元の下書きが戻る', follows());
+
+    drafts.discard('');
+    host = 'cloud:new';
+    context.plusHost.status = { freshCloud: true, host: { id: host } };
+    await context.saveDraft();
+    prompt.value = '';
+    state.attached = [];
+    host = local;
+    context.plusHost.status = { hosts: [{ id: host, kind: 'cloud' }] };
+    await context.startNew({ lazy: true });
+    t.ok('初回のクラウドの仮の宛先が本物に替わっても書きかけが戻る', follows());
+    await switchTo(a.id);
+    host = remote;
+    context.plusHost.status = { hosts: [{ id: host, kind: 'cloud' }] };
+    await context.startNew({ lazy: true });
+    t.ok('一覧から消えたクラウドの下書きを作り直したクラウドで開ける', follows());
+    delete context.draftHosts;
+    context.plusHost = null;
+    context.mainHostId = previous;
+    drafts.discard('');
+    prompt.value = 'すぐ作る';
+    state.attached = [file];
+    await context.saveDraft();
+    await switchTo(a.id);
+    const immediate = context.startNew();
+    await reply('newSession', { sessionId: 'immediate' });
+    t.ok('監視の登録を待つ間にも移した下書きが端末に残る',
+      new Map(JSON.parse(storage.get('pleiad-drafts-v1'))).get('immediate')?.text === 'すぐ作る');
+    await reply('watchSession', { empty: true });
+    await immediate;
+    t.ok('既存の会話からすぐ作成した会話に本文と添付を移す',
+      prompt.value === 'すぐ作る' && drafts.get('immediate')?.text === prompt.value && drafts.get('immediate').attached[0]?.path === file.path);
+  }
+
+  {
+    const opening = context.select(b.id);
+    await settle();
+    t.ok('前の会話の履歴を待っている', state.loadingSession === b.id && waiting.some(w => w.command === 'loadSession'));
+    await context.startNew({ lazy: true });
+    type('履歴を待たずに送る');
+    const sending = context.submit();
+    await reply('loadSession', { messages: [{ id: 'late', role: 'user', text: '前の会話' }], presents: [] });
+    await opening;
+    t.ok('前の会話の遅れた履歴を新規チャットに描かない', state.current === null && !state.messages.some(m => m.id === 'late'));
+    await reply('newSession', { sessionId: 'after-loading' });
+    await reply('watchSession', { empty: true });
+    await sending;
+    const sent = sends().filter(c => c.args.sessionId === 'after-loading');
+    t.ok('履歴待ちから新規チャットへ移っても一度で送れる', sent.length === 1 && sent[0].args.prompt === '履歴を待たずに送る');
   }
 
   // ---------------------------------------------------------------- 起動で開く新しい会話の欄（lazy）: 開くだけでは会話を作らない
@@ -878,6 +1002,7 @@ export default withReactHistory(async function (t) {
   await reply('newSession', { sessionId: 's_lazy_first' });
   await reply('watchSession', { empty: true });
   await lazySend;
+  t.ok('送信後に新規チャットの下書きが残らない', !drafts.get('')?.text);
   t.ok('最初の送信で初めて会話を作り、その会話へ一度だけ送る',
     calls.filter(c => c.command === 'newSession').length === 1 && sends().length === lazyCount + 1
     && sends().at(-1)?.args.sessionId === 's_lazy_first' && sends().at(-1)?.args.prompt === '最初の字',
@@ -1581,6 +1706,191 @@ export default withReactHistory(async function (t) {
     reload();
     await blank(null);
     t.ok('所属不明でも会話が決まった文はその会話だけに出す', !paint(null) && paint('offline-row')?.act.retry);
+
+    const planned = [];
+    context.applyNewChildHosts = async () => {};
+    context.schedules = createConversationSchedules({ hostFor: id => id ? context.hostOfSession(id) : context.mainHostId() });
+    context.limitOp = async (op, args) => { if (op === 'sessions.scheduleSend') planned.push(args); };
+    context.uploadBlockReason = uploadBlockReason;
+    reload();
+    const sendFirst = async (sessionId, at) => {
+      const sending = context.submit(at ? { at } : {});
+      await reply('newSession', { sessionId });
+      await reply('watchSession', { empty: true });
+      await sending;
+    };
+    for (const browser of [false, true]) for (const otherHost of [false, true]) {
+      const label = `${browser ? 'ブラウザー' : 'PC'}・${otherHost ? '別ホスト' : '同じホスト'}`;
+      const open = async team => {
+        context.mainHostId = () => team && otherHost ? 'hostbzzzzzzzzzzzzzzq4kuqxt' : 'hostlocalzzzzzzzzzzuqtvcue';
+        context.sessionHost = context.hostOfSession = context.mainHostId;
+        context.plusHost = browser ? { status: { tenant: team ? { id: 'team' } : { id: 'mine', own: true } } } : null;
+        await blank(team ? 'team' : null);
+      };
+      await open(false);
+      const at = Date.now() + 600000;
+      type('later');
+      const id = 'planned-' + planned.length;
+      await sendFirst(id, at);
+      t.ok(label + '・時刻を決めると作成した会話に予約する', planned.at(-1)?.sessionId === id && planned.at(-1).at === at);
+      await open(true);
+      t.ok(label + '・組織の新規欄に時刻は残らない', !context.schedules.armed(null));
+      type('draft');
+      const originalHost = context.mainHostId();
+      const uploadingFile = context.attachFiles(['one.txt', 'two.txt'].map(name => ({ name, size: 4, type: 'text/plain' })));
+      await open(false);
+      const blocked = context.uploadsHere().length;
+      uploading.at(-1).res({ path: 'one.txt', kind: 'file' });
+      await settle();
+      t.ok(label + '・順番待ちの添付も元のホストへ送る', uploading.at(-1).o.hostId === originalHost);
+      uploading.at(-1).res({ path: 'two.txt', kind: 'file' });
+      await uploadingFile;
+      t.ok(label + '・個人の新規欄に組織の添付を出さない', !blocked && !state.attached.length);
+      type('now');
+      const before = planned.length;
+      await sendFirst('now-' + id);
+      t.ok(label + '・個人からは予約せずに送る', planned.length === before && sends().length === 1);
+      t.ok(label + '・個人からは添付なしで本文だけ送る', sends().length === 1
+        && sends()[0].args.prompt === 'now' && !sends()[0].args.attachments?.length);
+      // 送信で作られた会話から新規欄へ戻して、再び新規欄同士を切り替える。
+      await context.startNew({ lazy: true });
+      await open(true);
+      t.ok(label + '・組織に戻ると元の文と添付が戻る', prompt.value === 'draft' && state.attached.map(a => a.path).join() === 'one.txt,two.txt');
+      prompt.value = '';
+      state.attached = [];
+      context.saveDraftSoon();
+      await open(false);
+      const pendingFile = context.attachFiles([{ name: 'pending.txt', size: 1, type: 'text/plain' }]);
+      await open(true);
+      type('team');
+      await sendFirst('team-' + id);
+      t.ok(label + '・個人のアップロード中も組織から即時送信できる', sends().length === 1 && sends()[0].args.prompt === 'team');
+      uploading.at(-1).res({ path: 'pending.txt', kind: 'file' });
+      await pendingFile;
+      await context.startNew({ lazy: true });
+      await open(false);
+      t.ok(label + '・組織で作った会話に引き継がず個人の新規欄に添付だけ戻る',
+        !prompt.value && state.attached.length === 1 && state.attached[0].path === 'pending.txt');
+      state.attached = [];
+      context.saveDraftSoon();
+    }
+
+    context.plusHost = null;
+    const firstHost = context.mainHostId(), secondHost = 'hostbzzzzzzzzzzzzzzq4kuqxt';
+    const bookKey = 'pleiad-blank-drafts-v1';
+    const attach = () => context.attachFiles([{ name: 'file.txt', size: 1, type: 'text/plain' }]);
+    const chips = new Set();
+    context.composerEditor = editor({
+      insertAttachment: ({ pid }) => { chips.add(pid); return 'inserted'; },
+      hasAttachment: key => chips.has(key.slice(2)), updatePending: noop,
+      resolvePending: pid => chips.delete(pid),
+      restoreDraft: text => { prompt.value = text; chips.clear(); }, placeAtEnd: noop,
+    });
+    context.chatAttach.bind(context.composerEditor, prompt);
+    context.renderAttached = () => context.chatAttach.placeTail();
+    const moving = attach();
+    context.mainHostId = () => secondHost;
+    t.ok('同じ欄で送り先だけ替えたら札がある間は送信を待つ', chips.size === 1 && Boolean(context.uploadBlockReason()));
+    uploading.at(-1).res({ path: 'moving.txt', kind: 'file' });
+    await moving;
+    t.ok('送り先を替えた欄に届いた添付が入る', !chips.size && state.attached[0]?.path === 'moving.txt' && !context.uploadBlockReason());
+    state.attached = [];
+    context.saveDraftSoon();
+    context.mainHostId = () => firstHost;
+    await blank(null);
+    const file = attach();
+    context.mainHostId = () => secondHost;
+    context.selectBlankHost(secondHost);
+    context.loadDraft();
+    t.ok('同じワークスペースで別ホストの新規欄を開いたら前の添付は送信を止めない', !chips.size && !context.uploadBlockReason());
+    await blank('team');
+    // 別ホストで書いた本文がすでに預けてある場合。
+    const book = JSON.parse(storage.get(bookKey));
+    book.parked[''] = { text: 'second', hostId: secondHost, attached: [] };
+    storage.set(bookKey, JSON.stringify(book));
+    uploading.at(-1).res({ path: 'file.txt', kind: 'file' });
+    await file;
+    const savedHost = JSON.parse(storage.get(bookKey)).parked[''].hostId;
+    await blank(null);
+    t.ok('預けてあった別ホストの本文に添付を混ぜず、ホストも変えない',
+      prompt.value === 'second' && !state.attached.length && savedHost === secondHost);
+    prompt.value = '';
+    context.saveDraftSoon();
+    context.flushDraft();
+    context.mainHostId = () => firstHost;
+    context.selectBlankHost(firstHost);
+    t.ok('添付を置いたホストに戻ると添付だけを使える', !prompt.value && state.attached[0]?.path === 'file.txt');
+
+    state.attached = [];
+    context.saveDraftSoon();
+    await blank('team');
+    context.plusHost = { status: {} };
+    const starting = attach();
+    context.plusHost.status.tenant = { id: 'team' };
+    const waitingForFile = Boolean(context.uploadBlockReason());
+    uploading.at(-1).res({ path: 'starting.txt', kind: 'file' });
+    await starting;
+    t.ok('起動時に所属が未定の添付は組織が読めても今の欄で待って受け取る',
+      waitingForFile && !chips.size && state.attached[0]?.path === 'starting.txt');
+    state.attached = [];
+    context.saveDraftSoon();
+
+    const status = { tenant: { id: 'team' }, freshCloud: true, host: { id: 'cloud:new' } };
+    context.plusHost.status = status;
+    context.mainHostId = () => context.plusHost.status.host.id;
+    const pair = () => context.attachFiles(['first.txt', 'next.txt'].map(name => ({ name, size: 1, type: 'text/plain' })));
+    let finishWake, wakes = 0;
+    const waking = { state: 'cloud-stopped', cloud: true, wake: () => new Promise(resolve => { finishWake = resolve; }) };
+    context.hostConnections = { hostConnection: () => { wakes++; return waking; } };
+    const beforeWake = uploading.length;
+    const leaving = pair();
+    context.plusHost.status = { ...status, tenant: { id: 'mine', own: true } };
+    await blank(null);
+    waking.state = 'ready';
+    finishWake();
+    await settle();
+    await leaving;
+    t.ok('クラウド起動中に切り替えた先の仮 ID に順番待ちを送らない', wakes === 1 && uploading.length === beforeWake && !context.uploadBlockReason());
+    context.uploads.clear();
+    context.plusHost.status = status;
+    await blank('team');
+    const cloud = { state: 'cloud-stopped', cloud: true, async wake() {
+      status.host = { id: firstHost };
+      status.freshCloud = false;
+      cloud.state = 'ready';
+    } };
+    context.hostConnections = { hostConnection: () => cloud };
+    const files = pair();
+    await settle();
+    t.ok('初回クラウドの実 ID が決まっても両方の札が送信を止める',
+      uploading.at(-1).o.hostId === firstHost && chips.size === 2 && context.uploadsHere().length === 2 && Boolean(context.uploadBlockReason()));
+    uploading.at(-1).res({ path: 'first.txt', kind: 'file' });
+    await settle();
+    t.ok('初回クラウドの順番待ちも実 ID へ送る', uploading.at(-1).o.hostId === firstHost && state.attached[0]?.path === 'first.txt');
+    context.adoptUploads('cloud-session');
+    state.current = 'cloud-session';
+    t.ok('初回クラウドで作った会話に残りの札を引き継ぐ', context.uploadsHere()[0]?.owner === state.current && Boolean(context.uploadBlockReason()));
+    uploading.at(-1).res({ path: 'next.txt', kind: 'file' });
+    await files;
+    t.ok('クラウドの会話に両方届くまで待つ', !chips.size && !context.uploadBlockReason() && state.attached.map(a => a.path).join() === 'first.txt,next.txt');
+    context.plusHost = null;
+    context.mainHostId = () => firstHost;
+    await blank(null);
+    const failing = attach();
+    const pid = context.uploadsHere()[0].id;
+    await blank('team');
+    const { setItem } = context.storage;
+    context.storage.setItem = (key, value) => {
+      if (key === bookKey) throw new Error('disk full');
+      setItem(key, value);
+    };
+    uploading.at(-1).res({ path: 'failed.txt', kind: 'file' });
+    await failing;
+    context.storage.setItem = setItem;
+    t.ok('預け先への保存失敗は切り替え先に表示しない', !chips.has(pid) && !context.uploadBlockReason());
+    await blank(null);
+    const chip = context.chatAttach.editorOptions.pending(pid);
+    t.ok('元の欄に戻ると保存に失敗した札に理由が出る', chips.has(pid) && chip?.state === 'failed' && chip.error === 'disk full' && Boolean(context.uploadBlockReason()));
   }
   mainView.dispose();
 });
