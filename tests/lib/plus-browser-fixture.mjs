@@ -121,6 +121,7 @@ function fixtureServer({ app, relayWs, plus, hosts, challenges, web }) {
         });
         res.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/json', 'cache-control': 'no-store' });
         if (!upstream.body) return res.end();
+        res.flushHeaders();   // 変化の合図の線は、本文が来る前に開いたと伝える（画面はこれを待ってから保存先を読む）
         const stream = Readable.fromWeb(upstream.body);
         stream.on('error', () => res.destroy());
         stream.pipe(res);
