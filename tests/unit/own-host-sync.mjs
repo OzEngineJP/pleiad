@@ -25,7 +25,7 @@ function harness({ backends = [] } = {}) {
     connectionOf: (id) => { log.push(`connect:${id}`); return conn; },
     subscribeFrames: (fn) => { frames.add(fn); return () => frames.delete(fn); },
     subscribeStatus: (fn) => { status.add(fn); return () => status.delete(fn); },
-    sessionList: { invalidate: () => log.push('invalidate'), refresh: async (options) => { log.push(`refresh:${JSON.stringify(options)}`); } },
+    sessionList: { stoppedPrefs: () => log.push('prefs'), invalidate: () => log.push('invalidate'), refresh: async (options) => { log.push(`refresh:${JSON.stringify(options)}`); } },
     listLoaded: loaded,
     state: { sessions: [], backends },
     renderSessions: () => log.push('render'),
@@ -53,6 +53,7 @@ export default async function (t) {
     t.ok('止まった・起動中・起きたの描き直しも従来どおり', h.log.includes('plus:cloud-stopped'));
     h.emitStatus('cloud-stopped');
     t.ok('2 回目の知らせで口を張り直さない', h.log.filter(l => l.startsWith('connect:')).length === 1);
+    t.ok('停止中の知らせを重ねても設定を読むのは一度だけ', h.log.filter(l => l === 'prefs').length === 1);
     h.log.length = 0;
     h.emitState('ready');
     t.ok('起きたら、仮のエージェントの一覧をホストの本物の答えに替える', h.log.includes('backends:{"replace":true}'), h.log.join());

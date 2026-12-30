@@ -719,6 +719,8 @@ export const backend = {
       scope: 'full', autonomy: 'never', enforced: false, ...(managedBackendIds ? { isDefault: true } : {}) },
   }),
   async setModeLive(handle, mode) { return await handle?.setMode?.(mode) === true; },
+  // 空は実行時に Plus の既定を使う。モデル未指定でも承認モードだけを保存できるようにする。
+  validModel: model => model === '',
   models: async () => {
     const config = !managedBackendIds && modelSettings();
     return config ? { [config.model]: { label: config.model, efforts: ['minimal', 'low', 'medium', 'high'] } }

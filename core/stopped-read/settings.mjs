@@ -167,6 +167,7 @@ export function createStoppedSettings({ dataDir, opRegistry = registry,
       plyInstructions: () => hostInstructions,
       contextDefaults: () => contextSettings.get(os.homedir(), { level: 'default' }),
       host: {
+        firstBackend: () => STOPPED_CLOUD_AGENTS[0]?.id,
         folderKey: (folder) => path.resolve(folder),
         loginItem: { get: async () => ({ enabled: false, supported: false }) },
         hasBackend,

@@ -48,6 +48,8 @@ export function mountOwnHostSync(ports) {
       renderSessions();
     }
     if (local.canReadStopped) {
+      // 一覧の再取得ではなく停止への遷移で一度だけ、設定の控えを読む。
+      void ports.sessionList.stoppedPrefs?.();
       const refresh = async () => {
         if (!local.canReadStopped) return;
         if (listLoaded.stoppedRetry) {

@@ -306,7 +306,8 @@ export function createMainConversationSelection(ports) {
       hostHome: remoteCreation ? ports.hostConnections?.hostConnection(creationHost)?.ready?.homeDir ?? '' : '' });
     const carried = fitChangesToHost(lazy && backend ? [{ backend }, ...draftChanges] : draftChanges, hostList);
     const chosen = draftView(carried);
-    const base = sourceRow && requestedCwd === (sourceRow.nextSettings?.cwd ?? sourceRow.cwd) && (!backend || backend === shownBackend)
+    // 送信まで作成を待つ欄は、送信時に sourceSessionId を渡さない。直前の会話の値で作業場所の設定を覆わない。
+    const base = !lazy && sourceRow && requestedCwd === (sourceRow.nextSettings?.cwd ?? sourceRow.cwd) && (!backend || backend === shownBackend)
       ? { backend: shownBackend, model: state.model ?? '', effort: state.effort ?? '', mode: state.mode, endpoint: state.endpoint ?? '', account: state.account ?? '' }
       : null;
     const creationRequest = previousRequest ?? fitChoiceToHost({ requestId: randomId(), includeSession: true, sourceSessionId: source,

@@ -171,6 +171,11 @@ export function createSessionListRefresh({
 
   return {
     refresh,
+    async stoppedPrefs() {
+      const version = ++restGeneration;
+      const prefs = await actions.loadPrefs(wait).catch(() => ({}));
+      if (!disposed && version === restGeneration) publishPrefs(prefs);
+    },
     widen,
     partial: () => list.partial?.() ?? false,
     trimmed: () => list.trimmed?.() ?? list.partial?.() ?? false,

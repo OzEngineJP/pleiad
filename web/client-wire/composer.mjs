@@ -35,6 +35,7 @@ export function wireComposer() {
     get activeBackendId() { return app.activeBackendId; },
     get activity() { return app.activity; },
     get adoptAttachment() { return app.adoptAttachment; },
+    get syncTopbar() { return app.syncTopbar; },
     get adoptEfforts() { return app.adoptEfforts; },
     get agentRows() { return app.agentRows; },
     get answeredByChosen() { return app.answeredByChosen; },

@@ -3904,6 +3904,7 @@
       },
       "cloudStopped": "クラウドが止まっています · 送ると起動します。起動したあとで、エージェントとモデルを選べます",
       "cloudStoppedChip": "クラウド停止",
+      "afterStart": "起動後に決定",
       "chipTitle": "{{label}}（エージェント・モデル・エフォート。次のターンから適用）",
       "switchedTitle": "安全装置で {{model}} が答えています",
       "loading": "モデルの一覧を読み込んでいます",

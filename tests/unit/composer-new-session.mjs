@@ -204,9 +204,9 @@ export default withReactHistory(async function (t) {
     chatRecall: { release: noop, reset: noop, sent: noop, input: noop, active: false }, chatSuggestion: { set: noop, refresh: noop }, suggestions: new Map(), dropSuggestion: noop, noteSent: noop, inputSettings: { paint: noop },
     // 中断と再開（web/interrupt.mjs・client.mjs の syncResume / paintInterruptLine）。ここでは中断していない会話だけ
     syncResume: noop, syncWorkResume: noop, syncSendMore: noop, syncWorkStop: noop, paintInterruptLine: noop, isInterrupted: () => false, interruptReadPoint: () => 0, resumeSettled: () => false,
-    // 送信予定（日時を指定した送信。web/client.mjs の submit が引く）。このテストは日時を指定しない
+    // 送信予定（日時を指定した送信。web/client.mjs の submit が引く）
     schedules: createConversationSchedules({ invoke: async () => fetchedSchedules, generation: () => 1 }),
-    scheduleAttempt: null, limitOp: async () => ({}), paintArmed: noop,
+    scheduleAttempt: null, limitOp: async (command, args) => { calls.push({ command, args }); return {}; }, paintArmed: noop,
     // 使えるエージェントが無いときの案内（web/no-agent.mjs）。このテストは使える状態だけ
     noAgent: { blocks: () => false, sync: noop, visible: () => false },
     onboarding: { gated: () => false },
@@ -1112,6 +1112,36 @@ export default withReactHistory(async function (t) {
       const kept = hostCalls.find(c => c.command === 'newSession')?.args;
       t.ok('そのホストで選んだフォルダー・エージェント・モデルで作る',
         kept?.cwd === '/home/b/repo' && kept.backend === 'codex' && kept.model === 'gpt-5', JSON.stringify(kept));
+
+      // 送信直前の表示を使う。宛先に無いエージェント・モデルだけを外す。
+      const before = context.composerSelection, peek = context.peekVocab;
+      try {
+        context.peekVocab = () => ({ models: { available: {} } });
+        for (const backend of ['missing', 'codex']) {
+          fresh({ cwd: '/home/b', changes: [] });
+          context.composerSelection = () => ({ newChat: true, backend, mode: 'default', autoPick: { on: true },
+            draft: { mode: 'old', model: 'gone' } });
+          prompt.value = '自動で選ぶ';
+          const first = context.submit();
+          await reply('newSession', { sessionId: 'auto-' + backend, session: { backend: 'codex', mode: 'bypass' } });
+          await reply('watchSession', { empty: true });
+          await first;
+          const settings = hostCalls.find(c => c.command === 'sendMessage')?.args.settings;
+          t.ok('自動で選ぶ初回も宛先で使える設定と画面の承認モードで送る ' + backend,
+            settings?.backend === 'codex' && settings.model === '' && settings.mode === 'default', JSON.stringify(settings));
+        }
+        fresh({ cwd: '/home/b', changes: [] });
+        prompt.value = '日時を指定';
+        const scheduled = context.submit({ at: Date.now() + 60000 });
+        await reply('newSession', { sessionId: 'schedule-first', session: { backend: 'codex', mode: 'bypass' } });
+        await reply('watchSession', { empty: true });
+        await scheduled;
+        const scheduledArgs = calls.find(c => c.command === 'sessions.scheduleSend' && c.args.sessionId === 'schedule-first')?.args;
+        t.ok('日時指定の初回も画面の承認モードで予約する', scheduledArgs?.mode === 'default', JSON.stringify(scheduledArgs));
+      } finally {
+        context.composerSelection = before;
+        context.peekVocab = peek;
+      }
 
       // 7-3. 手元に作るとき（mainHostId が local）は、今までどおり入力欄のフォルダーと選んだエージェントで作る
       context.mainHostId = () => 'hostlocalzzzzzzzzzzuqtvcue';

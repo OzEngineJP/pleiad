@@ -17,7 +17,7 @@ export function createChatAttachments(ports) {
     // どのホストのフォルダーかを添える。新しい会話を別のホストに作るとき、ほかのホストのパスを使わない（conversation-writes の startNew）
     ports.draft.cwdHost = hostOrOwn(ports.mainHostId?.());
     ports.controls.paint();
-    ports.adoptEfforts().catch(() => {});
+    ports.syncTopbar().catch(() => {});
   }
 
   /** 添付のボタンの読み上げと title（いつもメニューを開く。開いている間は + が × に回る。style.css の .attach-plus） */

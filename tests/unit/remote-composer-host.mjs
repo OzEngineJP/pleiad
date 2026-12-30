@@ -515,7 +515,7 @@ async function mainControlsOnRemoteHost(t) {
       if (stoppedRouter) return stoppedRouter.requestHost(command, args);
       hostRequests.push({ command, args });
       if (command === 'backends') return [{ id: 'codex', label: 'Codex (host-b)', capabilities: {} }];
-      if (command === 'prefs') return { backend: 'codex', backends: { codex: { model: 'gpt-host' } } };
+      if (command === 'prefs') return { scopes: { folders: {} }, backend: 'codex', backends: { codex: { model: 'gpt-host', mode: 'old' } } };
       return { supported: true, loggedIn: true };
     } });
     // host-b の状態は試験の最後で止まっているクラウドに変える
@@ -548,7 +548,7 @@ async function mainControlsOnRemoteHost(t) {
       $, t: k => k, setRemoteOrigin() {}, rememberTitle() {}, syncTitleControls() {},
       headerUsage: { show() {} }, refreshGit: async () => {}, refreshWorktree: async () => {},
       paintSettingsNotice() {}, syncResume() {}, paintContextStrip() {}, renderSessions() {}, selectedMode: () => 'default',
-      loadVocab: async (backend, account, cwd, hostId = '') => { vocabReads.push({ backend, account, cwd, hostId }); return { modes: { default: {} }, models: { '': {}, m: {}, 'gpt-host': {}, 'opus-local': {} } }; },
+      loadVocab: async (backend, account, cwd, hostId = '') => { vocabReads.push({ backend, account, cwd, hostId }); return { modes: { default: {}, plan: { aliases: ['old'] }, bypass: { isDefault: true } }, models: { '': {}, m: {}, 'gpt-host': {}, 'opus-local': {} } }; },
       chatComposer: { useControls: (input) => { mounted = input; return { paint() { paints++; } }; }, useSlash: () => ({}) },
       conversationRequests: {}, loadAccounts: async () => [], compatEndpoints: { load: async () => [] },
       hostConnections, hostAgents, remoteHosts: [], cwdOptions: () => [], ownHostId: () => '',
@@ -573,7 +573,7 @@ async function mainControlsOnRemoteHost(t) {
     await settle();
     choice = controls.composerSelection();
     t.ok('そのホストに無いエージェント（手元で選んだ claude）ではなく、そのホストの既定（prefs）のエージェントを出す',
-      choice.backend === 'codex' && choice.model === '', JSON.stringify(choice));
+      choice.backend === 'codex' && choice.model === 'gpt-host', JSON.stringify(choice));
     const view = mounted.get();
     t.ok('エージェントの一覧は、そのホストの一覧（手元にだけあるエージェントを出さない）',
       view.backends.map(b => b.id).join() === 'codex' && view.backend === 'codex' && view.destination.backendLabel('codex') === 'Codex (host-b)', JSON.stringify(view.backends));
@@ -588,6 +588,20 @@ async function mainControlsOnRemoteHost(t) {
     t.ok('既定のモデルはそのホストの prefs（手元の prefs ではない）', ports.model === 'gpt-host', ports.model);
     t.ok('エフォートの問い合わせもそのホストへ', effortReads.length > 0 && effortReads.every(r => r.hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt'), JSON.stringify(effortReads));
     t.ok('入力欄のフォルダーは、手元のフォルダーではなくそのホストのホーム', ports.cwd === '/home/b', ports.cwd);
+
+    t.ok('旧モードを寄せた値を表示と送信で共有する', mounted.get().mode === 'plan' && controls.composerSelection().mode === 'plan');
+    ports.draft.changes = [{ mode: 'unknown' }];
+    t.ok('不明なモードで全部許可に戻さない', mounted.get().mode === 'default' && controls.composerSelection().mode === 'default');
+
+    // 旧ホストは settings.get の結果に照合したキーを返さない。
+    ports.draft.changes = [];
+    const folders = hostAgents.prefsOn(choice.hostId).scopes.folders;
+    folders['/home/b'] = { backends: { codex: { mode: 'bypass' } } };
+    ports.requestHost = async () => ({ value: 'codex' });
+    t.ok('フォルダーの照合待ちは毎回確認', mounted.get().mode === 'default');
+    await settle();
+    t.ok('旧ホストでも照合できなければ毎回確認でモデル未指定', controls.composerSelection().mode === 'default' && controls.composerSelection().unknownModel);
+    delete folders['/home/b'];
 
     // そのホストのエージェントを選んだ変更は残す
     ports.draft.changes = [{ backend: 'codex', model: 'm' }];

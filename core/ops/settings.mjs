@@ -538,7 +538,7 @@ async function assertNewFolderRow(ctx, where, folder, value) {
 
 /** その範囲で見た設定を読む ctx（prefs と、サーバーが持つ自動圧縮・委譲の設定を、範囲の見え方から作る） */
 const readCtx = (ctx, where) => {
-  const view = async () => viewAt(await prefs(ctx), where.scope, where.folder);
+  const view = async () => viewAt(await prefs(ctx), where.scope, where.folder, ctx.host?.firstBackend?.());
   return {
     ...ctx,
     prefs: view,
@@ -575,11 +575,11 @@ function scopedCtx(ctx, s, where) {
 export const accountSettingCtx = (ctx, s) => scopedCtx(ctx, s, { scope: ACCOUNT });
 
 /** 値の出どころ（folder・host・account・default）。prefs のキーを持たない設定（OS・別のファイルが持つもの）は host */
-function sourceAt(all, s, where) {
+function sourceAt(all, s, where, ctx) {
   if (!s.prefKeys.length) return HOST;
   // フォルダーの行は、エージェントごとの値をそのフォルダーで選ぶエージェントの行に持つ（移行した行はそこにだけある）ので、その行も見る
   const perBackend = s.perBackend || (where.scope === FOLDER && s.prefKeys.some((k) => PER_BACKEND_KEYS.includes(k)));
-  const backendId = perBackend ? viewAt(all, where.scope, where.folder).backend : undefined;
+  const backendId = perBackend ? viewAt(all, where.scope, where.folder).backend || ctx.host?.firstBackend?.() : undefined;
   return sourceOf(all, s.prefKeys, { scope: where.scope, folder: where.folder, backendId });
 }
 
@@ -591,7 +591,7 @@ async function readAt(ctx, s, where) {
   const items = fieldKey && scoped(all) ? { items: fieldSources(all, fieldKey, where) } : {};
   // 委譲の設定は、層の版も返す。画面は読んだ版を保存に付け、別の窓・AI の変更を黙って上書きしない（core/routing-history.mjs）
   const version = s.key === 'delegationRouting' ? { version: routingVersion(all, where) } : {};
-  return { value: await valueOf(scopedCtx(ctx, s, where), s), source: sourceAt(all, s, where), ...items, ...version };
+  return { value: await valueOf(scopedCtx(ctx, s, where), s), source: sourceAt(all, s, where, ctx), ...items, ...version };
 }
 
 const ROWS_MAX = 8;
@@ -704,7 +704,7 @@ export const settingOps = [
       return { settings: await Promise.all(picked.map(async (s) => {
         const where = await whereOf(ctx, s, { scope, folder });
         const value = await valueOf(scopedCtx(ctx, s, where), s).catch(() => null);
-        return { ...about(ctx, s), value, source: sourceAt(all, s, where) };
+        return { ...about(ctx, s), value, source: sourceAt(all, s, where, ctx) };
       })) };
     },
   }),
@@ -716,14 +716,16 @@ export const settingOps = [
     summary: 'agent:ops.settings.get.summary',
     risk: 'read',
     input: z.object({ key: z.string().min(1).max(100).describe(D('get', 'key')), scope: scopeArg('get'), folder: folderArg('get') }),
-    output: settingAbout.extend({ value: z.unknown(), source: z.enum(SOURCES), items: z.record(z.string(), z.enum(SOURCES)).optional(), version: z.string().optional(), default: z.unknown() }),
+    output: settingAbout.extend({ folderKey: z.string().optional(), value: z.unknown(), source: z.enum(SOURCES), items: z.record(z.string(), z.enum(SOURCES)).optional(), version: z.string().optional(), default: z.unknown() }),
     surfaces: { ui: true, mcp: 'direct', cli: { path: ['settings', 'get'], positional: ['key'] } },
     // 直に出す get_setting・set_setting は毎ターン載る（ops-surface の T4 の上限）ので、範囲の引数は call_op の settings.get・settings.set で渡す
     directOmit: ['scope', 'folder'],
     handler: async (ctx, { key, scope, folder }) => {
       const s = find(ctx, key);
       if (!s) throw missing(ctx, key);
-      return { ...about(ctx, s), ...(await readAt(ctx, s, await whereOf(ctx, s, { scope, folder }))), default: s.default };
+      const where = await whereOf(ctx, s, { scope, folder });
+      return { ...about(ctx, s), ...(await readAt(ctx, s, where)), default: s.default,
+        ...(where.folder ? { folderKey: where.folder } : {}) };
     },
   }),
 
