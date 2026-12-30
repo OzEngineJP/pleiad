@@ -4995,7 +4995,7 @@ function dictationPolish({ scope, local = false, screen = null }) {
     const read = (workspaceId) => async (opId, input) => {
       if (input.sessionId && !await readable(input.sessionId)) throw new Error('not readable');
       const result = await opsRegistry.invoke({ by: 'human', via: 'ui', local }, opId, input,
-        opsDeps(currentLocale(), { workspaceId, nonOwner: isNonOwnerScope(scope), actor: actorOf(scope), browserUid: scope?.uid }));
+        opsDeps(currentLocale(), { workspaceId, nonOwner: isNonOwnerScope(scope), workspaceRole: scope?.workspaceRole, actor: actorOf(scope), browserUid: scope?.uid }));
       if (!result.ok) throw new Error(result.code ?? 'failed');
       return result.result;
     };
@@ -10462,7 +10462,9 @@ const opsBelongings = {
   routineWorkspace: (routine) => botHost.opsDeps().routines.workspaceOf(routine),
 };
 
-function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor = null, browserUid = null, windowOwner } = {}) {
+function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, workspaceRole, actor = null, browserUid = null, windowOwner } = {}) {
+  // 組織のクラウドではホスト本人の接続でも、組織での役割がメンバーのことがある。
+  const member = nonOwner || workspaceRole === 'member';
   // 前の窓の pagehide から遅れて来る書き込みも、次の人の物にはしない。
   const draftOwner = () => {
     if (nonOwner) return browserUid ? 'member:' + browserUid : null;
@@ -10529,8 +10531,9 @@ function opsDeps(lng = currentLocale(), { workspaceId, nonOwner = false, actor =
       },
     },
     delegation,
-    conversations: actor ? {
+    conversations: actor || member ? {
       ...opsConversations,
+      ...(member ? { setTurnSettings: args => reserveTurnSettings({ ...args, keepPrefs: true }) } : {}),
       compact: (sessionId) => requestCompaction({ sessionId, actor }),
       messageAction: (sessionId, messageId, action) => outbox.action(sessionId, messageId, action, { actor }),
       applyTurnSettings: (args) => applyTurnSettingsNow(args, { actor }),
@@ -16118,7 +16121,7 @@ wss.on("connection", (ws, req) => {
         workspaceId = r.workspaceId;
       } else if (browserScope) workspaceId = browserWorkspaceKey(browserScope);
       if (workspaceId === undefined) workspaceId = switched ? connectedWorkspace : await desktopWorkspaceId({ wait: id === 'sessions.new' });
-      return { workspaceId, nonOwner: isNonOwnerScope(browserScope), actor: actorOf(browserScope), browserUid: browserScope?.uid, windowOwner };
+      return { workspaceId, nonOwner: isNonOwnerScope(browserScope), workspaceRole: browserScope?.workspaceRole, actor: actorOf(browserScope), browserUid: browserScope?.uid, windowOwner };
     };
     const known = (id, raw) => {
       const shape = opsRegistry.get(id)?.input?.shape;

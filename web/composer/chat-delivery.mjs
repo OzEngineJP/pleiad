@@ -311,9 +311,12 @@ export function createChatDelivery(ports) {
     ports.slashSkills.close();
     const revision = ports.draftRevision;
     const choice = pending ? null : ports.composerSelection();
-    const firstChat = !target && choice?.newChat && !retry;
+    const firstChat = !target && (pending ? !pending.creationRequest?.sourceSessionId && Boolean(pending.settings) : choice?.newChat);
     const settings = pending ? pending.settings : captureSendSettings(choice);
-    if (firstChat && settings) settings.mode = choice.mode;
+    if (firstChat && settings) {
+      // 作成前に失敗した再送では、選び直したときだけ受け取りの値を替える。
+      settings.mode = pending ? ports.draftView(ports.draft?.changes ?? []).mode ?? settings.mode : choice.mode;
+    }
     const destination = !target && (pending?.creationRequest?.hostId ?? ports.mainHostId?.());
     const status = ports.plusHost?.status;
     const fresh = status?.freshCloud && destination === status.host?.id;
@@ -384,7 +387,8 @@ export function createChatDelivery(ports) {
       let id;
       if (pending?.creationRequest && !ports.creatingSession) {
         const creationHost = hostOrOwn(pending.hostId ?? pending.creationRequest.hostId);
-        const result = await conversationWrites.create({ ...pending.creationRequest, ...claim, hostId: creationHost });
+        const result = await conversationWrites.create({ ...pending.creationRequest, ...claim, hostId: creationHost,
+          ...(firstChat && settings.mode ? { mode: settings.mode } : {}) });
         id = result.sessionId;
         createdSession = result.session;
         ports.noteSessionHost?.(id, creationHost);
@@ -405,7 +409,7 @@ export function createChatDelivery(ports) {
         // 作成中に画面に出ていなかったリポジトリの初期設定だけを補う。
         const row = createdSession ?? ports.conversationRows.find(id);
         // モデル未指定なら作成したホストの決定を使う。起動を待っても画面の選択は取り直さない。
-        if (firstChat && choice.unknownModel && row?.backend === captured.settings.backend) {
+        if (firstChat && choice?.unknownModel && !choice.followsHost && row?.backend === captured.settings.backend) {
           captured.settings.model = row.model ?? '';
           captured.settings.effort ||= row.effort ?? '';
         }

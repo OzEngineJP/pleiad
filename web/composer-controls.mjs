@@ -687,8 +687,8 @@ function topView(ctx) {
   const contextFollow = d.context && !d.context.managed && !d.context.loading ? ctx.contextControl?.follow : null;
   // 承認モード（常に最後）
   if (d.modesPending) rows.push(navRow({ key: "nav:mode", ic: glyph(SHIELD), label: t("chat.composer.mode"), value: "…" }));
-  else if (Object.keys(d.modes ?? {}).length) {
-    const m = d.modes[d.mode], danger = isDanger(m);
+  else if (d.hostMode || Object.keys(d.modes ?? {}).length) {
+    const m = d.hostMode ?? d.modes[d.mode], danger = isDanger(m);
     const name = m?.label ?? d.mode;
     rows.push(navRow({ key: "nav:mode", ic: glyph(...(danger ? WARN : [SHIELD])), label: t("chat.composer.mode"), value: name, danger,
       title: d.modeDisabled ? d.lockedNote : danger ? t("composer.mode.dangerTitle") : null,
@@ -1169,7 +1169,7 @@ export function setupComposerControls({ listFolders, get, on, agentCard = null, 
     // Bypass は盾を ⚠ の線画に替え、強い字にする（字の頭に ⚠ は書かない・太字にしない）。
     // 狭い行では短い名前（サーバーの short。「都度」など）に替える（fitRow）。読み上げは長い名前のまま。
     // 切り替えた直後でモードの一覧が取れるまでは、前のエージェントのモードを出さない
-    const m = d.modesPending ? null : d.modes?.[d.mode];
+    const m = d.modesPending ? null : d.hostMode ?? d.modes?.[d.mode];
     const danger = isDanger(m);
     chips.model.dataset.mode = d.mode ?? "";
     const baseLabel = d.cloudStopped && !d.unknownModel ? t("composer.model.cloudStoppedChip") : autoPickOn(d) ? t("composer.autoPick.chip") : epLabel ? epLabel.full : label;

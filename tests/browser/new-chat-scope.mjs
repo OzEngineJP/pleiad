@@ -7,7 +7,7 @@ import path from 'node:path';
 import { startPlusBrowser } from '../lib/plus-browser-fixture.mjs';
 import { installFakePlusStoppedRead } from '../lib/fake-plus-stopped-read.mjs';
 
-async function setup(t) {
+async function setup(t, role = 'owner') {
   let markDir = '';
   const reply = async body => {
     const last = body.messages.at(-1);
@@ -17,7 +17,7 @@ async function setup(t) {
     if (hit && body.tools?.length) return { tool: { name: 'write_file', args: { filePath: path.join(markDir, hit[1] + '.txt'), content: 'written' } } };
     return 'ok';
   };
-  const { app, browser, cloud, plus, tenant, scratch, until } = await startPlusBrowser(t, { locale: 'ja', reply, organization: true });
+  const { app, browser, cloud, plus, tenant, scratch, until } = await startPlusBrowser(t, { locale: 'ja', reply, organization: true, role });
   markDir = path.join(scratch, 'Cloud Host-data');
   let stopped = false, unreadable = false;
   installFakePlusStoppedRead(plus, { cloud: () => cloud.client, dataDir: () => scratch + '/Cloud Host-data', stopped: () => stopped });
@@ -62,7 +62,7 @@ async function setup(t) {
   const check = async (name, expected = 'default') => {
     const file = path.join(markDir, name + '.txt');
     await until(async () => await mode() === expected, name + ' mode', 10000);
-    if (!unreadable) {
+    if (!unreadable && role === 'owner') {
       const label = await page.locator('#modelChip .mk .full').first().textContent();
       assert.match(label, expected === 'bypass' ? /全部許可|Allow all/i : /毎回確認|Ask each time/i, name);
     }
@@ -73,7 +73,7 @@ async function setup(t) {
     await until(async () => existsSync(file) || (!stopped && await asking() > 0), name, 45000);
     assert.equal(existsSync(file), expected === 'bypass', name);
     assert.equal(await asking() > 0, expected !== 'bypass', name);
-    if (expected === 'default') {
+    if (expected !== 'bypass') {
       await page.getByRole('button', { name: /^許可/ }).first().click();
       await until(() => existsSync(file), name + ' after approval', 12000);
     }
@@ -136,8 +136,31 @@ test('New chat respects folder and host approval settings on a stopped / running
   await check('changed', 'bypass');
   setUnreadable(true);
   await open(true);
-  assert.match(await page.locator('#modelChip').innerText(), /起動後に決定/);
+  assert.match(await page.locator('#modelChip').innerText(), /送信後に決定/);
   await check('unreadable');
+});
+
+test('Member leaves approval and model to the running host', async t => {
+  const { open, page, check, mode, settings, scope } = await setup(t, 'member');
+  await settings('set', { ...scope, value: 'default' });
+  await open(false);
+  assert.match(await page.locator('#modelChip').innerText(), /ホストの設定に従う/);
+  assert.equal(await page.locator('#modelChip').getAttribute('data-value'), '');
+  await page.locator('#modelChip').click();
+  assert.match(await page.locator('#modelPop [data-key="nav:mode"]').innerText(), /ホストの設定に従う/);
+  await page.keyboard.press('Escape');
+  await check('member', '');
+  assert.equal(await mode(), 'default');
+});
+
+test('Member can ask for approval without changing host preferences', async t => {
+  const { open, page, choose, check, settings, scope, cloud } = await setup(t, 'member');
+  await settings('set', { key: 'mode', scope: 'host', backend: scope.backend, value: 'bypass' });
+  await open(false);
+  await choose('default');
+  assert.match(await page.locator('#modelChip').innerText(), /毎回確認/);
+  await check('memberPicked');
+  assert.equal((await cloud.client.cmd('prefs')).backends[scope.backend].mode, 'bypass');
 });
 
 test('New chat follows repository settings in subfolders and worktrees', { timeout: 120_000 }, async t => {

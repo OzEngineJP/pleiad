@@ -52,6 +52,10 @@ export default async function (t) {
   oldPrefs.resolve({ backend: 'old' });
   await tick();
   assert.deepEqual(prefs, [{ backend: 'new' }]);
+  const reading = sync.stoppedPrefs();
+  calls.at(-1).reject(new Error('offline'));
+  await reading;
+  t.ok('同じホストの控えを読めなくても設定を消さない', prefs.length === 1 && prefs[0].backend === 'new');
   const stopped = sync.refresh({ sessionsOnly: true });
   const delayed = take('listSessions');
   const before = calls.length;

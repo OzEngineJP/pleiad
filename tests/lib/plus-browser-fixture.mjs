@@ -170,8 +170,8 @@ function fixtureServer({ tenant, app, relayWs, plus, hosts, challenges, web }) {
 }
 
 // cloudHost: false は、クラウドを持たないワークスペース（PC だけ。画面のファイルは PC から配る）
-export async function startPlusBrowser(t, { locale = 'en', cloudHost = true, reply, organization = false } = {}) {
-  const tenant = organization ? { ...personal, kind: 'organization', own: false } : personal;
+export async function startPlusBrowser(t, { locale = 'en', cloudHost = true, reply, organization = false, role = 'owner' } = {}) {
+  const tenant = organization ? { ...personal, kind: 'organization', own: false, role } : personal;
   const scratch = await mkdtemp(path.join(os.tmpdir(), 'pleiad-plus-host-transport-'));
   const stops = [];
   t.after(async () => {

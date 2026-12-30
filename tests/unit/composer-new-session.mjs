@@ -76,6 +76,7 @@ export default withReactHistory(async function (t) {
   let holdChildHosts = null; // sessions.setChildHosts の応答を止める（送信との順序テスト用）
   const cmd = (command, args = {}) => {
     calls.push({ command, args });
+    if (command === 'backends') return Promise.resolve([{ id: 'fake' }]);
     if (command === 'hostCapabilities') return Promise.resolve({ features: { childHosts: true } });
     if (command === 'invoke' && args?.op === 'sessions.setChildHosts') {
       if (holdChildHosts) return new Promise((res) => { const fn = holdChildHosts; holdChildHosts = null; fn(res, args.args); });
@@ -1399,6 +1400,40 @@ export default withReactHistory(async function (t) {
     context.mainHostId = originalHost;
     context.plusHost = null;
     delete context.hostConnections;
+    await blank(null);
+    const select = context.composerSelection;
+    const oldCmd = context.cmd;
+    context.cmd = async (command, args, options) => oldCmd(command,
+      options?.prepareSend ? await options.prepareSend(args, cmd, true) : args, options);
+    context.composerSelection = () => ({ newChat: true, backend: 'fake', mode: 'default', draft: {} });
+    await fail('retry mode');
+    t.ok('作成時にも画面の承認モードを渡す', calls.find(c => c.command === 'newSession').args.mode === 'default');
+    reload();
+    const retryMode = paint(null).act.retry();
+    await reply('newSession', { sessionId: 'retry-mode', session: { ...a, id: 'retry-mode', backend: 'fake', mode: 'bypass' } });
+    await retryMode;
+    t.ok('読み込み直した後の再送も最初の承認モード', sends().at(-1)?.args.settings?.mode === 'default');
+    await blank(null);
+    await fail('retry after selection');
+    state.draft.changes = [{ mode: 'plan', rememberMode: true }];
+    const retrySelected = paint(null).act.retry();
+    await reply('newSession', { sessionId: 'retry-selected' });
+    await retrySelected;
+    t.ok('再送前に選び直した承認モードは作成と送信の両方に反映する',
+      calls.filter(c => c.command === 'newSession').at(-1).args.mode === 'plan' && sends().at(-1)?.args.settings?.mode === 'plan');
+    await blank(null);
+    context.composerSelection = () => ({ newChat: true, followsHost: true, unknownModel: true, backend: 'fake', mode: '', draft: { model: '' } });
+    type('host defaults');
+    const byHost = context.submit();
+    await reply('newSession', { sessionId: 'by-host', session: { mode: 'bypass', model: 'host-model' } });
+    await reply('watchSession', { empty: true });
+    await byHost;
+    const byHostSettings = sends().at(-1)?.args.settings;
+    t.ok('ホストに任せるときは作成に mode を載せず、送信のモードとモデルは空',
+      !Object.hasOwn(calls.find(c => c.command === 'newSession').args, 'mode') && byHostSettings?.mode === '' && byHostSettings.model === '',
+      JSON.stringify([Object.keys(calls.find(c => c.command === 'newSession').args), byHostSettings]));
+    context.composerSelection = select;
+    context.cmd = oldCmd;
     await blank(null);
     const requestId = await fail('first A');
     await blank('team');

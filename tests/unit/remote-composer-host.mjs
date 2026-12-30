@@ -519,10 +519,10 @@ async function mainControlsOnRemoteHost(t) {
       return { supported: true, loggedIn: true };
     } });
     // host-b の状態は試験の最後で止まっているクラウドに変える
-    let hostBState = 'ready';
+    let hostBState = 'ready', browserAccess = 'remote';
     const wakes = [];
     const ready = (id, homeDir) => ({ hostId: id, get state() { return id === 'hostbzzzzzzzzzzzzzzq4kuqxt' ? hostBState : 'ready'; }, cloud: id === 'hostbzzzzzzzzzzzzzzq4kuqxt' && hostBState !== 'ready',
-      generation: 1, ready: { homeDir }, capabilities: {}, onState() {}, async wake() { wakes.push(id); } });
+      generation: 1, ready: { homeDir, browserAccess }, capabilities: {}, onState() {}, async wake() { wakes.push(id); } });
     const hostConnections = {
       hasTransport: () => true, hostStateIfOpen: () => 'ready',
       hostConnection: (id) => (id === 'hostbzzzzzzzzzzzzzzq4kuqxt' ? ready('hostbzzzzzzzzzzzzzzq4kuqxt', '/home/b') : ready('hostownzzzzzzzzzzzzl56od73', 'C:/home')),
@@ -560,6 +560,9 @@ async function mainControlsOnRemoteHost(t) {
     controls.mountControls();
     await settle();
 
+    ports.plusHost = { status: { freshCloud: true, host: { id: 'cloud:new' } } };
+    t.ok('初起動のクラウドはホストに任せる', controls.composerSelection().mode === '' && Boolean(mounted.get().hostMode?.label), JSON.stringify(controls.composerSelection()));
+    delete ports.plusHost;
     // 手元（ホスト 1 つ）の使い方は今までどおり
     let choice = controls.composerSelection();
     t.ok('手元では、手元の既定のエージェントを出し、ホストは付けない', choice.backend === 'claude' && !choice.hostId, JSON.stringify(choice));
@@ -589,6 +592,17 @@ async function mainControlsOnRemoteHost(t) {
     t.ok('エフォートの問い合わせもそのホストへ', effortReads.length > 0 && effortReads.every(r => r.hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt'), JSON.stringify(effortReads));
     t.ok('入力欄のフォルダーは、手元のフォルダーではなくそのホストのホーム', ports.cwd === '/home/b', ports.cwd);
 
+    browserAccess = 'conversation';
+    const member = controls.composerSelection();
+    t.ok('別ホストでも会話だけの接続ではホストに任せる', member.mode === '' && member.model === '' && member.followsHost);
+    browserAccess = 'remote';
+    const key = ports.vocabKey;
+    ports.vocabKey = '';
+    t.ok('一覧だけを待つ間はホストに任せる', controls.composerSelection().mode === '');
+    ports.draft.changes = [{ mode: 'bypass' }];
+    t.ok('一覧待ちでも選択済みならそのまま', controls.composerSelection().mode === 'bypass');
+    ports.draft.changes = [];
+    ports.vocabKey = key;
     t.ok('旧モードを寄せた値を表示と送信で共有する', mounted.get().mode === 'plan' && controls.composerSelection().mode === 'plan');
     ports.draft.changes = [{ mode: 'unknown' }];
     t.ok('不明なモードで全部許可に戻さない', mounted.get().mode === 'default' && controls.composerSelection().mode === 'default');
@@ -602,6 +616,16 @@ async function mainControlsOnRemoteHost(t) {
     await settle();
     t.ok('旧ホストでも照合できなければ毎回確認でモデル未指定', controls.composerSelection().mode === 'default' && controls.composerSelection().unknownModel);
     delete folders['/home/b'];
+    const scopes = hostAgents.prefsOn(choice.hostId).scopes;
+    const folderKey = ports.cwd;
+    scopes.folders = { [folderKey]: { backends: { codex: { mode: 'bypass' } } } };
+    ports.requestHost = async () => ({ folderKey });
+    controls.composerSelection();
+    await settle();
+    t.ok('照合後はフォルダーの設定', controls.composerSelection().mode === 'bypass');
+    scopes.folders = structuredClone(scopes.folders);
+    t.ok('設定更新の直後も照合済みのキーを使う', controls.composerSelection().mode === 'bypass' && !controls.composerSelection().unknownModel);
+    scopes.folders = {};
 
     // そのホストのエージェントを選んだ変更は残す
     ports.draft.changes = [{ backend: 'codex', model: 'm' }];
@@ -615,7 +639,7 @@ async function mainControlsOnRemoteHost(t) {
     t.ok('手元に戻すと、手元で選んだエージェントとモデルに戻る', choice.backend === 'claude' && choice.model === 'opus' && !choice.hostId, JSON.stringify(choice));
     t.ok('描き直しを頼んでいる', paints > 0);
     t.ok('手元に戻した後は、ほかのホストへ問い合わせを増やさない（一覧は読み終えている）',
-      hostRequests.filter(r => r.command === 'backends').length === 1);
+      hostRequests.filter(r => r.command === 'backends' && r.args.hostId !== 'cloud:new').length === 1);
 
     // 停止中の読みは実際のルーターと写しを通し、外へ出た要求だけを数える。
     hostBState = 'cloud-stopped';

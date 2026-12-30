@@ -209,6 +209,7 @@ export default async function (t) {
 
     const expected = [
       ['prefs'], ['settings.list'], ['settings.schema'], ['settings.get', { key: 'botEnabled' }],
+      ['settings.get', { key: 'backend', scope: 'folder', folder: home }],
       ['settings.get', { key: 'repoDefaults' }], ['secrets.list'], ['apiKeys.list'], ['endpoints.list'],
       ['context.settings'], ['context.plyInstructions'], ['context.pleiadSkills'], ['context.pleiadSkills', { name: 'demo-skill' }],
       ['context.docMatrix', { kind: 'instruction' }], ['context.docMatrix', { kind: 'skill' }], ['context.mcpMatrix'],

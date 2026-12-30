@@ -246,6 +246,7 @@ export function createStoppedSettings({ dataDir, opRegistry = registry,
     await run('settings.list');
     await run('settings.schema');
     const folders = Object.keys(layersOf(prefs).folders);
+    if (folders.length && !folders.includes(os.homedir())) folders.push(os.homedir());
     for (const setting of opRegistry.settings) {
       const key = setting.key;
       const scopes = allowedScopes(setting.prefKeys);

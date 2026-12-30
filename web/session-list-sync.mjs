@@ -52,6 +52,12 @@ export function createSessionListRefresh({
   list = createSessionListSync(), onExternalLoading = () => {},
 }) {
   const wait = { timeoutMs };
+  let prefsHost, prefsWorkspace;
+  function receivePrefs(value) {
+    prefsHost = ownHostIdOrNull();
+    prefsWorkspace = currentWorkspaceId();
+    publishPrefs(value);
+  }
   let active = null;
   let queued = null;
   let scheduled = null;
@@ -105,7 +111,7 @@ export function createSessionListRefresh({
     });
     const auxiliary = sessionsOnly ? [] : [
       deliver(actions.listStatuses, [], publishStatuses),
-      deliver(actions.loadPrefs, {}, publishPrefs),
+      deliver(actions.loadPrefs, {}, receivePrefs),
       hasBackends() ? null : deliver(actions.listBackends, [], publishBackends),
       deliver(actions.loadRunning, null, async value => {
         await listed;
@@ -173,8 +179,10 @@ export function createSessionListRefresh({
     refresh,
     async stoppedPrefs() {
       const version = ++restGeneration;
-      const prefs = await actions.loadPrefs(wait).catch(() => ({}));
-      if (!disposed && version === restGeneration) publishPrefs(prefs);
+      const prefs = await actions.loadPrefs(wait).catch(() => null);
+      if (disposed || version !== restGeneration) return;
+      if (!prefs && prefsHost === ownHostIdOrNull() && prefsWorkspace === currentWorkspaceId()) return;
+      receivePrefs(prefs ?? {});
     },
     widen,
     partial: () => list.partial?.() ?? false,

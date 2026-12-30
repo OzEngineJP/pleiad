@@ -206,7 +206,7 @@ function EffortRow({ d, onPick, render }: { d: Loose; onPick: (v: string) => voi
 // 1 段目から開ける一覧だけ、設定の更新後も開いたままにする。
 function navigation(state: CardState) {
   const d = state.target, automatic = autoOn(d), conn = connShown(d);
-  const mode = Boolean(Object.keys(d.modes ?? {}).length || d.modesPending);
+  const mode = Boolean(d.hostMode || Object.keys(d.modes ?? {}).length || d.modesPending);
   return { automatic, conn, mode, canOpen: {
     agent: !automatic && Boolean(d.backendSwitchable || d.agentHint),
     conn: conn && !automatic && !d.connLocked,
@@ -255,7 +255,7 @@ function TopView({ state, render }: { state: CardState; render: () => void }) {
     ? <NavRow key="effort" k="nav:effort" icon={<Glyph paths={GAUGE} />} label={t('composer.effort.label')} value={autoValue} onClick={null} />
     : <EffortRow key="effort" d={d} onPick={v => state.on.effort?.(v)} render={render} />);
   if (mode) {
-    const m = d.modes?.[d.mode], danger = isDanger(m);
+    const m = d.hostMode ?? d.modes?.[d.mode], danger = isDanger(m);
     rows.push(<NavRow key="mode" k="nav:mode" icon={<Glyph paths={danger ? WARN : [SHIELD]} />} label={t('chat.composer.mode')} value={d.modesPending ? '…' : m?.label ?? d.mode} danger={danger}
       title={d.modeDisabled ? d.lockedNote : danger ? t('composer.mode.dangerTitle') : undefined} onClick={open('mode')} />);
   }
@@ -400,7 +400,7 @@ function AgentCardChip({ target: d }: { target: Loose }) {
     effort: row ? effortStops(d.efforts, d.effort).current : modelTail }) : null;
   // splitChipLabel の tail は「 · 段」と区切りを含み、endpointChipLabel の tail は段だけ。区切りは下で 1 回だけ付ける。
   const head = epLabel ? epLabel.head : modelHead, tail = (epLabel ? epLabel.tail : modelTail).replace(/^\s*·\s*/, '');
-  const mode = d.modesPending ? null : d.modes?.[d.mode], danger = isDanger(mode), showMode = mode && (danger || d.mode !== defaultModeOf(d.modes));
+  const mode = d.modesPending ? null : d.hostMode ?? d.modes?.[d.mode], danger = isDanger(mode), showMode = mode && (d.showMode || danger || d.mode !== defaultModeOf(d.modes));
   const backendLabel = d.destination?.backendLabel?.(d.backend) ?? d.backend;
   return <>
     {d.destination?.bot ? <span className="av xs" aria-hidden="true">{d.destination.bot.avatar ?? d.destination.bot.name?.slice(0, 1) ?? '◇'}</span>

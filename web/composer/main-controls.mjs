@@ -102,19 +102,26 @@ export function createMainControls(ports) {
     if (!prefs.scopes) return null;
     const folders = prefs.scopes.folders;
     if (!Object.keys(folders ?? {}).length) return {};
-    const folder = draftCwd(host) || prefs.homeDir;
+    const folder = draftCwd(host) || prefs.homeDir || (!host && ports.runtime?.homeDir);
     if (!folder) return null;
-    if (lookup?.folders !== folders || lookup.host !== host || lookup.folder !== folder) {
-      const pending = lookup = { folders, host, folder, choice: null };
+    const scope = host || ownHostIdOrNull();
+    const same = lookup?.host === scope && lookup?.folder === folder;
+    if (!same || lookup.folders !== folders) {
+      const pending = lookup = { folders, host: scope, folder, key: same ? lookup.key : null };
       ports.requestHost('invoke', { ...(host ? { hostId: host } : {}), op: 'settings.get',
         args: { scope: 'folder', folder, key: 'backend' } }, { settingsPage: true }).then(result => {
         if (lookup !== pending || !result.folderKey) return;
-        pending.choice = folderChoice(prefs, result.folderKey) ?? {};
+        pending.key = result.folderKey;
         controls?.paint();
         return syncTopbar();
       }).catch(() => {});
     }
-    return lookup.choice;
+    return lookup.key ? folderChoice(prefs, lookup.key) ?? {} : null;
+  }
+
+  function conversationOnly(host) {
+    return ports.hostAgents?.isRemote(host) ? connections.hostConnection(host)?.ready?.browserAccess === 'conversation'
+      : ports.runtime?.browserAccess === 'conversation';
   }
 
   function composerSelection() {
@@ -130,7 +137,10 @@ export function createMainControls(ports) {
     // ほかのホストの会話は、その会話の設定（予約があれば次のターン）。会話が無い・まだ読めていなければそのホストの既定
     const newChat = !ports.current && !ports.draft.base && !ports.draft.creationRequest;
     const prefs = prefsOn(host);
-    const folder = newChat ? folderDefaults(host, prefs) : null;
+    const status = ports.plusHost?.status;
+    const followsHost = newChat && ((status?.freshCloud && (!host || host === status.host?.id)) || conversationOnly(host));
+    const selected = draft?.mode;
+    const folder = newChat && !followsHost ? folderDefaults(host, prefs) : null;
     const preferred = folder?.backend || prefs.backend;
     const available = newChat && preferred && backendsOn(host)?.some(b => b.id === preferred);
     const backend = draft?.backend ?? (available ? preferred : null) ?? (host ? (session ? session.nextSettings?.backend ?? session.backend : null) ?? ports.hostAgents.defaultOn(host) ?? ''
@@ -141,7 +151,7 @@ export function createMainControls(ports) {
       // 読めなかった設定と、設定を読めて値が無い場合を区別する。
       const known = Boolean(folder);
       draft = {
-        mode: known ? scoped?.mode ?? saved.mode ?? '' : 'default',
+        mode: known ? scoped?.mode ?? saved.mode ?? '' : followsHost ? '' : 'default',
         model: known ? scoped?.model ?? saved.model ?? '' : '',
         effort: known ? scoped?.effort ?? saved.effort ?? '' : '',
         ...draft,
@@ -154,8 +164,10 @@ export function createMainControls(ports) {
     const unknownModel = newChat && !folder && !model;
     // 画面と送信が同じ値を見る。別の場所の一覧が残っている間は許可を広げない。
     const ready = newChat && vocabReady(ports.vocabKey, vocabKey({ backend, account, endpoint, cwd: vocabCwd(null, draft), hostId: host }));
-    const mode = newChat ? (ready && pickMode(ports.modes, draft.mode)) || 'default' : ports.mode;
-    return { session, draft, backend, account, endpoint, model, mode, autoPick, newChat, unknownModel, hasAccounts: Boolean(capsOn(host, backend).accounts), hostId: host,
+    // 未設定・閲覧対象外・一覧待ちは作成時のホストの判断を使う。読み取り失敗だけ毎回確認にする。
+    const mode = !newChat ? ports.mode : !folder && !selected ? (followsHost ? '' : 'default')
+      : (ready && pickMode(ports.modes, draft.mode)) || selected || '';
+    return { session, draft, backend, account, endpoint, model, mode, autoPick, newChat, unknownModel, followsHost, hasAccounts: Boolean(capsOn(host, backend).accounts), hostId: host,
       ...(remote ? { remote: true } : {}) };
   }
 
@@ -644,7 +656,8 @@ export function createMainControls(ports) {
           }),
           accounts: source && selectionHost === host && ports.accountShown ? accountOptions(source, source.usageSource.get(bid)?.quota) : null, account: selectionHost === host ? ports.account : "",
           endpoint: endpointView(bid),
-          modes: modelsReady ? ports.modes : {}, modesPending: !modelsReady && !cloudStopped, mode: choice.mode,
+          modes: modelsReady ? ports.modes : {}, modesPending: !modelsReady && !cloudStopped && !choice.followsHost, mode: choice.mode,
+          showMode: choice.followsHost, hostMode: choice.followsHost && !choice.mode ? { label: t('composer.model.hostSettings') } : null,
           // 普通のチャットは bot を選ばない（bot の仕事は bot の面の DM から）。エージェントの名前と「使用量」の口だけ
           destination: {
             // ほかのホストにしか無いエージェントは、手元の名前の一覧に無い（そのホストの一覧の名前を使う）
@@ -787,7 +800,9 @@ export function createMainControls(ports) {
       }
     },
     warmHosts: () => place.warmHosts(),
-    applyNewChildHosts: (sessionId, hosts, options) => place.applyNewSession(sessionId, hosts, options),
+    // 会話だけの接続では、未選択の「子にも許可」をホストに書き込めない。
+    applyNewChildHosts: (sessionId, hosts, options) => !hosts?.length && conversationOnly(options?.hostId)
+      ? Promise.resolve() : place.applyNewSession(sessionId, hosts, options),
     settleChildHosts: (sessionId) => place.settle(sessionId),
   };
 }
