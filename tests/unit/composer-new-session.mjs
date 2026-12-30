@@ -959,6 +959,23 @@ export default withReactHistory(async function (t) {
       prompt.value === 'すぐ作る' && drafts.get('immediate')?.text === prompt.value && drafts.get('immediate').attached[0]?.path === file.path);
   }
 
+  {
+    const opening = context.select(b.id);
+    await settle();
+    t.ok('前の会話の履歴を待っている', state.loadingSession === b.id && waiting.some(w => w.command === 'loadSession'));
+    await context.startNew({ lazy: true });
+    type('履歴を待たずに送る');
+    const sending = context.submit();
+    await reply('loadSession', { messages: [{ id: 'late', role: 'user', text: '前の会話' }], presents: [] });
+    await opening;
+    t.ok('前の会話の遅れた履歴を新規チャットに描かない', state.current === null && !state.messages.some(m => m.id === 'late'));
+    await reply('newSession', { sessionId: 'after-loading' });
+    await reply('watchSession', { empty: true });
+    await sending;
+    const sent = sends().filter(c => c.args.sessionId === 'after-loading');
+    t.ok('履歴待ちから新規チャットへ移っても一度で送れる', sent.length === 1 && sent[0].args.prompt === '履歴を待たずに送る');
+  }
+
   // ---------------------------------------------------------------- 起動で開く新しい会話の欄（lazy）: 開くだけでは会話を作らない
   await switchTo(a.id);
   calls.length = 0;

@@ -285,6 +285,12 @@ export function createMainConversationSelection(ports) {
     const sourceRow = changes ? null : sourceListed;
     const shownBackend = state.shownBackend ?? ports.activeBackendId();
     state.current = null;
+    // 前の履歴が届いても、表示先が変わった後は読み込み中の印を消す処理まで進まない。
+    if (lazy && state.loadingSession && state.loadingSession !== ports.freshSessionId) {
+      sessionLoads.cancel(state.displayLoad);
+      state.displayLoad = null;
+      state.loadingSession = null;
+    }
     ports.watchTaskRoot(null);
     // hostId: 脇の絞り込みから引き継ぐメインのホスト（web/new-item-defaults.mjs）。渡されたときだけ下書きの選択を置き換える
     if (hostId !== undefined && !retryRequest) ports.presetDraftHost?.(hostId);
