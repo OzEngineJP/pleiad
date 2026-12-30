@@ -2191,6 +2191,7 @@ export function createThread(host) {
     },
     /** ホストの一覧が確定・増減した: 手元 1 台だけかの判定が変わったときだけ、入力欄の省き方を描き直す */
     hostsChanged() {
+      retryLoad?.hostsChanged();
       if (S.threadId) paintHeld();
       if (!S.ready || !S.threadId) return;
       const { singleLocal } = placeHostJudgement(placeHosts());

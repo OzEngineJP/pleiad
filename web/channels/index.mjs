@@ -96,6 +96,10 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   const hostRows = () => channelHosts(host);
   const blocked = hostId => host.blockedHost?.(hostOrOwnOrNull(hostId));
   // 共有一覧を再取得している間は全ホストが候補から外れる。指定済みの宛先は一覧が確定してから判定する。
+  const pendingDesktop = id => {
+    const scope = host.workspace?.();
+    return scope && !scope.id && isOtherHost(id) && host.hostConnections?.hostConnection(id)?.kind === 'desktop';
+  };
   const unshared = hostId => Boolean(host.workspace?.()?.id) && blocked(hostId);
   const request = (hostId, op, args, extra, options) => {
     if (hostId == null || isOwnHost(hostId)) return invokeBase(op, args, { ...extra, hostId: hostId ?? localHostId() }, options);
@@ -104,12 +108,16 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     throw new Error(`No remote transport for host "${hostId}"`);
   };
   host.invokeOn = async (hostId, op, args = {}, extra = {}, options) => {
+    // スレッドは保存先の定義で代用できない。一覧が確定するまで本文を要求せず、既存の失敗表示から読み直す。
+    if (op === 'channels.read' && args.threadId && pendingDesktop(hostId)) {
+      throw Object.assign(new Error(t('app.noReply')), { hostId, workspacePending: true });
+    }
     const outside = unshared(hostId);
     const read = unavailable => storedRead(host.items, hostRows, hostId, op, args, unavailable);
     const stored = storedOperation(host.items, hostRows, hostId, op, args) ?? read(outside);
     if (stored) return stored;
     // 定義だけで開いたページからも、下書きなどを未共有の PC に送らない。
-    if (outside) throw new Error(t('session.menu.carryUnshared'));
+    if (outside) throw new Error(t(op === 'channels.get' ? 'channels:bot.hostUnavailable' : 'session.menu.carryUnshared'));
     if (!host.items || (op !== 'channels.get' && op !== 'bots.get')) return request(hostId, op, args, extra, options);
     // ホストが答えれば保存先を待たない。停止中の一覧にない定義は null、操作の口では CHANNEL_NOT_FOUND・BOT_NOT_FOUND。
     // 読めるホストとの通信失敗は隠さない。
@@ -434,6 +442,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   // 狭い画面で脇を閉じている間の入口（#openSidebar と同じ働き。メインの頭が Channels の見出しに替わっている間だけ見える）
   document.getElementById('chOpenSidebar')?.addEventListener('click', () => host.openSidebar(), { signal });
 
+  host.channelVisible = () => tabs.tab === 'channels' && !signal.aborted;
   const api = {
     carryItems(row) {
       if (!row.thread) return carryItems(host, row);
@@ -485,7 +494,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
           await host.storedArrival();
           if (revision !== displayRevision || signal.aborted) return false;
         }
-        if (view.threadId ? blocked(view.hostId) : unshared(view.hostId)) {
+        if (view.threadId ? blocked(view.hostId) && !pendingDesktop(view.hostId) : unshared(view.hostId)) {
           if (!sidebar.storedView(view)) {
             cannotOpen(view.threadId ? 'session.menu.carryUnshared' : 'channels:bot.hostUnavailable');
             return false;
