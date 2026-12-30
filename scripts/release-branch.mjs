@@ -78,7 +78,7 @@ export function restore(version) {
   if (git('status', '--porcelain') || head !== git('rev-parse', 'origin/main') || pendingRelease() !== version)
     throw new Error('未反映の版を、変更の無い origin/main の先頭で戻す');
   const notes = 'releases/' + version + '.json';
-  const marker = 'releases/unreleased/restore-' + version + '.json';
+  const marker = 'releases/unreleased/restore-' + version.replaceAll('.', '-') + '.json';
   if (fs.existsSync(notes) || fs.existsSync(marker)) throw new Error('原稿または断片が既にある');
   const current = versionAt(head);
   for (const [file, bump] of [['package.json', bumpPackageJson], ['package-lock.json', bumpPackageLock]]) {

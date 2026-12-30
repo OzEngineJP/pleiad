@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ROOT } from '../lib/server.mjs';
 import { releaseCommitParent, releaseBumpFiles } from '../../scripts/release-files.mjs';
+import { readFragments } from '../../scripts/release-notes-fragments.mjs';
 import { parseArgs, UsageError, bumpPackageJson, bumpPackageLock, checkNotes, notesTemplate, TEMPLATE_TITLE, TEMPLATE_ITEM, alphaCoreError, githubRepoOf } from '../../scripts/release-bump.mjs';
 import { FORMAT_RULE, FORMAT_MARKERS, readMarker, formatErrors, refPatternMatches, protectionErrors, loadRulesets, ALPHA_RELEASE_WARN, alphaReleaseCountWarning } from '../../scripts/release-alpha-guard.mjs';
 
@@ -482,6 +483,8 @@ export default async function (t) {
     t.ok('消費済みだけを消し、追加と編集を残す', restored.code === 0 && !fs.existsSync(fragment('used'))
       && fs.existsSync(fragment('later')) && fs.existsSync(fragment('edited'))
       && fs.readFileSync(path.join(work, 'package.json'), 'utf8') === PKG('0.4.0'), restored.out);
+    const { fragments, errors } = readFragments(work);
+    t.ok('反映で足した断片は、リリースノートの検査を通る', !errors.length && fragments.some(f => f.file.includes('/restore-')), errors.join('\n'));
     const after = commit('restore');
     const next = branch('plan', '-', after);
     t.ok('正式版タグが祖先でなくても β の番号が進む', next.stdout.startsWith('v0.4.1-beta.')

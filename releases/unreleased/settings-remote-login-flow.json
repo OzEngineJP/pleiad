@@ -1,8 +1,0 @@
-{
-  "title": "別の PC の Claude と Copilot に手元からログイン",
-  "section": "改善",
-  "items": [
-    "設定の見出しで別の PC を選んでいるときも、「接続先」の「エージェント」で Claude と GitHub Copilot のアカウントを追加してログインできます。Claude は手元のブラウザーで承認して出たコードを貼り、Copilot は画面に出るコードを手元のブラウザーで入力します。相手の PC の Pleiad が古い版のときは、ログインのボタンは出ません。",
-    "Codex・Antigravity・OpenCode・Grok のログインと「CLI のログイン」は、手元からは終えられないため、相手の PC の前で行います。"
-  ]
-}
