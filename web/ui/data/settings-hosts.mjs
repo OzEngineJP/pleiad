@@ -84,9 +84,9 @@ export function settingsHosts({ connection, dependencies, own, cloud, admit, cre
       return { scope, notifications, dispose: notifications.dispose };
     }
     if (page === 'general' || page === 'voice') {
-      const power = (op, args) => request('invoke', { hostId, op, args: { key: 'botEnabled', ...args } }).then(reply => reply.value);
+      const power = (op, args, options) => request('invoke', { hostId, op, args: { key: 'botEnabled', ...args } }, options).then(reply => reply.value);
       const device = createDeviceSettings({ transport, connection: bound, initialPrefs: target.initial.prefs ?? {},
-        botEnablement: page === 'general' ? { read: () => power('settings.get'), write: value => power('settings.set', { value }) } : undefined });
+        botEnablement: page === 'general' ? { read: options => power('settings.get', {}, options), write: value => power('settings.set', { value }) } : undefined });
       return { scope, device, memory: { power: device.general }, dispose: device.dispose };
     }
     const [backends, prefs] = await Promise.all([request('backends', { hostId }), request('prefs', { hostId })]);

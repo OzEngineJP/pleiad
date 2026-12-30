@@ -90,6 +90,8 @@
     "loading": "Loading…",
     "loadFailed": "Couldn't load: {{error}}",
     "retry": "Try again",
+    "approvalDeclined": "{{host}} declined this. For 1 hour after that, asking again does not show a request on the PC.",
+    "approvalExpired": "{{host}} did not answer in time.",
     "retryTurn": "Try again",
     "older": "Loading earlier posts…",
     "newer": "↓ New posts",

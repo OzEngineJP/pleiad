@@ -60,7 +60,7 @@ function fixtureServer({ app, relayWs, plus, hosts, challenges, web }) {
       if (url.pathname === '/session' && req.method === 'GET') {
         return json(200, {
           uid, accountId: uid, email: 'remote@example.test', csrf: 'csrf-test', appApi: { browser: 1 },
-          accountUrl: app + '/account', relayUrl: relayWs, cloudEnabled: true, pagesEnabled: false,
+          accountUrl: app + '/account', relayUrl: relayWs, cloudEnabled: Boolean(hosts.cloud), pagesEnabled: false,
           preferredTenant: tenant.id, tenants: [tenant], personalAccess: { mode: 'active' },
         });
       }
@@ -121,6 +121,7 @@ function fixtureServer({ app, relayWs, plus, hosts, challenges, web }) {
         });
         res.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/json', 'cache-control': 'no-store' });
         if (!upstream.body) return res.end();
+        res.flushHeaders();   // 変化の合図の線は、本文が来る前に開いたと伝える（画面はこれを待ってから保存先を読む）
         const stream = Readable.fromWeb(upstream.body);
         stream.on('error', () => res.destroy());
         stream.pipe(res);
@@ -167,7 +168,8 @@ function fixtureServer({ app, relayWs, plus, hosts, challenges, web }) {
   return server;
 }
 
-export async function startPlusBrowser(t, { locale = 'en' } = {}) {
+// cloudHost: false は、クラウドを持たないワークスペース（PC だけ。画面のファイルは PC から配る）
+export async function startPlusBrowser(t, { locale = 'en', cloudHost = true } = {}) {
   const scratch = await mkdtemp(path.join(os.tmpdir(), 'pleiad-plus-host-transport-'));
   const stops = [];
   t.after(async () => {
@@ -220,7 +222,7 @@ export async function startPlusBrowser(t, { locale = 'en' } = {}) {
   plus.state.accounts[uid] = { uid, status: 'plus', plan: { id: 'plus' }, limits: { hosts: 4, devicesPerHost: 16 }, sync: { enabled: false } };
   // The personal cloud host opens the owner's Plus place. The row endpoints tell it that the tenant is personal.
   const cloudHostId = randomUUID();
-  plus.state.cloudHosts[tenant.id] = { uid, cloudHostId, generation: 1 };
+  if (cloudHost) plus.state.cloudHosts[tenant.id] = { uid, cloudHostId, generation: 1 };
   for (const name of ['check', 'put', 'remove']) {
     plus.route('POST', `/v1/rows/${name}`, (req, res) => {
       req.resume();
@@ -281,10 +283,10 @@ export async function startPlusBrowser(t, { locale = 'en' } = {}) {
     return { ...row, client, web: { origin: `http://127.0.0.1:${host.port}`, token: host.token } };
   }
 
-  const [cloud, pc] = await Promise.all([startHost('Cloud Host', 'cloud'), startHost('Fixture PC', 'pc')]);
+  const [cloud, pc] = await Promise.all([cloudHost ? startHost('Cloud Host', 'cloud') : null, startHost('Fixture PC', 'pc')]);
   hostRows.cloud = cloud;
   hostRows.pc = pc;
-  webUpstream.current = cloud.web;
+  webUpstream.current = (cloud ?? pc).web;
   const work = path.join(scratch, 'work');
   await mkdir(work);
   const { sessionId } = await pc.client.cmd('newSession', { backend: 'fake', cwd: work });

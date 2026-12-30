@@ -124,6 +124,11 @@ const agentAllowed = d => Boolean(d) && d.platform === 'desktop';
 
 /** デスクトップ版の端末以外（スマホ）。通知を受ける相手。 */
 const isMobile = d => d.platform !== 'desktop' && d.platform !== 'browser';
+/**
+ * 設定 › 通知の「スマホ」に並べる端末（publicDevice の形）。スマホのアプリ（android・ios）と、通知の登録を済ませた端末。
+ * PC とブラウザー版の端末は通知の鍵を登録しないので、通知を受け取れない
+ */
+export const isNotifyPhone = d => isMobile(d) && (d.platform === 'android' || d.platform === 'ios' || d.notify?.registered === true);
 const NOTIFY_PERSIST_MS = 60_000;
 
 /** 拒否した鍵が同じ PC へもう一度申し込めるまで（Plus からの申し込み）。 */

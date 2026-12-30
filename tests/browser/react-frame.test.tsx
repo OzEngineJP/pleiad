@@ -470,8 +470,8 @@ test('the browser fallback splits account and workspace, keeping usage and stora
     plusSections,
     workspaces: ws('personal'),
   });
-  // 個人のワークスペースでは、まとまりの見出しは「個人」
-  expect(workspaceHeading()).toBe('settings.remote.workspaces.personal');
+  // 個人のワークスペースでも、まとまりの見出しは組織と同じく名前
+  expect(workspaceHeading()).toBe("Sato's workspace");
   expect([...wsPage.querySelectorAll<HTMLElement>('[data-workspace-group]')].map(el => el.dataset.workspaceGroup))
     .toEqual(['overview', 'hosts', 'usage', 'storage']);
   expect(wsPage.querySelector('#plusWorkspaceMembers')).toBeNull();
