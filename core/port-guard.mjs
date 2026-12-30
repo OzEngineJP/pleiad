@@ -8,10 +8,13 @@ import { LOCK_FILE } from './data-lock.mjs';
 
 const KIND = 'port-guard';
 const CHILD = fileURLToPath(new URL('./port-guard-child.mjs', import.meta.url));
+// 負荷が高いときの子の起動と、ポートを取り直す時間を見込む。main の終了待ち（30 秒）に後始末の時間を残す。
+const PREPARE_MS = 10_000;
+const HOLD_MS = 5_000;
 const log = step => console.warn('[update] port guard failed:', step);
 const write = (holder, id, message) => holder.write(id, JSON.stringify(message) + '\n');
 
-function exchange(holder, id, message, expected, timeoutMs = 3000) {
+function exchange(holder, id, message, expected, timeoutMs) {
   return new Promise(resolve => {
     const finish = result => {
       clearTimeout(timer);
@@ -28,7 +31,7 @@ function exchange(holder, id, message, expected, timeoutMs = 3000) {
       holder.ack(id, frame.seq);
       if (reply?.type === expected) finish(reply);
     };
-    const timer = setTimeout(finish, timeoutMs);
+    const timer = timeoutMs == null ? null : setTimeout(finish, timeoutMs);
     holder.on('out', output);
     holder.on('exit', exit);
     holder.on('disconnect', finish);
@@ -49,11 +52,11 @@ export async function prepareGuard({ dataDir, root, key, port, paths, requestId 
   }
   const cancel = () => write(holder, id, { type: 'cancel' });
   const ready = await exchange(holder, id, { type: 'prepare', root, key, port, paths,
-    oldPid: process.pid, lockFile: path.join(dataDir, LOCK_FILE) }, 'ready');
+    oldPid: process.pid, lockFile: path.join(dataDir, LOCK_FILE) }, 'ready', PREPARE_MS);
   if (!ready) { cancel(); log('prepare'); return null; }
   return {
     async hold() {
-      const reply = await exchange(holder, id, { type: 'hold' }, 'holding');
+      const reply = await exchange(holder, id, { type: 'hold' }, 'holding', HOLD_MS);
       if (!reply) { cancel(); log('listen'); }
       return reply?.at;
     },
@@ -67,23 +70,31 @@ export async function takeGuard({ dataDir, root, port, server, listening }) {
   const child = holder.welcome.children.find(c => c.alive && c.label?.kind === KIND && c.label.port === port);
   if (!child) return;
   const { id } = child;
+  const cleanup = () => {
+    holder.off('exit', exit);
+    holder.off('disconnect', cleanup);
+  };
   const exit = frame => {
     if (frame.id !== id) return;
-    holder.off('exit', exit);
+    cleanup();
     holder.release(id);
   };
   holder.on('exit', exit);
+  holder.on('disconnect', cleanup);
   try { await holder.attach(id); }
-  catch (error) { holder.off('exit', exit); throw error; }
+  catch (error) { cleanup(); throw error; }
   write(holder, id, { type: 'release' });
   await listening;
+  // 待ち受けを待っていた間に番が終わっていれば、もう exit は届かない。
+  if (!holder.connected || !holder.liveChildren.has(id)) return;
   if (server.address()?.port !== port) { write(holder, id, { type: 'cancel' }); return; }
   const confirm = socket => {
     if (socket.remoteAddress === '127.0.0.1') write(holder, id, { type: 'accepted', port: socket.remotePort });
   };
   server.on('connection', confirm);
   try {
-    const reply = await exchange(holder, id, { type: 'listening' }, 'sent', 15_000);
+    // 重い起動処理の後は connection より先にタイマーが動き得る。期限は別プロセスの番だけが持つ。
+    const reply = await exchange(holder, id, { type: 'listening' }, 'sent');
     if (!reply) { log('forward'); return; }
     holder.label(id, { kind: 'draining' });
     const { held, forwarded, gone } = reply;
