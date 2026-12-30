@@ -29,6 +29,8 @@ export type NotificationListProps = {
   t: Translate;
   relTime: (at: number) => string;
   titleOf: (id: string) => string;
+  /** ほかのホストの行の場所に出す、そのホストの名前（分からなければ null） */
+  hostName?: (hostId: string) => string | null;
 };
 
 /** 語に一致した所を <mark> で囲む（大文字小文字を区別しない。どの語にも一致しなければそのまま） */
@@ -78,7 +80,7 @@ function SkeletonGroup({ rows }: { rows: readonly (readonly [number, number])[] 
   </>;
 }
 
-export function NotificationList({ store, actions, t, relTime, titleOf }: NotificationListProps) {
+export function NotificationList({ store, actions, t, relTime, titleOf, hostName }: NotificationListProps) {
   const state = useStore(store, value => value.notificationInbox);
   const attentionUnread = useStore(store, value => value.frame.attentionUnread === true);
   const list = useRef<HTMLDivElement>(null);
@@ -160,7 +162,7 @@ export function NotificationList({ store, actions, t, relTime, titleOf }: Notifi
         <div className="dhead">{group.label}</div>
         <div className="rows" role="group" aria-label={group.label}>
           {group.rows.map(notice => {
-            const description = describeNotification(notice, t, titleOf);
+            const description = describeNotification(notice, t, titleOf, hostName);
             const time = relTime(notice.at);
             const meta = [description.outcome, time].filter(Boolean).join(' · ');
             const label = [notice.unread ? t('inbox.unreadMark') : '', description.line, description.place, time, description.outcome].filter(Boolean).join(' · ');

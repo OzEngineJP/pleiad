@@ -1,4 +1,4 @@
-import { remoteBridge } from './shell-bridge.mjs';
+import { desktopBridge, remoteBridge } from './shell-bridge.mjs';
 import { notify } from "./file-actions.mjs";
 import { clock } from "./tool-bundle.mjs";
 import { resolvedModel } from "./composer-controls.mjs";
@@ -618,7 +618,7 @@ export function createClientWorkSupport(dependencies) {
       elapsed: item.hostOffline ? (item.hostUntil ? t('dialog.work.hostOfflineUntil', { time: dependencies.clockOf(item.hostUntil) }) : t('dialog.work.hostOfflineThread')) : elapsedText(item),
       backLabel: t('dialog.work.backToList'),
       back: () => { bg.narrowDetail = false; renderBackground(); },
-      entries: workDetailEntries, remote: canOpenHost ? { label: t('dialog.work.openOnHost'), open: () => dependencies.openOnHost(item) } : null, stop,
+      entries: workDetailEntries, remote: canOpenHost ? { label: desktopBridge(window) ? t('timeline.delegate.openChild') : t('dialog.work.openOnHost'), open: () => dependencies.openOnHost(item) } : null, stop,
     });
   }
 
@@ -752,11 +752,16 @@ export function createClientWorkSupport(dependencies) {
       answer: (item) => {
         if (dependencies.answerTodoWait?.(item.id)) return;
         const sid = item.origin?.sessionId;
-        if (sid && sid !== dependencies.state.current && dependencies.state.sessions?.some(s => s.id === sid)) dependencies.select(sid);
+        // 項目を作った会話は、開いている会話と同じホストのもの
+        const host = dependencies.conversationRows.hostOf(dependencies.state.current);
+        if (sid && sid !== dependencies.state.current && dependencies.conversationRows.find(sid, host)) dependencies.select(sid, host ? { hostId: host } : undefined);
         dependencies.$('prompt').focus({ preventScroll: true });
       },
       openSession: sessionId => dependencies.select(sessionId),
-      sessionTitle: (sessionId) => originTitle(dependencies.state, sessionId),
+      sessionTitle: (sessionId) => {
+        const host = dependencies.conversationRows.hostOf(dependencies.state.current);
+        return originTitle(host ? { sessions: [dependencies.conversationRows.find(sessionId, host)].filter(Boolean) } : dependencies.state, sessionId);
+      },
       openLink: (link) => (link.kind === 'url' ? openExternalLink(link.url) : dependencies.filePreview.open({ path: link.path, line: null }, null)),
       linkMenu: (x, y, link, missing) => dependencies.filePreview.menu(x, y, { path: link.path, kind: link.kind === 'dir' ? 'directory' : 'file', sessionId: dependencies.state.current, missing }),
       onChange: () => dependencies.paintMoreEntry(),

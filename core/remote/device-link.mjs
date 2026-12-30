@@ -331,6 +331,14 @@ export class DeviceLink extends EventEmitter {
     return null;
   }
 
+  /** 券が取れなかったとき。理由をログに残して張り直しを予定する。本文（e.message）は記録しない。状態・HTTP の status・code だけ */
+  #retryAfterTicket(e) {
+    const state = ticketFailureState(e);
+    const code = typeof e?.code === 'string' && /^[\w.-]{1,40}$/.test(e.code) ? e.code : '-';
+    this.log(`remote device: ticket failed state=${state} status=${Number.isInteger(e?.status) ? e.status : '-'} code=${code}`);
+    this.#scheduleRetry(state, { reason: 'ticket', diagnostic: 'ticket-failed' });
+  }
+
   async #connect() {
     const gen = ++this.generation;
     const live = () => gen === this.generation && this.running;
@@ -343,7 +351,7 @@ export class DeviceLink extends EventEmitter {
     if (creds.workspaceTicket) {
       try { workspace = await creds.workspaceTicket(this.keyPair); }
       catch (error) {
-        if (live()) this.#scheduleRetry(ticketFailureState(error), { reason: 'ticket', diagnostic: 'ticket-failed' });
+        if (live()) this.#retryAfterTicket(error);
         return;
       }
       if (!live()) return;
@@ -353,11 +361,7 @@ export class DeviceLink extends EventEmitter {
       try { ticket = await this.getTicket({ hostId: creds.hostId, keyPair: this.keyPair }); }
       catch (e) {
         if (!live()) return;
-        // 本文（e.message）は記録しない。状態・HTTP の status・code だけ
-        const state = ticketFailureState(e);
-        const code = typeof e?.code === 'string' && /^[\w.-]{1,40}$/.test(e.code) ? e.code : '-';
-        this.log(`remote device: ticket failed state=${state} status=${Number.isInteger(e?.status) ? e.status : '-'} code=${code}`);
-        return this.#scheduleRetry(state, { reason: 'ticket', diagnostic: 'ticket-failed' });
+        return this.#retryAfterTicket(e);
       }
       if (!live()) return;
       if (ticket) headers['x-pleiad-ticket'] = ticket;

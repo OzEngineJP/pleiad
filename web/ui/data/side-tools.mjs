@@ -43,7 +43,8 @@ export function createSideToolOperations({ request, deviceOperating }) {
   return {
     browser, files,
     git: (command, args) => request(command, args, { timeoutMs: 30_000 }),
-    visualizationToken: async (origins) => (await request('vizOnce', { origins }))?.token ?? null,
+    // hostId: ほかのホストの記録の印は、束を配るそのホストに作らせる
+    visualizationToken: async (origins, hostId = null) => (await request('vizOnce', { origins, ...(hostId ? { hostId } : {}) }))?.token ?? null,
     context: {
       load: call('sessionContext'),
       backends: call('backends'),
@@ -65,6 +66,8 @@ export function createSideToolOperations({ request, deviceOperating }) {
     // （worktree の id は短いので、別のホストに同じ id があっても手元を消さない。サーバーは知らない sessionId を捨てる）。
     // 下書きの分けは、会話が無いので下書きのホスト（hostId）を宛先にする
     worktrees: {
+      ask: (hostId, sessionId, messageId, prompt) => request('sendMessage', { hostId, sessionId, messageId, prompt }),
+      unask: (hostId, sessionId, messageId) => request('messageAction', { hostId, sessionId, messageId, action: 'cancel' }),
       split: ({ sessionId, cwd, hostId }) => request('worktreeSplit', {
         ...(sessionId ? { sessionId } : {}), cwd, ...(!sessionId && hostId ? { hostId } : {}),
       }),
@@ -78,10 +81,15 @@ export function createSideToolOperations({ request, deviceOperating }) {
 
 /** Dispatch requests after the browser layer has verified their source and origin. */
 export function createPageRequestHandler({
-  operations, currentSession, currentRevision = () => 0, knownSession, fileMenu, openVisualization, useFile, useText, jump, worktrees, mermaid,
+  operations, currentSession, currentRevision = () => 0, hostOfSession = () => null, fileMenu, openVisualization, useFile, useText, jump, worktrees, mermaid,
 }) {
-  return async (request, { sessionId, menu, menuError } = {}) => {
+  const sent = new Map();
+  const hostOf = id => { try { return hostOfSession(id) ?? null; } catch { return null; } };
+  /** hostId: 窓で開いた別ホストのページの頼みに main が付ける、そのページのホスト（desktop/preview-windows.cjs） */
+  return async (request, { sessionId, hostId = null, menu, menuError } = {}) => {
     if (!request || typeof sessionId !== 'string' || !sessionId) return false;
+    // 会話の印だけで手元の会話として扱わない。ページのホストと、この画面が知っている会話のホストが違えば断る
+    if (hostId && hostOf(sessionId) !== hostId) throw new Error('unavailable');
     const revision = currentRevision();
     const here = () => currentSession() === sessionId && currentRevision() === revision;
     const path = typeof request.path === 'string' && request.path ? request.path : null;
@@ -121,8 +129,23 @@ export function createPageRequestHandler({
         const { action, id, kept, row, ask, ref } = request;
         // 残す・退避・捨てるは、頼んだページの会話のホストへ（ほかのホストの会話の頼みで手元の同じ id を触らない）
         if (action === 'keep' && typeof id === 'string') { await worktrees.keep(id, kept === true, sessionId); return true; }
-        if (action === 'ask' && row && knownSession(row.mergeSessionId)) return worktrees.ask(row);
-        if (action === 'unask' && knownSession(ask?.sessionId) && typeof ask.messageId === 'string') return worktrees.unask(ask);
+        if (action === 'ask' && typeof row?.id === 'string') {
+          // ページから届く依頼先や依頼文の材料は使わず、ページの会話で読んだ一覧から選ぶ。
+          const hostId = hostOf(sessionId);
+          if (!hostId) return false;
+          const result = await operations.git('gitWorktrees', { sessionId, hostId });
+          const source = result?.worktrees?.rows?.find(w => w.leftover?.id === row.id)?.leftover;
+          if (!source?.mergeSessionId) return false;
+          const receipt = await worktrees.ask(source, hostId);
+          if (receipt) sent.set(receipt.messageId, { sessionId, receipt });
+          return receipt;
+        }
+        if (action === 'unask' && ask?.messageId) {
+          const saved = sent.get(ask.messageId);
+          if (saved?.sessionId !== sessionId) return false;
+          sent.delete(ask.messageId);
+          return worktrees.unask(saved.receipt);
+        }
         if (action === 'archive' && typeof row?.id === 'string') return worktrees.archive(row, sessionId);
         if (action === 'discard' && typeof row?.id === 'string') return worktrees.discard(row, sessionId);
         if (action === 'restore' && row && (ref == null || typeof ref === 'string')) return worktrees.restore(row, ref, sessionId);

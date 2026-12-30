@@ -49,6 +49,7 @@ export function wireRuntime() {
   }));
   // 静的な HTML の文言（data-i18n*）を今の言語で埋める。以降の処理が書き換える文言より先に済ませる
   app.work = createClientWorkSupport({
+    get conversationRows() { return app.conversationRows; },
     get $() { return app.$; },
     activityForHost: id => app.currentActivity(id),
     get TASK_LIVE() { return app.TASK_LIVE; },

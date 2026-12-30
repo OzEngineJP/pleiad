@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { parseTable } from '../../file-preview-content.mjs';
 import { t } from '../../i18n.mjs';
 import { MERMAID_SOURCE_MAX } from '../../page-frame.mjs';
-import { RAW_LIMIT, date, pageUrl, previewComments, previewCommentScope, previewWindow, request, requestResult, sendWindowAction, size, text, watchComments, watchWindow } from '../../pages/bridge.mjs';
+import { RAW_LIMIT, date, hosted, pageUrl, previewComments, previewCommentScope, previewWindow, request, requestResult, sendWindowAction, size, text, watchComments, watchWindow } from '../../pages/bridge.mjs';
 import { markdownForFile, readMarkdownAsset } from '../../pages/markdown.mjs';
 import { readPdf } from '../../pages/media.mjs';
 import { Button } from '../components/Button';
@@ -17,9 +17,9 @@ import type { PageFile } from './model';
 
 /** Mermaid の図をホストに頼んで待つ長さ（ホストの描画の上限 15 秒より少し長く。届かない読み手ではソースへ戻す） */
 const MERMAID_WAIT = 20_000;
-/** 本体の右パネル（同じ origin の iframe）に図にしてもらう。Chrome のタブでは頼めないので、すぐ unavailable（ソースへ戻す） */
+/** 本体の右パネル・別窓（iframe と別ホストの view）に図にしてもらう。Chrome のタブでは頼めないので、すぐ unavailable（ソースへ戻す） */
 function hostMermaid(source: string): Promise<MermaidResult> {
-  if (parent === window || source.length > MERMAID_SOURCE_MAX) return Promise.resolve({ reason:'unavailable' });
+  if (!hosted() || source.length > MERMAID_SOURCE_MAX) return Promise.resolve({ reason:'unavailable' });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<MermaidResult>(resolve => { timer = setTimeout(() => resolve({ reason:'unavailable' }), MERMAID_WAIT); });
   const asked = (requestResult('mermaid', { source }) as Promise<MermaidResult>).catch((): MermaidResult => ({ reason:'unavailable' }));
@@ -116,7 +116,7 @@ function FilePreview({ file, attachment, source, onSource, onPart, finish }: {
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [frame]);
-  return <Preview file={preview} where={frame ? 'modal' : 'panel'} win={win} handle={handle} scope={scope} comments={comments} host={host}
+  return <Preview file={preview} where={frame ? 'modal' : 'panel'} page win={win} handle={handle} scope={scope} comments={comments} host={host}
     onPart={onPart}
     view={source ? 'source' : split ? 'split' : 'render'}
     onView={view => { setSplit(view === 'split'); onSource(view === 'source'); }}

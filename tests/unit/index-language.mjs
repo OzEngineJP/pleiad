@@ -1,8 +1,8 @@
 // 起動時・接続時の画面の言語（web/index.html のインライン script・web/i18n.mjs・web/ui/data/frame-presentation.mjs）。
-//   - Plus のブラウザー版・リモートの窓（デスクトップ／モバイル／PC の窓）:
+//   - Plus のブラウザー版:
 //       明示的に保存された写し（pleiad-lang-source === 'explicit'）があればそれ。
 //       自動で書いた値（source === 'auto'）や source の無い旧版の写し（クラウドの auto で en が書かれた状態を含む）は使わず、
-//       見る側の言語（Plus は ?lang → navigator.language、リモートの窓は navigator.language）で始める。
+//       見る側の言語（Plus は ?lang → navigator.language、スマホのアプリは navigator.language）で始める。
 //       ホストの ready.locale が auto（explicit === false）なら、ホストが en を返しても見る側の言語のままにし、古い写しを消す。
 //       ホストで明示的に選ばれていれば（explicit === true）、その言語に合わせて explicit で保存し読み直す。
 //       古いホスト（explicit を送らない版）につないだときは、今までどおりホストの言語に合わせる。
@@ -123,10 +123,10 @@ export default async function (t) {
   t.ok('Plus のブラウザー版: 写しが壊れている・保存が禁止されているときも、ブラウザーの言語で決める',
     await startLang({ saved: 'zz', source: 'explicit', plus: true, language: 'en-US' }) === 'en'
     && await startLang({ plus: true, language: 'en-US', storage: false }) === 'en');
-  t.ok('リモートの窓（デスクトップ・モバイル・PC の窓 iframe）も同じ: 明示の写しが無ければ見る側の言語、明示の写しがあればそれ',
-    await startLang({ remote: 'desktop', language: 'ja-JP', saved: 'en' }) === 'ja'
-    && await startLang({ remote: 'desktop', language: 'en-US' }) === 'en'
-    && await startLang({ remote: 'desktop', language: 'ja-JP', saved: 'en', source: 'explicit' }) === 'en'
+  t.ok('スマホのアプリと埋め込みも同じ: 明示の写しが無ければ見る側の言語、明示の写しがあればそれ',
+    await startLang({ remote: 'mobile', language: 'ja-JP', saved: 'en' }) === 'ja'
+    && await startLang({ remote: 'mobile', language: 'en-US' }) === 'en'
+    && await startLang({ remote: 'mobile', language: 'ja-JP', saved: 'en', source: 'explicit' }) === 'en'
     && await startLang({ remote: 'mobile', language: 'ja-JP', saved: 'en', source: 'auto' }) === 'ja'
     && await startLang({ embedded: true, language: 'ja-JP', saved: 'en' }) === 'ja'
     && await startLang({ embedded: true, language: 'en-US', saved: 'ja', source: 'explicit' }) === 'ja');

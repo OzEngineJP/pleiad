@@ -1,16 +1,14 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { createDeviceSettings } from '../../data/device-settings.mjs';
-import { keySelect, registerForm, statusLine, manageLink, keepFocus } from '../../../api-key-ui.mjs';
-import { keyRadioRow, plusKeyRow, plusRowVisible } from '../../../plus-key-row.mjs';
-import { el } from '../../../dom.mjs';
-import { openExternalLink } from '../../../link-open.mjs';
+import { AiChoiceRow } from '../../patterns/AiChoiceRow';
+import { useSettingChanges } from '../../patterns/SettingSave';
 import type { Translate } from '../types';
 
 type Source = ReturnType<typeof createDeviceSettings>['computer'];
 type Keys = Awaited<ReturnType<Source['listKeys']>>;
-const preserveFocus = keepFocus as unknown as (root: HTMLElement, wanted: string) => () => void;
 
 export function useDeviceSettingsPage<T>(source: Pick<Source, 'onChange'>, load: () => Promise<T>, enabled = true) {
+  const { revision: settingsRevision } = useSettingChanges();
   const revision = useRef(0);
   // 開いている間の区切り。閉じた・source が替わった後に届いた結果は出さない
   const epoch = useRef(0);
@@ -34,123 +32,58 @@ export function useDeviceSettingsPage<T>(source: Pick<Source, 'onChange'>, load:
     void refresh();
     const unsubscribe = source.onChange(() => { void refresh(); });
     return () => { epoch.current++; revision.current++; unsubscribe(); };
-  }, [source, enabled, refresh]);
+  }, [source, enabled, refresh, settingsRevision]);
   return { value, refresh };
 }
 
-export function OpenRouterSettings({ source, t, keys, refresh, call = false }: {
+type AiRowProps = {
   source: Pick<Source, 'choose' | 'register' | 'loginPlus' | 'openKeys'>;
-  call?: boolean;
   t: Translate;
   keys: Keys | null;
   refresh: () => Promise<void>;
-}) {
-  const use = call ? 'call:reply' : 'computer:decider';
-  const root = useRef<HTMLDivElement>(null);
-  const focus = useRef<string | null>(null);
-  const busy = useRef(false);
+};
+
+/** 「使う AI」の行の値・保存・保存の知らせ */
+function useAiRow({ source, t, keys, refresh }: AiRowProps, use: 'call:reply' | 'computer:decider') {
+  const call = use === 'call:reply';
   const [message, setMessage] = useState('');
-  const [registering, setRegistering] = useState(false);
-  const selection = keys?.uses?.[use];
-  const viaPlus = selection === 'plus';
-  const plus = keys?.plus;
-  const deferred = keys?.migration?.state === 'deferred';
-  const title = call ? t('apiKeys.call.title') : t('apiKeys.computer.title');
-  const selectLabel = call ? title : t('apiKeys.computer.selectLabel');
-  const pickerFocus = 'sel:decider';
-  const registerFocus = 'regin:decider';
+  async function change(run: () => Promise<unknown>, done: string) {
+    try { await run(); setMessage(done); return true; }
+    catch (error) {
+      setMessage(t('settings.computer.saveFailed', { error: String((error as Error).message) }));
+      return false;
+    } finally { await refresh(); }
+  }
+  const choose = (id: string | null) => change(() => source.choose(use, id), call ? t('voice.settings.saved')
+    : id === 'plus' ? t('apiKeys.computer.plusChosen') : id ? t('apiKeys.computer.chosen') : t('apiKeys.computer.unchosen'));
+  const register = (key: string) => change(() => source.register(use, key), call ? t('voice.settings.saved') : t('apiKeys.computer.registered'));
+  const row = {
+    keys: keys && keys.keys.filter((key: Keys['keys'][number]) => key.provider === 'openrouter'),
+    value: keys?.uses?.[use] ?? null, plus: keys?.plus, storage: keys?.storage,
+    deferred: keys?.migration?.state === 'deferred' ? {} : null,
+    onChoose: choose, onRegister: register, onLogin: () => { void source.loginPlus().catch(() => {}); }, openKeys: source.openKeys,
+  };
+  return { row, message };
+}
 
-  // The key picker, provider rows and registration form are shared with the other settings pages.
-  useLayoutEffect(() => {
-    const box = root.current;
-    if (!box) return;
-    const entries = (keys?.keys ?? []).filter((key: Keys['keys'][number]) => key.provider === 'openrouter');
-    const selected = entries.find((key: Keys['keys'][number]) => key.id === selection);
-    const group = document.createElement('div');
-    group.className = 'rm-opts';
-    group.setAttribute('role', 'radiogroup');
-    group.setAttribute('aria-label', selectLabel);
-
-    async function change(run: () => Promise<unknown>, done: string, focusTarget = pickerFocus) {
-      if (busy.current) return;
-      busy.current = true;
-      focus.current = focusTarget;
-      try { await run(); setMessage(done); }
-      catch (error) {
-        const args = { error: String((error as Error).message) };
-        setMessage(t('settings.computer.saveFailed', args));
-      }
-      finally { await refresh(); busy.current = false; }
-    }
-    const choose = (id: string | null) => {
-      const done = call ? t('voice.settings.saved') : id === 'plus' ? t('apiKeys.computer.plusChosen') : id ? t('apiKeys.computer.chosen') : t('apiKeys.computer.unchosen');
-      return change(() => source.choose(use, id), done, id === 'plus' ? 'plus' : id === null ? 'row:none' : pickerFocus);
-    };
-    if (plus && plusRowVisible(plus)) {
-      const { row, selectable } = plusKeyRow({ info: plus, checked: viaPlus, onChoose: () => void choose('plus'),
-        onLogin: () => { void source.loginPlus().catch(() => {}); } });
-      group.append(row);
-      if (!call && viaPlus && (plus.limitReached || !selectable)) {
-        const text = plus.limitReached && selectable ? t('apiKeys.computer.plusLimit') : t('apiKeys.computer.plusUnusable');
-        const warning = el('p', 'rm-err', text);
-        warning.setAttribute('role', 'alert');
-        group.append(warning);
-        if (plus.profileUrl && plus.signedIn) {
-          const actions = el('div', 'rm-acts');
-          const manage = el('button', 'btn btn-quiet', t('settings.plus.manage')) as HTMLButtonElement;
-          manage.type = 'button';
-          manage.onclick = () => openExternalLink(plus.profileUrl);
-          actions.append(manage);
-          group.append(actions);
-        }
-      }
-    }
-    const sub = document.createElement('span');
-    if (selected) {
-      sub.append(statusLine(selected), ' · ', manageLink(source.openKeys));
-    } else if (!selected) sub.append(t('apiKeys.delegation.selectKey'));
-    const pickerOptions = {
-      keys: entries, current: selected?.id ?? null, label: selectLabel, focusKey: pickerFocus,
-      provider: 'openrouter', noNone: true, choose,
-      noneLabel: t('apiKeys.delegation.selectKey'),
-      register: () => { focus.current = registerFocus; setRegistering(true); },
-    };
-    const picker = keys && !deferred ? keySelect(pickerOptions) : null;
-    picker?.element.addEventListener('click', (event: Event) => event.stopPropagation());
-    picker?.element.addEventListener('keydown', (event: Event) => event.stopPropagation());
-    group.append(keyRadioRow({
-      name: 'OpenRouter', checked: Boolean(selected) && !deferred,
-      disabled: !picker, sub: deferred ? t('apiKeys.deferredShort') : sub,
-      end: picker?.element, onChoose: picker?.open, focusKey: 'row:decider',
-    }));
-    if (!call) group.append(keyRadioRow({ name: t('apiKeys.computer.none'), sub: t('apiKeys.computer.noneSub'),
-      checked: !viaPlus && !selected, disabled: !keys, onChoose: () => void choose(null), focusKey: 'row:none' }));
-    box.append(group);
-    const form = registering && keys && !deferred ? registerForm({
-      provider: 'openrouter', label: title, storage: keys.storage, openPage: source.openKeys, focusKey: registerFocus,
-      onSubmit: (key: string) => void change(async () => {
-        await source.register(use, key);
-        focus.current = pickerFocus;
-        setRegistering(false);
-      }, call ? t('voice.settings.saved') : t('apiKeys.computer.registered')),
-      onCancel: () => { focus.current = pickerFocus; setRegistering(false); },
-    }) : null;
-    if (form) box.append(form);
-    if (focus.current) {
-      preserveFocus(box, focus.current)();
-      focus.current = null;
-    }
-    return () => {
-      if (box.contains(document.activeElement)) focus.current ??= (document.activeElement as HTMLElement).dataset.fk ?? pickerFocus;
-      if (picker?.button.getAttribute('aria-expanded') === 'true') picker.button.click();
-      group.remove();
-      form?.remove();
-    };
-  }, [call, source, keys, t, registering, selection, viaPlus, plus, deferred, use, title, selectLabel, pickerFocus, registerFocus, refresh]);
-
-  return <section className="nf-section"><h4>{title}</h4>
-    <div className="nf-card" ref={root} />
-    <p className="mp-note">{call ? t('apiKeys.call.note') : t('apiKeys.computer.note')}</p>
+/** 音声（通話の返事・音声入力）の「使う AI」の行 */
+export function CallAiSettings(props: AiRowProps) {
+  const { t } = props;
+  const { row, message } = useAiRow(props, 'call:reply');
+  return <>
+    <AiChoiceRow item="voice" label={t('apiKeys.choice.label')} what={t('apiKeys.choice.what.call')} {...row} />
     <p className="rm-state" role="status">{message}</p>
-  </section>;
+  </>;
+}
+
+/** コンピューター（画面の待ち方）の「使う AI」の行 */
+export function ScreenAiSettings(props: AiRowProps) {
+  const { t } = props;
+  const { row, message } = useAiRow(props, 'computer:decider');
+  return <>
+    <AiChoiceRow item="computerUse" label={t('apiKeys.computer.title')} help={t('apiKeys.computer.help')}
+      what={t('apiKeys.choice.what.screen')} to={t('apiKeys.choice.toPerplexity')} none={{ note: t('apiKeys.computer.noneSub') }}
+      whenUnusable={t('apiKeys.computer.noneSub')} {...row} />
+    <p className="rm-state" role="status">{message}</p>
+  </>;
 }

@@ -92,12 +92,14 @@ export function placeLine(cwd, places) {
 // i18n-dynamic: sessionContext.added.reason.
 // i18n-dynamic: sessionContext.amount.part.
 // i18n-dynamic: sessionContext.findings.scope.
-export function setupSessionContext({ operations, preview, session, info, refreshInfo, openSettings, labelOf, mountChanges, mountAmount, mountPlace, mountInstructions, isRunning = () => false, budget = () => DEFAULT_BUDGET, askReview = null, openAccount = null, remoteHost = () => null, openRemote = null, signal = undefined }) {
+export function setupSessionContext({ operations, preview, session, info, refreshInfo, openSettings, labelOf, mountChanges, mountAmount, mountPlace, mountInstructions, isRunning = () => false, budget = () => DEFAULT_BUDGET, askReview = null, openAccount = null, remoteHost = () => null, host = () => null, signal = undefined }) {
   // ほかの PC の会話なら、その PC の名前（手元の会話は null）。この面の設定の保存・フックの編集・MCP のログイン・アカウントの入り直しは
   // 手元の PC のものを書き換えるので閉じ、その PC の画面で開くよう案内する。設定の窓も手元の PC の設定なので、向こうのフォルダーで開かず
   // 設定 › リモート（その PC の「開く」）へ向ける
   const remote = () => remoteHost?.() || null;
-  const openSettingsHere = target => (remote() && openRemote ? openRemote() : openSettings(target));
+  // 会話の id で聞かない補助の読み取り（指示・作業場所の設定・エージェント側の MCP など）は、開いている会話のホストへ聞く。覚えの鍵にも入れる
+  const hostNow = () => host() ?? null;
+  const backendsKey = () => `${hostNow()}|backends`;
   const logins = new Map();     // MCP 名 -> ログインの進み具合（ブラウザで続けてください… / ログインしました）
   const agentCache = new Map(); // cwd -> agentMcp の結果
   const backendCache = new Map(); // backends の能力。会話の担当の選択に使う
@@ -134,7 +136,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
   const backendLabel = () => labelOf(session()?.backend) || t('sessionContext.agent');
   const cwdOf = data => data?.report?.cwd ?? session()?.cwd ?? null;
   /** 設定のプラグインのその画面を、この会話のフォルダーの範囲で開く（MCP・コネクターは MCP の画面、指示は指示の画面） */
-  const openPage = (page, data) => openSettingsHere({ page, folder: cwdOf(data) });
+  const openPage = (page, data) => openSettings({ page, folder: cwdOf(data) });
   const here = () => place.view?.places?.find(p => p.current) ?? null;
 
   // 結果と取得状態を別々に保つ。再取得や失敗でも、前回届いた部分を空にしない。
@@ -214,7 +216,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
     }
     const report = data.report;
     loadPlace(cwdOf(data));
-    readPart(backendCache, 'backends', operations.backends, {});
+    readPart(backendCache, backendsKey(), operations.backends, { hostId: hostNow() });
     if (remote()) box.append(remoteNotice(remote()));
     box.append(placeFace(data));
     box.append(amountFace(data));
@@ -245,10 +247,10 @@ export function setupSessionContext({ operations, preview, session, info, refres
     n.append(el('p', 'cx-strong', title), el('p', 'cx-sub', hint));
     return n;
   }
-  /** ほかの PC の会話の案内。設定を変えるのはその PC の画面で（設定 › リモートのその PC の「開く」） */
+  /** 会話のホストのプラグインを開く */
   function remoteNotice(name) {
     const n = noticeBox(t('sessionContext.remote.title', { host: name }), t('sessionContext.remote.hint', { host: name }), 'scx-remote');
-    if (openRemote) n.append(button(t('sessionContext.remote.open', { host: name }), 'btn lnk', () => openRemote()));
+    n.append(button(t('sessionContext.remote.open', { host: name }), 'btn lnk', () => openSettings(null)));
     return n;
   }
   function kindBox(label, who, isManaged) {
@@ -267,8 +269,8 @@ export function setupSessionContext({ operations, preview, session, info, refres
   /** エージェント任せの指示を、そのエージェントの規則で探した結果と取得状態 */
   function nativeFound(data) {
     const where = cwdOf(data), agent = session()?.backend ?? '';
-    const key = `${where}|${agent}`;
-    return readPart(nativeCache, key, operations.nativeInstructions, { cwd: where, backend: agent });
+    const hostId = hostNow(), key = `${hostId}|${where}|${agent}`;
+    return readPart(nativeCache, key, operations.nativeInstructions, { cwd: where, backend: agent, hostId });
   }
   function nativeStatusInfo(part) {
     if (part.error) return { text: t('sessionContext.state.nativeError'), error: true, retry: () => retryPart(part) };
@@ -329,7 +331,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
   // 文の意味は読まない（core/context-findings.mjs）。パネルを開いたときにサーバーが計算し、保存しない
   function findingsOf(data) {
     const id = session()?.id ?? '', where = cwdOf(data), agent = session()?.backend ?? '';
-    const key = `${id}|${where}|${agent}`;
+    const key = `${hostNow()}|${id}|${where}|${agent}`;
     return readPart(findingsCache, key, operations.findings, { sessionId: id, cwd: where, backend: agent });
   }
   function findingsModel(part) {
@@ -355,12 +357,13 @@ export function setupSessionContext({ operations, preview, session, info, refres
 
   // ---------------------------------------------------------------- 作業場所の面
   function loadPlace(cwd) {
-    if (!cwd) { place = { cwd, view: null, scopes: null, loading: false }; return; }
-    if (place.cwd === cwd && !place.stale) return;
-    const same = place.cwd === cwd;
-    const current = { cwd, view: same ? place.view : null, scopes: same ? place.scopes : null, loading: true, error: false };
+    const hostId = hostNow();
+    if (!cwd) { place = { cwd, hostId, view: null, scopes: null, loading: false }; return; }
+    if (place.cwd === cwd && place.hostId === hostId && !place.stale) return;
+    const same = place.cwd === cwd && place.hostId === hostId;
+    const current = { cwd, hostId, view: same ? place.view : null, scopes: same ? place.scopes : null, loading: true, error: false };
     place = current;
-    Promise.all([operations.settings({ cwd }), operations.scopes({})]).then(([view, scopes]) => {
+    Promise.all([operations.settings({ cwd, hostId }), operations.scopes({ hostId })]).then(([view, scopes]) => {
       if (place !== current) return;
       Object.assign(place, { view, scopes: Array.isArray(scopes?.places) ? scopes.places : [], loading: false }); refresh();
     }).catch(() => {
@@ -377,7 +380,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
         : place.loading ? (known ? 'sessionContext.state.settingsRefreshing' : 'sessionContext.state.settingsLoading') : 'sessionContext.state.settingsUnknown'),
       pending: place.loading, error: place.error, retry: place.error ? () => { place.stale = true; refresh(); } : null,
     } : null;
-    const props = { cwd, summary: known ? placeLine(cwd, place.scopes) : null, status, openSettings: openSettingsHere, translate: t };
+    const props = { cwd, summary: known ? placeLine(cwd, place.scopes) : null, status, openSettings, translate: t };
     if (placeContent) placeContent.view.update(props);
     else {
       const host = el('section', 'scx-place');
@@ -512,7 +515,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
     return placeWork(async () => {
       const value = structuredClone(view?.kinds.skill.value ?? place.view.defaults.kinds.skill.value);
       value.prefer = { ...(value.prefer ?? {}), [name]: file };
-      place.view = await operations.saveSetting({ cwd: place.cwd, place: target, kind: 'skill', value });
+      place.view = await operations.saveSetting({ cwd: place.cwd, place: target, kind: 'skill', value, hostId: place.hostId });
       place.stale = true;   // 変えた数（contextScopes）も読み直す
     }, focus);
   }
@@ -646,9 +649,10 @@ export function setupSessionContext({ operations, preview, session, info, refres
   function nativeMcp(data) {
     const s = session(), label = backendLabel();
     const where = data.report.cwd ?? s?.cwd;
-    const cached = agentCache.get(where);
+    const hostId = hostNow(), placeKeyed = `${hostId}|${where}`;
+    const cached = agentCache.get(placeKeyed);
     if (!cached) {
-      operations.agentMcp({ cwd: where }).then(r => { agentCache.set(where, r); refresh(); }).catch(() => { agentCache.set(where, { agents: {} }); refresh(); });
+      operations.agentMcp({ cwd: where, hostId }).then(r => { agentCache.set(placeKeyed, r); refresh(); }).catch(() => { agentCache.set(placeKeyed, { agents: {} }); refresh(); });
       return { lead: t('sessionContext.nativeMcp.reading', { agent: label }) };
     }
     // 読み方を知っているエージェント（エージェントの記述の contextSources）だけが返りに載る
@@ -669,13 +673,14 @@ export function setupSessionContext({ operations, preview, session, info, refres
   // Codex の信頼状態はターンでは変わらないので、ターンの開始・終わりでは hooks/list を呼ばない
   function loadHooks(data, force = false) {
     const s = session(), cwd = cwdOf(data), running = isRunning();
-    const key = [s?.id, cwd, s?.backend, data.report?.at ?? ''].join('|');
+    const hostId = hostNow();
+    const key = [s?.id, cwd, s?.backend, data.report?.at ?? '', hostId].join('|');
     const turnEnded = s?.backend === 'claude' && hooks.running && !running;
     hooks.running = running;
     if (!force && !turnEnded && hooks.key === key) return;
     const keep = hooks.key?.split('|')[0] === s?.id ? hooks.data : null;
     hooks = { key, data: keep, running };
-    const args = { sessionId: s?.id, cwd, backend: s?.backend };
+    const args = { sessionId: s?.id, cwd, backend: s?.backend, hostId };
     operations.hooks(args)
       .then(r => {
         if (hooks.key !== key) return;
@@ -687,7 +692,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
   }
   /** Hooks を渡せるエージェントの名前（能力の印 hooks の宣言から。固定の一覧は持たない。渡せない会話の説明に出す） */
   function hookAgentNames() {
-    const part = backendCache.get('backends');
+    const part = backendCache.get(backendsKey());
     const list = Array.isArray(part?.value) ? part.value : [];
     return list.filter(b => b.capabilities?.hooks).map(b => labelOf(b.id)).join(t('app.listSeparator'));
   }
@@ -859,7 +864,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
   }
   async function startLogin(name) {
     try {
-      const started = await operations.startMcpAuth({ name });
+      const started = await operations.startMcpAuth({ name, hostId: hostNow() });
       const url = /^https?:\/\//i.test(started.url ?? '') ? started.url : undefined;
       logins.set(name, { lead: t('sessionContext.login.continue'), url, link: url ? t('sessionContext.login.link') : undefined });
     } catch (e) { logins.set(name, { lead: t('sessionContext.login.startFailed', { error: e.message }) }); }

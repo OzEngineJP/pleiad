@@ -23,7 +23,7 @@ function frame(desktopSettings: AppFrameProps['desktopSettings']) {
     translate: key => key, onNavigate: vi.fn(), onExternal: vi.fn(), onListChange: vi.fn(),
   };
   const view = render(<AppFrame {...props} />);
-  return (page?: string) => view.rerender(<AppFrame {...props} route={page ? { area: 'settings', path: [page] } : props.route} />);
+  return (page?: string) => view.rerender(<AppFrame {...props} route={page ? { area: 'settings', path: page.split('/') } : props.route} />);
 }
 
 test('device settings read on entry and preserve resident, appearance, computer and voice operations', async () => {
@@ -45,52 +45,51 @@ test('device settings read on entry and preserve resident, appearance, computer 
     return () => { listeners.delete(listener); };
   } };
   const invalidate = () => {};
-  const connection = createSettingsConnection({ transport, navigate: vi.fn(),
+  const connection = createSettingsConnection({ ownHostId: () => 'a'.repeat(26), hostConnections: { hostConnection: () => transport }, transport, navigate: vi.fn(),
     accounts: { claude: { invalidate }, accounts: { invalidate }, endpoints: { invalidate } } as Parameters<typeof createSettingsConnection>[0]['accounts'],
   });
   const applyTheme = vi.fn();
   const setLogin = vi.fn(async enabled => ({ supported: true, enabled }));
-  const device = createDeviceSettings({ transport, connection, initialLocale: { setting: 'auto', lang: 'ja' }, initialTheme: 'auto', applyTheme,
+  const device = createDeviceSettings({ transport: { request: connection.requestFor('voice'), subscribe: connection.subscribeFrames }, connection, initialLocale: { setting: 'auto', lang: 'ja' }, initialTheme: 'auto', applyTheme,
     loginItem: { get: async () => ({ supported: true, enabled: false }), set: setLogin },
   });
   await device.refreshResident();
   const remoteSource = createRemoteSettings({ request });
   const route = frame({ device, remote: remoteSource });
   expect(request.mock.calls.map(([name]) => name)).toEqual(['remoteStatus']);
-  route('remote');
-  const launch = await screen.findByRole('switch', { name: 'settings.updates.resident.launchAtLogin' }, { timeout: 5000 });
+  route('general');
+  const launch = await screen.findByRole('switch', { name: 'settings.updates.resident.launchAtLogin' });
   // 窓を閉じても続けるかは設定にしない（スイッチを出さない）
   expect(screen.queryByRole('switch', { name: 'settings.updates.resident.keepRunning' })).toBeNull();
   fireEvent.click(launch);
   expect(setLogin).toHaveBeenCalledWith(true);
-  route('appearance');
   fireEvent.click(await screen.findByRole('button', { name: 'settings.appearance.theme.dark' }));
   expect(applyTheme).toHaveBeenCalledWith('dark');
   fireEvent.click(document.querySelector('[data-locale="en"]')!);
-  expect(request).toHaveBeenCalledWith('setPref', { key: 'locale', value: 'en' });
+  expect(request).toHaveBeenCalledWith('setPref', { hostId: 'a'.repeat(26), key: 'locale', value: 'en' }, undefined);
   emit({ type: 'prefs', locale: { setting: 'en', lang: 'en' }, prefs: { computerUse: {
     alwaysAllowed: [{ id: 'exe:a.exe', kind: 'exe', name: 'A' }, { id: 'exe:b.exe', kind: 'exe', name: 'B' }],
   } } });
-  route('computer');
-  const list = await screen.findByRole('list', { name: 'settings.computer.allowedTitle' }, { timeout: 5000 });
+  route('access/computer');
+  const list = await screen.findByRole('list', { name: 'settings.computer.allowedTitle' });
   within(list).getAllByRole('button').forEach(button => fireEvent.click(button));
   await waitFor(() => expect(within(list).queryAllByRole('listitem')).toHaveLength(0));
-  expect(await screen.findByRole('radio', { name: /OpenRouter/ })).toBeDefined();
+  expect(await screen.findByRole('button', { name: /^apiKeys\.computer\.title:/ })).toBeDefined();
   route('voice');
   const language = await screen.findByRole('combobox', { name: 'voice.settings.models.language' });
   const voices = screen.getByRole('combobox', { name: 'voice.settings.models.voice' });
   expect(within(voices).getAllByRole('option')).toHaveLength(10);
   expect(screen.getByRole('link', { name: 'voice.settings.models.restrictions' }).getAttribute('href')).toContain('LICENSE#L174');
   const reply = await screen.findByRole('group', { name: 'apiKeys.call.title' });
-  expect(within(reply).getByRole('radio', { name: /OpenRouter/ })).toBeDefined();
-  const notice = reply.previousElementSibling!;
-  expect(notice.textContent).toContain('⚠');
+  expect(within(reply).getByRole('button', { name: /^apiKeys\.choice\.label:/ })).toBeDefined();
+  const choose = screen.getByRole('button', { name: 'apiKeys.call.choose' });
+  const notice = choose.closest('[role="status"]')!;
   expect(notice.textContent).toContain('apiKeys.call.missing');
-  expect(notice.querySelector('a')?.textContent).toBe('apiKeys.call.choose');
-  fireEvent.click(notice.querySelector('a')!);
+  expect(notice.compareDocumentPosition(language) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(choose);
   expect(document.activeElement).toBe(reply);
   fireEvent.change(language, { target: { value: 'en' } });
-  expect(request).toHaveBeenCalledWith('invoke', { op: 'settings.set', args: { key: 'voice', value: { language: 'en' } } }, undefined);
+  expect(request).toHaveBeenCalledWith('invoke', { hostId: 'a'.repeat(26), op: 'settings.set', args: { key: 'voice', value: { language: 'en' } } }, undefined);
   route();
   remoteSource.dispose();
   device.dispose();
@@ -110,18 +109,21 @@ test('updater preserves release notes and confirms or cancels a restart from the
   });
   const route = frame({ updates: source });
   await waitFor(() => expect(presentNotices.mock.lastCall?.[0].prompt.visible).toBe(true));
-  route('updates');
-  const install = await screen.findByRole('button', { name: 'settings.updates.install' }, { timeout: 5000 });
+  route('about');
+  const install = await screen.findByRole('button', { name: 'settings.updates.install' });
   await waitFor(() => expect(presentNotices.mock.lastCall?.[0].prompt.visible).toBe(false));
   fireEvent.click(install);
   const confirm = screen.getByRole('button', { name: 'settings.updates.confirmInstall' });
   expect(document.activeElement).toBe(confirm);
   fireEvent.click(screen.getByRole('button', { name: 'settings.updates.later' }));
   expect(document.activeElement).toBe(install);
-  fireEvent.click(screen.getByRole('button', { name: /Current release/ }));
+  const release = screen.getByRole('button', { name: /Current release/ });
+  expect(release.getAttribute('aria-expanded')).toBe('true');
+  fireEvent.click(release);
+  expect(release.getAttribute('aria-expanded')).toBe('false');
   route();
-  route('updates');
-  expect((await screen.findByRole('button', { name: /Current release/ })).getAttribute('aria-expanded')).toBe('true');
+  route('about');
+  expect((await screen.findByRole('button', { name: /Current release/ })).getAttribute('aria-expanded')).toBe('false');
   fireEvent.click(screen.getByRole('button', { name: 'settings.updates.install' }));
   fireEvent.click(screen.getByRole('button', { name: 'settings.updates.confirmInstall' }));
   expect(update).toHaveBeenCalledWith('install', '2.0.0');
@@ -144,10 +146,10 @@ test('remote/Plus client keeps browser language in appearance settings when host
     },
   };
   const invalidate = () => {};
-  const connection = createSettingsConnection({ transport, navigate: vi.fn(),
+  const connection = createSettingsConnection({ ownHostId: () => 'a'.repeat(26), hostConnections: { hostConnection: () => transport }, transport, navigate: vi.fn(),
     accounts: { claude: { invalidate }, accounts: { invalidate }, endpoints: { invalidate } } as Parameters<typeof createSettingsConnection>[0]['accounts'],
   });
-  const device = createDeviceSettings({ transport, connection, initialLocale: { setting: 'auto', lang: 'ja' }, initialTheme: 'auto', applyTheme: vi.fn() });
+  const device = createDeviceSettings({ transport: { request: connection.requestFor('voice'), subscribe: connection.subscribeFrames }, connection, initialLocale: { setting: 'auto', lang: 'ja' }, initialTheme: 'auto', applyTheme: vi.fn() });
   try {
     act(() => listeners.forEach(listener => listener({ kind: 'ready', locale: { setting: 'auto', lang: 'en', explicit: false } }, 1)));
     expect(device.appearance.getSnapshot().locale).toEqual({ setting: 'auto', lang: 'ja' });

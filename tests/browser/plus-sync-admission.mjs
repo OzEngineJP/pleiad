@@ -1,4 +1,4 @@
-// 設定 › Pleiad Plus（ログインと PC の登録し直しは設定 › Pleiad Plus）。偽の Plus と隔離した PC で承認済みの 5 場面を通す。
+// 設定 › プロフィール（ログイン・PC の登録し直し・同期の許可）。偽の Plus と隔離した PC で承認済みの 5 場面を通す。
 // ホームと CLAUDE_CONFIG_DIR は試験の置き場に向ける（本物の ~/.claude には触らない）。
 // 実行: node tests/browser/plus-sync-admission.mjs   （PLUS_SYNC_SHOTS=<ディレクトリ> で場面ごとの画像を撮る。明暗 × 1280/360）
 import '../lib/source-read-guard.cjs';
@@ -10,6 +10,7 @@ import { createRequire } from 'node:module';
 import { startServer } from '../lib/server.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
 import { open as openWs } from '../lib/ws-client.mjs';
+import { openSettingsPage } from '../lib/settings-page.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PW_CORE || 'C:/Program Files/nodejs/node_modules/@playwright/cli/node_modules/playwright-core');
 
@@ -32,7 +33,7 @@ const UID = 'user-1';
 const PLUS_ACCOUNT = { uid: UID, email: 'user@example.com', provider: 'google.com', status: 'plus',
   plan: { name: 'Pleiad Plus' }, limits: { hosts: 10, creditsPerMonth: 500 }, usage: { credits: 10, resetAt: '2026-11-01T00:00:00+09:00' }, sync: { enabled: true } };
 const ledger = () => plus.state.sync[UID];
-/** 隔離した Pleiad を 1 台立て、設定 › Pleiad Plus を開いてログインする。登録された PC の名前を name にする */
+/** 隔離した Pleiad を 1 台立て、設定 › プロフィールを開いてログインする。登録された PC の名前を name にする */
 async function startPc(label, name) {
   const dataDir = path.join(scratch, label);
   const home = path.join(dataDir, 'home');
@@ -98,31 +99,25 @@ async function startPc(label, name) {
       throw new Error(`${label}: ${sel} を押せない（同期の節: ${tx.slice(0, 300)}）`);
     }
   };
-  // 設定を開き（開いていなければ）、列の項目を押してその面を出す
-  const openSettingsPage = async (tab, panel) => {
+  // 設定のページを開く。設定が開いていなければ先に開く
+  pc.openPage = async id => {
     await page.waitForSelector('html[data-agent-gate]', { state: 'attached' });
     if (!(await page.locator('body.settings #settingsView').count())) {
       const button = await page.locator('#onboardingDialog').evaluate(dialog => dialog.open) ? '#onboardingGear' : '#settings';
       await page.locator(button).click();
       await page.waitForSelector('body.settings #settingsView');
     }
-    await page.waitForSelector(`#${tab}:not([hidden])`);
-    // たたまれた分類の中なら、先に分類を開く
-    const links = await page.locator(`#${tab}`).evaluate(el => el.closest('[id^="settings-category-"]')?.id ?? '');
-    if (links.endsWith('-links')) {
-      const category = page.locator(`#${links.slice(0, -'-links'.length)}`);
-      if ((await category.getAttribute('aria-expanded')) === 'false') await category.click();
-    }
-    await page.locator(`#${tab}`).click();
-    await page.waitForSelector(`#${panel}:not([hidden])`);
+    await page.waitForSelector('#profileTab:not([hidden])');
+    await openSettingsPage(page, id);
   };
-  // 設定 › Pleiad Plus（ログイン・この PC の登録）
-  pc.openPlus = () => openSettingsPage('plusTab', 'plusPanel');
-  // 設定 › Pleiad Plus（同期の行・承認・始め直しの知らせ）
+  // 設定 › プロフィール（ログイン・この PC の登録）
+  pc.openPlus = () => pc.openPage('profile');
+  // 設定 › データの保存先（同期の行・承認・始め直しの知らせ）
+  pc.openSync = () => pc.openPage('data');
   pc.reregister = async () => {
     const before = pc.hostId;
     await pc.openPlus();
-    await pc.click('#plusPanel [data-fk="hostReregister"]');
+    await pc.click('#profilePanel [data-fk="hostReregister"]');
     const deadline = Date.now() + 15_000;
     while (Date.now() < deadline) {
       const match = Object.values(plus.state.hosts).find(h => h.uid === UID && h.name === name);
@@ -152,7 +147,7 @@ async function startPc(label, name) {
   await page.goto(`http://127.0.0.1:${server.port}/?token=${server.token}`, { waitUntil: 'load' });
   await pc.openPlus();
   const before = new Set(Object.keys(plus.state.hosts));
-  await pc.login('#plusPanel [data-fk="login"]');
+  await pc.login('#profilePanel [data-fk="login"]');
   {
     const deadline = Date.now() + 20_000;
     while (!pc.hostId) {
@@ -161,7 +156,7 @@ async function startPc(label, name) {
       if (!pc.hostId) await page.waitForTimeout(100);
     }
   }
-  await pc.openPlus();
+  await pc.openSync();
   await page.waitForSelector('#plusSyncSection', { timeout: 20_000 });
   return pc;
 }
@@ -226,10 +221,10 @@ try {
   await desk.page.locator('#backToChat').click();
   await openNotifications(desk.page);
   const notifTx = await desk.waitText('.nlist', 'LAPTOP-7 が同期の許可を待っています', 15_000);
-  ok('通知: あなた待ちに 1 行・場所は「設定 › Pleiad Plus」', notifTx.includes('設定 › Pleiad Plus'), notifTx.slice(0, 300));
+  ok('通知: あなた待ちに 1 行・場所は「設定 › データの保存先」', notifTx.includes('設定 › データの保存先'), notifTx.slice(0, 300));
   await desk.shots('approval-notice', { only1280: true });
   await desk.page.locator('.nlist .row[data-n]', { hasText: '同期の許可を待っています' }).first().click();
-  await desk.page.waitForSelector('#plusPanel:not([hidden])', { timeout: 10_000 });
+  await desk.page.waitForSelector('#dataPanel:not([hidden])', { timeout: 10_000 });
   await desk.page.waitForSelector('#plusSyncApproval[open]', { timeout: 3_000 }).catch(() => {});
   if (!(await desk.page.locator('#plusSyncApproval[open]').count())) {
     await desk.page.locator('#plusSyncSection [data-fk="syncNow"]').click();
@@ -255,8 +250,9 @@ try {
   // 04: 前の PC は、自分が知っている PC だと確かめてから申し込める。
   await old.click('#plusSyncSection [data-fk="syncNow"]');
   await old.openPlus();
-  await old.waitText('#plusPanel', '登録から外されています');
+  await old.waitText('#profilePanel', '登録から外されています');
   ok('04: 1 回の操作で新しい登録に戻る', await old.reregister());
+  await old.openSync();
   tx = await old.waitText('#plusSyncSection', 'DESKTOP-3 で同期が始め直されました');
   ok('04: 自動で加わらず、相手の名前と案内を表示する',
     tx.includes('知らない PC なら押さないでください') && !ledger().joins?.[old.hostId], tx);
@@ -272,26 +268,27 @@ try {
   const next = await startPc('next', 'NEW-PC');
   await next.waitText('#plusSyncSection', 'に始まります');
   await desk.click('#plusSyncSection [data-fk="syncNow"]');
-  tx = await desk.waitText('#plusPanel', 'NEW-PC が同期を始め直そうとしています');
+  tx = await desk.waitText('#plusSyncSection', 'NEW-PC が同期を始め直そうとしています');
   await desk.openPlus();
-  const removedTx = await desk.waitText('#plusPanel', 'この PC を登録し直す');
-  await desk.openPlus();
+  const removedTx = await desk.waitText('#profilePanel', 'この PC を登録し直す');
+  await desk.openSync();
   ok('05: 登録が外れた PC に知らせと止める操作を表示する（登録し直す操作は Plus の面）',
     tx.includes('心当たりがなければ止めてください') && removedTx.includes('この PC を登録し直す') && !tx.includes('鍵') && !removedTx.includes('鍵'), `${tx} / ${removedTx}`);
   await desk.shots('05-recovery-alert');
   await desk.page.locator('#backToChat').click();
   await openNotifications(desk.page);
   const recTx = await desk.waitText('.nlist', 'NEW-PC が同期を始め直そうとしています');
-  ok('05: 通知から設定に戻れる', recTx.includes('設定 › Pleiad Plus'), recTx);
+  ok('05: 通知から設定に戻れる', recTx.includes('設定 › データの保存先'), recTx);
   await desk.shots('05-recovery-notice');
   await desk.page.locator('.nlist .row[data-n]', { hasText: '同期を始め直そうとしています' }).first().click();
-  await desk.page.waitForSelector('#plusPanel:not([hidden])', { timeout: 10_000 });
+  await desk.page.waitForSelector('#dataPanel:not([hidden])', { timeout: 10_000 });
   await desk.click('#plusSyncSection [data-fk="syncRecoveryStop"]');
   await desk.waitText('#plusSyncSection', '止めました');
   ok('05: 今の鍵の署名で始め直しを取り消す', !ledger().recovery);
   await next.sync();
   await next.waitText('#plusSyncSection', 'ほかの PC の許可を待っています');
   ok('05: 1 回の操作で新しい登録に戻る', await desk.reregister());
+  await desk.openSync();
   await desk.waitText('#plusSyncSection', '同期済み');
   await next.sync();
   await next.waitText('#plusSyncSection', 'DESKTOP-3 で Pleiad を開いてください');
@@ -312,9 +309,11 @@ try {
     } finally { resolve(); }
   }
   for (const pc of [desk, lap, old, next]) {
-    await pc.openPlus();
-    const panel = await pc.page.locator('#plusPanel').textContent();
-    ok(`${pc.label}: Pleiad Plus の設定に「鍵」を表示しない`, !panel.includes('鍵'), panel);
+    for (const id of ['profile', 'data']) {
+      await pc.openPage(id);
+      const panel = await pc.page.locator(`#${id}Panel`).textContent();
+      ok(`${pc.label}: Pleiad Plus の設定（${id}）に「鍵」を表示しない`, !panel.includes('鍵'), panel);
+    }
     await pc.ctx.close();
   }
 } finally {

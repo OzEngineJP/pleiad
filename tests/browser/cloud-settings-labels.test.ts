@@ -12,9 +12,17 @@ test.each([true, false])('設定のホストの表示（Plus ブラウザー版 
   const { t, setLanguage } = await import('../../web/i18n.mjs');
   await setLanguage('ja');
   const host = browser ? 'クラウド' : 'この PC';
-  expect(t('app.frame.settingsAccountGroup')).toBe('アカウントと' + host);
   expect(t('pattern.scope.host')).toBe(host);
-  expect(t('settings.scopeTitle.host', { name: 'チャットの既定値' })).toBe(browser ? 'クラウドのチャットの既定値' : 'この PC のチャットの既定値');
+  const { settingsHosts } = await import('../../web/ui/data/settings-hosts.mjs');
+  const name = browser ? '会社の PC' : 'クラウド';
+  const hosts = settingsHosts({
+    cloud: browser, own: () => 'a', connection: {},
+    dependencies: { workspace: () => ({ localShared: true, hosts: [{ id: 'b', name, kind: browser ? 'pc' : 'cloud' }] }),
+      state: { work: { remoteHosts: { private: { name: '個人の PC' } } } },
+      plusHosts: () => [{ id: 'other', name: '別の組織の PC' }],
+      hostConnections: { hostStateIfOpen: () => 'ready' } },
+  } as any);
+  expect(hosts.list().map(row => row.name)).toEqual([host, name]);
   expect(t('settings.plugins.skillLayer.host')).toBe(host);
   expect(t('secrets.layer.host')).toBe(host);
   expect(t('contextRebuild.hostOnly')).toContain('「' + host + '」');
@@ -22,10 +30,7 @@ test.each([true, false])('設定のホストの表示（Plus ブラウザー版 
   expect(t('upload.thisPc')).toBe('（この PC）');
 
   await setLanguage('en');
-  expect(t('app.frame.settingsAccountGroup')).toBe(browser ? 'Account and Cloud' : 'Account and this PC');
   expect(t('pattern.scope.host')).toBe(browser ? 'Cloud' : 'This PC');
-  expect(t('settings.scopeTitle.host', { name: 'Chat defaults' })).toBe(browser ? 'Chat defaults · Cloud' : 'Chat defaults · This PC');
   expect(t('settings.plugins.fromHost')).toBe(browser ? 'Cloud setting' : "This PC's setting");
   expect(t('secrets.leave.message', { name: 'Example' })).toContain(browser ? 'in the cloud' : 'to this PC');
-  expect(t('settings.nav.remote')).toBe(browser ? 'Connections to the cloud' : 'Connections to this PC');
 });

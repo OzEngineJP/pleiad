@@ -1,4 +1,5 @@
 import { bootDesktop } from '../lib/desktop-boot.mjs';
+import { settleReactViews } from '../lib/react-views.mjs';
 import { parse } from 'yaml';
 import { xml, plist } from '../lib/platform-xml.mjs';
 import { VAD_THRESHOLD as hostThreshold } from '../../core/voice/pcm.mjs';
@@ -578,7 +579,6 @@ export default async function (t) {
     for (const name of ['RECORD_AUDIO', 'CAMERA', 'MODIFY_AUDIO_SETTINGS']) {
       t.ok('Android の権限 ' + name, permissions.includes('android.permission.' + name));
     }
-    // Electron のリモートの窓は desktop-remote のセッションで照合する。
     const kt = read('mobile/android/app/src/main/kotlin/dev/pleiad/app/HostActivity.kt');
     // スマホのアプリには手元の画面が無いので、チャンネルの通話のカメラもリモートの画面で許す（画面共有は出ない）
     t.ok('Android（スマホのアプリ）: WebView の要求は、自分のプロキシの origin の音声・映像の入力（RESOURCE_AUDIO_CAPTURE・RESOURCE_VIDEO_CAPTURE）だけに応え、先に RECORD_AUDIO・CAMERA のうち無いものを尋ねる',
@@ -620,7 +620,7 @@ async function testCallScreen(t) {
   const globals = {
     window, document, location, MutationObserver, AudioContext: class {}, AudioWorkletNode: class {},
     addEventListener: window.addEventListener.bind(window), removeEventListener: window.removeEventListener.bind(window),
-    navigator: { mediaDevices: { getUserMedia() {} }, serviceWorker: new window.EventTarget() },
+    navigator: { userAgent: window.navigator.userAgent, mediaDevices: { getUserMedia() {} }, serviceWorker: new window.EventTarget() },
     requestAnimationFrame: fn => frames.push(fn), cancelAnimationFrame() {}, matchMedia: () => ({ matches: reduced }),
   };
   const restore = keepProps(globalThis, Object.keys(globals));
@@ -647,11 +647,18 @@ async function testCallScreen(t) {
       end() { this.active = false; this.state = 'off'; emit({ type: 'ended' }); },
     };
     let supported = false;
+    let sessionId = 'one';
+    const sent = [];
+    const send = (text, target, origin) => { sent.push([origin?.hostId, target.sessionId, text]); };
+    const remote = { hostId: 'other', openChatVoiceSocket() {} };
+    let source = { hostId: 'own' };
     const ui = setupVoice({ engine, now: () => 125000, passesVoice: () => supported, invoke: async () => ({}) });
     slot = ui.mount({
       id: 'chat', main: find('main'), header: find('header'), log, overlay: log,
+      voice: () => source,
       composer: { root: row, row, before: null, below: row },
-      target: () => ({ kind: 'chat', sessionId: 'one' }), replyScope: () => log, follow() {},
+      send, sendTo: (target, text, origin) => send(text, target, origin),
+      target: () => ({ kind: 'chat', sessionId }), replyScope: () => log, follow() {},
       tail: {
         rows: log, place: el => log.append(el), markHost: () => null,
         createRow() {
@@ -707,9 +714,47 @@ async function testCallScreen(t) {
     t.ok('閉じるボタンで通知を消す', !find('.vc-note.show'));
     engine.end();
     t.ok('動きを減らすと終了時に聞き取り失敗の行をすぐ外す', failure.classList.contains('vc-ghost') && !failure.isConnected);
+    source = remote;
+    const off = ui.onStart(() => { source = null; });
+    slot.menuItem().onClick();
+    await Promise.resolve();
+    t.ok('開始直前に別の PC との接続が切れても手元で通話を始めない', !engine.active);
+    off();
+    source = remote;
+    let socket;
+    const start = engine.start.bind(engine);
+    engine.start = (target, open) => { socket = open; return start(); };
+    slot.menuItem().onClick();
+    await Promise.resolve();
+    t.ok('別の PC の会話ではその PC の音声接続で通話を始める', socket === remote.openChatVoiceSocket);
+    engine.end();
+    const own = { hostId: 'own' };
+    engine.noteSent = engine.noteHanded = () => {};
+    let held;
+    engine.cancelTurn = () => { held = ''; };
+    engine.end = () => {
+      if (held) emit({ type: 'turn', text: held, ended: true });
+      engine.active = false;
+      emit({ type: 'ended' });
+    };
+    for (const [from, to] of [[own, remote], [remote, own], [own, own]]) {
+      sent.length = 0;
+      source = from;
+      sessionId = 'one';
+      slot.menuItem().onClick();
+      await Promise.resolve();
+      emit({ type: 'turn', text: 'queued' });
+      held = 'held';
+      source = to;
+      sessionId = 'two';
+      ui.sync();
+      await new Promise(resolve => setImmediate(resolve));
+      t.ok(from.hostId + ' → ' + to.hostId + ' で順番待ちとまとめ待ちが元の会話に一度ずつ届く',
+        !engine.active && JSON.stringify(sent) === JSON.stringify(['queued', 'held'].map(text => [from.hostId, 'one', text])), JSON.stringify(sent));
+    }
   } finally {
     slot?.destroy();
-    await new Promise(resolve => setImmediate(resolve));
+    await settleReactViews();
     window.close();
     restore();
   }

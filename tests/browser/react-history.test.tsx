@@ -10,7 +10,7 @@ import { CompactionBoundaryContents, CompactionControls, ContextStripStatus, Con
 import { MarkdownBody, UserMessageBody } from '../../web/ui/history/MessageBody';
 import { AuthFailure, AuthFailureContents } from '../../web/ui/history/AuthFailure';
 import { BrowserHandoffCard, ChromeWaitContents } from '../../web/ui/history/BrowserHandoffCard';
-import { ComputerApprovalBody, PermissionCard } from '../../web/ui/history/PermissionCard';
+import { ComputerApprovalBody, HostApprovalNotice, PermissionCard } from '../../web/ui/history/PermissionCard';
 import { approvalApps, approvalHeading, lockWaitBox } from '../../web/computer-use.mjs';
 import { QuestionCard } from '../../web/ui/history/QuestionCard';
 import { SecretRequestCard } from '../../web/ui/history/SecretRequestCard';
@@ -71,6 +71,7 @@ import { presentResendBand } from '../../web/ui/history/ResendBand';
 import { DelegateRouting } from '../../web/ui/history/DelegateCard';
 import { registerFoldControls } from '../../web/ui/history/FoldControls';
 import { revealFold } from '../../web/fold.mjs';
+import { testRows } from '../lib/conversation-rows.mjs';
 
 vi.mock('../../web/md-mermaid-browser.mjs', () => ({ installMarkdownMermaid: vi.fn() }));
 
@@ -146,6 +147,32 @@ test('release hands over the bodies of a pane about to be emptied: the roots unm
   expect(unmounts).toHaveLength(3);
   host.remove();
   outside.remove();
+});
+
+test('disposing history unmounts the activity and released rows exactly once even before idle', () => {
+  const host = document.createElement('div');
+  const row = document.createElement('div');
+  host.append(row);
+  const unmounts: number[] = [];
+  const history = createHistoryBodies(host, () => {
+    const index = unmounts.push(0) - 1;
+    return { render: vi.fn(), unmount: () => { unmounts[index]++; } };
+  });
+  let idle!: () => void;
+  vi.stubGlobal('requestIdleCallback', (run: () => void) => { idle = run; });
+  try {
+    history.runningTools(document.createElement('div'));
+    history.project(row, <b>text</b>);
+    history.release(host);
+    expect(unmounts).toEqual([0, 0]);
+    history.dispose();
+    expect(unmounts).toEqual([1, 1]);
+    idle();
+    expect(unmounts).toEqual([1, 1]);
+  } finally {
+    vi.unstubAllGlobals();
+    history.dispose();
+  }
 });
 
 test('the editing band keeps focus during draft changes and restores the original draft after cancellation', async () => {
@@ -748,7 +775,7 @@ test('an interruption updates the last stored row and keeps limit details togeth
   const row = systemHistoryNode({ kind: 'interrupt', at: new Date().toISOString() }, true);
   thread.append(row);
   const interrupt = createClientInterrupt({
-    thread, historyBodies: history, state: { current: null, sessions: [] },
+    thread, historyBodies: history, state: { current: null, sessions: [] }, conversationRows: testRows({ current: null, sessions: [] }),
     capsOf: () => ({ accounts: true }), accountLabel: () => 'Account A',
     append: (node: HTMLElement) => thread.append(node),
   });
@@ -865,6 +892,20 @@ test('remote Chrome wait has the old body, disables skip offline and forwards sk
   view.rerender(<ChromeWaitContents wait={wait} host="desk" online now={0} skip={skip} />);
   fireEvent.click(view.getByRole('button'));
   expect(skip).toHaveBeenCalledTimes(1);
+});
+
+test('host approval points to the child conversation only on desktop with a details button', () => {
+  const props = { title: 'Approval', host: 'PC', openDetail: vi.fn() };
+  const view = render(<HostApprovalNotice {...props} client="desktop" />);
+  expect(view.getByText(/子の会話を開いて/)).toBeTruthy();
+  fireEvent.click(view.getByRole('button', { name: '詳細を見る' }));
+  expect(props.openDetail).toHaveBeenCalledOnce();
+  view.rerender(<HostApprovalNotice {...props} client="desktop" openDetail={undefined} />);
+  expect(view.queryByText(/詳細を見る/)).toBeNull();
+  view.rerender(<HostApprovalNotice {...props} client="browser" />);
+  expect(view.getByText(/ホストで開く/)).toBeTruthy();
+  view.rerender(<HostApprovalNotice {...props} client="mobile" />);
+  expect(view.getByText(t('chat.approval.relay.hostOnly'))).toBeTruthy();
 });
 
 test('approval sends edited input and opens the settled input by keyboard', () => {

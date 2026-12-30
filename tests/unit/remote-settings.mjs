@@ -8,7 +8,6 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { t as translate } from '../../core/i18n.mjs';
 import { formatCode, remaining, qrPath, connectionFailed, deviceRow, platformName } from '../../web/remote-state.mjs';
 import { hostLine, agentLine, setupRemoteHosts } from '../../web/remote-hosts.mjs';
 import { N } from '../lib/dom-stub.mjs';
@@ -81,15 +80,15 @@ export default async function (t) {
     && deviceIcon({ platform: 'desktop', name: 'MacBook Air' }) === 'laptop' && deviceIcon() === 'monitor');
   t.ok('中継はホスト名だけ見せ、読めない値はそのまま',
     relayHost('https://relay.example.com/x?y=1') === 'relay.example.com' && relayHost('relay.local') === 'relay.local' && relayHost(null) === '');
-  t.ok('ホストの行: つながらないときだけ「オフライン」、取り消されたら開けない',
+  t.ok('ホストの行: つながらないときだけ「オフライン」、取り消されたら理由を出す',
     hostLine({ hostId: 'h1', name: 'desk', state: 'offline' }).sub === 'オフライン' && hostLine({ hostId: 'h1', name: 'desk', state: 'host-offline' }).sub === 'オフライン'
-    && hostLine({ hostId: 'h1', name: 'desk', state: 'connected' }).sub === '' && hostLine({ hostId: 'h1', name: 'desk', state: 'closed' }).canOpen
-    && (h => h.revoked && !h.canOpen && h.sub === '取り消されました')(hostLine({ hostId: 'h1', name: 'desk', state: 'revoked' }))
+    && hostLine({ hostId: 'h1', name: 'desk', state: 'connected' }).sub === ''
+    && (h => h.revoked && h.sub === '取り消されました。使うには、その PC で追加し直します')(hostLine({ hostId: 'h1', name: 'desk', state: 'revoked' }))
     && hostLine({ hostId: 'h1' }).name === 'h1');
-  t.ok('Plus のホストの行: 中継が更新を求めたら「Pleiad を更新してください」で開けない',
-    (h => !h.canOpen && h.sub === 'この版の Pleiad では公式の中継を使えません。Pleiad を更新してください')(hostLine({ hostId: 'h1', name: 'desk', via: 'plus', state: 'update' })));
-  t.ok('クラウドの行は未許可に見えても承認待ちにせず、詳しい画面から開ける',
-    (h => h.canOpen && !h.needsApproval)(hostLine({ hostId: 'h1', name: 'cloud', via: 'plus', state: 'unpaired', cloud: true })));
+  t.ok('Plus のホストの行: 中継が更新を求めたら「Pleiad を更新してください」',
+    (h => h.sub === 'この版の Pleiad では公式の中継を使えません。Pleiad を更新してください')(hostLine({ hostId: 'h1', name: 'desk', via: 'plus', state: 'update' })));
+  t.ok('クラウドの行は未許可に見えても承認待ちにしない',
+    (h => !h.needsApproval)(hostLine({ hostId: 'h1', name: 'cloud', via: 'plus', state: 'unpaired', cloud: true })));
   t.ok('AI から任せる: オフなら何も出さず、ホストが古ければ更新を促す',
     agentLine({ agentState: 'ready', agentAllowed: true }) === '' && agentLine({ agentState: 'offline', agentAllowed: false }) === ''
     && agentLine({ agentState: 'ready', agentAllowed: false, name: 'desk' }) === 'desk の Pleiad を更新すると使えます'
@@ -121,18 +120,17 @@ export default async function (t) {
   }
 
   // ---- 取り消された Pleiad Plus の PC（web/remote-hosts.mjs）: 行を押すと詳しい画面へ。「もう一度許可を依頼する」を押したときだけ
-  //      相手の PC の承認を頼む（承認を省かない）。許可が要る行・つながる行の押し方は変えない
+  //      相手の PC の承認を頼む（承認を省かない）。許可が要る行も同じで、行の右の「許可を依頼」からは 1 回で頼める
   {
     const savedWindow = globalThis.window, savedBody = document.body, savedCreate = document.createElement;
     const calls = [];
     const mk = (hostId, state) => ({ hostId, name: `desk-${hostId}`, via: 'plus', state, pairedAt: '2026-01-01T00:00:00.000Z', relay: 'relay.example.com' });
-    const all = [mk('h-revoked', 'revoked'), mk('h-reapprove', 'reapprove'), mk('h-connected', 'closed')];
+    const all = [mk('h-revoked', 'revoked'), mk('h-reapprove', 'reapprove'), { ...mk('h-unpaired', 'unpaired'), pairedAt: null }, mk('h-connected', 'closed')];
     const plusState = { status: 'plus', use: true, available: true, state: 'on', hosts: all };
     globalThis.window = { plyDesktop: { hosts: {
       onChange: () => {}, onCode: () => {},
       init: async () => ({ ok: true, hosts: all, encrypted: true, plus: plusState }),
       list: async () => ({ ok: true, hosts: all, plus: plusState }),
-      open: async id => { calls.push(`open:${id}`); return { ok: true }; },
       admit: async id => { calls.push(`admit:${id}`); return { ok: true, host: all.find(h => h.hostId === id) }; },
       remove: async () => ({ ok: true }), rename: async () => ({ ok: true }),
     } } };
@@ -150,8 +148,8 @@ export default async function (t) {
       await panel.refresh();
       const row = id => find(panel.build(), n => n?.dataset?.fk === `host-${id}`);
       const revoked = hostLine(all[0]);
-      t.ok('取り消された Plus の行: 「取り消されました」・開けない・行の押しで承認を頼まない',
-        revoked.revoked && !revoked.canOpen && !revoked.needsApproval && revoked.sub === '取り消されました');
+      t.ok('取り消された Plus の行: もう一度の依頼が要ること・開けない・行の押しで承認を頼まない',
+        revoked.revoked && !revoked.canOpen && !revoked.needsApproval && revoked.sub === '取り消されました。使うには、もう一度許可を依頼します');
       row('h-revoked').onclick();
       await settle();
       t.ok('取り消された Plus の行を押すと詳しい画面が出る（開く・承認は呼ばれない）',
@@ -163,19 +161,43 @@ export default async function (t) {
       find(panel.build(), n => n?.dataset?.fk === 'back').onclick();
       await settle();
       calls.length = 0;
+      const at = fk => find(panel.build(), n => n?.dataset?.fk === fk);
       row('h-reapprove').onclick();
       await settle();
-      t.ok('もう一度の許可が要る Plus の行は承認のみを頼み、別窓は開かない', calls.join(',') === 'admit:h-reapprove', calls.join(','));
+      t.ok('もう一度の許可が要る Plus の行を押すと詳しい画面が出て、主のボタンは「許可を依頼」（開く・承認は呼ばれない）',
+        calls.length === 0 && Boolean(at('ask')) && Boolean(at('rename')) && !at('open'), calls.join(','));
+      at('ask').onclick();
+      await settle();
+      t.ok('詳しい画面の「許可を依頼」は承認のみを頼み、別窓は開かない', calls.join(',') === 'admit:h-reapprove', calls.join(','));
+      at('back')?.onclick();
+      await settle();
       calls.length = 0;
+      row('h-unpaired').onclick();
+      await settle();
+      t.ok('まだ許可されていない Plus の行も詳しい画面が出る。この PC に記録が無いので、名前の変更は出さない',
+        calls.length === 0 && Boolean(at('ask')) && !at('rename') && !at('open'), calls.join(','));
+      at('back').onclick();
+      await settle();
+      for (const id of ['h-reapprove', 'h-unpaired']) {
+        calls.length = 0;
+        at(`ask-${id}`).onclick();
+        await settle();
+        t.ok(`一覧の「許可を依頼」からは 1 回で頼める（${id}）`, calls.join(',') === `admit:${id}`, calls.join(','));
+        at('back')?.onclick();
+        await settle();
+      }
+      calls.length = 0;
+      const direct = find(panel.build(), n => n?.dataset?.fk === 'open-h-connected');
+      t.ok('一覧には「開く」を出さず、再承認の依頼は残す', !direct
+        && !find(panel.build(), n => n?.dataset?.fk === 'open-h-revoked')
+        && !find(panel.build(), n => n?.dataset?.fk === 'open-h-reapprove')
+        && Boolean(find(panel.build(), n => n?.dataset?.fk === 'ask-h-reapprove')));
       row('h-connected').onclick();
       await settle();
       const plusOpen = find(panel.build(), n => n?.dataset?.fk === 'open');
-      t.ok('つながる Plus の行は詳しい画面に「開く」を出す（移行の間の別窓）',
-        calls.length === 0 && Boolean(plusOpen) && Boolean(find(panel.build(), n => n?.dataset?.fk === 'rename')),
+      t.ok('許可済みの Plus の詳細に「開く」を出さず、改名を残す',
+        calls.length === 0 && !plusOpen && Boolean(find(panel.build(), n => n?.dataset?.fk === 'rename')),
         calls.join(','));
-      plusOpen.onclick();
-      await settle();
-      t.ok('Plus の行の「開く」で窓の口を呼ぶ', calls.join(',') === 'open:h-connected', calls.join(','));
       find(panel.build(), n => n?.dataset?.fk === 'back').onclick();
       await settle();
       calls.length = 0;
@@ -187,10 +209,7 @@ export default async function (t) {
       row('h-own').onclick();
       await settle();
       const ownOpen = find(panel.build(), n => n?.dataset?.fk === 'open');
-      t.ok('自分の中継（via: own）の行にも、代替の窓を開く入口を残す', Boolean(ownOpen));
-      ownOpen.onclick();
-      await settle();
-      t.ok('自分の中継の行の「開く」で窓の口を呼ぶ', calls.join(',') === 'open:h-own', calls.join(','));
+      t.ok('自分の中継の詳細にも「開く」を出さず、改名と削除を残す', !ownOpen && at('rename') && at('remove'));
     } finally {
       globalThis.window = savedWindow;
       document.createElement = savedCreate;
@@ -389,6 +408,8 @@ export default async function (t) {
 
   // ---- remotePcWorkspaces（createRemoteSettings -> createHostRouter -> server -> Plus）
   const pcDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-pc-workspaces-')));
+  // 下のルーターが手元の id として付ける物を、このサーバーの id にする（サーバーは自分あての操作だけを受ける）
+  await fs.writeFile(path.join(pcDir, 'own-host-id'), 'hostlocalzzzzzzzzzzuqtvcue');
   const capture = path.join(pcDir, 'external.log');
   const plus = await startFakePlus();
   const teamId = '11111111-1111-4111-8111-111111111111';
@@ -424,17 +445,24 @@ export default async function (t) {
   const pcClient = await open({ port: pcServer.port, token: pcServer.token });
   try {
     await pcClient.cmd('plusLogin');
-    for (let i = 0; i < 40; i++) {
-      const url = (await fs.readFile(capture, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).at(-1);
-      if (url) { await fetch(url).catch(() => {}); break; }
+    // 試験用のログインが終わってから要求を数える。未ログインでは設定画面が取得を省く。
+    const deadline = Date.now() + 20_000;
+    let url, status;
+    while (!url && Date.now() < deadline) {
+      url = (await fs.readFile(capture, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).at(-1);
+      if (!url) await sleep(50);
+    }
+    if (!url) throw new Error('Plus のログイン用 URL が届かなかった');
+    await fetch(url);
+    while (Date.now() < deadline) {
+      status = await pcClient.cmd('plusStatus');
+      if (status.signedIn && (status.uid || status.account?.email)) break;
       await sleep(50);
     }
-    for (let i = 0; i < 40; i++) {
-      if ((await pcClient.cmd('plusStatus')).signedIn) break;
-      await sleep(50);
-    }
+    if (!status?.signedIn || !(status.uid || status.account?.email)) throw new Error('Plus のログインが完了しなかった');
+    const ownHostId = 'hostlocalzzzzzzzzzzuqtvcue';
     const router = createHostRouter({
-      localHostId: () => 'hostlocalzzzzzzzzzzuqtvcue',
+      localHostId: () => ownHostId,
       localRequestHost: (command, args) => pcClient.cmd(command, args),
       hostConnections: {
         hostConnection: id => ({
@@ -443,8 +471,8 @@ export default async function (t) {
         }),
       },
     });
-    const settings = createRemoteSettings({ request: router.requestHost });
-    settings.event({ type: 'plusStatus', status: await pcClient.cmd('plusStatus') });
+    const settings = createRemoteSettings({ request: (command, args) => router.requestHost(command, { ...args, hostId: ownHostId }) });
+    settings.event({ type: 'plusStatus', status });
     await settings.loadPcWorkspaces(pcHostId);
     await settings.setPcWorkspace(pcHostId, teamId, true);
     const snap = settings.getSnapshot().pcWorkspaces[pcHostId];
@@ -455,7 +483,7 @@ export default async function (t) {
       JSON.stringify({ snap, plusReqs }));
     const error = await pcClient.cmd('remotePcWorkspaces', { hostId: pcHostId }).then(() => null, e => e);
     t.ok('通信の宛先 hostId を設定対象の PC として扱わず、Plus にも送らない',
-      error?.message === translate('remote.pcWorkspacesInvalid') && plusReqs.length === 2, error?.message);
+      error?.code === 'wrong_host' && plusReqs.length === 2, error?.message);
   } finally {
     pcClient.close?.();
     await pcServer.stop?.();

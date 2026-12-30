@@ -4,7 +4,7 @@
 // 本体はサーバーが ctx.agents で渡す（core/server.mjs の opsAgents）。
 import { z } from 'zod';
 import { defineOp } from './registry.mjs';
-import { clip, fromHost, pageOf, PAGE_MAX } from './host.mjs';
+import { clipText, fromHost, pageOf, PAGE_MAX } from './host.mjs';
 
 const D = (id, key) => `agent:ops.agents.${id}.${key}`;
 const backend = (id) => z.string().max(40).optional().describe(D(id, 'backend'));
@@ -12,7 +12,7 @@ const cwd = (id) => z.string().max(8192).optional().describe(D(id, 'cwd'));
 
 /** 語彙の 1 行（id と、人が読む名前・注）。モデル・承認モード・思考の強さに共通 */
 const choice = z.object({ id: z.string(), label: z.string(), note: z.string().optional(), resolvesTo: z.string().optional() });
-const choiceOf = ([id, v]) => ({ id, label: String(v?.label ?? id), ...(v?.note ? { note: clip(v.note, 200) } : {}), ...(v?.resolvesTo ? { resolvesTo: String(v.resolvesTo) } : {}) });
+const choiceOf = ctx => ([id, v]) => ({ id, label: String(v?.label ?? id), ...(v?.note ? { note: clipText(ctx, v.note, 200).text } : {}), ...(v?.resolvesTo ? { resolvesTo: String(v.resolvesTo) } : {}) });
 
 export const agentOps = [
   defineOp({
@@ -27,14 +27,14 @@ export const agentOps = [
     output: z.object({ agents: z.array(z.object({ id: z.string(), label: z.string(), description: z.string(), features: z.array(z.string()) })) }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['agents', 'list'] } },
     legacyCommand: 'backends',
-    handler: async (ctx) => ({ agents: (await fromHost(() => ctx.agents.list())).map((a) => ({ id: a.id, label: a.label, description: clip(a.description, 200),
+    handler: async (ctx) => ({ agents: (await fromHost(() => ctx.agents.list())).map((a) => ({ id: a.id, label: a.label, description: clipText(ctx, a.description, 200).text,
       // compact は 'prompt'（Pleiad が /compact を発言として送る）も対応。ほかの印は true だけを「できること」に出す
       features: Object.entries(a.capabilities ?? {}).filter(([, on]) => on === true || on === 'prompt').map(([name]) => name) })) }),
     uiHandler: (ctx) => fromHost(() => ctx.agents.list()),
   }),
 
   defineOp({
-    whenStopped: 'unavailable',
+    whenStopped: 'read',
     id: 'agents.models',
     summary: 'agent:ops.agents.models.summary',
     risk: 'read',
@@ -48,14 +48,14 @@ export const agentOps = [
     legacyCommand: 'models',
     handler: async (ctx, { backend: id, cwd: dir, account, ...page }) => {
       const got = await fromHost(() => ctx.agents.models(id, dir, account));
-      const { total, items, next } = pageOf(ctx, Object.entries(got.models).map(choiceOf), page);
+      const { total, items, next } = pageOf(ctx, Object.entries(got.models).map(choiceOf(ctx)), page);
       return { backend: got.backend, total, models: items, next };
     },
     uiHandler: async (ctx, { backend: id, cwd: dir, account }) => (await fromHost(() => ctx.agents.models(id, dir, account))).models,
   }),
 
   defineOp({
-    whenStopped: 'unavailable',
+    whenStopped: 'read',
     paging: { fixed: 'Available permission modes for a backend' },
     id: 'agents.modes',
     summary: 'agent:ops.agents.modes.summary',
@@ -66,13 +66,13 @@ export const agentOps = [
     legacyCommand: 'modes',
     handler: async (ctx, { backend: id }) => {
       const got = await fromHost(() => ctx.agents.modes(id));
-      return { backend: got.backend, modes: Object.entries(got.modes).map(choiceOf) };
+      return { backend: got.backend, modes: Object.entries(got.modes).map(choiceOf(ctx)) };
     },
     uiHandler: async (ctx, { backend: id }) => (await fromHost(() => ctx.agents.modes(id))).modes,
   }),
 
   defineOp({
-    whenStopped: 'unavailable',
+    whenStopped: 'read',
     paging: { fixed: 'Supported effort levels for a model' },
     id: 'agents.efforts',
     summary: 'agent:ops.agents.efforts.summary',
@@ -85,14 +85,14 @@ export const agentOps = [
     legacyCommand: 'efforts',
     handler: async (ctx, args) => {
       const got = await fromHost(() => ctx.agents.efforts(args));
-      return { backend: got.backend, efforts: Object.entries(got.efforts).map(choiceOf) };
+      return { backend: got.backend, efforts: Object.entries(got.efforts).map(choiceOf(ctx)) };
     },
     uiHandler: async (ctx, args) => (await fromHost(() => ctx.agents.efforts(args))).efforts,
   }),
 
   // ログインしているかだけ。メールアドレス・トークン・資格情報は返さない（ログイン・ログアウトは画面だけ）
   defineOp({
-    whenStopped: 'background',
+    whenStopped: 'read',
     id: 'agents.authStatus',
     summary: 'agent:ops.agents.authStatus.summary',
     risk: 'read',

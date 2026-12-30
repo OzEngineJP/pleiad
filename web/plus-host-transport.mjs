@@ -325,7 +325,7 @@ export function createPlusHostTransport({ createTransport, onHostChanged, plusBr
     return attempt();
   }
 
-  function failure(connection, error) {
+  function failure(connection, error, wakeCause) {
     if (connection.signal.aborted) return;
     // URL のワークスペースが無い: 別のワークスペースへ黙って移らないので、理由を保ったまま止める
     const missingWorkspace = error.reason === 'workspace_not_found';
@@ -333,6 +333,11 @@ export function createPlusHostTransport({ createTransport, onHostChanged, plusBr
       : error.status === 401 || error.code === 'stale_session' ? 'sign-in-required'
       : error.status === 403 || error.status === 404 ? 'access-denied' : 'error';
     closeRemote(connection);
+    // 設定からの起動要求が届かなければ、停止中の値を保ったまま行から起動をやり直せるようにする。
+    if (state === 'error' && wakeCause === 'settings') {
+      emit(connection, 'cloud-unavailable', { wakeCause, reason: error.code });
+      return;
+    }
     emit(connection, state, { reason: missingWorkspace ? error.reason : error.code, httpStatus: error.status });
   }
 
@@ -450,6 +455,10 @@ export function createPlusHostTransport({ createTransport, onHostChanged, plusBr
 
   function openChatVoiceSocket(mode) {
     const signal = mode === 'call' ? callVoiceSignal() : chatVoiceSignal();
+    return openVoiceStream(active, signal, mode);
+  }
+
+  function openVoiceStream(connection, signal, mode) {
     if (!signal || signal.aborted) throw new Error('Cloud chat voice unavailable');
     const socket = {
       readyState: WebSocket.CONNECTING,
@@ -466,7 +475,7 @@ export function createPlusHostTransport({ createTransport, onHostChanged, plusBr
       socket.onclose?.({ code });
     }
     const fail = () => finish(1006);
-    const stream = openStream(active.bus, 'ws', { path: mode === 'call' || mode === 'dictate' ? `/voice-ws?mode=${mode}` : '/voice-ws' }, ({ type, data }) => {
+    const stream = openStream(connection.bus, 'ws', { path: mode === 'call' || mode === 'dictate' ? `/voice-ws?mode=${mode}` : '/voice-ws' }, ({ type, data }) => {
       if (socket.readyState === WebSocket.CLOSED) return;
       if (type === 'open') {
         clearTimeout(deadline);
@@ -628,11 +637,11 @@ export function createPlusHostTransport({ createTransport, onHostChanged, plusBr
     emit(connection, 'connecting');
   }
 
-  function mountCloud(connection, cloud) {
+  function mountCloud(connection, cloud, cause) {
     connection.signal.throwIfAborted();
     if (cloud.state !== 'running' || cloud.reason || !cloud.relayHostId || !cloud.relayHostKey || !cloud.origin || !cloud.relayUrl) {
       emit(connection, cloud.state === 'stopped' ? 'cloud-stopped' : 'cloud-unavailable',
-        { cloudState: cloud.state, reason: cloud.reason, retryAt: cloud.retryAt });
+        { cloudState: cloud.state, reason: cloud.reason, retryAt: cloud.retryAt, wakeCause: cause });
       return;
     }
     connection.cloud = cloud;
@@ -722,6 +731,13 @@ export function createPlusHostTransport({ createTransport, onHostChanged, plusBr
     return { ...peer, request: link.transport.request, subscribe: link.transport.subscribe,
       http: (path, options) => readHttp(link.connection?.bus, path, { ...options, signal: options?.signal ?? link.connection?.socket?.signal }),
       get ready() { return link.ready; }, get generation() { return link.transport.generation; },
+      get chatVoiceSignal() {
+        return link.ready?.voice === 1 || link.ready?.cloudChatVoice === 1 ? link.connection?.socket?.signal : null;
+      },
+      get openChatVoiceSocket() {
+        const connection = link.connection, signal = this.chatVoiceSignal;
+        return signal && !signal.aborted ? mode => openVoiceStream(connection, signal, mode) : undefined;
+      },
       get connected() { return link.ready !== null; } };
   }
 
@@ -852,7 +868,7 @@ export function createPlusHostTransport({ createTransport, onHostChanged, plusBr
       const billing = await api(connection, `/session/billing/${encodeURIComponent(tenantId)}`);
       return billing?.credits;
     },
-    async wakeCloud() {
+    async wakeCloud(cause) {
       const connection = active;
       if (!connection?.cloudEnabled) return false;
       // 起動の途中は、いま起こしている呼び出しに任せる（呼び側は ready を待つ）
@@ -866,11 +882,11 @@ export function createPlusHostTransport({ createTransport, onHostChanged, plusBr
         const inspected = cloud.state === 'running' && !cloud.reason ? await inspectCloud(connection) : cloud;
         // 初回起動で新しい一覧だけを先に知らせると、自分のクラウドに別ホストとして接続してしまう。
         if (inspected.relayHostId) connection.host = await catalog(connection, { notify: false });
-        mountCloud(connection, inspected);
+        mountCloud(connection, inspected, cause);
         if (inspected.relayHostId) notifyHosts(connection);
         // 起こしても動かなかった（止まったまま・使えない）なら、ready を待っても来ないので false
         return !['cloud-stopped', 'cloud-unavailable'].includes(status.state);
-      } catch (error) { failure(connection, error); return false; }
+      } catch (error) { failure(connection, error, cause); return false; }
     },
     close,
     async clearHostCaches() {

@@ -29,7 +29,7 @@ const browser = {
   Highlight: 'readonly', // CSS Custom Highlight API（globals の一覧に無い）
 };
 /** ページの中で動かす関数を文字列にして送るファイル。Node と両方の名前を読む */
-const PAGE_CODE = new Set(['core/chrome/input.mjs']);
+const PAGE_CODE = new Set(['core/chrome/input.mjs', 'core/remote/host-pages.mjs']);
 
 const globalsFor = (file) => {
   if (PAGE_CODE.has(file)) return { ...globals.node, ...browser };

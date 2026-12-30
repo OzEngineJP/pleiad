@@ -15,6 +15,7 @@ import { writeAtomic } from "./atomic-file.mjs";
 import { splitLeadingNotes } from "./system-messages.mjs";
 import { cleanBundle, entryName, htmlOnlyBundle } from "./viz-bundle.mjs";
 import { cleanFile } from './present-file.mjs';
+import { beforeCutValue } from "../web/before-cut.mjs";
 import { inputSig } from "../web/history-sync.mjs";
 import { storedWorkspace } from '../web/workspace-key.mjs';
 
@@ -296,12 +297,12 @@ export async function withLegacyBundles(presents) {
 export async function findPresentBody(sessionId, backend, { i, at, field }) {
   if (!sessionId || (field !== 'content' && field !== 'dataUri')) return null;
   const presents = shownPresents(backend?.getPresents ? await backend.getPresents(sessionId) : await readPresents(sessionId));
-  const body = (p) => typeof p?.[field] === 'string' ? p[field] : null;
+  const hasBody = p => typeof p?.[field] === 'string';
   const direct = Number.isInteger(i) ? presents[i] : null;
-  if (direct && body(direct) !== null && (!at || direct.at === at)) return body(direct);
+  if (hasBody(direct) && (!at || direct.at === at)) return beforeCutValue(direct[field]);
   if (!at) return null;
-  const found = presents.find(p => p?.at === at && body(p) !== null);
-  return found ? body(found) : null;
+  const found = presents.find(p => p?.at === at && hasBody(p));
+  return found ? beforeCutValue(found[field]) : null;
 }
 
 /**
@@ -326,7 +327,9 @@ export async function findToolInput(sessionId, backend, { id, sig, extra = [] })
   const find = (messages) => {
     for (const message of messages ?? []) {
       for (const call of message?.toolCalls ?? []) {
-        if (call?.id === id && call.input !== null && typeof call.input === 'object' && inputSig(call.input) === sig) return call.input;
+        if (call?.id !== id || call.input === null || typeof call.input !== 'object') continue;
+        const input = beforeCutValue(call.input);
+        if (inputSig(input) === sig) return input;
       }
     }
     return null;

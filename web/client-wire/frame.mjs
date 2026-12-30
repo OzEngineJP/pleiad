@@ -4,7 +4,7 @@ import { migrateLegacyStorage } from '../legacy-storage.mjs';
 import { startPerson } from '../person-storage.mjs';
 import { plusSettingsNavigation } from '../plus-settings-destination.mjs';
 import { createHostSocket } from '../remote/browser-view.mjs';
-import { remoteBridge } from '../shell-bridge.mjs';
+import { desktopBridge, remoteBridge } from '../shell-bridge.mjs';
 import { setPersonalAccess, personalAccess } from '../plus-personal-access.mjs';
 import { createMountedApprovals } from '../conversation-presentation.mjs';
 import { getSelfPerson, mountConnectionNotice } from '../generated/react.mjs';
@@ -28,6 +28,10 @@ import { settingsPages } from '../frame-settings.mjs';
 import { app } from '../client-app.mjs';
 import { currentWorkspaceId, enterWorkspace } from '../current-workspace.mjs';
 import { isOwnHost, ownHostIdOrNull } from '../host-ref.mjs';
+import { makeResponse } from '../host-router.mjs';
+import { openPageKeep } from '../page-keep.mjs';
+import { createPageHosts, pageRequests } from '../page-hosts.mjs';
+import { pageRoutePath } from '../frame-routes.mjs';
 import { mountPcAppHandoff } from '../pc-app-handoff.mjs';
 
 export function wireFrame() {
@@ -57,18 +61,24 @@ export function wireFrame() {
   app.SERVED_BUILD = meta("pleiad-build") ?? "";
   app.notifyPc = { done: true, reply: true, failed: true };
   app.shellStopped = false;
+  app.desktopNotices = Boolean(desktopBridge(window) && !remoteBridge(window));
   ({ createAttention: app.createAttention, createPip: app.createPip, watchingNow: app.watchingNow, viewingChat: app.viewingChat, viewingChannelScope: app.viewingChannelScope, openNotificationTarget: app.openNotificationTarget, completionNotifications: app.completionNotifications } = createClientCompletionNotifications({
     get shellStopped() { return app.shellStopped; }, set shellStopped(value) { app.shellStopped = value; }, get notificationNavigation() { return app.notificationNavigation; },
-    get openNotificationSettings() { return app.openNotificationSettings; }, get notifyPc() { return app.notifyPc; },
+    openInbox: app.desktopNotices ? () => app.frame.navigate({ area: 'notifications', path: [] }) : null,
+    currentHost: () => app.hostRouter?.currentHostId ?? ownHostIdOrNull(),
+    modalHost: () => app.bg?.scope?.hostId ?? ownHostIdOrNull(),
+    hostName: id => app.side?.hostName?.(id),
+    get notifyPc() { return app.notifyPc; },
     get state() { return app.state; }, get modalWatchId() { return app.modalWatchId; },
     get channelsUi() { return app.channelsUi; },
     mainCovered: () => app.drawerOpen?.() === true || app.filePreview?.coversMain?.() === true,
   }));
   app.notificationEvents = createNotificationEvents({
-    get state() { return app.state; }, completionNotifications: app.completionNotifications, inbox: () => app.notificationInbox,
+    get conversationRows() { return app.conversationRows; }, completionNotifications: app.completionNotifications, inbox: () => app.notificationInbox,
     openWaits: () => app.openWaits,
     mobile: () => app.mobileNotify, settings: () => app.notifySettings, applyTodoWaits: event => app.applyTodoWaits(event),
-    ensureListRows: ids => app.ensureListRows?.(ids) ?? Promise.resolve(false),
+    ensureListRows: (ids, hostId) => isOwnHost(hostId) || !hostId
+      ? app.ensureListRows?.(ids) ?? Promise.resolve(false) : app.hostRows.ensure(hostId, ids),
   });
   ({
     approvals: app.approvals,
@@ -93,13 +103,44 @@ export function wireFrame() {
   app.plusBrowser?.loadSession({ quiet: true }).then((session) => { plusWorkspace = session?.tenant?.id ?? null; }, () => {});
   // 見ている会話・チャンネルのホスト（チャンネルの面はチャンネルのホスト、会話は会話のホスト）
   const viewHostId = () => (app.uiStore?.getState().frame.route.area === 'channels' ? app.nativeAddress?.hostId : app.hostRouter?.currentHostId) ?? ownHostIdOrNull();
-  // ページのリンクのカード: 手元のページはページの画面と同じ client、ほかの PC の会話の中のページはその PC の workspace.get で読む。
-  // その PC の個人のページ（workspaceId: 'personal'）を、どこから読むかはその PC が決める。チームの会話からは読めない
-  const readOnHost = (at, action) => app.requestHost('invoke', { op: 'workspace.get', args: { sessionId: at.sessionId, workspaceId: 'personal', action }, hostId: at.hostId });
+  // 一覧・編集・共同編集で同じ PC と保存先を使う。画面を移っても既に始めた保存の宛先は変えない。
+  function pageTransport(target) {
+    const connection = () => pageHosts.connection(target);
+    const fetch = async (path, init = {}) => {
+      while (target.status !== 'ready') await pageHosts.wait(target, init.signal);
+      const url = new URL(path, window.location.origin);
+      url.searchParams.set('personalPlace', target.place.id);
+      return makeResponse(await connection().http(url.pathname + url.search, {
+        // The desktop bridge forwards only lower-case HTTP header names.
+        method: init.method, body: init.body, headers: Object.fromEntries(new Headers(init.headers)), signal: init.signal,
+        streamOnly: /Events$/.test(url.pathname),
+      }));
+    };
+    const http = createWorkspaceDataTransport({ fetch });
+    return { ...http, fetch, requestWorkspace: pageRequests(pageHosts, target, http) };
+  }
+  const readOnHost = (at, action) => {
+    const target = pageHosts?.canOpen(at.hostId) && pageHosts.getTarget(at.hostId);
+    // 会話のカードは従来どおり、その会話の権限で読む。PC を明記したリンクだけは直接読む口も持つ。
+    if (!at.sessionId && target) {
+      const { operation, ...input } = action;
+      return pageTransport(target).requestWorkspace(operation, input);
+    }
+    return app.requestHost('invoke', { op: 'workspace.get', args: { sessionId: at.sessionId, workspaceId: 'personal', action }, hostId: at.hostId });
+  };
   // 組織のリンクに載せる持ち主のホストの実 ID（手元のホストは ownHostId。ほかのホストを見ている間はそのホストの id）
   const linkHost = (target) => {
     return (target?.sessionId ? app.hostRouter?.currentHostId : app.nativeAddress?.hostId) ?? ownHostIdOrNull();
   };
+  // この口は既存のデスクトップのペアリング接続だけで使える。ブラウザーの会話接続は HTTP のページ操作を持たない。
+  const pageHosts = desktopHost() && !app.plusBrowser ? createPageHosts({
+    records: openPageKeep(pageRoot().dataset.person),
+    localId: ownHostIdOrNull,
+    directory: () => app.state?.work?.remoteHosts,
+    connect: id => app.hostConnections.hostConnection(id),
+  }) : undefined;
+  app.pageHosts = pageHosts;
+  pageHosts?.reconcile();
   configureMessageRefs({
     // Plus のブラウザーは Plus のワークスペース、デスクトップは選んでいるワークスペース（個人は null）
     workspace: () => plusWorkspace ?? currentWorkspaceId(),
@@ -108,7 +149,7 @@ export function wireFrame() {
     invokeOn: (hostId, op, args) => app.conversationSupport.invoke(op, args, undefined, hostId),
     navigate: (address) => app.nativeNavigation?.open(address),
     local: (target) => isOwnHost((target?.sessionId ? app.hostRouter?.currentHostId : app.nativeAddress?.hostId) ?? ownHostIdOrNull()),
-    sessionTitle: (id) => app.state?.sessions?.find((s) => s.id === id)?.title ?? null,
+    sessionTitle: (id) => app.conversationRows?.find(id)?.title ?? null,
     agentName: (backend) => app.state?.backends?.find((b) => b.id === backend)?.label ?? null,
     selfUid: () => getSelfPerson().uid ?? null,
     readPage: (at) => (isOwnHost(at.hostId) ? readLinkedPage(at.pageId, at.place)
@@ -123,8 +164,9 @@ export function wireFrame() {
       ?? (app.plusHost?.status?.hosts ?? []).find((h) => h?.id === hostId)?.name ?? null,
     pageTarget: (workspaceId) => readPageTarget(workspaceId, plusWorkspace),
     enterPersonal: () => enterWorkspace(null),
-    openPage: (pageId, blockId) => { void app.frame?.navigate({ area: 'pages', path: blockId ? [pageId, blockId] : [pageId] })?.catch(console.error); },
+    openPage: (pageId, blockId, hostId) => { void app.frame?.navigate({ area: 'pages', path: pageRoutePath(hostId ?? null, blockId ? [pageId, blockId] : [pageId]) })?.catch(console.error); },
     openRoute: (route) => { void app.frame?.navigate(route)?.catch(console.error); },
+    canOpenPageHost: hostId => pageHosts?.canOpen(hostId) === true,
     viewAddress: ({ uuid, postId }) => {
       const view = app.nativeAddress;
       const hostId = viewHostId();
@@ -171,12 +213,15 @@ export function wireFrame() {
       readOnly: await deletionScheduled(app.plusBrowser) || personalAccess()?.readOnly,
       personalCleanup: personalAccess()?.readOnly,
     }) });
-  } : undefined, () => app.requestHost('invoke', { op: 'place.status', args: {} }));
+  } : undefined, () => app.localRequestHost('invoke', { op: 'place.status', args: {} }), pageHosts && {
+    directory: pageHosts,
+    transport: pageTransport,
+  });
   if (!app.plusBrowser) mountStorageBanner(app.$('storageBannerHost'), app.uiStore);
   app.unregisterPlusBrowserSettings = app.plusBrowser ? registerPlusBrowserSettings(app.frame.openPlusBrowserSettings)
-    : desktopHost() ? registerPlusBrowserSettings(async (section, kind, tenantId) => {
+    : desktopHost() ? registerPlusBrowserSettings(async (section, kind, tenantId, tab) => {
       const theme = pageRoot().dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-      const { url } = await app.requestHost('plusSettingsLink', { section, kind, tenantId, theme });
+      const { url } = await app.requestHost('plusSettingsLink', { section, kind, tenantId, theme, tab });
       if (!openExternalLink(url)) throw new Error('Invalid Plus settings link');
     }) : null;
   mountConnectionNotice({ store: app.uiStore, noteHost: app.$('connNoteHost'), sideHost: app.$('connLostHost'), liveHost: app.$('connLiveHost'),
@@ -262,9 +307,13 @@ async function wirePlusSettingsContract(session) {
     const unregister = registerPlusSettingsContract(contract, {
       session: session.account, tenantId: session.tenant?.id,
       theme: () => pageRoot().dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
-      close: frame.close, openExternal: frame.openExternal, signOut: frame.signOut,
-      // ワークスペースの名前やホスト一覧・削除予定が変わった通知。左の列・設定の見出し・ホスト一覧を読み直す
-      changed: () => { refreshWorkspaces(); void app.plusHost?.refreshHosts?.(); },
+      close: frame.close, openExternal: frame.openExternal, signOut: frame.signOut, openSettings: frame.openSettingsPath,
+      // ワークスペースの名前やホスト一覧・削除予定が変わった、組織ができた通知。左の列・設定の見出し・ホスト一覧を読み直す。
+      // ワークスペースの一覧は、覚えている GET /session から作るので、先にそれを取り直す。取り直せなければ今の一覧のまま
+      changed: () => {
+        void app.plusBrowser.refreshTenants().then(refreshed => { if (refreshed) refreshWorkspaces(); }, error => console.error(error));
+        void app.plusHost?.refreshHosts?.();
+      },
       // 表示名を保存できた通知（検査済みの値）。枠の表示を GET /session の読み直しなしで変える。session.account は loadSession() の
       // 結果と同じ物なので、ここを書き換えるとコメントの作者名（web/ui/data/plus-workspace.mjs の identity）も次から新しい名前になる
       profileChanged: displayName => {

@@ -1,6 +1,8 @@
 import { remoteInfo } from './remote-shell.mjs';
 import { versionReload } from './interrupt.mjs';
 
+export const DISCONNECT_DELAY_MS = 1500;
+
 // 接続の状態の見せ方。困っているときだけ、困り方で 2 段に分けて出す。
 //
 //   切れた（自動で戻る見込みがある）: 1.5 秒続いたら、脇の下と入力欄の上に同じ一行「接続が切れました。再接続しています…」。
@@ -8,7 +10,7 @@ import { versionReload } from './interrupt.mjs';
 //   操作が要る（このページのトークンが古い）: 続けて 2 回開けなかったら HTTP で 1 回だけ確かめる（check）。
 //     401 なら再接続をやめ、入力欄の上に強い字の見出しと次の一手（起動時に表示された URL で開き直す）、「再確認」を出す。
 //     脇の幅によらず出し、送信は押せなくする（blocksSend）。押したら「確認しています…」→ 確かめた時刻と結果をその場に書く
-//   リモートの窓で線が止まった（取り消し・外された・止められた・上限・更新が要る・ログアウト）: 待っても戻らない。
+//   スマホのアプリで線が止まった（取り消し・外された・止められた・上限・更新が要る・ログアウト）: 待っても戻らない。
 //     回る印も「再接続しています」も出さず、開き直さない。入力欄の上に強い字の見出しと次の一手（モバイルの殻なら「ホストの一覧へ」）。
 //     Plus が止まっている（paused）は待つ状態: 「一時的に止まっています（再開を待っています）」の一行。どちらも脇の幅によらず出し、送信は押せない。
 //     線が戻ったら（接続中・接続済み・中継やホストを待つ）、すぐ開き直して上の「切れた」に戻る
@@ -35,14 +37,14 @@ import { versionReload } from './interrupt.mjs';
 const STOP_STATES = new Set(['revoked', 'reapprove', 'removed', 'blocked', 'limit', 'update', 'signed-out']);
 
 export function createConnectionStatus({ present, announce, t, time, check, reconnect, onChange = () => {}, leave = null,
-  delay = 1500, retryMs = 1500, minBusy = 500, doneMs = 6000, setTimer = setTimeout, clearTimer = clearTimeout, now = () => Date.now() }) {
+  delay = DISCONNECT_DELAY_MS, retryMs = 1500, minBusy = 500, doneMs = 6000, setTimer = setTimeout, clearTimer = clearTimeout, now = () => Date.now() }) {
   let phase = 'online';     // online | down（自動で戻る見込み）| stale（トークンが古い）
   let shown = false;        // 切れた一行を出したか（1.5 秒続いた）
   let socketOpen = false;   // 今の WebSocket が一度でも開いたか
   let failedOpens = 0;      // 続けて開けなかった回数
   let checking = false;
-  let reason = null;        // リモートの窓で、中継・ホストにつながらない理由（relay | host）
-  let held = null;          // リモートの窓で線が止まっている状態（STOP_STATES の 1 つ | paused）。この間は開き直さない
+  let reason = null;        // スマホのアプリで、中継・ホストにつながらない理由（relay | host）
+  let held = null;          // スマホのアプリで線が止まっている状態（STOP_STATES の 1 つ | paused）。この間は開き直さない
   let hostNotice = null;    // Plus のブラウザーで、ホストにつなぐ前に止まっている・待っている理由 { id, wait, action, hint, params, run }（web/plus-host-link.mjs が決める。params は文言に差し込む値）
   // 組織のワークスペースで、選んだホストでは送れない理由 { id, params, action, run }（web/workspace-host-notice.mjs が決める）。
   // 線の状態とは別: 開き直しの時計を止めず、ready でも消さない。ほかの案内が出ている間はそちらを先に出す
@@ -213,7 +215,7 @@ export function createConnectionStatus({ present, announce, t, time, check, reco
       if (!checking) scheduleReconnect();
     },
     /**
-     * リモートの窓の線の状態（plyRemote.status / onStatus の state）。
+     * スマホのアプリの線の状態（plyRemote.status / onStatus の state）。
      * 中継・ホストにつながらない間は一行の文言をバッジと同じ理由の語にそろえる。止まった・Plus が止まっている間は案内に替える
      */
     setRemoteState(state) {

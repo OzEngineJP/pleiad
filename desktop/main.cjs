@@ -39,9 +39,8 @@ let resident;
 // OS にサインインしたら起動する設定（desktop/login-item.cjs）。OS の状態を読み書きし、--hidden の起動では窓を前面に出さない
 const { createLoginItem, attachLoginItem, launchedHidden } = require('./login-item.cjs');
 const { removeLegacyUpdaterCache } = require('./legacy-cleanup.cjs');
-// 窓ごとのオリジンの表と、ほかのホストへつなぐ端末の窓（docs/specs/remote-relay.md。desktop/remote-windows.cjs）
 const { createWindowTrust } = require('./window-trust.cjs');
-const { createRemoteWindows, partitionFor: remotePartitionFor } = require('./remote-windows.cjs');
+const { createRemoteHosts } = require('./remote-hosts.cjs');
 const { createPreviewWindows } = require('./preview-windows.cjs');
 // 前の版の内蔵ブラウザーの保存領域を 1 回だけ消す（desktop/browser-partition-cleanup.cjs）
 const { clearOldBrowserPartition } = require('./browser-partition-cleanup.cjs');
@@ -68,7 +67,7 @@ let computerService;
 const { attachComputerOverlay } = require('./computer-overlay.cjs');
 let computerOverlay;
 const trust = createWindowTrust();
-let remoteWindows;
+let remoteHosts;
 // messages はサーバーの message を 1 つの listener で受けて橋へ配る（desktop/worker-messages.cjs）。橋は worker でなくこれに付ける
 let worker, messages, linked = null, window, origin, updates, quitting = false, closing = false, exitInProgress = false;
 let serverRestarter = null, serverExitHandler = null, activePortFile = null, updateInProgress = false, utilityRestarting = false;
@@ -180,7 +179,7 @@ if (process.platform === 'win32' && !PACKAGED_IDENTITY) app.setAppUserModelId(AP
 const loginItem = createLoginItem({ app, platform: process.platform, execPath: process.execPath, appUserModelId: APP_USER_MODEL_ID, legacyUserModelId: LEGACY_APP_USER_MODEL_ID,
   store: Boolean(PACKAGED_IDENTITY) || isStoreBuild({ pkg: require('../package.json'), windowsStore: process.windowsStore }) });
 
-// ローカルの窓の本体フレームで、ローカルのサーバーの画面からの IPC だけを通す（リモートの窓・同梱の窓は別の口）
+// ローカルの窓の本体フレームで、ローカルのサーバーの画面からの IPC だけを通す（同梱の窓は別の口）
 function trusted(event) { trust.check(event, ['local']); }
 function workerRequest(type, extra = {}, { timeoutMs = 10000 } = {}) {
   return new Promise((resolve, reject) => {
@@ -407,7 +406,7 @@ async function frontVisibleBrowser(scheme, url = null) {
 }
 
 /**
- * 既定のブラウザーで開く全部の経路の出口（本体の窓の window.open・外のオリジンへの遷移・画面のリンク（pleiad:open-external）・リモートの窓・OAuth の同意）。
+ * 既定のブラウザーで開く全部の経路の出口（本体の窓の window.open・外のオリジンへの遷移・画面のリンク（pleiad:open-external）・OAuth の同意）。
  * 失敗しても投げず、ログに残して false を返す
  */
 async function external(url) {
@@ -497,12 +496,10 @@ function waitRendererGone(contents, already, timeoutMs) {
   });
 }
 
-/** 再起動時に引き継がない 1 回限りの引数（--hidden・--remote-hosts・pleiad://…）を外す。 */
+/** 再起動時に引き継がない 1 回限りの引数（--hidden・pleiad://…）を外す。 */
 function relaunchArgs(argv) {
   return (Array.isArray(argv) ? argv.slice(1) : []).filter(arg => (
     arg !== '--hidden'
-    && arg !== '--remote-hosts'
-    && !String(arg).startsWith('--remote-hosts=')
     && !String(arg).startsWith('--lifecycle-restart=')
     && !/^pleiad:\/\//i.test(String(arg))
   ));
@@ -582,7 +579,7 @@ function startServerSwitch(ready, portFile, onServerExit) {
 }
 
 // 新しい製品 id の mac の版: 旧い鍵で暗号化された秘密を新しい鍵で書き直し、旧い id が残した物を片付ける（desktop/mac-migration.cjs）。
-// 口（attachSecretBridge）・リモートの窓へは、書き直す前の暗号文にも答える包んだ safeStorage を渡す。ほかの環境は今までどおり safeStorage そのまま
+// 秘密情報の口と接続の管理には、書き直す前の暗号文にも答える包んだ safeStorage を渡す。ほかの環境は今までどおり safeStorage そのまま
 let secretStorage = safeStorage;
 async function settleMacSecrets() {
   if (!macIdentity) return;
@@ -692,14 +689,17 @@ async function boot() {
       worker.postMessage({ type: message.type, id: message.id, ...reply });
     });
   });
-  powerMonitor.on('resume', () => worker?.postMessage({ type: 'wake' }));
+  powerMonitor.on('resume', () => {
+    worker?.postMessage({ type: 'wake' });
+    remoteHosts?.resume();
+  });
   powerMonitor.on('shutdown', () => { exitInProgress = true; });
   // 外部 MCP の秘密は safeStorage で暗号化する。safeStorage は main でしか使えないので、サーバーの依頼をここで受ける
   // MCP の OAuth の同意画面も、サーバー（utilityProcess）はブラウザを開けないので頼まれて開く
   attachSecretBridge(messages, { safeStorage: secretStorage, openExternal: url => void external(url) });
   // 「エクスプローラーで表示」「ブラウザーで開く」。範囲と接続元はサーバーが確かめ、実行は本体の shell（窓を前に出せる）
   attachFileBridge(messages, { shell, beforeBrowserOpen: () => frontVisibleBrowser('html') });
-  // pleiad_control の設定（launchAtLogin）とリモートの窓からの変更を、OS の登録へ通す
+  // pleiad_control の設定（launchAtLogin）の変更を、OS の登録へ通す
   attachLoginItem(messages, { loginItem });
   // Esc の登録を外す・戻すのは、オーバーレイ（computerOverlay。下で作る）が持つ。Esc を拾ったら、オーバーレイが computerService.escape を呼ぶ
   // koffi（Win32）は 1 回だけ読み、コンピューターの操作と Chrome の OS の層で共有する。読めなかったら両方とも unsupported
@@ -801,25 +801,21 @@ async function boot() {
     onRestart: restartFromCrashLoop,
     onCrashDumped: scheduleDumpPrune,
   });
-  // 通話の画面共有の口（desktop/call-share.cjs）。手元の窓だけに登録する。リモートの窓（ホストが配るコードが動く）には渡さない:
-  // 渡すと、ホストの画面がこの PC の画面の一覧を読み、選ぶ画面を出さずに取り込める。リモートの窓はマイクだけ（remote-windows.cjs）
+  // 通話の画面共有の口（desktop/call-share.cjs）。手元の窓だけに登録する。別ホストのページには渡さない:
+  // 渡すと、ホストの画面がこの PC の画面の一覧を読み、選ぶ画面を出さずに取り込める。
   require('./call-window.cjs').attachCallWindows({ ipcMain, BrowserWindow, screen, session, trust,
     file: path.join(app.getPath('userData'), 'call-window.json') });
   const callShare = createCallShare({ ipcMain, desktopCapturer });
-  remoteWindows = createRemoteWindows({ app, BrowserWindow, session, ipcMain, nativeImage, nativeTheme, Notification, Menu, safeStorage: secretStorage, trust,
-    icon: path.join(__dirname, 'icon.png'), external, workerRequest, foreground: foregroundWindow,
-    desktopLog, onLoopPrompt, onRestart: restartFromCrashLoop, isQuitting: isWindowQuitting, startedAt: processStartedAt, onCrashDumped: scheduleDumpPrune });
-  remoteWindows.attach();
-  remoteWindows.attachWorker(messages);
+  const pageTabs = { shows: hostId => previewWindows?.showsHost(hostId) ?? false, drop: hostId => previewWindows?.dropHost(hostId) };
+  remoteHosts = createRemoteHosts({ app, WebContentsView, session, ipcMain, safeStorage: secretStorage, trust, workerRequest, desktopLog, pageTabs });
+  remoteHosts.attach();
+  remoteHosts.attachWorker(messages);
   computerOverlay = attachComputerOverlay(messages, { onEscape: owner => computerService?.escape({ owner, notify: false }) });
   // プレビューの OS の窓（desktop/preview-windows.cjs）。window.open は親を止めるので使わず、主の窓からの window.open は外のブラウザーへ
   window.webContents.setWindowOpenHandler(details => { external(details.url); return { action: 'deny' }; });
   previewWindows = createPreviewWindows({ BrowserWindow, WebContentsView, screen, ipcMain, nativeTheme, trust, session,
     getMain: () => window, origin: () => origin, external, icon: path.join(__dirname, 'icon.png'), log,
-    remoteOrigin: hostId => remoteWindows.windows.get(hostId)?.origin ?? null, partitionFor: remotePartitionFor,
-    // つなぎ先の画面から開くタブの行き先（その窓の登録の値）。窓そのものと、そのホストの隔離のポート（DeviceProxy の isolatedPort）
-    remoteWindow: hostId => remoteWindows.windows.get(hostId)?.win ?? null,
-    remoteIsolatedPort: hostId => remoteWindows.windows.get(hostId)?.proxy?.isolatedPort ?? null });
+    hostPages: { ...remoteHosts.pages, release: remoteHosts.releasePages } });
   previewWindows.attach();
   window.once('closed', () => previewWindows?.closeAll());
   window.webContents.once('did-finish-load', () => previewWindows?.start());

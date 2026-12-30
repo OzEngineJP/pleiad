@@ -25,6 +25,10 @@ concurrency:
   # 新しい先行版の待ち行列は既存タグと分ける。
   group: ${{ github.event_name == 'workflow_dispatch' && !inputs.tag && 'desktop-release-main' || 'desktop-release' }}
   cancel-in-progress: false
+env:
+  # コードの取得はふつう 30 秒以内。まれに通信が止まったまま job の制限時間を使い切るので、60 秒ほとんど進まなければ切り、actions/checkout に取り直させる
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '60'
 jobs:
   # 新しい先行版は PLEIAD_RELEASE_ACTORS に明記した人か、Evaluation release gate（GITHUB_TOKEN。github-actions[bot]）だけ。既存タグは持ち主も扱える。
   # bot の起動は main の ref・tag なし・sha 付きの dispatch だけを通す。公開する版は source の job が「merge queue の全統合試験が緑」の証拠で確かめる（scripts/verified-main.mjs verify）。
@@ -123,6 +127,9 @@ jobs:
             sha="$(git rev-parse --verify --quiet "refs/tags/$RELEASE_TAG^{commit}")" || { echo 'Release tag does not resolve to a commit'; exit 1; }
             [ "$GITHUB_EVENT_NAME" != push ] || [ "$(git rev-parse "$GITHUB_SHA^{commit}")" = "$sha" ] || { echo 'Release tag does not match the pushed commit'; exit 1; }
           fi
+          if [[ "$RELEASE_TAG" == v* ]]; then
+            node scripts/release-branch.mjs check "$RELEASE_TAG" "$sha"
+          fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: startsWith(env.RELEASE_TAG, 'alpha-')
@@ -147,7 +154,7 @@ jobs:
     with:
       source_sha: ${{ needs.source.outputs.sha }}
   # macOS の配布（Developer ID の署名と公証。docs/desktop-releases.md）。リポジトリの変数 PLEIAD_MAC_RELEASE が on のときだけ走る。
-  # 環境試験と配布ビルドは CPU ごとの 1 台にまとめる。時間の大半は Apple の公証の待ちなので、CPU ごとのジョブに分けて並べる（PLY_MAC_ARCH。scripts/release-signing.cjs の macArchTargets）。
+  # 両 CPU を Intel で並行して組み、Apple Silicon 固有の実行試験は別に行う。
   # integration・windows のジョブとも並んで走り、publish のジョブが両方の配布物を同じ下書きに入れてから公開する（immutable releases なので、公開した後には足せない）。
   # どれかが落ちたら publish は走らず、Windows だけで公開しない
   mac:
@@ -161,7 +168,7 @@ jobs:
       matrix:
         arch: [x64, arm64]
     name: mac (${{ matrix.arch }})
-    runs-on: ${{ matrix.arch == 'x64' && 'macos-15-intel' || 'macos-15' }}
+    runs-on: macos-15-intel
     # 手元（Apple Silicon）で 1 つの CPU の署名・公証・dmg・zip が約 4.5 分（2026-10-17）。公証の待ちは Apple 次第で揺れるので余裕を持たせる
     timeout-minutes: 45
     permissions:
@@ -186,7 +193,7 @@ jobs:
       - name: Validate release source
         run: |
           if [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]; then
-            git merge-base --is-ancestor HEAD origin/main || { echo 'Release source must be on main'; exit 1; }
+            node scripts/release-branch.mjs check "$RELEASE_TAG" "$SOURCE_SHA" --pinned
           elif [[ "$RELEASE_TAG" =~ ^alpha-v[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$ ]]; then
             [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || { echo 'Alpha releases start from workflow_dispatch on main'; exit 1; }
             git branch -r --contains HEAD --format='%(refname:short)' | grep -q '^origin/integ/' || { echo 'Alpha release source must be on an integ/* branch'; exit 1; }
@@ -242,6 +249,9 @@ jobs:
         env:
           SMOKE_EXPECT_ENCRYPTED: "1"
         run: npm run test:safe-storage
+      - name: Prepare arm64 runtime dependencies
+        if: matrix.arch == 'arm64'
+        run: bash release-prep/scripts/prepare-mac-arm64.sh
       # App Store Connect の API キー（.p8）は中身を Secret に置き、electron-builder にはファイルの場所を渡す（scripts/release-signing.cjs）
       - name: Prepare notarization key
         env:
@@ -294,7 +304,7 @@ jobs:
             codesign --verify --deep --strict "$bundle"
             verify_apple xcrun stapler validate "$bundle"
             # speech.cpp を同梱する前のタグにも対応する
-            if [[ -f scripts/pack-speech.cjs ]]; then bash scripts/verify-speech-mac.sh "$bundle"; fi
+            if [[ -f scripts/pack-speech.cjs ]]; then bash release-prep/scripts/verify-speech-mac.sh "$bundle"; fi
             verify_apple spctl --assess --type execute -vv "$bundle"
             app="$bundle"
             count=$((count + 1))
@@ -302,6 +312,7 @@ jobs:
           [ "$count" -eq 1 ] || { echo "Expected one $PLY_MAC_ARCH app, found $count"; exit 1; }
           [ "$(lipo -archs "$app/Contents/MacOS/Pleiad")" = "${PLY_MAC_ARCH/x64/x86_64}" ] || { echo "Pleiad.app is not $PLY_MAC_ARCH"; exit 1; }
           [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = dev.pleiad.desktop ] || { echo 'Unexpected bundle id'; exit 1; }
+          if [[ "$PLY_MAC_ARCH" = arm64 ]]; then python3 -I release-prep/scripts/verify-mac-arm64.py "$app"; fi
           # mac のフィードの名前は版の種類で決まる（β・安定版は latest-mac.yml、α は alpha-mac.yml。desktop/release-channel.cjs）。名前の照合は publish の release-mac-merge.mjs がする
           # （新しい id の pleiad-mac.yml・pleiad-alpha-mac.yml は CPU ごとのビルドでは作らず、publish がまとめるときに置く）
           compgen -G 'dist-desktop/*-mac.yml' > /dev/null || { echo 'Missing the mac update feed (*-mac.yml)'; exit 1; }
@@ -309,6 +320,7 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/apple-api-key.p8"
       - name: Packaged UI startup smoke
+        if: matrix.arch == 'x64'
         timeout-minutes: 5
         run: node scripts/release-ui-smoke.mjs
       # 組んだ commit の印。publish が source の commit と照らし、違えば公開しない（Release には載せない。publish-evaluation.ps1 は名前で選ぶ）
@@ -325,6 +337,43 @@ jobs:
             dist-desktop/*.blockmap
             dist-desktop/*-mac.yml
             dist-desktop/source-commit.txt
+  # 正式版だけ同じ run で待つ。先行版は実行機不足による cancellation を配布から切り離す。
+  arm64:
+    needs: [source, mac]
+    if: needs.mac.result == 'success' && !contains(needs.source.outputs.tag, '-')
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/arm64-smoke.yml
+    with:
+      release_id: ${{ format('{0}', github.run_id) }}
+      sha: ${{ needs.source.outputs.sha }}
+      tag: ${{ needs.source.outputs.tag }}
+      mode: ${{ needs.source.outputs.mode }}
+
+  preview-smoke:
+    needs: [source, mac]
+    if: needs.mac.result == 'success' && contains(needs.source.outputs.tag, '-')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Start independent Apple Silicon smoke
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ needs.source.outputs.sha }}
+          RELEASE_TAG: ${{ needs.source.outputs.tag }}
+          MODE: ${{ needs.source.outputs.mode }}
+        run: |
+          if url=$(gh workflow run arm64-smoke.yml --repo "$GITHUB_REPOSITORY" --ref main \
+            -f "release_id=$GITHUB_RUN_ID" -f "sha=$SOURCE_SHA" -f "tag=$RELEASE_TAG" -f "mode=$MODE"); then
+            echo "Apple Silicon 実機確認（公開を待たせません。失敗・割り当て不可は確認先の要約に記録）: ${url:-$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/arm64-smoke.yml}" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::Apple Silicon smoke could not be started"
+            echo "Apple Silicon 実機確認を開始できませんでした。" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   # Windows のビルド・署名。integration・mac のジョブと並んで走り、配布物を artifact windows-release に置く（公開は publish のジョブ）
   windows:
     # 署名・ストアの Secrets は Environment「release」にだけ置く（main と v* のタグからしか使えない）
@@ -358,8 +407,8 @@ jobs:
       - name: Validate release source
         run: |
           if ($env:RELEASE_TAG -cmatch '^v\d+\.\d+\.\d+(-beta\.\d+)?$') {
-            git merge-base --is-ancestor HEAD origin/main
-            if ($LASTEXITCODE -ne 0) { throw 'Release source must be on main' }
+            node scripts/release-branch.mjs check $env:RELEASE_TAG $env:SOURCE_SHA --pinned
+            if ($LASTEXITCODE -ne 0) { throw 'Invalid release branch or version' }
           } elseif ($env:RELEASE_TAG -cmatch '^alpha-v\d+\.\d+\.\d+-alpha\.\d+$') {
             if ($env:GITHUB_EVENT_NAME -ne 'workflow_dispatch') { throw 'Alpha releases start from workflow_dispatch on main' }
             if (!(git branch -r --contains HEAD --format='%(refname:short)' | Where-Object { $_ -like 'origin/integ/*' })) { throw 'Alpha release source must be on an integ/* branch' }
@@ -475,9 +524,9 @@ jobs:
           path: release-assets/
   # 両 OS の配布物を 1 つの下書きに入れ、照合してから一緒に公開する。書く権限はこのジョブだけが持つ。
   publish:
-    needs: [source, integration, windows, mac]
+    needs: [source, integration, windows, mac, arm64]
     environment: release
-    if: ${{ !cancelled() && needs.source.result == 'success' && ((needs.integration.result == 'success' && needs.integration.outputs.verified_sha == needs.source.outputs.sha) || (needs.source.outputs.mode == 'auto' && needs.integration.result == 'skipped' && needs.source.outputs.verified_sha == needs.source.outputs.sha)) && needs.windows.result == 'success' && (needs.mac.result == 'success' || needs.mac.result == 'skipped') }}
+    if: ${{ !cancelled() && needs.source.result == 'success' && ((needs.integration.result == 'success' && needs.integration.outputs.verified_sha == needs.source.outputs.sha) || (needs.source.outputs.mode == 'auto' && needs.integration.result == 'skipped' && needs.source.outputs.verified_sha == needs.source.outputs.sha)) && needs.windows.result == 'success' && (needs.mac.result == 'skipped' || (needs.mac.result == 'success' && (contains(needs.source.outputs.tag, '-') || (needs.arm64.result == 'success' && needs.arm64.outputs.verified_sha == needs.source.outputs.sha)))) }}
     runs-on: windows-latest
     timeout-minutes: 20
     permissions:
@@ -486,9 +535,9 @@ jobs:
       run:
         shell: powershell
     # 先行版の公開は 1 本ずつ。待ちは最新の 1 本だけ（古い待ちは置き換えられて取り消される）。置き換えられても、公開する前の guard が古い版を出さない。
-    # 正式版・α・手動のやり直しは run ごとの群にして、互いに置き換えない
+    # β は切り出しとも排他する。正式版・αは run ごとの群にして、互いに置き換えない
     concurrency:
-      group: ${{ needs.source.outputs.mode == 'auto' && 'desktop-publish-beta' || format('desktop-publish-{0}', github.run_id) }}
+      group: ${{ contains(needs.source.outputs.tag, '-beta.') && 'desktop-publish-beta' || format('desktop-publish-{0}', github.run_id) }}
       cancel-in-progress: false
     outputs:
       published: ${{ steps.guard.outputs.skip == 'true' && 'false' || 'true' }}
@@ -516,8 +565,8 @@ jobs:
       - name: Validate release source
         run: |
           if ($env:RELEASE_TAG -cmatch '^v\d+\.\d+\.\d+(-beta\.\d+)?$') {
-            git merge-base --is-ancestor HEAD origin/main
-            if ($LASTEXITCODE -ne 0) { throw 'Release source must be on main' }
+            node scripts/release-branch.mjs check $env:RELEASE_TAG $env:SOURCE_SHA --pinned
+            if ($LASTEXITCODE -ne 0) { throw 'Invalid release branch or version' }
           } elseif ($env:RELEASE_TAG -cmatch '^alpha-v\d+\.\d+\.\d+-alpha\.\d+$') {
             if ($env:GITHUB_EVENT_NAME -ne 'workflow_dispatch') { throw 'Alpha releases start from workflow_dispatch on main' }
             if (!(git branch -r --contains HEAD --format='%(refname:short)' | Where-Object { $_ -like 'origin/integ/*' })) { throw 'Alpha release source must be on an integ/* branch' }

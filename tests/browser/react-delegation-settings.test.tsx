@@ -18,6 +18,7 @@ vi.mock('../../web/plus-host-transport.mjs', () => ({ createPlusHostTransport: (
 
 beforeEach(() => {
   // jsdom には CSS.escape が無い（キーの行へ焦点を戻すときに使う）
+  Element.prototype.scrollIntoView ??= () => {};
   if (!(globalThis as any).CSS?.escape) vi.stubGlobal('CSS', { escape: (value: string) => String(value).replace(/["\\]/g, '\\$&') });
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false, addEventListener() {}, removeEventListener() {} })));
@@ -135,16 +136,17 @@ function ScopedDelegation({ Body, invoke, folderList = [{ id: 'D:/work/a', path:
   </ScopedSection>;
 }
 
-async function mount(server: Server, options: { scope?: ReturnType<typeof createLayers>['invoke']; waitLoaded?: boolean; models?: Record<string, Json> } = {}) {
+async function mount(server: Server, options: { scope?: ReturnType<typeof createLayers>['invoke']; waitLoaded?: boolean; models?: Record<string, Json>;
+  modelsOf?: (backend: string) => Promise<Json>; modelName?: (backend: string, model: string) => string } = {}) {
   const unsubscribe = vi.fn();
   const showMenu = vi.fn((..._args: unknown[]) => () => {});
   const loadEfforts = vi.fn(async (args: Json) => args.model === 'haiku' ? {}
     : { '': { resolvesTo: 'low' }, low: {}, medium: {}, high: {}, max: {} });
-  const modelsOf = vi.fn(async (backend: string) => clone((options.models ?? MODELS)[backend] ?? {}));
+  const modelsOf = vi.fn(options.modelsOf ?? (async (backend: string) => clone((options.models ?? MODELS)[backend] ?? {})));
   const openAccount = vi.fn();
   const source = {
     operations: createDelegationPageOperations({ request: server.request, subscribe: () => unsubscribe }),
-    labelOf: (id: string) => id, modelName: (_backend: string, model: string) => model, modelsOf, agents: () => ['claude', 'codex'],
+    labelOf: (id: string) => id, modelName: options.modelName ?? ((_backend: string, model: string) => model), modelsOf, agents: () => ['claude', 'codex'],
     openPage: vi.fn(), showMenu, openConns: vi.fn(), openAccount, recheckEndpoint: vi.fn(), loadEfforts, createCandidateUsage,
     workingDirectory: () => 'D:/workspace',
   };
@@ -158,11 +160,12 @@ async function mount(server: Server, options: { scope?: ReturnType<typeof create
 }
 
 const seg = () => [...document.querySelectorAll<HTMLButtonElement>('.scope-header-bar-seg button')];
-const order = () => [...document.querySelectorAll<HTMLElement>('.rt-cand-row')].map(row => row.dataset.candidate);
+const order = (tier = 't1') => [...document.querySelectorAll<HTMLElement>(`.rt-tier[data-tier="${tier}"] .rt-cand-row`)].map(row => row.dataset.candidate);
 const grip = (candidate: string) => document.querySelector<HTMLButtonElement>(`.rt-grip[data-fk="order|t1|${candidate}"]`)!;
 const chipAt = (index: number) => document.querySelector<HTMLButtonElement>(`.rt-picker-chip[data-fk="picker|t1|${index}"]`)!;
-const levelEffort = () => document.querySelector<HTMLButtonElement>('.rt-tier-head .ef-wrap .ef-btn')!;
-const judgeButton = () => document.querySelector<HTMLButtonElement>('.rt-judges .ef-btn')!;
+const levelEffort = () => document.querySelector<HTMLButtonElement>('.rt-tier-head .rt-depth')!;
+const judgeButton = () => document.querySelector<HTMLButtonElement>('.rt-judge')!;
+const keyChoice = () => screen.queryByRole<HTMLButtonElement>('button', { name: /^apiKeys\.choice\.label/ });
 const menuItems = (showMenu: ReturnType<typeof vi.fn>, call = -1) => (showMenu.mock.calls.at(call)![2] as Json[]);
 const switchOf = () => screen.getByRole('switch', { name: 'routing.settings.enable' });
 
@@ -200,27 +203,16 @@ test('the key section is chosen per PC: a folder shows nothing (no missing-key w
   const { invoke } = createLayers(server.defaults);
   await mount(server, { scope: invoke });
   await screen.findByText(/routing\.settings\.effective\.noKey/);
-  expect(document.querySelector('.rt-judges')).not.toBeNull();
-  expect(document.querySelector('.rt-keys')).not.toBeNull();
+  expect(judgeButton()).not.toBeNull();
+  expect(keyChoice()).not.toBeNull();
   fireEvent.click(seg()[1]);
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.get', expect.objectContaining({ scope: 'folder' })));
   await screen.findByRole('switch', { name: 'routing.settings.enable' });
-  expect(document.querySelector('.rt-judges')).toBeNull();
-  expect(document.querySelector('.rt-keys')).toBeNull();
+  expect(judgeButton()).toBeNull();
+  expect(keyChoice()).toBeNull();
   expect(screen.queryByText(/routing\.settings\.effective\.noKey/)).toBeNull();
   // 候補の一覧はフォルダーでも出る（フォルダーの優先順位は変えられる）
   expect(order()).toEqual(DEFAULTS.tiers.t1);
-});
-
-test('the note on the switch row says where the value comes from: default, or inherited from above', async () => {
-  const server = createServer();
-  const { invoke } = createLayers(server.defaults, { host: 'default', folder: 'host' });
-  await mount(server, { scope: invoke });
-  const note = () => document.querySelector('.nf-row')!.textContent ?? '';
-  await waitFor(() => expect(note()).toContain('pattern.settingRow.default'));
-  fireEvent.click(seg()[1]);
-  await waitFor(() => expect(note()).toContain('pattern.settingRow.inheritedFrom'));
-  expect(note()).not.toContain('pattern.settingRow.setIn');
 });
 
 // ---- 戻すマーク（↺）。設定の行と同じ部品で、今の範囲の層が持つ項目にだけ出る
@@ -234,16 +226,15 @@ test('the switch row shows the shared reset mark only when this scope holds its 
   });
   layers.host.enabled = false;
   await mount(server, { scope: invoke, waitLoaded: false });
-  const row = () => document.querySelector('.nf-row')!;
+  const row = () => document.querySelector('[data-setting-label="routing.settings.enable"]')!;
   await waitFor(() => expect(resetButton(row())).not.toBeNull());
-  expect(resetButton(row())!.getAttribute('aria-label')).toBe('pattern.settingRow.resetToDefault');
+  expect(resetButton(row())!.getAttribute('aria-label')).toBe('pattern.settingRow.resetToDefaultWithValue');
   fireEvent.click(resetButton(row())!);
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.set', { key: 'delegationRouting', value: { enabled: null }, scope: 'host', version: undefined }));
   // フォルダーは、上（この PC）から継いでいる間は戻すものが無い
   fireEvent.click(seg()[1]);
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.get', expect.objectContaining({ scope: 'folder' })));
-  await waitFor(() => expect(row().textContent).toContain('pattern.settingRow.inheritedFrom'));
-  expect(resetButton(row())).toBeNull();
+  await waitFor(() => expect(resetButton(row())).toBeNull());
 });
 
 test('a level whose candidates were changed shows the same reset mark in its head, and the mark sends only that level back to the default', async () => {
@@ -272,8 +263,8 @@ test('in a folder, a level reset goes back to this PC (not the defaults) and dro
   await waitFor(() => expect(order()).toEqual(['claude:haiku']));
   const head = () => document.querySelector('.rt-tier-head')!;
   await waitFor(() => expect(resetButton(head())).not.toBeNull());
-  // 一番上ではないので「既定値に戻す」ではなく「この PC の値に戻す」
-  expect(resetButton(head())!.getAttribute('aria-label')).toBe('pattern.settingRow.resetToScope');
+  // どのレベルの ↺ かを名前で見分ける
+  expect(resetButton(head())!.getAttribute('aria-label')).toBe('pattern.settingRow.resetNamed');
   fireEvent.click(resetButton(head())!);
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.set', expect.objectContaining({
     key: 'delegationRouting', value: { tiers: null, efforts: null }, scope: 'folder', folder: 'D:/work/a',
@@ -311,10 +302,9 @@ test('a level that still matches the default shows no reset mark', async () => {
 
 // ---- 思考の強さ
 
-test('the level default pill sends only the picked level, turns blue off the recommended value, and returns to null at the recommended one', async () => {
+test('the level default sends only the picked level and returns to null at the recommended one', async () => {
   const server = createServer();
   await mount(server);
-  expect(levelEffort().classList.contains('changed')).toBe(false);
   expect(levelEffort().getAttribute('aria-haspopup')).toBe('listbox');
   fireEvent.click(levelEffort());
   const labels = [...document.querySelectorAll('.ef-pop .li .lbl')].map(node => node.textContent);
@@ -323,12 +313,11 @@ test('the level default pill sends only the picked level, turns blue off the rec
   fireEvent.click(levelEffort());
   pickLevelEffort('high');
   await waitFor(() => expect(server.sent).toEqual([{ efforts: { t1: { '*': 'high' } } }]));
-  await waitFor(() => expect(levelEffort().classList.contains('changed')).toBe(true));
   // 候補の行の強さも新しい値になる
-  expect(chipAt(0).textContent).toContain('high');
+  await waitFor(() => expect(chipAt(0).textContent).toContain('high'));
   pickLevelEffort('low');
   await waitFor(() => expect(server.sent.at(-1)).toEqual({ efforts: null }));
-  await waitFor(() => expect(levelEffort().classList.contains('changed')).toBe(false));
+  await waitFor(() => expect(chipAt(0).textContent).toContain('low'));
   expect(server.stored.efforts).toEqual(DEFAULTS.efforts);
 });
 
@@ -337,7 +326,7 @@ test('following the conversation is saved as the empty effort, not as a missing 
   await mount(server);
   pickLevelEffort('routing.effort.followConversation');
   await waitFor(() => expect(server.sent).toEqual([{ efforts: { t1: { '*': '' } } }]));
-  await waitFor(() => expect(levelEffort().classList.contains('changed')).toBe(true));
+  await waitFor(() => expect(server.stored.efforts.t1).toEqual({ '*': '' }));
 });
 
 test('a candidate slider reads the model levels with the working folder, saves an override, and the tier-default stop clears it', async () => {
@@ -521,12 +510,47 @@ test('an account candidate shows its account, and a missing token offers re-logi
     ],
   });
   const { openAccount } = await mount(server);
-  expect(chipAt(0).querySelector('.mn')!.textContent).toContain('Work');
+  expect(document.querySelector('.rt-cand-row .rt-cand-usage')!.textContent).toContain('Work');
   expect(document.querySelector('.rt-cand-row')!.classList.contains('off')).toBe(true);
   const relogin = document.querySelector<HTMLButtonElement>('.rt-relogin')!;
   expect(relogin.getAttribute('aria-label')).toBe('routing.settings.reloginLabel');
   fireEvent.click(relogin);
   expect(openAccount).toHaveBeenCalledWith('claude', 'work');
+});
+
+test('a CLI login without a token opens the connections of that agent', async () => {
+  const server = createServer({
+    settings: { tiers: { t1: ['codex:gpt-6'], t2: ['claude:opus'] } },
+    candidates: [candidateState('codex:gpt-6', { usable: false, reason: 'unavailable', detail: 'no_token' }), candidateState('claude:opus')],
+  });
+  const { source, openAccount } = await mount(server);
+  const row = document.querySelector('.rt-cand-row[data-candidate="codex:gpt-6"]')!;
+  expect(row.querySelector('.rt-cand-usage')!.textContent).toContain('routing.settings.accountLogin');
+  fireEvent.click(row.querySelector('.rt-relogin')!);
+  expect(source.openConns).toHaveBeenCalledWith('codex');
+  expect(openAccount).not.toHaveBeenCalled();
+});
+
+test('model names appear per agent, without waiting for the slowest one', async () => {
+  const known = new Set<string>();
+  let releaseCodex = () => {};
+  const server = createServer({
+    settings: { tiers: { t1: ['codex:gpt-6'], t2: ['claude:opus'] } },
+    candidates: [candidateState('codex:gpt-6'), candidateState('claude:opus')],
+  });
+  await mount(server, {
+    modelName: (backend, model) => known.has(backend) ? `${model} name` : model,
+    modelsOf: async backend => {
+      if (backend === 'codex') await new Promise<void>(resolve => { releaseCodex = resolve; });
+      known.add(backend);
+      return {};
+    },
+  });
+  const chip = (candidate: string) => document.querySelector(`.rt-cand-row[data-candidate="${candidate}"] .rt-picker-chip .mn`)!.textContent;
+  await waitFor(() => expect(chip('claude:opus')).toBe('opus name'));
+  expect(chip('codex:gpt-6')).toBe('gpt-6');
+  await act(async () => { releaseCodex(); });
+  await waitFor(() => expect(chip('codex:gpt-6')).toBe('gpt-6 name'));
 });
 
 test('the screen warns when delegation is on without a key, and without a usable candidate; off hides both', async () => {
@@ -537,6 +561,13 @@ test('the screen warns when delegation is on without a key, and without a usable
   await mount(server);
   expect(screen.getByText(/routing\.settings\.effective\.noKey/)).toBeTruthy();
   expect(screen.getByText(/routing\.settings\.effective\.noCandidates/)).toBeTruthy();
+  // 押すと、本文ごと先頭へ戻す（一覧だけを送ると、上に残る見出しとタブの下に隠れる）
+  document.body.classList.add('settings-content');
+  const scrollTo = document.body.scrollTo = vi.fn() as any;
+  fireEvent.click(screen.getByRole('button', { name: 'routing.settings.effective.viewCandidates' }));
+  document.body.classList.remove('settings-content');
+  expect(scrollTo).toHaveBeenCalledWith({ top: 0 });
+  expect(document.activeElement).toBe(document.querySelector('.rt-candidates'));
   expect(screen.getByRole('button', { name: 'apiKeys.delegation.selectKey', description: '' } as any)).toBeTruthy();
   fireEvent.click(switchOf());
   await waitFor(() => expect(switchOf().getAttribute('aria-checked')).toBe('false'));
@@ -576,6 +607,28 @@ test('picking another judge model shows it at once, sends null for the default, 
   await waitFor(() => expect(judgeButton().textContent).toBe('routing.settings.judgeNone'));
 });
 
+test('the judge model hides only the provider prefix, while saving the original identifier', async () => {
+  const server = createServer({ settings: { judge: 'perplexity/pplx-decider-v1.2' } });
+  const { showMenu } = await mount(server);
+  expect(judgeButton().textContent).toBe('pplx-decider-v1.2');
+  fireEvent.click(judgeButton());
+  const items = menuItems(showMenu);
+  expect(items.map(item => item.label)).toEqual(['judge-a', 'pplx-decider-v1.2', undefined, 'routing.settings.judgeNone']);
+  expect(items[2]).toMatchObject({ sep: true });
+  expect(server.stored.judge).toBe('perplexity/pplx-decider-v1.2');
+  act(() => items.find(item => item.label === 'judge-a')!.onClick());
+  await waitFor(() => expect(server.sent.at(-1)).toEqual({ judge: null }));
+});
+
+test('the judge model keeps provider prefixes when stripping them would duplicate a choice', async () => {
+  const server = createServer({ settings: { judge: 'other/foo' } });
+  server.defaults.judge = 'perplexity/foo';
+  const { showMenu } = await mount(server);
+  expect(judgeButton().textContent).toBe('other/foo');
+  fireEvent.click(judgeButton());
+  expect(menuItems(showMenu).map(item => item.label)).toEqual(['perplexity/foo', 'other/foo', undefined, 'routing.settings.judgeNone']);
+});
+
 test('a failed judge change goes back to the previous model and shows the failure', async () => {
   const server = createServer({ settings: { judge: 'judge-b' } });
   server.failSave = true;
@@ -595,7 +648,7 @@ test('before the first read the screen holds the place and shows no false OFF sw
   await mount(server, { waitLoaded: false });
   expect(document.querySelector('[aria-busy="true"]')).not.toBeNull();
   expect(screen.queryByRole('switch')).toBeNull();
-  expect(document.querySelector('.rt-advanced')).toBeNull();
+  expect(document.querySelector('.rt-candidates')).toBeNull();
   server.heldRead = null;
   release();
   const loaded = await screen.findByRole('switch', { name: 'routing.settings.enable' });
@@ -639,23 +692,180 @@ test('a refresh after the first read keeps the shown value while it waits', asyn
 test('choosing Pleiad Plus while the registration form is open closes the form and moves the mark', async () => {
   const server = createServer({ key: { hasKey: false, via: null, keyRef: null, plus: PLUS } });
   await mount(server);
-  const plusRow = () => document.querySelector<HTMLElement>('.rm-opt[data-fk="plus"]')!;
-  await waitFor(() => expect(document.querySelector('.ak-selbtn')).not.toBeNull());
-  fireEvent.click(document.querySelector('.ak-selbtn')!);
-  const register = [...document.querySelectorAll<HTMLElement>('.ak-pop .li')].at(-1)!;
-  expect(register.textContent).toContain('apiKeys.select.register');
-  fireEvent.click(register);
+  const choice = () => screen.getByRole<HTMLButtonElement>('button', { name: /^apiKeys\.choice\.label/ });
+  const plusRow = () => screen.getByRole('menuitemradio', { name: /Pleiad Plus/ });
+  await waitFor(() => expect(choice().disabled).toBe(false));
+  fireEvent.click(choice());
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'apiKeys.choice.register' }));
   const form = await waitFor(() => {
     const found = document.querySelector('.rt-key-form');
     expect(found).not.toBeNull();
     return found!;
   });
   form.querySelector('input')!.focus();
+  fireEvent.click(choice());
   expect(plusRow().getAttribute('aria-checked')).toBe('false');
   fireEvent.click(plusRow());
   await waitFor(() => expect(server.keyUses).toEqual([{ use: 'judge:routing', id: 'plus' }]));
   await waitFor(() => expect(document.querySelector('.rt-key-form')).toBeNull());
-  await waitFor(() => expect(plusRow().getAttribute('aria-checked')).toBe('true'));
+  await waitFor(() => expect(choice().textContent).toBe('Pleiad Plus'));
+});
+
+// ---- レベル（全部を 1 列に並べる）
+
+const levelMore = (tier: string) => document.querySelector<HTMLButtonElement>(`.rt-more[data-fk="more|${tier}"]`)!;
+const levelItem = (showMenu: ReturnType<typeof vi.fn>, label: string) => menuItems(showMenu).find(item => item.label === label)!;
+const names = () => [...document.querySelectorAll('.rt-tier-name')].map(node => node.textContent);
+
+test('every level is listed with its own candidates, effort and menu, and the menu renames, moves and deletes that level', async () => {
+  const server = createServer();
+  server.defaults.levels = [{ id: 't1', name: 'One' }, { id: 't2', name: 'Two' }, { id: 't3', name: 'Three' }];
+  server.stored = { ...clone(server.defaults), tiers: { ...clone(DEFAULTS.tiers), t3: [] } };
+  const { showMenu } = await mount(server);
+  expect(names()).toEqual(['One', 'Two', 'Three']);
+  expect(order('t1')).toEqual(DEFAULTS.tiers.t1);
+  expect(order('t2')).toEqual(DEFAULTS.tiers.t2);
+  expect(document.querySelectorAll('.rt-depth')).toHaveLength(3);
+  // 上へ・下へは、メニューを開いたまま続けて押せる（2 回目は動いた後の並びから）
+  fireEvent.click(levelMore('t3'));
+  expect(levelItem(showMenu, 'routing.settings.levelDown').disabled).toBe(true);
+  const up = levelItem(showMenu, 'routing.settings.levelUp');
+  expect(up.keepOpen).toBe(true);
+  act(() => up.onClick());
+  await waitFor(() => expect(names()).toEqual(['One', 'Three', 'Two']));
+  act(() => up.onClick());
+  await waitFor(() => expect(names()).toEqual(['Three', 'One', 'Two']));
+  // 名前の変更は、見出しがその場で欄になる
+  fireEvent.click(levelMore('t1'));
+  act(() => levelItem(showMenu, 'routing.settings.levelRename').onClick());
+  const field = document.querySelector<HTMLInputElement>('.rt-tier[data-tier="t1"] .rt-lv-in')!;
+  fireEvent.change(field, { target: { value: 'First' } });
+  fireEvent.keyDown(field, { key: 'Enter' });
+  await waitFor(() => expect(names()).toEqual(['Three', 'First', 'Two']));
+  await waitFor(() => expect(document.activeElement).toBe(levelMore('t1')));
+  // 削除は、そのレベルの下で移し先を聞く
+  fireEvent.click(levelMore('t1'));
+  act(() => levelItem(showMenu, 'routing.settings.levelDelete').onClick());
+  const ask = document.querySelector<HTMLElement>('.rt-tier[data-tier="t1"] .rt-ask')!;
+  expect(ask.textContent).toContain('routing.settings.levelDelMove');
+  await waitFor(() => expect(document.activeElement?.textContent).toBe('routing.settings.delCancel'));
+  fireEvent.click(ask.querySelector('.btn.danger')!);
+  await waitFor(() => expect(names()).toEqual(['Three', 'Two']));
+  expect(server.stored.table.trivial).toEqual(['t2', 't2', 't2']);
+});
+
+test('adding a level opens its name for editing, and ten levels are the most', async () => {
+  const server = createServer();
+  await mount(server);
+  fireEvent.click(screen.getByRole('button', { name: 'routing.settings.addLevel' }));
+  await waitFor(() => expect(document.querySelectorAll('.rt-tier[data-tier]')).toHaveLength(3));
+  expect(document.querySelectorAll('.rt-lv-in')).toHaveLength(1);
+  cleanup();
+  const full = createServer();
+  full.stored.levels = Array.from({ length: 10 }, (_, i) => ({ id: `t${i + 1}`, name: '' }));
+  await mount(full);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'routing.settings.addLevel' }).disabled).toBe(true);
+});
+
+// ---- 作業の種類
+
+test('a kind row picks a level per difficulty, edits its name and description, and is added and deleted with a confirmation', async () => {
+  const server = createServer();
+  const { showMenu } = await mount(server);
+  const cells = () => [...document.querySelectorAll<HTMLButtonElement>('.rt-cell')];
+  fireEvent.click(cells()[0]);
+  const levels = showMenu.mock.calls.at(-1)![2] as { checked: boolean; onClick: () => void }[];
+  expect(levels.map(level => level.checked)).toEqual([true, false]);
+  await act(async () => { levels[1].onClick(); });
+  await waitFor(() => expect(server.stored.table.trivial).toEqual(['t2', 't1', 't2']));
+
+  const kindButtons = () => [...document.querySelectorAll<HTMLButtonElement>('.rt-kind')];
+  fireEvent.click(kindButtons()[0]);
+  const deleteButton = () => screen.getByRole<HTMLButtonElement>('button', { name: 'routing.settings.kindDelete' });
+  // 最後の 1 つは消せない
+  expect(deleteButton().disabled).toBe(true);
+  const nameField = screen.getByLabelText<HTMLInputElement>('routing.settings.kindName');
+  fireEvent.change(nameField, { target: { value: 'Chores' } });
+  fireEvent.blur(nameField);
+  await waitFor(() => expect(server.stored.kinds[0].name).toBe('Chores'));
+  const description = document.querySelector<HTMLTextAreaElement>('.rt-kind-card textarea')!;
+  expect(description.maxLength).toBe(300);
+  fireEvent.change(description, { target: { value: 'Small jobs' } });
+  fireEvent.blur(description);
+  await waitFor(() => expect(server.stored.kinds[0].desc).toBe('Small jobs'));
+
+  fireEvent.click(screen.getByRole('button', { name: 'routing.settings.kindAdd' }));
+  await waitFor(() => expect(kindButtons()).toHaveLength(2));
+  const added = server.stored.kinds[1].id;
+  expect(server.stored.table[added]).toEqual(['t2', 't2', 't2']);
+  fireEvent.click(deleteButton());
+  await waitFor(() => expect(document.activeElement?.textContent).toBe('routing.settings.delCancel'));
+  fireEvent.click(screen.getByRole('button', { name: 'routing.settings.delCancel' }));
+  expect(kindButtons()).toHaveLength(2);
+  fireEvent.click(deleteButton());
+  fireEvent.click(screen.getByRole('button', { name: 'routing.settings.delYes' }));
+  await waitFor(() => expect(kindButtons()).toHaveLength(1));
+  expect(server.stored.kinds.map((kind: Json) => kind.name)).toEqual(['Chores']);
+});
+
+// ---- タブ（段 2 の枠が 1 つずつ開く。上のスイッチと警告は共有する）
+
+test('a tab shows only its own body under the shared switch, and a warning moves to the tab that fixes it', async () => {
+  const server = createServer({ key: { hasKey: false, via: null, keyRef: null, plus: null } });
+  const { DelegationSettings } = await import('../../web/ui/frame/settings/DelegationSettings');
+  const openTab = vi.fn();
+  const source = {
+    operations: createDelegationPageOperations({ request: server.request, subscribe: () => () => {} }),
+    labelOf: (id: string) => id, modelName: (_backend: string, model: string) => model, modelsOf: async () => ({}), agents: () => ['claude', 'codex'],
+    openPage: vi.fn(), showMenu: vi.fn(() => () => {}), openConns: vi.fn(), openAccount: vi.fn(), recheckEndpoint: vi.fn(), loadEfforts: async () => ({}),
+    workingDirectory: () => 'D:/workspace', notify: vi.fn(),
+  } as any;
+  const page = (tab: 'candidates' | 'kinds' | 'detail') => <DelegationSettings source={source} t={t} tab={tab} openTab={openTab} />;
+  const view = render(page('candidates'));
+  await screen.findByRole('switch', { name: 'routing.settings.enable' });
+  expect(document.querySelector('.rt-candidates')).not.toBeNull();
+  expect(document.querySelector('.rt-kinds')).toBeNull();
+  expect(judgeButton()).toBeNull();
+  // 警告は本文より前に出る
+  const warning = screen.getByText('routing.settings.effective.noKey');
+  expect(warning.compareDocumentPosition(document.querySelector('.rt-candidates')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'apiKeys.delegation.selectKey' }));
+  expect(openTab).toHaveBeenCalledWith('detail');
+  view.rerender(page('detail'));
+  expect(document.querySelector('.rt-candidates')).toBeNull();
+  await waitFor(() => expect(keyChoice()!.getAttribute('aria-expanded')).toBe('true'));
+  view.rerender(page('kinds'));
+  expect(document.querySelector('.rt-kinds')).not.toBeNull();
+  expect(judgeButton()).toBeNull();
+});
+
+test('the usage policy saves a number on Enter, resets to the default with the value in its name, and is locked in a folder', async () => {
+  const server = createServer({ settings: { avoidPercent: 60 } });
+  await mount(server);
+  const row = () => document.querySelector<HTMLElement>('[data-setting-label="routing.settings.avoid"]')!;
+  const field = () => row().querySelector<HTMLInputElement>('input')!;
+  expect(field().value).toBe('60');
+  expect(resetButton(row())!.getAttribute('aria-label')).toBe('pattern.settingRow.resetNamed');
+  fireEvent.change(field(), { target: { value: '70' } });
+  fireEvent.blur(field());
+  await waitFor(() => expect(server.sent).toEqual([{ avoidPercent: 70 }]));
+  // 空のまま離れても 0 では保存しない
+  fireEvent.change(field(), { target: { value: '' } });
+  fireEvent.blur(field());
+  await tick();
+  expect(server.sent).toHaveLength(1);
+  fireEvent.click(resetButton(row())!);
+  await waitFor(() => expect(server.sent.at(-1)).toEqual({ avoidPercent: null }));
+  cleanup();
+  const scoped = createServer({ settings: { avoidPercent: 60 } });
+  const { layers, invoke } = createLayers(scoped.defaults);
+  layers.folder.avoidPercent = 60;
+  await mount(scoped, { scope: invoke });
+  fireEvent.click(seg()[1]);
+  await screen.findByText('routing.settings.policyHost');
+  expect(field().disabled).toBe(true);
+  expect(field().value).toBe('60');
+  expect(resetButton(row())).toBeNull();
 });
 
 // ---- つなぎ込み

@@ -35,6 +35,7 @@ import { createSideToolOperations, startConversationWorktree } from '../../web/u
 import { mountMainConversationDrafts } from '../../web/ui/data/conversation-drafts.mjs';
 import { createConversationDelivery, createConversationRequests, createConversationSchedules, createConversationWrites, createMainConversationSelection } from '../../web/ui/data/conversation-writes.mjs';
 import { setOwnHostSource } from '../../web/host-ref.mjs';
+import { testRows } from '../lib/conversation-rows.mjs';
 
 export const name = 'composer-new-session';
 export const title = '新しい会話を作っている間に書いた字が消えない・作成中の送信の予約・作成中の作業場所と設定の反映・読み込み失敗で欄が戻る';
@@ -116,6 +117,8 @@ export default withReactHistory(async function (t) {
   };
   const fetchedSchedules = [];
   const context = {
+    conversationRows: testRows(state),
+    cwdOptions: () => [],
     closedQuestions: createClosedQuestions({}),
     voiceUi: { sync() {} },
     // Chats の面か（web/channels/index.mjs）と、見ている場所のアドレス（web/view-address.mjs）。会話を開くと残す。このテストの対象外
@@ -372,6 +375,25 @@ export default withReactHistory(async function (t) {
   await reply('loadSession', { messages: [], presents: [], draft: peerDraft });
   await checkingFirstSend; await firstSendWhileChecking;
   t.ok('読み込み後に押したときの本文を一度だけ送る', firstSends().length === 1 && firstSends()[0].args.prompt === '履歴を確認してから送信');
+
+  // 発言の編集を再開する。履歴が届く前に打っても、脇に置いた書きかけを失わない。
+  {
+    const id = 'waiting-edit';
+    const edit = { v: 1, id: 'message', stash: { text: 'a', attached: [] } };
+    state.sessions.push({ id, backend: 'fake' });
+    drafts.replace(id, { text: 'b', attached: [], edit, dirty: true, revision: 'before' });
+    const previous = context.chatEdit.restore;
+    let restored = null;
+    context.chatEdit.restore = value => { restored = value; };
+    const reading = context.select(id);
+    const typed = type('c');
+    const saved = new Map(JSON.parse(storage.get('pleiad-drafts-v1'))).get(id);
+    t.ok('履歴待ちの一打で編集前の書きかけを端末から消さない', typed && saved?.edit?.stash?.text === edit.stash.text && !restored);
+    await reply('loadSession', { messages: [], presents: [], draft: null });
+    await reading;
+    t.ok('履歴到着時には打鍵を残したまま編集を再開する', prompt.value === 'bc' && restored?.stash?.text === edit.stash.text);
+    context.chatEdit.restore = previous;
+  }
 
   // ---------------------------------------------------------------- 別の会話を開く・読み込みの失敗
   state.sessions.push({ id: 'existing', backend: 'fake' });
@@ -792,7 +814,7 @@ export default withReactHistory(async function (t) {
   Object.defineProperty(node('cancelSettings'), 'title', {
     get() { return this.attrs.title; }, set(value) { this.attrs.title = value; },
   });
-  const ui = { state: { current: 'p', sessions: [{ id: 'p', unsent: true, worktreePending: true }] },
+  const ui = { get conversationRows() { return testRows(this.state); }, state: { current: 'p', sessions: [{ id: 'p', unsent: true, worktreePending: true }] },
     $: node, t: k => k, el: (tag, cls, value) => { const n = new N(tag); n.className = cls ?? ''; if (value) n.textContent = value; return n; },
     transport: { generation: 1, request: async (_command, patch) => { ui.patch = patch; } },
     controls: { paint: noop }, composerWait: { mode: null, release: noop }, syncTopbar: async () => {} };

@@ -104,8 +104,10 @@ async function conversationTests(t) {
   host.invokeOn = async (at, op, args) => {
     if (op === 'call.ended') return { calls: [record] };
     if (op === 'call.transcript') return { ...responses[op], nextOffset: args.offset ? null : 1 };
+  };
+  host.invokeBase = async (op, args) => {
     if (op === 'callPages.info') return { pages };
-    if (op === 'callPages.save' && at === OWN) {
+    if (op === 'callPages.save') {
       offsets.push(args.offset);
       if (!args.complete) return { nextOffset: 1 };
       pages.push(page);

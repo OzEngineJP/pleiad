@@ -25,7 +25,12 @@ export default defineConfig(({ mode }) => {
   const outDir = path.join(distribution, 'generated');
   const entries = distribution === source ? hostEntries : { ...hostEntries, workspace: 'web/ui/data/plus-workspace.mjs' };
   return {
-    test: { css: { include: /data-location\.css/ }, setupFiles: ['./tests/lib/source-read-guard.cjs'] },
+    test: {
+      css: { include: /data-location\.css/ },
+      setupFiles: ['./tests/lib/source-read-guard.cjs', './tests/lib/testing-library-setup.cjs'],
+      // Testing Library の待ち（5 秒）を何度か並べても切れないよう、試験全体は十分に長く取る
+      testTimeout: 30_000,
+    },
   base: './',
   publicDir: false,
   plugins: [

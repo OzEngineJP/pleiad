@@ -56,9 +56,8 @@ if (typeof parent !== 'undefined' && parent !== window) {
   // このモジュールは動的に読まれるので、枠の load でホストが送った pleiad:env が届く前に読み込みが終わることがある。聞けるようになってからもう一度頼む
   parent.postMessage({ type:'pleiad:env-wanted' }, location.origin);
 }
-// プレビューの OS の窓の view（つなぎ先の画面から開いたタブ。desktop/preview-view-preload.cjs が印 pleiadPreviewView を出す）には親の枠が無く、pleiad:env が届かない。
-// view はタブを開いたつなぎ先の画面と同じ origin・partition で読むので、その画面の中継（web/panel-windows.mjs の createPreviewSessionRelay）を
-// pleiad.preview で聞き、窓の iframe と同じ決まり（web/preview-comment-scope.mjs）でコメントの道具を出す。コメント・書き込みは同じ BroadcastChannel でその画面へ届く
+// 別ホストのページを開いた view（desktop/preview-view-preload.cjs）には親の枠が無く、pleiad:env が届かない。
+// main がホストごとに中継する pleiad.preview を聞き、窓の iframe と同じ決まりでコメントの道具を出す。
 if (typeof parent !== 'undefined' && parent === window && /** @type {any} */ (globalThis).pleiadPreviewView === true && typeof BroadcastChannel === 'function') {
   const channel = new BroadcastChannel('pleiad.preview');
   channel.addEventListener('message', event => {
@@ -68,31 +67,44 @@ if (typeof parent !== 'undefined' && parent === window && /** @type {any} */ (gl
   });
   channel.postMessage({ type:'session-wanted' });
 }
-// プレビューの OS の窓の中で開かれているか。窓（web/ui/preview-window）が pleiad:preview-window で知らせる。
-// 同じ読み取り専用ページが右パネルと窓の両方の iframe に出るので、窓の側だけ共通のプレビューを where="modal" と win で描かせる。
+// プレビューの OS の窓の中で開かれているか。iframe は窓（web/ui/preview-window）が pleiad:preview-window で知らせ、
+// 別ホストの view（desktop/preview-view-preload.cjs）は pleiadPreviewView の印と pleiadPreviewWindow の口で同じ状態をやり取りする。
+// 同じ読み取り専用ページが右パネルと窓の両方に出るので、窓の側だけ共通のプレビューを where="modal" と win で描かせる。
+function viewWindowBinding() {
+  return typeof /** @type {any} */ (globalThis).pleiadPreviewWindow === 'function' ? /** @type {any} */ (globalThis).pleiadPreviewWindow : null;
+}
+const inPreviewView = () => typeof parent !== 'undefined' && parent === window && /** @type {any} */ (globalThis).pleiadPreviewView === true;
 /** @type {{ max: boolean | null } | null} */
-let windowContext = null;
+let windowContext = inPreviewView() ? { max: viewWindowBinding() ? false : null } : null;
 /** @type {Set<() => void>} */
 const windowWatchers = new Set();
 /** @param {() => void} listener */
 export function watchWindow(listener) { windowWatchers.add(listener); return () => { windowWatchers.delete(listener); }; }
 export const previewWindow = () => windowContext;
+/** @param {unknown} raw */
+function setWindowContext(raw) {
+  const max = /** @type {any} */ (raw)?.max;
+  const next = { max: typeof max === 'boolean' ? max : null };
+  if (windowContext && windowContext.max === next.max) return;
+  windowContext = next;
+  for (const listener of windowWatchers) listener();
+}
 /** 窓へ頼む（窓が決める: タブを閉じる・右パネルへ入れる・最大化の切り替え）。窓の外では何もしない */
 export function sendWindowAction(/** @type {'toPanel' | 'max' | 'close'} */ action) {
-  if (parent !== window || !windowContext) return;
-  parent.postMessage({ type:'pleiad:preview-window-action', action }, location.origin);
+  if (!windowContext) return;
+  if (parent !== window) { parent.postMessage({ type:'pleiad:preview-window-action', action }, location.origin); return; }
+  viewWindowBinding()?.(action);
 }
 if (typeof parent !== 'undefined' && parent !== window) {
   window.addEventListener('message', event => {
     if (event.source !== parent || event.origin !== location.origin || event.data?.type !== 'pleiad:preview-window') return;
-    const max = event.data.window?.max;
-    const next = { max: typeof max === 'boolean' ? max : null };
-    if (windowContext && windowContext.max === next.max) return;
-    windowContext = next;
-    for (const listener of windowWatchers) listener();
+    setWindowContext(event.data.window);
   });
   // 窓の load の知らせより、このモジュールの読み込みが遅いことがあるので、聞けるようになってから状態を頼む
   parent.postMessage({ type:'pleiad:preview-window-hello' }, location.origin);
+} else if (inPreviewView()) {
+  window.addEventListener('pleiad:preview-window', event => setWindowContext(/** @type {CustomEvent} */ (event).detail));
+  viewWindowBinding()?.('hello');
 }
 export function followPageLink(event, href) {
   if (event.defaultPrevented || (event.button !== 0 && event.button !== 1) || parent === window) return;

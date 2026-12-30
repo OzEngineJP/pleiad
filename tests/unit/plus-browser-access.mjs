@@ -8,6 +8,7 @@ import { CALL_SIGNAL_OPS, callSignalAllowed, voiceAllowed } from '../../core/voi
 import { createClientRuntime } from '../../web/client-runtime.mjs';
 import { createConversationRepository } from '../../web/repository-status.mjs';
 import { createSessionStore } from '../../web/session-store.mjs';
+import { setOwnHostSource } from '../../web/host-ref.mjs';
 
 export const name = 'plus-browser-access';
 export const title = 'Plus のブラウザー版: 個人と組織のクラウドホストの管理者はリモートと同じ命令、ほかは会話だけ';
@@ -109,6 +110,9 @@ export default async function (t) {
 
   // ---- HTTP
   {
+    t.ok('会話だけの接続は、ページと表の読み書きや変更の購読を断る',
+      ['getPage', 'editBlocks', 'updateRow', 'pageEvents', 'databaseEvents'].every(operation =>
+        browserHttpResource('/workspace-data/' + operation, 'conversation') === null));
     t.ok('会話だけの接続は、ファイルのプレビューとスクリーンショットを断る',
       browserHttpResource('/file-preview') === null && browserHttpResource('/computer-shot/' + 'a'.repeat(32) + '.jpg') === null);
     t.ok('リモートと同じ接続は、ファイルのプレビュー（会話を確かめる）とスクリーンショットを通す',
@@ -151,7 +155,7 @@ export default async function (t) {
     t.ok(role + ' の権限を受けた画面で会話専用の制限が一致する', runtime.conversationOnly === (role === 'member'));
   }
 
-  // ---- 画面: conversationOnly の 1 か所の判定（デスクトップ・リモート窓・ブラウザーの個人と組織）
+  // ---- 画面: conversationOnly の 1 か所の判定（デスクトップ・スマホのアプリ・ブラウザーの個人と組織）
   {
     const desktop = createClientRuntime({ isConnected: () => true });
     desktop.receiveClock({ now: Date.now() });
@@ -180,12 +184,22 @@ export default async function (t) {
     t.ok('範囲を伝えない古いホストのブラウザー接続も会話だけに絞る', browser.conversationOnly === true);
 
     const calls = [];
+    const own = 'hostownzzzzzzzzzzzzl56od73';
     const store = createSessionStore({
       conversationOnly: () => browser.conversationOnly,
-      cmd: async (command) => { calls.push(command); return {}; },
+      cmd: async (command, args) => {
+        if (command === 'claudeAccounts') t.ok('アカウント一覧は画面を配ったホストに頼む', args.hostId === own);
+        calls.push(command);
+        return {};
+      },
     });
     browser.receiveClock({ now: Date.now(), browserAccess: 'remote' });
-    await Promise.all([store.worktree({ sessionId: 's1' }), store.connections.claude.get('claude')]);
+    setOwnHostSource(() => own);
+    try {
+      await Promise.all([store.worktree({ sessionId: 's1' }), store.connections.claude.get('claude')]);
+    } finally {
+      setOwnHostSource(null);
+    }
     t.ok('browserAccess=remote なら sessionStore は worktree とアカウント一覧を取りに行く',
       calls.includes('worktreeCheck') && calls.includes('claudeAccounts'));
     calls.length = 0;

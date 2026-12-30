@@ -3,6 +3,17 @@
 import { ENV_NAME, reservedName } from '../../../dotenv.mjs';
 import type { Translate } from '../types';
 
+/** 秘密を送ったときは、値を含まない範囲の検査結果だけを具体的に出す。 */
+export function draftSaveError(error: unknown, draft: Draft, t: Translate) {
+  const message = (error as Error)?.message ?? '';
+  const privateValues = [draft.value, draft.password].map(value => value.trim()).filter(Boolean);
+  const scopeError = (error as { code?: string })?.code === 'INVALID_SCOPE';
+  if (!message || (privateValues.length && (!scopeError || privateValues.some(value => message.includes(value))))) {
+    return t('stopped.rejected');
+  }
+  return message;
+}
+
 export type Layer = 'host' | 'account';
 export type Scope = 'all' | { folders: string[] };
 export type Kind = 'apiKey' | 'secret' | 'var' | 'login';
@@ -45,7 +56,7 @@ export const PROVIDER_CHOICES = ['openrouter', 'openai', 'anthropic', 'custom'] 
 export const KINDS: readonly Kind[] = ['secret', 'var', 'apiKey', 'login'];
 export const FOLD_AT = 4;
 export const FOLD_SHOWN = 3;
-export const MASK = '••••••••';
+export const MASK = '••••••';
 const MAX_CANDIDATES = 12;
 
 export const layerOf = (scope: string): Layer => (scope === 'account' ? 'account' : 'host');
@@ -90,8 +101,8 @@ const byTitle = (a: Row, b: Row, title: (row: Row) => string) =>
 
 /**
  * 帯で選んだ範囲の行の並び。
- *  - この PC: この PC の行（API キーを含む）を名前順に。上書きされているアカウントの行は、上書きした行の直下に薄く置く。
- *    上書きされていないアカウントの行は、継承として最後にまとめる。
+ *  - この PC: この PC の行（API キーを含む）と、アカウントから継いだ行を名前順に。上書きされてどこでも効かないアカウントの行は
+ *    出さない（上書きした行に、アカウントの値と ↺ を添える）。一部のフォルダーだけの上書きなら、ほかの場所ではまだ効くので残す。
  *  - アカウント: アカウントの行だけ（API キーはこの PC にだけ置く）。
  */
 export function arrangeRows(rows: readonly Row[], scope: Layer, title: (row: Row) => string): ShownRow[] {
@@ -99,18 +110,12 @@ export function arrangeRows(rows: readonly Row[], scope: Layer, title: (row: Row
   if (scope === 'account') {
     return sorted.filter(row => row.layer === 'account').map(row => ({ row, state: 'own' as const, overridden: Boolean(row.overriddenBy?.length) }));
   }
-  const account = sorted.filter(row => row.layer === 'account');
-  const placed = new Set<string>();
-  const out: ShownRow[] = [];
-  for (const row of sorted.filter(item => item.layer === 'host')) {
-    out.push({ row, state: 'own' });
-    for (const id of row.overrides ?? []) {
-      const under = account.find(item => item.id === id);
-      if (under && !placed.has(id)) { placed.add(id); out.push({ row: under, state: 'overridden' }); }
-    }
-  }
-  for (const row of account) if (!placed.has(row.id)) out.push({ row, state: row.overriddenBy?.length ? 'overridden' : 'inherited' });
-  return out;
+  const replaced = new Set(rows.filter(row => row.layer === 'host').flatMap(row => (row.overrides ?? []).filter(id => {
+    const under = rows.find(other => other.id === id);
+    return row.env?.scope === 'all' || sameScope(row.env?.scope, under?.env?.scope);
+  })));
+  return sorted.filter(row => !replaced.has(row.id))
+    .map(row => ({ row, state: row.layer === 'host' ? 'own' : row.overriddenBy?.length ? 'overridden' : 'inherited' }));
 }
 
 /** 渡す場所の選びで「渡さない」を表す印（フォルダーのパスとぶつからない） */
@@ -141,9 +146,10 @@ export interface Draft {
   toSecret: boolean;
 }
 
-export const emptyDraft = (layer: Layer, provider: string): Draft => ({
-  kind: 'secret', label: '', followed: '', name: '', provider, customName: '', value: '', site: '', moreSites: [], sitesOn: true,
-  username: '', password: '', layer, scope: 'all', note: '', toSecret: false,
+/** 追加の下書き。kind は押した節の種類（ダイアログで選び直せる）。API キーはこの PC にだけ置く */
+export const emptyDraft = (layer: Layer, provider: string, kind: Kind = 'secret'): Draft => ({
+  kind, label: '', followed: '', name: '', provider, customName: '', value: '', site: '', moreSites: [], sitesOn: true,
+  username: '', password: '', layer: kind === 'apiKey' ? 'host' : layer, scope: 'all', note: '', toSecret: false,
 });
 
 export function draftOf(row: Row): Draft {
@@ -258,5 +264,10 @@ export function useEffectText(use: ApiUse, t: Translate): string {
   return t(`apiKeys.effect.${['endpoint', 'computer', 'call'].includes(use.kind) ? use.kind : 'judge'}`);
 }
 
-/** 使っている所の設定のページ（settings.nav.<名前>） */
-export const useNav = (use: ApiUse) => (use.kind === 'call' ? 'voice' : use.kind === 'judge' ? 'delegation' : use.kind === 'computer' ? 'operationAccess' : 'agents');
+/** 使っている所の設定のページ。path は道筋（ページ/タブ）、name は吹き出しに出す名前 */
+export function usePage(use: ApiUse, t: Translate) {
+  if (use.kind === 'endpoint') return { path: 'connections/agents', name: t('settings.nav.connections') };
+  if (use.kind === 'call') return { path: 'voice', name: t('settings.nav.voice') };
+  if (use.kind === 'computer') return { path: 'access/computer', name: `${t('settings.nav.access')} › ${t('settings.tab.computer')}` };
+  return { path: 'delegation', name: t('settings.nav.delegation') };
+}

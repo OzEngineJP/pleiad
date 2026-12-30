@@ -1,14 +1,18 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ScopeHeaderBar, type ScopeFolderItem, type SettingScope } from '../patterns/ScopeHeaderBar';
 
 /** 範囲つきの設定の読み書きの口（#336 の settings.get・settings.set・settings.reset）と、フォルダーの候補 */
 export interface SettingsScopeSource {
+  hostName?: string;
+  hosts?: import('./SettingsHost').SettingsHosts;
+  /** クラウドが止まっている間も読み書きする口（ブラウザー版のクラウドだけ）。invoke の代わりに、節ごとの口へ通す */
+  stopped?: ReturnType<typeof import('../data/stopped-settings.mjs').createStoppedSettings> | null;
   invoke: (op: string, args?: Record<string, unknown>) => Promise<any>;
   /** 設定が変わった出来事（prefs・settingsChanged）で、フォルダーの一覧の「変更 n 件」を読み直す */
   subscribe?: (listener: (event: { type?: string }) => void) => () => void;
   /** 最近の会話の場所（新しい順） */
   recentFolders?: () => readonly { value: string; hint?: string }[];
+  listFolders?: (path: string) => Promise<any>;
   /** OS のフォルダー選択ダイアログ（デスクトップだけ）。選んだフォルダーの絶対パス。やめたら null */
   chooseFolder?: () => Promise<string | null | undefined>;
 }
@@ -18,29 +22,27 @@ export interface SettingsScopeSource {
 type WriteOptions = { backend?: string; reason?: string; item?: string; version?: string };
 
 export interface SettingScopeValue {
+  hostName?: string;
   scope: SettingScope;
   /** この項目で選べる範囲（上から）。scopedReset が「親の値に戻す」か「既定値に戻す」かを決めるのに使う */
   scopes: readonly SettingScope[];
   /** 範囲がフォルダーのときの絶対パス。フォルダーを選んでいないときは無い */
   folder?: string;
-  get: (key: string) => Promise<any>;
+  /** ↺ の戻り先を読むときも選択中のホストはそのまま、範囲だけ親に替える。 */
+  get: (key: string, parent?: 'account' | 'host') => Promise<any>;
   set: (key: string, value: unknown, options?: WriteOptions) => Promise<any>;
   reset: (key: string, options?: WriteOptions) => Promise<any>;
+  /** 範囲を切り替える（継いだ行の「アカウントで編集」） */
+  choose?: (scope: SettingScope) => void;
+  /** 同じ範囲で、読み書きを指した節（SettingSaves の id）の口へ通すもの */
+  forSection?: (section: string) => SettingScopeValue;
 }
 
-/** 本文が呼ぶと、その項目を「範囲を読む項目」にする。戻り値は取り消し（本文が外れたとき） */
-const ScopeContext = createContext<{ value: SettingScopeValue; claim: () => () => void } | null>(null);
+/** 本文の中で、口をひとまとまり（SettingSaves）ごとに替えるときだけ直に使う。読むのは useSettingScope */
+export const ScopeContext = createContext<SettingScopeValue | null>(null);
 
-/**
- * 範囲の帯の下の本文が、帯で選んだ範囲の値を読み書きする。帯の外（範囲を持たない項目）では null。
- * 呼んだ本文があって初めて、見出しが帯になる（範囲を読まない本文の上に帯を出し、選んだ範囲と違う層へ書かせないため）
- */
-export function useSettingScope() {
-  const context = useContext(ScopeContext);
-  const claim = context?.claim;
-  useLayoutEffect(() => claim?.(), [claim]);
-  return context?.value ?? null;
-}
+/** 見出しの右で選んだ範囲の値を、ページの本文が読み書きする口。範囲を持たないページでは null */
+export const useSettingScope = () => useContext(ScopeContext);
 
 const baseName = (path: string) => path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path;
 
@@ -48,9 +50,15 @@ const baseName = (path: string) => path.replace(/[\\/]+$/, '').split(/[\\/]/).po
  * 帯のフォルダーの一覧。フォルダーの層に値があるフォルダー（変更の数つき）と、最近の会話の場所を合わせる。
  * 「別のフォルダーを選ぶ…」で足したフォルダーは、最初に値を変えたときに保存される（それまではこの画面の中だけ）
  */
-export function useScopeFolders(source?: SettingsScopeSource) {
+export function useScopeFolders(source?: SettingsScopeSource, hostId?: string) {
   const [saved, setSaved] = useState<Record<string, number>>({});
   const [added, setAdded] = useState<readonly string[]>([]);
+  const [owner, setOwner] = useState(hostId);
+  if (owner !== hostId) {
+    setOwner(hostId);
+    setSaved({});
+    setAdded([]);
+  }
   useEffect(() => {
     if (!source) return;
     let alive = true;
@@ -63,6 +71,8 @@ export function useScopeFolders(source?: SettingsScopeSource) {
     const off = source.subscribe?.(event => { if (event?.type === 'settingsChanged' || event?.type === 'prefs') read(); });
     return () => { alive = false; off?.(); };
   }, [source]);
+  // 道筋で指されたフォルダーを足す effect が見るので、描くたびに作り直さない
+  const add = useCallback((path: string) => setAdded(list => list.includes(path) ? list : [path, ...list]), []);
   const recent = source?.recentFolders?.() ?? [];
   const recentKey = recent.map(item => item.value + '\n' + (item.hint ?? '')).join('\n');
   const folders = useMemo<ScopeFolderItem[]>(() => {
@@ -74,135 +84,68 @@ export function useScopeFolders(source?: SettingsScopeSource) {
   return {
     folders,
     suggestions: recent.map(item => ({ path: item.value, lastUsed: item.hint })),
-    add: (path: string) => setAdded(list => list.includes(path) ? list : [path, ...list]),
+    add,
   };
 }
 
-type Chosen = { scope?: SettingScope; folderId?: string };
-/** 範囲を読む本文を持つ項目（項目の ID → 本文が範囲を読んでいる数・ページの中の並び） */
-type Claims = Record<string, { n: number; index: number }>;
+/** 選んだ範囲。folderId はフォルダーの絶対パス */
+export type ScopeChoice = { scope?: SettingScope; folderId?: string };
+
+/** 選んだ範囲（choice）のうち、このページで効くもの。無い範囲なら「この PC」（無ければ先頭） */
+export const scopeOfPage = (scopes: readonly SettingScope[], choice: ScopeChoice): SettingScope =>
+  choice.scope && scopes.includes(choice.scope) ? choice.scope : scopes.includes('host') ? 'host' : scopes[0];
 
 /**
- * 1 枚のページで選んだ範囲。同じ範囲の選択肢（scopes）を持つ項目は、1 つの範囲と 1 つの帯を分け合う
- * （画面ごとに別の範囲を持たない）。選択肢が違う項目は別の組になる
+ * 範囲を持つページ。範囲の切り替え（ScopeHeaderBar）を 1 つだけ作って head に渡し、本文へ選んだ範囲を渡す。
+ * 選んだ範囲（choice）は設定の画面に 1 つで、ページやタブを替えても保つ。そのページに無い範囲なら「この PC」（無ければ先頭）
  */
-export function useScopePages() {
-  const [chosen, setChosen] = useState<Record<string, Chosen>>({});
-  const [claims, setClaims] = useState<Record<string, Claims>>({});
-  const choose = useCallback((group: string, next: Chosen) => setChosen(all => ({ ...all, [group]: { ...all[group], ...next } })), []);
-  const claim = useCallback((group: string, id: string, index: number) => {
-    setClaims(all => {
-      const mine = all[group]?.[id];
-      return { ...all, [group]: { ...all[group], [id]: { n: (mine?.n ?? 0) + 1, index } } };
-    });
-    return () => setClaims(all => {
-      const mine = all[group]?.[id];
-      if (!mine) return all;
-      const rest = { ...all[group] };
-      if (mine.n > 1) rest[id] = { ...mine, n: mine.n - 1 }; else delete rest[id];
-      return { ...all, [group]: rest };
-    });
-  }, []);
-  return useMemo(() => ({ chosen, claims, choose, claim }), [chosen, claims, choose, claim]);
-}
-export type ScopePages = ReturnType<typeof useScopePages>;
-
-/** 帯を置く場所（ScopeRun の上端）。同じ範囲の項目が続く間、帯はここに貼りつき、その間のどの項目の本文を読んでいても見える */
-const BandSlotContext = createContext<HTMLElement | null | undefined>(undefined);
-
-/**
- * 同じ範囲の選択肢を持つ項目の連なり（AppFrame が組む）。帯は連なりの上端の枠（settings-scope-slot）に入り、連なりの間は
- * 本文を送っても上に貼りつく。節の中に置くと、その節を過ぎたところで帯も外れてしまう
- */
-export function ScopeRun({ children }: { children: ReactNode }) {
-  const [slot, setSlot] = useState<HTMLElement | null>(null);
-  return <div className="settings-scope-run">
-    <div className="settings-scope-slot" ref={setSlot} />
-    <BandSlotContext.Provider value={slot}>{children}</BandSlotContext.Provider>
-  </div>;
-}
-
-interface ScopedHeadingProps {
+export function ScopedSection({ hostButton, scopes, source, folders, choice, onChoose, head = bar => bar, children }: {
+  hostButton?: ReactNode;
   scopes: readonly SettingScope[];
   source?: SettingsScopeSource;
   folders: ReturnType<typeof useScopeFolders>;
-  title: ReactNode;
-  icon: ReactNode;
-  /** 本文が範囲を読むまでの見出し（印つき） */
-  heading: ReactNode;
-  /** ページ全体で選んだ範囲を分け合うときの組。無ければこの項目だけの範囲 */
-  pages?: ScopePages;
-  /** 範囲を分け合う項目が 2 つ以上あるページの帯の題（分類の名前）。無ければ帯はこの項目の見出し */
-  pageTitle?: ReactNode | ((current: { scope: SettingScope }) => ReactNode);
-  /** 帯の右に出すもの（フォルダーの範囲の「変更 n 件・戻す」など）。帯を出す項目のものだけが使われる */
-  bandActions?: (current: { scope: SettingScope; folder?: string }) => ReactNode;
-  /** 項目の ID と、ページの中の並び（帯は、本文が範囲を読む最初の項目に出す） */
-  id?: string;
-  index?: number;
+  /** 省くと、この中だけで選ぶ */
+  choice?: ScopeChoice;
+  onChoose?: (next: ScopeChoice) => void;
+  /** 見出し。範囲の切り替えを置く場所を決める */
+  head?: (bar: ReactNode) => ReactNode;
   children: ReactNode;
-}
-
-/**
- * 範囲を持つ項目の見出し。本文が useSettingScope を呼んだら、範囲を切り替える帯（ScopeHeaderBar）を見出しにし、
- * 本文へ選んだ範囲を渡す。最初はこの PC。呼ばない本文のあいだは、ほかの項目と同じ見出しのまま。
- * pages を渡すと、同じ scopes の項目は範囲を分け合い、帯は本文が範囲を読む最初の項目の見出しに 1 つだけ出る（ほかは帯の無い見出し）
- */
-export function ScopedSection({ scopes, source, folders, title, icon, heading, pages, pageTitle, bandActions, id = '', index = 0, children }: ScopedHeadingProps) {
+}) {
+  const [own, setOwn] = useState<ScopeChoice>({});
+  const chosen = choice ?? own;
+  const choose = (next: ScopeChoice) => { if (onChoose) onChoose(next); else setOwn(prev => ({ ...prev, ...next })); };
+  // 本文に渡す口は、範囲が替わるまで同じものを保つ（描くたびに替えると、本文が読み直し続ける）
+  const latest = useRef(choose);
+  latest.current = choose;
   const group = scopes.join(',');
-  const [own, setOwn] = useState<Chosen>({});
-  const [ownClaims, setOwnClaims] = useState(0);
-  const shared = pages?.chosen[group] ?? own;
-  const scope: SettingScope = shared.scope && scopes.includes(shared.scope) ? shared.scope : scopes.includes('host') ? 'host' : scopes[0];
-  const folderId = shared.folderId;
-  const folder = scope === 'folder' ? (folders.folders.find(item => item.id === folderId) ?? folders.folders[0])?.path : undefined;
-  const pageChoose = pages?.choose;
-  const pageClaim = pages?.claim;
-  const choose = useCallback((next: Chosen) => { if (pageChoose) pageChoose(group, next); else setOwn(prev => ({ ...prev, ...next })); },
-    [pageChoose, group]);
-  const claim = useCallback(() => {
-    if (pageClaim) return pageClaim(group, id, index);
-    setOwnClaims(n => n + 1);
-    return () => setOwnClaims(n => n - 1);
-  }, [pageClaim, group, id, index]);
-  const claimed = pages ? pages.claims[group] ?? {} : {};
-  const claimedHere = pages ? Boolean(claimed[id]) : ownClaims > 0;
-  // 帯を出す項目: 同じ組で本文が範囲を読む項目のうち、ページの上から数えて最初のもの
-  const holder = pages
-    ? Object.entries(claimed).sort((a, b) => a[1].index - b[1].index)[0]?.[0] === id
-    : true;
+  const scope = scopeOfPage(scopes, chosen);
+  const folder = scope === 'folder' ? (folders.folders.find(item => item.id === chosen.folderId) ?? folders.folders[0])?.path : undefined;
   const value = useMemo<SettingScopeValue>(() => {
     const where = scope === 'folder' ? { scope, folder } : { scope };
-    const invoke = (op: string, args: Record<string, unknown>) =>
-      source ? source.invoke(op, { ...args, ...where }) : Promise.reject(new Error('settings scope is not available'));
-    return {
-      scope, folder, scopes: group.split(',') as SettingScope[],
-      get: key => invoke('settings.get', { key }),
-      set: (key, next, options = {}) => invoke('settings.set', { key, value: next, ...options }),
-      reset: (key, options = {}) => invoke('settings.reset', { key, ...options }),
+    const inSection = (section: string): SettingScopeValue => {
+      const request = source?.stopped?.forSection(section);
+      const invoke = (op: string, args: Record<string, unknown>) =>
+        request ? request('invoke', { op, args })
+          : source ? source.invoke(op, args) : Promise.reject(new Error('settings scope is not available'));
+      return {
+        scope, folder, hostName: source?.hostName, scopes: group.split(',') as SettingScope[], forSection: inSection,
+        get: (key, parent) => invoke('settings.get', { key, ...(parent ? { scope: parent } : where) }),
+        set: (key, next, options = {}) => invoke('settings.set', { key, value: next, ...options, ...where }),
+        reset: (key, options = {}) => invoke('settings.reset', { key, ...options, ...where }),
+        choose: next => latest.current({ scope: next }),
+      };
     };
+    return inSection('');
   }, [scope, folder, source, group]);
-  const context = useMemo(() => ({ value, claim }), [value, claim]);
-  const slot = useContext(BandSlotContext);
-  const showBand = claimedHere && holder;
-  // 帯の題は範囲ごとに変えられる（bandActions と同じく、範囲を受け取る関数でも渡せる）
-  const bandTitle = typeof pageTitle === 'function' ? pageTitle({ scope }) : pageTitle;
-  const band = showBand
-    ? <ScopeHeaderBar className="settings-scope-band" scopes={scopes} scope={scope} onScopeChange={next => choose({ scope: next })}
-      title={bandTitle ?? title} icon={bandTitle ? undefined : icon}
-      folders={folders.folders} selectedFolderId={folder}
-      onSelectFolder={next => choose({ folderId: next })}
-      onAddFolderPath={path => { folders.add(path); choose({ folderId: path }); }}
-      onBrowseFolder={source?.chooseFolder ? () => {
-        void source.chooseFolder!().then(path => { if (path) { folders.add(path); choose({ folderId: path }); } }, () => {});
-      } : undefined}
-      actions={bandActions?.({ scope, folder })}
-      recentSuggestions={folders.suggestions} />
-    : null;
-  // 連なりの中では帯を上端の枠へ出す（枠の node が付くまでの一瞬は出さない）。枠が無い使い方では、これまでどおり見出しの位置
-  const placed = slot === undefined ? band : band && slot ? createPortal(band, slot) : null;
-  return <ScopeContext.Provider value={context}>
-    {placed}
-    {showBand ? bandTitle && heading : heading}
+  const addFolder = (path: string) => { folders.add(path); choose({ folderId: path }); };
+  const bar = <ScopeHeaderBar hostButton={hostButton} className="settings-scope-bar" scopes={scopes} scope={scope} onScopeChange={next => choose({ scope: next })}
+    folders={folders.folders} selectedFolderId={folder}
+    onSelectFolder={next => choose({ folderId: next })}
+    onAddFolderPath={addFolder}
+    onBrowseFolder={source?.chooseFolder ? () => { void source.chooseFolder!().then(path => { if (path) addFolder(path); }, () => {}); } : undefined}
+    recentSuggestions={folders.suggestions} />;
+  return <ScopeContext.Provider value={value}>
+    {head(bar)}
     {children}
   </ScopeContext.Provider>;
 }

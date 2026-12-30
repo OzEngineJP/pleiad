@@ -1,5 +1,5 @@
 import { remoteBridge } from './shell-bridge.mjs';
-import { isOtherHost } from './host-ref.mjs';
+import { isOtherHost, ownHostIdOrNull } from './host-ref.mjs';
 import { notify } from './file-actions.mjs';
 import { usableReport } from './agent-usable.mjs';
 import { createRowKit } from './agent-row-core.mjs';
@@ -38,12 +38,13 @@ export function createAgentAuthentication(dependencies) {
     return true;
   }
 
-  /** 認証の状態を取り直す。refresh() は毎イベント走るので、ここは起動時とログイン / ログアウトの後だけ */
-  async function refreshAuth({ unsettled = false, probe = false } = {}) {
+  /** 認証の状態を取り直す。refresh() は毎イベント走るので、ここは起動時とログイン / ログアウト・CLI 更新の後だけ */
+  async function refreshAuth({ unsettled = false, probe = false, backend = null } = {}) {
     // unsettled: 使えると分かっているエージェントは読み直さない（裏の確かめ直しが、CLI を起こすのは「まだ変わりうるもの」だけ）
     const levels = unsettled ? usableNow().levels : null;
     const targets = levels ? state.backends.filter((b) => !state.auth.has(b.id) || levels.get(b.id)?.level !== 'usable') : state.backends;
     await Promise.all(targets.map(async (b) => {
+      if (backend && b.id !== backend) return;
       const st = await settingsOperations.authStatus(b.id, probe).catch((e) => ({ supported: false, error: e.message }));
       // ログインの途中は、取り直した結果で「待っている」を消さない（行が「ログイン」に戻り、URL の欄が消え、二重に始められてしまう）
       state.auth.set(b.id, loginRunning(b.id) && !st.loggedIn && !st.pending ? { ...st, pending: true } : st);
@@ -65,10 +66,10 @@ export function createAgentAuthentication(dependencies) {
   const { connIsDefault, setConnDefault, askConnLists, connCounts, askLogout,
     revealAgentConns, closeAgentConns, toggleAgentConn } = agentConnections;
 
-  /** 設定のそのエージェントの「接続先」の一覧を開く（入力欄の「接続先を管理…」・API キーのページなど） */
+  /** 設定 › 接続先のそのエージェントを開く（入力欄の「接続先を管理…」・秘密情報と変数のページなど） */
   function openAgentConns(bid) {
     if ($('onboardingDialog').open) $('onboardingDialog').close();
-    return dependencies.settingsConnection.openSettings('setup', bid ? [bid] : []);
+    return dependencies.settingsConnection.openSettings('connections', bid ? ['agents', bid] : ['agents']);
   }
 
   /** ［やめる］を押して、ログインの終わりを待っているエージェント（描き直しても押せないままにする） */
@@ -125,7 +126,7 @@ export function createAgentAuthentication(dependencies) {
     if (none) line.textContent = t("app.noUsableAgent");
     else if (need.length) {
       const names = need.join(t("app.listSeparator"));
-      // リモートの窓ではログインはホストの PC で行う（行の押し先は設定。一覧の行と同じ言い方にそろえる）
+      // スマホのアプリではログインはホストの PC で行う（行の押し先は設定。一覧の行と同じ言い方にそろえる）
       line.textContent = remoteBridge(window) ? `${names} · ${t("remote.loginOnHostShort")}` : t("app.authNeed", { agents: names });
     }
     dependencies.syncAuthDot();
@@ -170,7 +171,7 @@ export function createAgentAuthentication(dependencies) {
    * そのときだけ、終わりを待てる約束（成功ならログインの状態、失敗・取り消しは reject）を返す
    */
   function authLogin(b, { fromRow = false } = {}) {
-    if (remoteBridge(window)) { sys(html.t("remote.loginOnHost")); return Promise.resolve(null); }   // リモートの窓からは始めない（renderAuth と同じ理由）
+    if (remoteBridge(window)) { sys(html.t("remote.loginOnHost")); return Promise.resolve(null); }   // スマホのアプリからは始めない（renderAuth と同じ理由）
     state.auth.set(b.id, { ...(state.auth.get(b.id) ?? {}), supported: true, pending: true });
     loginActive.set(b.id, Date.now());
     state.authNote.delete(b.id);
@@ -311,7 +312,7 @@ export function createAgentAuthentication(dependencies) {
     if (!data || state.current !== sessionId || !m.isConnected) return false;
     const index = data.messages.findIndex((x) => x.uuid === m.dataset.uuid);
     if (index < 0) return confirm();
-    const tail = tailInfo(data.messages, index, { running: (dependencies.currentActivity?.() ?? state).runningIds.has(sessionId), forkOnly: Boolean(state.sessions.find((x) => x.id === sessionId)?.delegation) });
+    const tail = tailInfo(data.messages, index, { running: (dependencies.currentActivity?.() ?? state).runningIds.has(sessionId), forkOnly: Boolean(dependencies.conversationRows.find(sessionId)?.delegation) });
     if (tail.users > 0 || tail.running || tail.forkOnly || tail.files) return confirm();
     return rewindSend({ m, source: sessionId, tail, text: data.messages[index].text ?? '', attached: messageAttachments(data, index),
       after: auto ? () => placeResentNote(auth, agent) : null });
@@ -336,7 +337,7 @@ export function createAgentAuthentication(dependencies) {
       // ほかの窓が始めたログインでも、待っている間はカードに［やめる］を出す
       state.auth.set(ev.backend, { ...(state.auth.get(ev.backend) ?? {}), supported: true, pending: true });
       state.authNote.delete(ev.backend);
-      // URL はホストの窓にだけ出す（リモートの窓で開いても、ログインの戻り先はホストの PC。docs/specs/remote-relay.md）
+      // URL はホストの窓にだけ出す（スマホのアプリで開いても、ログインの戻り先はホストの PC。docs/specs/remote-relay.md）
       if (remoteBridge(window)) { renderAuth(); dependencies.onboarding.paint(); return; }
       // URL はサーバ経由とはいえ外から来うる。http(s) だと確かめたものだけリンクにする（web/auth-link-utils.mjs）
       state.authUrl.set(ev.backend, { url: String(ev.url ?? ""), message: ev.message ? String(ev.message) : "" });
@@ -384,12 +385,27 @@ export function createAgentAuthentication(dependencies) {
    */
   function noteEndpointFailure(card, result, sessionId = state.current) {
     if (!card || !(result?.isError ?? result?.is_error) || !/^(WebSearch|webSearch|web_search)$/.test(card.dataset?.tool ?? "")) return;
-    const s = state.sessions.find((x) => x.id === sessionId);
-    const e = s?.compatEndpoint ? dependencies.compatEndpoints.get(s.compatEndpoint) : null;
-    if (!e || card.querySelector(".tc-endpoint-note")) return;
-    const note = el("p", "tc-endpoint-note", t("chat.endpoint.noWebSearch", { name: e.name }));
+    const s = dependencies.conversationRows.find(sessionId);
+    if (!s?.compatEndpoint) return;
+    const host = dependencies.conversationRows.hostOf(sessionId);
+    const hostId = host || ownHostIdOrNull();
+    const details = endpoint => {
+      if (dependencies.openNotificationTarget) return dependencies.openNotificationTarget({ settings: 'conn:' + endpoint.agent, hostId });
+      // ブラウザーとスマホの案内は従来のまま。
+      return host ? dependencies.settingsConnection.openSettings('remote') : openAgentConns(endpoint.agent);
+    };
+    if (!host) return paintEndpointNote(card, dependencies.compatEndpoints.get(s.compatEndpoint), details);
+    // ほかのホストの会話の接続先は、そのホストの一覧から名前を引く。接続先の設定はその PC のものなので、「詳細」はそこを開く口へ案内する
+    dependencies.requestHost('compatEndpoints', { hostId: host })
+      .then(r => paintEndpointNote(card, r?.endpoints?.find(e => e.id === s.compatEndpoint), details))
+      .catch(() => {});
+  }
+
+  function paintEndpointNote(card, endpoint, openDetails) {
+    if (!endpoint || card.querySelector(".tc-endpoint-note")) return;
+    const note = el("p", "tc-endpoint-note", t("chat.endpoint.noWebSearch", { name: endpoint.name }));
     const more = el("button", "clink", t("chat.endpoint.details")); more.type = "button";
-    more.onclick = () => openAgentConns(e.agent);
+    more.onclick = () => openDetails(endpoint);
     note.append(" ", more);
     card.append(note);   // 畳んだ詳細（details）の外に置く。畳んでいても見える
   }
@@ -468,20 +484,69 @@ export function createConnectionChoices(dependencies) {
 
   // Claude のアカウントの設定（web/ui/data/connections/claude-accounts-store.mjs）。入力欄のチップが候補を引くので、controls より先に作る
   const openSettings = () => {
-    if (dependencies.onboarding.isOpen() && $('setupTab').getAttribute('aria-pressed') === 'true') return;
+    if (dependencies.frame?.settingsPageOpen('connections/agents')) return;
     if ($('onboardingDialog').open) $('onboardingDialog').close();
-    dependencies.onboarding.open();
+    dependencies.onboarding.open('connections/agents');
   };
-  const claudeAccounts = createClaudeAccountsStore({ cmd: requestHost, requests: sessionStore.connections.claude, openSettings,
+  // loginHost: 画面の PC と別のホストの口で開くとき（web/ui/data/settings-connections.mjs）
+  const claudeAccounts = createClaudeAccountsStore({ ...dependencies.loginHost, cmd: requestHost, requests: sessionStore.connections.claude, openSettings,
     onChange: () => { forgetVocab(claudeAccounts.agent); agentConnections.invalidate(); renderAuth(); },
     isDefault: (id) => connIsDefault(claudeAccounts.agent, 'account', id),
     makeDefault: (id) => setConnDefault(claudeAccounts.agent, { account: id }),
     onAddEnd: () => agentConnections.addEnding() });
   // Claude 以外のエージェントのアカウントの設定（web/ui/data/connections/agent-accounts-store.mjs）
-  const agentAccounts = createAgentAccountsStore({ cmd: requestHost, labelOf, requests: sessionStore.connections.accounts, openSettings,
+  const agentAccounts = createAgentAccountsStore({ ...dependencies.loginHost, cmd: requestHost, labelOf, requests: sessionStore.connections.accounts, openSettings,
     onChange: backend => { forgetVocab(backend); agentConnections.invalidate(); renderAuth(); },
     isDefault: (bid, id) => connIsDefault(bid, 'account', id),
     makeDefault: (bid, id) => setConnDefault(bid, { account: id }) });
+  const view = connectionView({
+    capsOf, state, connIsDefault, claudeAccounts, agentAccounts, openAgentConns,
+    get compatEndpoints() { return compatEndpoints; },
+    get usageSource() { return dependencies.usageSource; },
+  });
+  const { loadAccounts, accountList, accountOptionsOf, endpointViewOf } = view;
+
+  function startEndpoints() {
+    // 互換の接続先の設定（web/ui/data/connections/compat-endpoints-store.mjs）。入力欄の面が候補を引くので、controls より先に作る
+    compatEndpoints = createCompatEndpointsStore({ cmd: requestHost, requests: sessionStore.connections.endpoints,
+      openSettings,
+      openPage: name => $(`${name}Tab`)?.click(),
+      onChange: () => { effortsLoader.invalidate(selection => Boolean(selection.endpoint)); sessionStore.invalidateHeader(); syncTopbar().catch(() => {}); renderAuth(); },
+      onAddEnd: () => agentConnections.addEnding() });
+    // 管理の面が外から開かれたら、そのエージェントの「接続先」の一覧を開く（面は一覧の中に React で出る）
+    for (const store of [claudeAccounts, agentAccounts, compatEndpoints]) store.subscribe(() => agentConnections.panelOpened(store.openAgent));
+    return { compatEndpoints };
+  }
+
+  function connectChoices() {
+    /**
+     * 接続先の候補の取得口（メインの入力欄と同じ部品で、選んでいる値だけ呼び手のもの）。子の会話のモーダルの入力欄・bot のページが使う。
+     * 登録が無く選んでもいないアカウントの節、選べないエージェントの接続先の節は出さない（syncAccount / syncEndpoint と同じ）
+     */
+    connChoices = {
+      load: async (backend) => {
+        await Promise.all([loadAccounts(backend), capsOf(backend).compatEndpoints ? compatEndpoints.load().catch(() => []) : null]);
+      },
+      accounts: (backend, value, model) => {
+        if (!capsOf(backend).accounts) return null;
+        if (!accountList(backend).length && !value) return null;
+        return accountOptionsOf(backend, value, dependencies.usageSource.get(backend)?.quota, model);
+      },
+      endpointView: (backend, selected) => (capsOf(backend).compatEndpoints ? endpointViewOf(backend, selected) : null),
+      hasAccounts: (backend) => accountList(backend).length > 0,
+    };
+    return { connChoices };
+  }
+
+  return {
+    claudeAccounts, agentAccounts, ...view, startEndpoints,
+    connectChoices
+  };
+}
+
+/** 入力欄と右クリックの表示。登録・認証・既定・使用量を同じホストから受け取る。 */
+export function connectionView(dependencies) {
+  const { capsOf, state, connIsDefault, claudeAccounts, agentAccounts, openAgentConns } = dependencies;
   /** エージェントのアカウントの一覧（共通の形 { id, name, ready }）。取ってあるもの（同期） */
   function accountList(bid) {
     const kind = capsOf(bid).accounts;
@@ -541,12 +606,12 @@ export function createConnectionChoices(dependencies) {
   }
 
   function endpointLabel(id) {
-    return compatEndpoints.get(id)?.name ?? t("chat.endpoint.deleted");
+    return dependencies.compatEndpoints.get(id)?.name ?? t("chat.endpoint.deleted");
   }
 
   /** 接続先の値と口（選んでいる接続先 selected を渡す版。子の会話のモーダルの入力欄もこれで作る） */
   function endpointViewOf(bid, selected) {
-    const list = compatEndpoints.list(bid);
+    const list = dependencies.compatEndpoints.list(bid);
     const row = list.find((e) => e.id === selected) ?? null;
     const where = (e) => `${KIND_LABEL[e.kind]} · ${e.baseUrl.replace(/^https?:\/\//, "")}`;
     return {
@@ -559,45 +624,10 @@ export function createConnectionChoices(dependencies) {
           sub: e.ready === false ? t("conn.subFailed", { kind: where(e) }) : where(e), title: `${e.name}（${e.baseUrl}）` })),
         ...(selected && !row ? [{ value: selected, label: t("chat.endpoint.deleted"), sub: t("chat.account.chooseAgain"), gone: true }] : []),
       ],
-      manage: () => openAgentConns(bid),
+      manage: openAgentConns && (() => openAgentConns(bid)),
     };
   }
 
-  function startEndpoints() {
-    // 互換の接続先の設定（web/ui/data/connections/compat-endpoints-store.mjs）。入力欄の面が候補を引くので、controls より先に作る
-    compatEndpoints = createCompatEndpointsStore({ cmd: requestHost, requests: sessionStore.connections.endpoints,
-      openSettings,
-      openPage: name => $(`${name}Tab`)?.click(),
-      onChange: () => { effortsLoader.invalidate(selection => Boolean(selection.endpoint)); sessionStore.invalidateHeader(); syncTopbar().catch(() => {}); renderAuth(); },
-      onAddEnd: () => agentConnections.addEnding() });
-    // 管理の面が外から開かれたら、そのエージェントの「接続先」の一覧を開く（面は一覧の中に React で出る）
-    for (const store of [claudeAccounts, agentAccounts, compatEndpoints]) store.subscribe(() => agentConnections.panelOpened(store.openAgent));
-    return { compatEndpoints };
-  }
 
-  function connectChoices() {
-    /**
-     * 接続先の候補の取得口（メインの入力欄と同じ部品で、選んでいる値だけ呼び手のもの）。子の会話のモーダルの入力欄・bot のページが使う。
-     * 登録が無く選んでもいないアカウントの節、選べないエージェントの接続先の節は出さない（syncAccount / syncEndpoint と同じ）
-     */
-    connChoices = {
-      load: async (backend) => {
-        await Promise.all([loadAccounts(backend), capsOf(backend).compatEndpoints ? compatEndpoints.load().catch(() => []) : null]);
-      },
-      accounts: (backend, value, model) => {
-        if (!capsOf(backend).accounts) return null;
-        if (!accountList(backend).length && !value) return null;
-        return accountOptionsOf(backend, value, dependencies.usageSource.get(backend)?.quota, model);
-      },
-      endpointView: (backend, selected) => (capsOf(backend).compatEndpoints ? endpointViewOf(backend, selected) : null),
-      hasAccounts: (backend) => accountList(backend).length > 0,
-    };
-    return { connChoices };
-  }
-
-  return {
-    claudeAccounts, agentAccounts, accountList, loadAccounts, accountOptionsOf, accountLabel,
-    defaultEndpointLabel, endpointLabel, endpointViewOf, startEndpoints,
-    connectChoices
-  };
+  return { accountList, loadAccounts, accountOptionsOf, accountLabel, defaultEndpointLabel, endpointLabel, endpointViewOf };
 }

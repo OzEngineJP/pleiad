@@ -69,6 +69,7 @@ export async function deleteWithUndo({ store, id, getPath, open, notify }: {
   notify?.(text, store.client.readOnly ? undefined : {
     label: t('workspacePages.pages.restore'),
     onClick: () => {
+      if (store.client.readOnly) return;
       rowDeletions.delete(store);
       void store.restorePage(deletion).then(() => {
         if (open_ && (getPath()[0] ?? null) === landing) open([id]);

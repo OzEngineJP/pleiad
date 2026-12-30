@@ -11,6 +11,11 @@
    狭い幅でメールが 1 字ずつに折れないよう、ボタンを次の行へ回す */
 .avatar-row { flex-wrap: wrap; }
 .avatar-row .rm-rt { flex: 1 1 10rem; }
+/* ほかの行と同じく、最後のボタンの字・絵の右端を行の端にそろえる */
+.avatar-row .avatar-controls { margin-inline-end: -12px; }
+@media (max-width: 700px) {
+  .avatar-row .rm-nm { font-size: var(--fs-target); }
+}
 
 .account-menu-head { display: flex; align-items: center; gap: var(--sp-3); min-inline-size: 0; }
 .account-menu-who { display: flex; flex-direction: column; min-inline-size: 0; }

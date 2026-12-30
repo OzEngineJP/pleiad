@@ -2,6 +2,7 @@
 // WS のコマンドの中身を操作へ移したあとも、サーバーの関数は普通の Error（文は画面の言語・code は任意）を投げる。
 // 画面は文と code をそのまま出し、AI・CLI は OpError の code で見分ける（FAILED は「code の無い失敗」）。
 import { agentT } from '../i18n.mjs';
+import { SECRET_MASK } from '../secret-mask.mjs';
 import { OpError } from './registry.mjs';
 
 export const FAILED = 'FAILED';
@@ -37,6 +38,22 @@ export function pageOf(ctx, items, { limit = PAGE_DEFAULT, cursor } = {}) {
 
 /** 長い文字列を切る（AI が 1 回で読む量を抑える。切ったら truncated で知らせる側が使う） */
 export const clip = (text, max) => { const s = String(text ?? ''); return s.length > max ? s.slice(0, max) : s; };
+
+// 上流が先頭だけを返したときは、末尾に残った値の書き出しも伏せる。
+export function maskExcerpt(ctx, text, truncated, suffix = '') {
+  if (!ctx?.secretMask || typeof text !== 'string') return text;
+  const body = truncated && suffix ? text.slice(0, -suffix.length) : text;
+  const shown = ctx.secretMask.json(body);
+  const partial = truncated && ctx.secretMask.partial(shown);
+  return (partial ? shown.slice(0, -partial) + SECRET_MASK : shown) + (truncated ? suffix : '');
+}
+
+/** AI への返りで、切る前にその読み手用の伏せ字を掛ける。字数・truncated・続きの位置は伏せた後の本文で数える */
+export function clipText(ctx, value, max) {
+  const raw = String(value ?? '');
+  const text = ctx.secretMask ? ctx.secretMask.json(raw) : raw;
+  return { text: clip(text, max), truncated: text.length > max };
+}
 
 /** 承認モード・アカウント・接続先など、人だけが決める項目を AI・CLI が渡したら断る（権限を広げる向きなので、画面での操作へ誘導する） */
 export function humanOnlyFields(ctx, args, fields) {

@@ -1,5 +1,5 @@
-import { remoteBridge } from './shell-bridge.mjs';
-import { isOwnHost } from './host-ref.mjs';
+import { desktopBridge, remoteBridge } from './shell-bridge.mjs';
+import { isOtherHost, isOwnHost } from './host-ref.mjs';
 import { t } from './i18n.mjs';
 import { el } from './dom.mjs';
 import { show } from './motion.mjs';
@@ -457,12 +457,12 @@ export function createHistoryApprovalCards({
       if (!host) throw Object.assign(new Error(t('chat.browserHandoff.unknownHost')), { code: 'unknown-id' });
       return host;
     };
-    const paint = () => project({ handoff, settled, busy, copied, status, remote: Boolean(remoteBridge(window)),
+    const paint = () => project({ handoff, settled, busy, copied, status, remote: isOtherHost(cardHost()) || Boolean(remoteBridge(window)),
       canOpenScreen: true, onHostScreen: isOwnHost(cardHost()), agent: handoff.agent || chromeAgentName(target()), choose, copy });
     async function choose(action) {
       if (busy || settled) return;
       const id = target();
-      if (action === 'openScreen') { void openBrowserScreen(id, handoff.tabId).catch(reportPanelError); return; }
+      if (action === 'openScreen') { void openBrowserScreen(id, handoff.tabId, cardHost()).catch(reportPanelError); return; }
       busy = true;
       status = undefined;
       paint();
@@ -471,7 +471,7 @@ export function createHistoryApprovalCards({
           case 'decline': await handoffActions.decide(ev.id, { allow: false }); break;
           case 'resume': await historyBrowser.resume({ sessionId: id, hostId: cardHostOrFail() }); break;
           case 'takeOver': await historyBrowser.takeOver({ sessionId: id, hostId: cardHostOrFail() }); break;
-          case 'operateHere': await takeOverOnDevice(id, handoff.tabId); break;
+          case 'operateHere': await takeOverOnDevice(id, handoff.tabId, cardHostOrFail()); break;
           case 'enable': await handoffActions.enableChrome(cardHostOrFail()); break;
           case 'consent': await handoffActions.consentChrome(cardHostOrFail()); break;
           case 'connect': await handoffActions.connectChrome(); break;
@@ -652,7 +652,8 @@ export function createHistoryApprovalCards({
 
   /** ホストの画面でしか答えられない承認の知らせ（答えるボタンは無い。「詳細を見る」は作業の窓のそのタスクの詳細を開く） */
   function hostOnlyCard(ev, into = null, { suppressDetails = false } = {}) {
-    return noticeCard(ev, into, historyBodies.hostApproval, { title: ev.title ?? "", host: ev.remote.hostName, desktop: !remoteBridge(window),
+    return noticeCard(ev, into, historyBodies.hostApproval, { title: ev.title ?? "", host: ev.remote.hostName,
+      client: remoteBridge(window) ? 'mobile' : desktopBridge(window) ? 'desktop' : 'browser',
       openDetail: suppressDetails ? undefined : () => openTask(ev.remote.taskId) });
   }
 

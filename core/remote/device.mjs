@@ -369,7 +369,7 @@ export async function admitWithHost({ hostId, hostPublicKey, relayUrl, keyPair, 
 
 /**
  * plusAuth(hostId) は、Plus 経由（via: 'plus'）の AI の線が中継へつなぐのに要るもの { getIdToken, getTicket, onReadmit } を返す
- * （窓のプロキシに渡すものと同じ。desktop/remote-windows.cjs）。Plus を使えない間（使わない設定・worker が無い）は null を返し、
+ * （窓のプロキシに渡すものと同じ。desktop/remote-hosts.cjs）。Plus を使えない間（使わない設定・worker が無い）は null を返し、
  * その間は plus の記録に AI の線を張らない
  */
 export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name = '', platform = 'desktop', proxyOptions = {}, plusAuth = null, log = () => {}, logAgentState = log }) {
@@ -753,7 +753,7 @@ export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name =
       if (mode === 'pair') await reconnect(hostId, 'plus', used);
       return rec;
     },
-    /** その via の線と、それを使う窓の口を閉じる（記録は残す。Plus を使わない設定にしたとき。desktop/remote-windows.cjs） */
+    /** その via の線と、それを使う窓の口を閉じる（記録は残す。Plus を使わない設定にしたとき。desktop/remote-hosts.cjs） */
     async disconnect(hostId, via) {
       const entry = links.get(hostId);
       if (entry?.via !== via) return;

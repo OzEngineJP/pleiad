@@ -1,5 +1,4 @@
-// リモートの画面（スマホのアプリ・デスクトップのリモートの窓）の通話: 設定 › 通話に項目が出る・上の ⋮ のメニューから通話を始める（360 幅）。
-//   1. デスクトップのリモートの窓: 設定 › 通話に読み上げのモデル・言語の項目が出る（空のページにならない）
+// スマホのアプリの通話: 設定 › 通話に項目が出る・上の ⋮ のメニューから通話を始める（360 幅）。
 //   2. 古いスマホのアプリ（plyRemote に voice が無い = 殻のプロキシが /voice-ws を通さない）: 設定 › 通話に「アプリを更新」の案内と項目。
 //      ⋮ →［通話を始める］はマイクを求めず、入力欄の上に「アプリが古いため通話できません」の一行を出す
 //   3. 新しいスマホのアプリ（voice: true）: ⋮ →［通話を始める］で、リレー越しの /voice-ws につながって「聞いています」になる。⋮ →［通話を終える］で終わる
@@ -81,15 +80,15 @@ try {
   const proxy = await device.open(hostId);
   browser = await chromium.launch({ executablePath: chromiumPath(), args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'] });
 
-  /** shell: 'desktop'（リモートの窓）か 'mobile'（スマホのアプリ）。voice はアプリの殻が /voice-ws を通すか */
-  async function remotePage({ shell, voice = false, scheme = 'light', hash = '' }) {
+  /** voice はアプリの殻が /voice-ws を通すか */
+  async function remotePage({ voice = false, scheme = 'light', hash = '' }) {
     const context = await browser.newContext({ viewport: { width: 360, height: 760 }, hasTouch: true, locale: 'ja-JP', colorScheme: scheme, permissions: ['microphone'] });
-    await context.addInitScript(({ hostId: id, shell: kind, voice: passes }) => {
-      const remote = { hostId: id, hostName: 'PC', relay: 'relay', device: 'phone', shell: kind,
-        gestureInsets: () => ({}), status: () => Promise.resolve({ state: 'connected' }), onStatus: () => () => {}, retry: () => Promise.resolve(), backToHosts: () => {}, closeWindow: () => {}, setTheme: () => {} };
+    await context.addInitScript(({ hostId: id, voice: passes }) => {
+      const remote = { hostId: id, hostName: 'PC', relay: 'relay', device: 'phone', shell: 'mobile',
+        gestureInsets: () => ({}), status: () => Promise.resolve({ state: 'connected' }), onStatus: () => () => {}, retry: () => Promise.resolve(), backToHosts: () => {}, setTheme: () => {} };
       if (passes) remote.voice = true;
       Object.defineProperty(window, 'plyRemote', { value: Object.freeze(remote), writable: false, configurable: false, enumerable: false });
-    }, { hostId, shell, voice });
+    }, { hostId, voice });
     const page = await context.newPage();
     page.setDefaultTimeout(WAIT_MS);
     page.on('pageerror', (e) => { console.error('pageerror:', e.message); });
@@ -101,7 +100,7 @@ try {
   const noOverflow = (page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
   const settingsWords = [UI_JA.voice.settings.models.tts, UI_JA.voice.settings.models.language];
   async function voiceSettings(page) {
-    await page.locator('#voicePanel .nf-card').first().waitFor({ state: 'visible' });
+    await page.locator('#voicePanel .setting-row').first().waitFor({ state: 'visible' });
     return page.locator('#voicePanel').innerText();
   }
   async function openChat(page) {
@@ -118,7 +117,7 @@ try {
   // ===== 0. 新しいスマホのアプリ・まだ作っていない新しい会話の欄（作業場所を切り替えて戻る会話が無いとき。一覧に載っていない）:
   //          それでも ⋮ が出て、通話を始められる（会話に依る項目は出ない） =====
   for (const scheme of ['light', 'dark']) {
-    const { page, context } = await remotePage({ shell: 'mobile', voice: true, scheme });
+    const { page, context } = await remotePage({ voice: true, scheme });
     await page.locator('#sessionMore').waitFor({ state: 'visible' });
     await page.evaluate(() => document.dispatchEvent(new CustomEvent('pleiad:workspace-switched', { detail: {} })));
     // 欄が替わったことは URL に出ない（作っていない会話には id が無い）。⋮ を開き、会話に依る項目が消えるまで開き直す
@@ -137,20 +136,9 @@ try {
     await context.close();
   }
 
-  // ===== 1. デスクトップのリモートの窓: 設定 › 通話 =====
-  for (const scheme of ['light', 'dark']) {
-    const { page, context } = await remotePage({ shell: 'desktop', scheme, hash: '#pleiad/settings/voice' });
-    const text = await voiceSettings(page);
-    check(settingsWords.every((w) => text.includes(w)), `リモートの窓（${scheme}）: 設定 › 通話にモデル・言語の項目が出る`, text.slice(0, 200));
-    check(!text.includes(UI_JA.voice.settings.appUpdate), 'リモートの窓: アプリの更新の案内は出ない');
-    check(await noOverflow(page), 'リモートの窓: 360 幅で横にはみ出さない');
-    await shot(page, `desktop-settings-360-${scheme}`);
-    await context.close();
-  }
-
   // ===== 2. 古いスマホのアプリ: 設定の案内と、⋮ から始めたときの一行 =====
   for (const scheme of ['light', 'dark']) {
-    const { page, context } = await remotePage({ shell: 'mobile', scheme, hash: '#pleiad/settings/voice' });
+    const { page, context } = await remotePage({ scheme, hash: '#pleiad/settings/voice' });
     await page.locator('html.remote-mobile').waitFor({ state: 'attached' });
     const text = await voiceSettings(page);
     check(text.includes(UI_JA.voice.settings.appUpdate) && settingsWords.every((w) => text.includes(w)), `古いアプリ（${scheme}）: 設定 › 通話にアプリの更新の案内と項目が出る`, text.slice(0, 200));
@@ -169,7 +157,7 @@ try {
 
   // ===== 3. 新しいスマホのアプリ: ⋮ から始めて、リレー越しに聞いています =====
   {
-    const { page, context } = await remotePage({ shell: 'mobile', voice: true });
+    const { page, context } = await remotePage({ voice: true });
     await openChat(page);
     const audioPaths = [];
     page.on('websocket', socket => {
@@ -198,7 +186,7 @@ try {
     const ch = await admin.cmd('invoke', { op: 'channels.create', args: { name: 'release-ci', purpose: 'リリースの CI を見張る', members: [owl.id] } });
     const root = await admin.cmd('invoke', { op: 'channels.post', args: { channelId: ch.id, text: 'リリースのメモ' } });
     for (const scheme of ['light', 'dark']) {
-      const { page, context } = await remotePage({ shell: 'mobile', voice: true, scheme, hash: `#pleiad/channels/channel/${encodeURIComponent(ch.id)}/${encodeURIComponent(root.id)}` });
+      const { page, context } = await remotePage({ voice: true, scheme, hash: `#pleiad/channels/channel/${encodeURIComponent(ch.id)}/${encodeURIComponent(root.id)}` });
       await page.locator('#thMore').waitFor({ state: 'visible', timeout: WAIT_MS });
       check(await page.locator('#thComposer .vc-pillcall, #thComposer .vc-call, #thComposer .vc-micwrap').count() === 0, `スレッド（${scheme}）: 返信欄に通話は無い`);
       await page.locator('#thMore').click();

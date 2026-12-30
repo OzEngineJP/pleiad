@@ -99,10 +99,10 @@ export default async function (t) {
       else delete globalThis[key];
     });
   }
-  // プレビューの OS の窓の view（つなぎ先の画面から開いたタブ）: 親の枠が無いので、開いた画面の中継（pleiad.preview）から
+  // プレビューの OS の窓の view（別ホストのページを開いたタブ）: 親の枠が無いので、開いた画面の中継（pleiad.preview）から
   // コメントの道具の条件を受ける。決まりは窓の iframe と同じ（そのタブの会話が、その画面で今開いている会話か、束の見えている会話）
   {
-    const viewKeys = ['window', 'parent', 'location', 'matchMedia', 'pleiadPreviewView', 'BroadcastChannel'];
+    const viewKeys = ['window', 'parent', 'location', 'matchMedia', 'pleiadPreviewView', 'pleiadPreviewWindow', 'BroadcastChannel'];
     const viewSaved = viewKeys.map(key => Object.getOwnPropertyDescriptor(globalThis, key));
     const channels = [];
     class FakeChannel {
@@ -113,14 +113,25 @@ export default async function (t) {
       emit(data) { for (const listener of this.listeners) listener({ data }); }
     }
     try {
-      const win = { addEventListener() {} };
+      const listeners = new Map();
+      const win = { addEventListener(type, fn) { (listeners.get(type) ?? listeners.set(type, []).get(type)).push(fn); } };
       Object.assign(globalThis, { window: win, parent: win, location: new URL(pageUrl('one')), matchMedia: () => win, BroadcastChannel: FakeChannel });
       const plain = await import('../../web/pages/bridge.mjs?view-none');
-      t.ok('view の印が無い単体のタブ・AI のブラウザーのタブは、画面の中継を聞かずコメントの道具を出さない', channels.length === 0 && plain.previewComments() === false);
+      t.ok('view の印が無い単体のタブ・AI のブラウザーのタブは、画面の中継を聞かずコメントの道具を出さない', channels.length === 0 && plain.previewComments() === false && plain.previewWindow() === null);
+      const winActions = [];
       globalThis.pleiadPreviewView = true;
+      globalThis.pleiadPreviewWindow = action => winActions.push(action);
       const view = await import('../../web/pages/bridge.mjs?view');
       const [channel] = channels;
       t.ok('view は pleiad.preview で、開いた画面に今の会話を頼む', channel?.name === 'pleiad.preview' && channel.posted[0]?.type === 'session-wanted');
+      t.ok('view は最初から窓の中として扱い（where="modal"）、hello を送り、窓の操作も送れる',
+        view.previewWindow()?.max === false && winActions[0] === 'hello');
+      let winChanges = 0;
+      view.watchWindow(() => { winChanges++; });
+      for (const fn of listeners.get('pleiad:preview-window') ?? []) fn({ detail: { max: true } });
+      view.sendWindowAction('max');
+      t.ok('view は pleiad:preview-window で最大化状態を追い、sendWindowAction で窓へ送る',
+        view.previewWindow()?.max === true && winChanges === 1 && winActions.at(-1) === 'max');
       let changes = 0;
       view.watchComments(() => { changes++; });
       channel.emit({ type: 'session', sessionId: 'other' });
@@ -134,6 +145,19 @@ export default async function (t) {
       const before = changes;
       channel.emit({ type: 'pleiad:env', env: { comments: true } }); channel.emit(null);
       t.ok('会話の知らせでないものは見ない', view.previewComments() === false && changes === before);
+      // iframe（手元の別窓）でも sendWindowAction が親へ届く
+      const posted = [];
+      const frameListeners = [];
+      const frameParent = { postMessage: (msg, org) => posted.push([msg, org]) };
+      const frameWin = { addEventListener: (type, fn) => { if (type === 'message') frameListeners.push(fn); } };
+      delete globalThis.pleiadPreviewView; delete globalThis.pleiadPreviewWindow;
+      Object.assign(globalThis, { window: frameWin, parent: frameParent });
+      const iframeBridge = await import('../../web/pages/bridge.mjs?iframe-win');
+      for (const fn of frameListeners) fn({ source: frameParent, origin: globalThis.location.origin, data: { type: 'pleiad:preview-window', window: { max: false } } });
+      iframeBridge.sendWindowAction('max');
+      t.ok('iframe の別窓でも hello と sendWindowAction が親へ届く',
+        posted.some(([m]) => m?.type === 'pleiad:preview-window-hello')
+        && posted.some(([m]) => m?.type === 'pleiad:preview-window-action' && m.action === 'max'));
     } finally {
       viewKeys.forEach((key, i) => {
         if (viewSaved[i]) Object.defineProperty(globalThis, key, viewSaved[i]);

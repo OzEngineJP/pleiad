@@ -41,7 +41,8 @@ export function wireSettings() {
   app.interrupt.bindResumeInput();
 
   app.clientSettings = createClientSettings({
-    hostConnections: app.hostConnections, connStatus: app.connStatus, plusHost: app.plusHost,
+    warmHosts: () => app.warmHosts?.(),
+    plusHosts: () => app.mainControls?.plusHosts?.(), workspace: () => app.mainControls?.workspace?.(), hostConnections: app.hostConnections, connStatus: app.connStatus, plusHost: app.plusHost,
     prefsChanged: prefs => { if (prefs.rowsNoticeShown?.length) void app.sessionSidebar?.carryNotice(); },
     state: app.state, agentConnections: app.agentConnections, applyLocale: app.applyLocale, panels: app.panels, chatSuggestion: app.chatSuggestion, voiceUi: app.voiceUi, compatEndpoints: app.compatEndpoints,
     claudeAccounts: app.claudeAccounts, connectorsLoginEvent: app.connectorsLoginEvent, runtime: app.runtime, completionNotifications: app.completionNotifications, sessionTodo: app.sessionTodo, paintSideFoot: app.paintSideFoot,
@@ -54,8 +55,9 @@ export function wireSettings() {
     refreshAuth: app.refreshAuth, syncRunState: app.syncRunState, transport: app.transport, savedTheme: app.savedTheme, applyTheme: app.applyTheme, botEnablement: app.botEnablement, channelsUi: app.channelsUi,
     authLogin: app.authLogin,
     get updatesUi() { return app.updatesUi; }, set updatesUi(value) { app.updatesUi = value; }, setDrawer: app.setDrawer,
-    controls: app.controls, syncStripVisible: app.syncStripVisible, capsOf: app.capsOf, agentAccounts: app.agentAccounts, openAgentConns: app.openAgentConns,
+    controls: app.controls, syncStripVisible: app.syncStripVisible, capsOf: app.capsOf, agentAccounts: app.agentAccounts, openAgentConns: app.openAgentConns, get connChoices() { return app.connChoices; },
     get notifyPc() { return app.notifyPc; }, set notifyPc(value) { app.notifyPc = value; }, cwdOptions: app.cwdOptions,
+    get hostRows() { return app.hostRows; },
     showMenu: app.showMenu, subscribeBrands: app.subscribeBrands, channelActions: app.channelActions, routingNames: app.routingNames, loadVocab: app.loadVocab, forgetVocab: app.forgetVocab, authListeners: app.authListeners, rowAgent: app.rowAgent,
     checkAuthNow: app.checkAuthNow, focusTargets: app.focusTargets, openPlusPage: () => app.openPlusPage(), labelOf: app.labelOf, reloadBackends: app.reloadBackends, plusBrowser: app.plusBrowser,
     openConversation: (...args) => app.openConversation(...args),

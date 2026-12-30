@@ -10,6 +10,7 @@ import { ContextStripMeter, ContextStripStatus } from '../history/ContextUsage';
 import { presentResendBand } from '../history/ResendBand';
 import { mountWorkspacePlace } from '../composer/WorkspacePlacePop';
 import { panel as panelRaw } from '../../composer-controls.mjs';
+import { viewRows } from '../../channels/agent-run.mjs';
 import { buildThreadContextView } from '../../channels/thread-context.mjs';
 import { mountMentionList } from './MentionList';
 import { getSelfPerson, personSrc } from '../parts/PersonFace';
@@ -46,6 +47,7 @@ export type ThreadComposerKit = {
   createComposer: (options: Loose) => Loose;
   draftStore: () => Map<string, Loose>;
   persistDrafts: () => void;
+  watchDrafts?: (listener: { occupied(key: string): Loose | null; restore(key: string, draft: Loose): void }) => () => void;
 };
 const panel = panelRaw as unknown as (chip: HTMLElement, pop: HTMLElement, options: Loose) => Loose;
 
@@ -184,7 +186,8 @@ export type ThreadComposerOptions = {
   stopMark?: () => Record<string, number>;
   /**
    * 確かめを開いた時に、走っている応答の印をその場で読み直す（ほかのホストのスレッドは画面の状態が古くなるため）。
-   * 読み直さない（手元のスレッド）なら null を返す。resolve した印で止め、reject したら印なしで今の応答を止める（今までの動き）。stopMark() が読み直した印を返すようになってから resolve する
+   * 読み直さない（手元のスレッド）なら null を返す。resolve した印で止め、reject したら止めずに「確かめられなかった」と出す
+   * （印なしで止めると、確かめている間に始まった次の応答まで止まる）。stopMark() が読み直した印を返すようになってから resolve する
    */
   readStopMark?: () => Promise<Record<string, number>> | null;
   /** 「中断」の確かめに出す、一緒に止まる動いている委譲の子の数（開いている間は描くたびに呼ぶ） */
@@ -273,7 +276,7 @@ export function createThreadComposer(createRoot: MountRoot, {
   // 「中断」は押してすぐ止めず、確かめてから止める（押し間違いで止めない）。チャットの入力欄と同じ部品
   const abortConfirm = createAbortConfirmation(createRoot);
   // 確かめを開いた時に走っていた応答の印。確かめている間に応答が替わったら閉じ、押したときはこの印で止める（新しい応答を止めない）
-  // null = 印が取れなかった（読み直しが失敗した）。確かめは閉じず、止めるときは印なしで今の応答を止める（黙って何もしないよりよい）
+  // null = 印が取れなかった（読み直しが失敗した）。確かめは閉じず、「中断」を押しても止めずに、もう一度押すように出す
   let askedMark: Record<string, number> | null = {};
   let askTicket = 0;                           // 前の確かめの読み直しの結果が、今の確かめの印を書き換えないように
   const markReplaced = () => {
@@ -298,9 +301,9 @@ export function createThreadComposer(createRoot: MountRoot, {
         opener: els.abort,
         children: liveChildren,
         watch: watchChildren,
-        // 読み直しの途中で押されたら、その結果（新しい印・取れなければ印なし）を待ってから止める
+        // 読み直しの途中で押されたら、その結果（新しい印・取れたかどうか）を待つ
         confirm: () => {
-          const stop = () => onStop(askedMark ?? undefined);
+          const stop = () => { if (askedMark) onStop(askedMark); else say(t('ui:interrupt.confirm.failed')); };
           if (fresh) void fresh.then(stop); else stop();   // 読み直さない（手元のスレッド）なら、今までどおりすぐ止める
         },
       });
@@ -408,18 +411,21 @@ export function createThreadComposer(createRoot: MountRoot, {
 
   // 許可・添付転送を待つ間、欄には次の文だけを出す。遅延保存や画面を閉じるときの保存には送る分も含める。
   let awaitingPost: ReturnType<typeof takeSent> | null = null;
-  function saveDraft() {
-    if (saveTimer) clearTimeout(saveTimer);
-    saveTimer = null;
-    if (!draftKey) return;
+  function snapshotDraft() {
     const snap = edit.snapshot() ?? pendingEdit;
     const chosenHost = placeHandlers?.chosenHost?.();
     const rest = input.value ?? '';
     const text = awaitingPost ? [awaitingPost.text, rest].filter(Boolean).join('\n\n') : rest;
     const attached = awaitingPost ? [...awaitingPost.attached, ...c.attach.items] : c.attach.items;
     const editing = awaitingPost ? (rest ? null : awaitingPost.editing) : input.editor.snapshotEditing();
-    const d = { ...(chosenHost ? { chosenHost } : {}), text, attached, editing, at: Date.now(), ...(snap ? { edit: snap } : {}) };
-    if (!d.text.trim() && !d.attached.length && !snap) draftStore().delete(draftKey); else draftStore().set(draftKey, d);
+    return { ...(chosenHost ? { chosenHost } : {}), text, attached, editing, at: Date.now(), ...(snap ? { edit: snap } : {}) };
+  }
+  function saveDraft() {
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = null;
+    if (!draftKey) return;
+    const d = snapshotDraft();
+    if (!d.text.trim() && !d.attached.length && !d.edit) draftStore().delete(draftKey); else draftStore().set(draftKey, d);
     persistDrafts();
     saveServerDraft(d);
   }
@@ -462,7 +468,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     // 送る分を預かって空になった欄へ、開いたときに頼んだ読み込みが同じ文を戻さないようにする。
     if (draftKey !== key || busy() || input.value.trim()) return;
     const got = await serverDraft(key, 'drafts.load').catch(() => null);
-    if (draftKey !== key || busy() || input.value.trim() || !got?.text) return;
+    if (draftKey !== key || busy() || input.value.trim() || draftStore().has(key) || !got?.text) return;
     input.editor.restoreDraft(got.text, got.editing);
     blocks.decorate();
     c.fit();
@@ -682,7 +688,7 @@ export function createThreadComposer(createRoot: MountRoot, {
     // プレビューで付けたコメントと書き込みは、送る文の末尾に [コメント N 件] として足す（メインの会話と同じ）。コメント・書き込みだけでも送れる
     const scope = commentScope?.() ?? null;
     const notes = scope ? host.previewComments?.get(scope) ?? [] : [];
-    const agentLang = host.state?.sessions?.find((s: Loose) => s.id === session()?.sessionId)?.agentLocale ?? lang;
+    const agentLang = viewRows(host).find((s: Loose) => s.id === session()?.sessionId)?.agentLocale ?? lang;
     // 送る前の写し。送れた後で、写した分だけを消す（送れなかったとき・送っている間に足した分は残す）
     const sentPreview = scope && host.previewComments?.snapshot ? { scope, sent: host.previewComments.snapshot(scope) } : null;
     const inks = scope ? sentInks(notes, inkEntries(scope, sentPreview?.sent?.ink ?? null, sentPreview?.sent?.inkMeta ?? null)) : [];
@@ -788,7 +794,13 @@ export function createThreadComposer(createRoot: MountRoot, {
   input.addEventListener('blur', leave);
   const onHidden = () => { if (document.visibilityState === 'hidden') leave(); };
   document.addEventListener('visibilitychange', onHidden);
-  addEventListener('pagehide', leave);
+  const onPageHide = (event: PageTransitionEvent) => {
+    leave();
+    // ページの破棄が確定したときだけ、許可待ちの投稿と購読を手放す。
+    if (event.persisted === false) dispose();
+  };
+  // 先に登録された wireHosts の接続終了よりも前に下書きを送る。
+  addEventListener('pagehide', onPageHide, true);
   els.cbox.addEventListener('pointerdown', (e: PointerEvent) => {
     if ((e.target as Element | null)?.closest('button, .md-b, [contenteditable], input, .clist')) return;
     e.preventDefault();
@@ -935,6 +947,25 @@ export function createThreadComposer(createRoot: MountRoot, {
     })
     : null;
 
+  function restoreDraft(d?: Loose | null) {
+    att.restore(d?.attached);
+    input.editor.restoreDraft(d?.text ?? '', d?.editing);
+    att.placeTail();
+    blocks.decorate();
+    if (d?.edit) pendingEdit = d.edit;
+  }
+  const unwatchDrafts = kit.watchDrafts?.({
+    occupied: key => key === draftKey && (busy() || input.value || c.attach.items.length || edit.active || pendingEdit || awaitingPost) ? snapshotDraft() : null,
+    restore(key, draft) {
+      if (key !== draftKey) return;
+      restoreDraft(draft);
+      if (pendingEdit && editHost.target?.(pendingEdit.id, pendingEdit)) syncEdit();
+      syncSend();
+      paintHint();
+      c.fit();
+    },
+  });
+
   return {
     dismissWake,
     showReplyTarget: notices.showReplyTarget,
@@ -993,11 +1024,7 @@ export function createThreadComposer(createRoot: MountRoot, {
       dictation?.reset();
       draftKey = key;
       const d = key ? draftStore().get(key) : null;
-      att.restore(d?.attached);
-      input.editor.restoreDraft(d?.text ?? '', d?.editing);
-      att.placeTail();
-      blocks.decorate();
-      if (d?.edit) pendingEdit = d.edit;
+      restoreDraft(d);
       if (!d && key) void loadServerDraft(key);
       say(failures.get(key ?? '') ?? '', true);
       failures.delete(key ?? '');
@@ -1010,45 +1037,52 @@ export function createThreadComposer(createRoot: MountRoot, {
     },
     saveDraft,
     edit,
-    syncEdit() {
-      if (edit.sending) return;
-      if (pendingEdit) {
-        const saved = pendingEdit;
-        pendingEdit = null;
-        // 2 つ目は、その場で直していたか（{ save: true }）。見立ての形が違う
-        edit.restore(saved, (id: string, was: Loose) => editHost.target?.(id, was) ?? null);
-        return;
-      }
-      if (!edit.active) return;
-      const found = editHost.target?.(edit.id, edit.tail);
-      if (!found) edit.targetLost(); else edit.setTail(found.tail);
-    },
+    syncEdit,
     bindDropZone: (zone: HTMLElement) => att.bindDropZone(zone),
     voiceSlot: () => c.voiceSlot(),
     destroy() {
       leave();
-      awaitingPost = null;
-      unwatchComments?.();
-      unsubscribe?.();
-      connectionRoot?.unmount();
-      commentTray?.destroy?.();
-      dictation?.destroy();
-      abortConfirm.dispose();
-      waitsBar?.destroy();
-      placePanel?.hide(false);
-      placePopView?.dispose();
-      placeChipRoot?.unmount();
-      meterRoot?.unmount();
-      statusRoot?.unmount();
-      mentionRoot.unmount();
-      mentionWrap.remove();
-      nextActions?.destroy();
-      stripWatch?.disconnect();
-      stripPhone.removeEventListener('change', onStripPhoneChange);
-      document.removeEventListener('visibilitychange', onHidden);
-      removeEventListener('pagehide', leave);
-      notices.destroy();
-      c.destroy();
+      dispose();
     },
   };
+
+  function syncEdit() {
+    if (edit.sending) return;
+    if (pendingEdit) {
+      const saved = pendingEdit;
+      pendingEdit = null;
+      // 2 つ目は、その場で直していたか（{ save: true }）。見立ての形が違う
+      edit.restore(saved, (id: string, was: Loose) => editHost.target?.(id, was) ?? null);
+      return;
+    }
+    if (!edit.active) return;
+    const found = editHost.target?.(edit.id, edit.tail);
+    if (!found) edit.targetLost(); else edit.setTail(found.tail);
+  }
+
+  function dispose() {
+    unwatchDrafts?.();
+    awaitingPost = null;
+    unwatchComments?.();
+    unsubscribe?.();
+    connectionRoot?.unmount();
+    commentTray?.destroy?.();
+    dictation?.destroy();
+    abortConfirm.dispose();
+    waitsBar?.destroy();
+    placePanel?.hide(false);
+    placePopView?.dispose();
+    placeChipRoot?.unmount();
+    meterRoot?.unmount();
+    statusRoot?.unmount();
+    mentionRoot.unmount();
+    mentionWrap.remove();
+    nextActions?.destroy();
+    stripWatch?.disconnect();
+    stripPhone.removeEventListener('change', onStripPhoneChange);
+    document.removeEventListener('visibilitychange', onHidden);
+    removeEventListener('pagehide', onPageHide, true);
+    notices.destroy();
+    c.destroy();
+  }
 }

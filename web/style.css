@@ -387,64 +387,7 @@ button.conn-lost:hover{color:var(--ink)}
 .key-hint{display:flex;flex-wrap:wrap;gap:3px 10px;padding:8px 14px 10px;font-size:var(--fs-xs);color:var(--ink-weak)}
 .key-hint>span{white-space:nowrap}
 .key-hint kbd{font-family:var(--font-mono);font-size:var(--fs-xs);background:var(--surface-paper);border-radius:var(--r-pill);padding:0 6px;margin-right:3px;color:var(--ink)}
-/* 設定 › エージェント設定のエージェントのカード。名前・状態・操作を 1 枚にまとめ、薄いグレーの地の上に並べる。
-   「アカウントと接続先」はカードの中に地を敷かずに開く（アカウント → 接続先の順に縦。開け閉めは右上のボタンだけ）。
-   ログインを待っている間の開く・写す入口と、時間切れ・失敗の一文もカードの中 */
-.agent-list{display:flex;flex-direction:column;gap:8px;background:var(--surface-1);border-radius:var(--r-l);padding:10px}
-.agent-card{min-width:0;background:var(--surface-paper);border-radius:var(--r-m);padding:14px 16px}
-.agent-card.open .connect svg{transform:rotate(180deg)}
-.agent-meta{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;margin:3px 0 0 28px;font-size:var(--fs-s);min-width:0}
-.agent-meta .acct{overflow-wrap:anywhere}
-.agent-meta .sep{color:var(--ink-weak)}
-.agent-meta .path{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--ink-weak);overflow-wrap:anywhere}
-/* Codex の実行ファイル: 版はパスの行に出し、候補はその場で開く。待ちの字は置かず、弧・衛星の印で示す */
-.agent-meta .ver{color:var(--ink);font-variant-numeric:tabular-nums}
-.agent-meta .arr{color:var(--ink-weak)}
-.agent-meta .warn,.agent-meta .hint{color:var(--ink-strong)}
-.agent-meta .run{align-self:center}
-.agent-meta .tag{font-size:var(--fs-xs)}
-.agent-meta.flash{animation:agent-row-flash var(--dur-slow) var(--ease-organic)}
-.agent-meta .pi{display:inline-flex;align-items:baseline;gap:6px;min-width:0}
-.agent-meta .pi .bin-host{display:inline-flex;align-items:center;gap:4px;align-self:center;min-width:0;max-width:14em;color:var(--ink-blue)}
-.agent-meta .pi .bin-host svg{width:13px;height:13px;flex:none}
-.agent-meta .pi .bin-host span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media (max-width:700px){
-  .agent-meta .pi{order:9;flex-basis:100%}
-  .agent-meta .pi>.sep{display:none}
-}
-.agent-meta .bin-more{font-size:var(--fs-s);padding:1px 8px;color:var(--ink-blue);margin-left:-2px}
-.agent-meta .bin-more[aria-expanded=true]{background:var(--surface-2)}
-.bin-fold{margin:4px 0 0 28px}
-.bin-pick{display:flex;flex-direction:column;gap:0;font-size:var(--fs-s);padding:2px 0 8px}
-.bin-pick label{display:flex;align-items:flex-start;gap:8px;min-width:0;cursor:pointer;overflow-wrap:anywhere;padding:5px 0;min-height:var(--hit)}
-.bin-pick input[type=radio]{margin:3px 0 0;accent-color:var(--ink-blue);flex:none;width:14px;height:14px;cursor:pointer}
-.bin-pick input[type=radio]:disabled{cursor:default}
-.bin-pick label:has(input:disabled){cursor:default;color:var(--ink-weak)}
-.bp-main{display:flex;flex-direction:column;min-width:0}
-.bp-t{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 8px;color:var(--ink)}
-.bp-v{font-variant-numeric:tabular-nums}
-.bp-k{color:var(--ink-weak)}
-.bin-pick .cx-mono{font-size:var(--fs-xs);color:var(--ink-weak)}
-.bin-pick .tag{font-size:var(--fs-xs);color:var(--ink-weak)}
-.bin-pick .tag.pre{color:var(--ink-mark);font-weight:600}
-.bin-pick .tag.rec{color:var(--ink-blue);font-weight:600}
-.bin-pick .st{display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-xs);color:var(--ink-weak)}
-.bin-pick .st::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
-.bp-custom{margin:0 0 4px 22px;max-width:520px}
-.bp-res{display:flex;align-items:baseline;gap:8px;margin:4px 0 0 2px;font-size:var(--fs-s);color:var(--ink)}
-.bp-res.warn{color:var(--ink-strong)}
-.bp-act{margin:0 0 6px 22px;display:flex;flex-wrap:wrap;gap:4px}
-.bp-act .btn{font-size:var(--fs-s);padding:3px 12px}
-.bin-fold .mp-confirm{margin:6px 0 4px 22px}
-.bin-fold .mp-confirm .btn{font-size:var(--fs-s);padding:3px 12px}
-@media (max-width:700px){.bin-fold{margin-left:0}}
-/* 「アカウントと接続先」の節。管理の面（.mp-panel）を節ごとの枠に入れるので、面側の地と見出し・閉じる・冒頭の説明は脱ぐ */
-.agent-conn{margin:12px 0 2px;padding:4px 0 2px 28px}
-.conn-sec .mp-panel{margin-top:0;padding:0;background:transparent;border-radius:0}
-/* 「状態を再確認」は一覧の右端に寄せる */
-#refreshAgents{display:flex;width:fit-content;margin:14px 0 0 auto}
-.agent-card > .auth-note{margin:4px 0 0 28px;padding:0}
-.agent-card > .ar2-cmd{margin:6px 0 2px 28px}
+/* ログインの入口（リンク・コマンドの写し）と、失敗の一文。設定 › 接続先と初回の案内で使う */
 .auth-links{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:4px 0 0 22px}
 .auth-links .btn{font-size:var(--fs-s);padding:3px 8px;color:var(--ink-blue)}
 .auth-links code{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--ink);background:var(--surface-2);border-radius:6px;padding:2px 8px;margin-right:4px;overflow-wrap:anywhere}
@@ -468,23 +411,6 @@ body:is(.settings,.frame-custom-area,.frame-hosted-area) > #sidebar > :is(.searc
   background:transparent;border-radius:var(--r-m);cursor:pointer}
 .back-chat:hover{background:var(--surface-hover);color:var(--ink)}
 .back-chat svg{width:14px;height:14px}
-body.settings .settings-menu{display:flex;flex-direction:column;gap:12px;flex:1;min-height:0;overflow-y:auto;
-  overscroll-behavior:contain;padding:var(--sp-1) var(--sp-1) var(--sp-4)}
-.settings-search{display:flex;align-items:center;gap:var(--sp-2);min-height:var(--hit);padding:0 var(--sp-3);
-  border-radius:var(--r-pill);background:var(--surface-paper);color:var(--ink-weak)}
-.settings-search input{width:100%;min-width:0;padding:0;border:0;background:transparent;color:var(--ink);font:inherit}
-.settings-search:focus-within{outline:var(--hair) solid var(--line-focus);outline-offset:calc(-1 * var(--hair));}
-/* 検索欄は列の右の端から --sp-1、行は --sp-2（チャットの一覧と同じ。.search・.groups と同じ値） */
-.settings-menu .setting-mismatch{display:none}
-.settings-menu button{display:flex;align-items:center;gap:var(--sp-2);padding:var(--sp-1) var(--sp-2);min-height:max(32px,var(--hit));text-align:left;
-  border-radius:var(--r-m);background:transparent;color:var(--ink);font-size:var(--fs-target);line-height:1.4;
-  cursor:pointer;transition:background-color var(--dur-fast) var(--ease-out)}
-.settings-menu button :is(.i,.side-face-ico){flex:none;width:16px;height:16px}
-.settings-menu button .side-face-ico{fill:currentColor}
-.settings-menu button:hover{background:var(--surface-hover)}
-.settings-warn{margin-left:auto;color:var(--ink-strong);font-size:var(--fs-s);font-weight:400}
-.settings-entry-text{display:flex;flex-direction:column;min-width:0}
-.settings-entry-text small{font-size:var(--fs-xs);font-weight:400;color:var(--ink-weak);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 body.settings .settings-view,body.app-area-open:not(.settings) #appAreaView{display:flex;flex-direction:column;
   position:absolute;inset:0;z-index:1;background:var(--surface-paper);border-radius:inherit}
 body:not(.settings):is(.frame-custom-area,.frame-list-replaced) #appFrameListMount{display:flex;flex:1;min-height:0;flex-direction:column}
@@ -495,11 +421,9 @@ body.frame-list-replaced > #sidebar > .groups{display:none}
 #appFrameBodyMount{border-radius:inherit}
 #appAreaBodies{flex:1;min-height:0;overflow:auto}
 /* スクロールは右の端で受け、本文の列（.settings-lane。web/ui/frame/settings-frame.css）を中央に置く */
-.settings-content{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:14px 0 24px;scrollbar-gutter:stable both-edges}
+.settings-content{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0 0 48px;scrollbar-gutter:stable both-edges}
 .settings-content h3{margin:20px 0 8px;font-size:var(--fs-l)}
 .settings-content p{line-height:1.8}
-/* 外観 › 言語の「今は 日本語 で表示しています」。選択肢の下に補足として小さく */
-.settings-content .locale-now{margin:6px 0 0;color:var(--ink-weak);font-size:var(--fs-s)}
 
 /* 一覧を畳むとアイコンの列が残る。列の中身の幅は開閉の途中も一定 */
 #openSidebar,#settingsOpener,#appAreaOpener{display:none}
@@ -1940,7 +1864,7 @@ button.prow:disabled:hover{background:transparent}
 .cmsg.hint .btn{color:var(--ink-blue);padding:1px 6px;font-size:inherit}
 /* 作業ディレクトリを保存している間のチップ（§4.6 の保存中は弱い字） */
 .chip.saving .v{color:var(--ink-weak)}
-/* ---- 手元のフォルダーを送る（web/folder-upload.mjs・web/attach-menu.mjs、docs/specs/remote-relay.md。リモートの窓の添付のボタンの面） ----
+/* ---- 手元のフォルダーを送る（web/folder-upload.mjs・web/attach-menu.mjs、docs/specs/remote-relay.md。別ホストの会話の添付のボタンの面） ----
    押すとまず「ファイルを添付… / フォルダーを送る…」（.caction の 2 行）。送る前は件数と大きさ・除外の札・送り先（combo）・
    「作業フォルダーにする」、既にあるフォルダーへはその場の確認、送っている間はバーと件数・大きさ。色は塗りのバーと「送る」だけ */
 .fu-pop:focus{outline:none}
@@ -2228,7 +2152,7 @@ main.dropping #log{background:var(--surface-1)}
 .work-head.subagent-missing-content{display:flex;align-items:center;gap:6px;margin:8px 0 8px 34px;letter-spacing:0}
 .work-head.subagent-missing-content::before{content:"";width:14px;height:14px;flex:none;background:currentColor;-webkit-mask:var(--missing-content-icon) center/contain no-repeat;mask:var(--missing-content-icon) center/contain no-repeat}
 .work-head.subagent-missing-content{--missing-content-icon:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'><path d='M12 4l9 16H3z'/><path d='M12 10v4'/><path d='M12 17h.01'/></svg>")}
-/* ホストの子の長い会話の「古い N 件は省いています」の 1 行（末尾だけ運ぶ）。入口は「ホストで開く」 */
+/* ホストの子の長い会話の「古い N 件は省いています」の 1 行（末尾だけ運ぶ）。子の会話への入口 */
 .work-head.omitted{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-left:14px}
 .work-head.omitted .btn{font-size:var(--fs-xs);padding:2px 8px;min-height:22px;color:var(--ink-blue)}
 /* 行の左端の状態の印（design-system §2.2）。弧（.run）と同じ 14px。終わった子は静止した線画 */
@@ -2322,8 +2246,6 @@ main.dropping #log{background:var(--surface-1)}
      チップの行の上の一行（:is(#draftFail,#thDraftFail,#wkDraftFail)）に出す */
   .crow .draft-saved{display:none}
   .draft-fail:not([hidden]){display:flex}
-  /* 設定の左列は脇と同じに畳まれる（body の列幅）。ページ側の余白も会話に合わせる */
-  .settings-content{padding-left:10px;padding-right:10px}
 
   .next-settings{flex-wrap:wrap;padding:10px}
   .conn-note[data-kind=lost]:not([hidden]){display:flex}
@@ -2331,14 +2253,6 @@ main.dropping #log{background:var(--surface-1)}
   .row-meta{flex-wrap:wrap}
   .row-meta > span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .row-cwd{text-align:left}
-}
-@media (max-width:700px){
-  /* エージェントのカードは操作を名前行の下へ回し、ロゴの分だけ下げる */
-  .agent-card{padding:11px 12px}
-  .agent-card .ar2{grid-template-columns:18px minmax(0,1fr)}
-  .agent-card .ar2-a{grid-column:2;justify-content:flex-start;flex-wrap:wrap}
-  .agent-card .ar2-w{grid-column:2}
-  .agent-conn{padding:4px 0 2px 0}
 }
 /* 送った発言の吹き出しの下の一行（web/conversation-view.mjs・web/outbox.mjs）。
    送信中は弧と一言、送信待ち・保留・結果不明・送れなかったは本文の字に操作のボタン。入力欄の上には出さない */
@@ -2470,7 +2384,6 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   .row{padding-top:9px;padding-bottom:9px}
   .pop .li{min-height:40px}
   .pop.menu{min-width:min(240px,calc(100vw - 16px))}
-  .settings-menu button{min-height:36px}
   /* タイトル行と入力欄の行: 見た目は 36px のまま、押せる範囲を上下に 4px ずつ広げて 44px にする。
      左右は隣と重ならない範囲（隙間の半分）まで。タイトル行は隙間を 8px にして 44×44（::after は設定の更新の点が使う） */
   .top{gap:8px}

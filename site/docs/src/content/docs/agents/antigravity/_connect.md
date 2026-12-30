@@ -5,7 +5,7 @@
 
 1. Antigravity CLI（`agy`）をインストールします（[導入の案内](https://antigravity.google/docs/cli/install/)）。
    - Pleiad は `agy acp` で動かすので、`agy` は 1.5.15 以降が必要です。古いときは端末で `agy update` を実行してください。
-2. Pleiad の 設定 ›「エージェント設定」で、Antigravity の行の「状態を再確認」を押します。
+2. Pleiad の 設定 ›「接続先」で、Antigravity の行の「状態を再確認」を押します。
    - Windows では、インストーラーが `%LOCALAPPDATA%\agy\bin` に置き、そのあと `agy install` が PATH を書きます。見つからないときは「状態を再確認」を押すか、Pleiad を起動し直してください。
 3. 「接続先」を開き、「CLI のログイン」の「ログインする」を押します。開いたブラウザーで Google のアカウントにログインします。
 4. 終わると「CLI のログイン」が自動で「ログイン中」に戻ります。

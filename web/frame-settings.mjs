@@ -1,59 +1,74 @@
-// i18n-dynamic: settings.category.general
-// i18n-dynamic: settings.category.agents
-// i18n-dynamic: settings.category.plugins
-// i18n-dynamic: settings.category.secrets
-// i18n-dynamic: settings.category.hosts
-// i18n-dynamic: settings.category.account
-// i18n-dynamic: settings.category.workspace
+import { ANYWHERE, DESKTOP_SCREEN, PC_HOST } from './shows-rule.mjs';
+
+// i18n-dynamic: settings.group.
+// i18n-dynamic: settings.tab.
 // i18n-dynamic: app.frame.operatorGroup
 /**
- * 設定の分類。左の列は分類を 1 段目、その中の項目を 2 段目に並べ、本文は選んだ分類の項目を上から順に重ねる。
- * 各行は [項目の ID, 左の列の行のボタンの id, 本文の節の id, 名前の鍵]。
- * 運営者とワークスペースの行は固定では持たない（Plus の設定の契約が返した項目だけが入る。web/ui/frame/settings-categories.ts）。
- * @type {readonly (readonly [import('./ui/frame/types').SettingsCategory, string, readonly (readonly [string, string, string, string])[]])[]}
+ * 設定のページ。左の列は見出しで区切った 1 段の一覧で、1 行が 1 ページ。まとまり（見出し）ごとに、上から並ぶ順に書く。
+ * 各行は [ページの ID, 左の列の行のボタンの id, 本文の id, 名前の鍵, shows（出す画面とホスト。web/shows-rule.mjs）, タブ]。
+ * タブは [タブの ID, 名前の鍵, shows]。2 種類以上の中身があるページだけに書く（出せるタブが 1 つなら、枠はタブの列を出さない）。
+ * 出す・出さないは web/setting-shows.mjs の shows('page.<ID>')・shows('page.<ID>/<タブ>') で引く。
+ * 道筋（URL）は settings/<ID>/<タブ>/<残り>。前の項目の名前からの読み替えは web/frame-routes.mjs。
+ * 運営者のページは固定では持たない（Plus の設定の契約が返した項目だけが入る。web/ui/frame/settings-pages.ts）。
+ * @typedef {readonly [string, string, import('./shows-rule.mjs').Shows]} SettingsTabRow
+ * @typedef {readonly [string, string, string, string, import('./shows-rule.mjs').Shows, (readonly SettingsTabRow[])?]} SettingsPageRow
+ * @type {readonly (readonly [import('./ui/frame/types').SettingsCategory, string, readonly SettingsPageRow[]])[]}
  */
 export const settingsGroups = [
-  ['general', 'settings.category.general', [
-    ['appearance', 'appearanceTab', 'appearancePanel', 'settings.nav.appearance'],
-    ['input', 'inputTab', 'inputPanel', 'settings.nav.input'],
-    ['notify', 'notifyTab', 'notifyPanel', 'settings.nav.notify'],
-    ['sync', 'syncTab', 'syncPanel', 'settings.nav.sync'],
-    ['voice', 'voiceTab', 'voicePanel', 'settings.nav.voice'],
-    ['updates', 'updatesTab', 'updatesPanel', 'settings.nav.about'],
+  ['app', 'settings.group.app', [
+    ['general', 'generalTab', 'generalPanel', 'settings.nav.general', ANYWHERE],
+    ['notify', 'notifyTab', 'notifyPanel', 'settings.nav.notify', ANYWHERE],
+    ['voice', 'voiceTab', 'voicePanel', 'settings.nav.voice', ANYWHERE],
+    ['about', 'aboutTab', 'aboutPanel', 'settings.nav.about', ANYWHERE],
   ]],
-  ['agents', 'settings.category.agents', [
-    ['chatDefaults', 'chatDefaultsTab', 'chatDefaultsPanel', 'settings.nav.chatDefaults'],
-    ['setup', 'setupTab', 'setupPanel', 'settings.nav.connections'],
-    ['delegation', 'delegationTab', 'delegationPanel', 'settings.nav.delegation'],
-    ['autoCompaction', 'autoCompactionTab', 'autoCompactionPanel', 'settings.nav.autoCompaction'],
-    ['browser', 'browserTab', 'browserPanel', 'settings.nav.operationAccess'],
+  ['agents', 'settings.group.agents', [
+    ['connections', 'connectionsTab', 'connectionsPanel', 'settings.nav.connections', ANYWHERE, [
+      ['agents', 'settings.tab.agents', ANYWHERE],
+      ['usage', 'settings.tab.usage', ANYWHERE],
+    ]],
+    ['chat', 'chatTab', 'chatPanel', 'settings.nav.chat', ANYWHERE],
+    ['delegation', 'delegationTab', 'delegationPanel', 'settings.nav.delegation', ANYWHERE, [
+      ['candidates', 'settings.tab.candidates', ANYWHERE],
+      ['kinds', 'settings.tab.kinds', ANYWHERE],
+      ['detail', 'settings.tab.detail', ANYWHERE],
+    ]],
+    ['access', 'accessTab', 'accessPanel', 'settings.nav.access', ANYWHERE, [
+      ['browser', 'settings.tab.browser', ANYWHERE],
+      ['computer', 'settings.tab.computer', ANYWHERE],
+      ['shell', 'settings.tab.shell', ANYWHERE],
+    ]],
+    ['plugins', 'pluginsTab', 'pluginsPanel', 'settings.nav.plugins', ANYWHERE, [
+      ['instructions', 'settings.tab.instructions', ANYWHERE],
+      ['skills', 'settings.tab.skills', ANYWHERE],
+      ['mcp', 'settings.tab.mcp', ANYWHERE],
+      ['hooks', 'settings.tab.hooks', ANYWHERE],
+      // 外の AI から使う設定。クラウドでは使えないので、タブごと出さない
+      ['outside', 'settings.tab.outside', PC_HOST],
+    ]],
+    ['secrets', 'secretsTab', 'secretsPanel', 'settings.nav.secrets', ANYWHERE],
   ]],
-  ['plugins', 'settings.category.plugins', [
-    ['instructions', 'instructionsTab', 'instructionsPanel', 'settings.nav.instructions'],
-    ['skills', 'skillsTab', 'skillsPanel', 'settings.nav.skills'],
-    ['mcp', 'mcpTab', 'mcpPanel', 'settings.nav.mcp'],
-    ['hooks', 'hooksTab', 'hooksPanel', 'settings.nav.hooks'],
-    ['services', 'servicesTab', 'servicesPanel', 'settings.nav.services'],
+  // Plus の設定の契約（web/plus-settings-contract.mjs）があるときは、profile・links と workspace の固定の行の代わりに、Plus が返した節を並べる
+  ['account', 'settings.group.account', [
+    ['profile', 'profileTab', 'profilePanel', 'settings.nav.profile', ANYWHERE],
+    ['links', 'linksTab', 'linksPanel', 'settings.nav.links', ANYWHERE],
+    // 本文は PC のアプリの登録だけが持つ（ブラウザー版では空なので出さない）
+    ['remote', 'remoteTab', 'remotePanel', 'settings.nav.remote', DESKTOP_SCREEN, [
+      ['allow', 'settings.tab.allow', ANYWHERE],
+      ['hosts', 'settings.tab.hosts', ANYWHERE],
+      ['share', 'settings.tab.share', ANYWHERE],
+    ]],
+    ['data', 'dataTab', 'dataPanel', 'settings.nav.data', ANYWHERE],
   ]],
-  ['secrets', 'settings.category.secrets', [
-    ['apiKeys', 'apiKeysTab', 'apiKeysPanel', 'settings.nav.apiKeys'],
-  ]],
-  ['hosts', 'settings.category.hosts', [
-    ['remote', 'remoteTab', 'remotePanel', 'settings.nav.remote'],
-    ['memory', 'memoryTab', 'memoryPanel', 'settings.nav.memory'],
-  ]],
-  // Plus にはアカウントとワークスペースの入口を分けて置く（使用量・ストレージはアカウントから外し、ワークスペースに置く）。
-  // Plus の設定の契約（web/plus-settings-contract.mjs）があるときは、この固定の入口の代わりに Plus が返した項目を並べる
-  ['account', 'settings.category.account', [
-    ['plus', 'plusTab', 'plusPanel', 'settings.nav.plus'],
-  ]],
-  ['workspace', 'settings.category.workspace', [
-    ['workspace', 'workspaceTab', 'workspacePanel', 'settings.category.workspace'],
+  ['workspace', 'settings.group.workspace', [
+    ['workspace', 'workspaceTab', 'workspacePanel', 'settings.group.workspace', ANYWHERE],
   ]],
   ['operator', 'app.frame.operatorGroup', []],
 ];
 
 export const settingsPages = settingsGroups.flatMap(([, , rows]) => rows);
+
+/** 設定の歯車・行き先の指定が無いときに開くページ */
+export const DEFAULT_SETTINGS_PAGE = 'connections';
 
 /**
  * Pleiad Plus のページの中の入口（使用状況と請求・ストレージ・組織・運営者）を、今のアカウントの状態で出すか決める。
@@ -61,7 +76,7 @@ export const settingsPages = settingsGroups.flatMap(([, , rows]) => rows);
  * ストレージは Plus の account.storageEnabled が true のときだけ出す（ブラウザー版は GET /session、デスクトップ版は GET /v1/account から読む）。
  * 権限では絞らない（ゲストを除く全員に出す。組織全体の一覧は Plus の画面の中で管理者にだけ出る）。
  * 古い Plus（storageEnabled が無い）・false・まだ読めていないときは出さない。
- * Plus の設定の契約があるブラウザー版は、この固定の行ではなく契約の項目（plus-storage）が左の列に並ぶ。
+ * Plus の設定の契約があるブラウザー版は、この固定の行ではなく契約の項目が左の列に並ぶ。
  * @param {'billing' | 'storage' | 'organization' | 'organization-billing' | 'operator'} section
  * @param {import('./ui/frame/types').FrameState['plus']} plus
  */

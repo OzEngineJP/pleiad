@@ -46,6 +46,8 @@ interface HistoryRoot {
 // together before scroll restoration, and keep retained rows mounted.
 export function createHistoryBodies(thread: HTMLElement, makeRoot: () => HistoryRoot, workDialog?: HTMLElement) {
   const batches = new Map<HistoryRoot, Placement[]>();
+  // Roots outside the row batches still belong to this view until unmounted.
+  const detached = new Set<HistoryRoot>();
   const attached = new WeakMap<Element, HistoryRoot>();
   const interruptions = new WeakMap<HTMLElement, (content: ReactNode) => void>();
   const deliveryStatuses = new WeakMap<HTMLElement, (content: ReactNode) => void>();
@@ -170,7 +172,9 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
     runningTools(target: HTMLElement) {
       // The activity node moves between rows as streaming text arrives and can be reused after detaching.
       const root = makeRoot();
+      detached.add(root);
       return (props: ComponentProps<typeof RunningToolControls>) => {
+        if (!active) return;
         flushSync(() => root.render(createPortal(<RunningToolControls {...props} />, target)));
       };
     },
@@ -495,7 +499,10 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
       }
       for (const row of container.children) released.add(row);
       if (!emptied.length) return;
-      const unmount = () => { for (const root of emptied) root.unmount(); };
+      for (const root of emptied) detached.add(root);
+      const unmount = () => {
+        for (const root of emptied) if (detached.delete(root)) root.unmount();
+      };
       if (typeof requestIdleCallback === 'function') requestIdleCallback(unmount, { timeout: 1000 });
       else setTimeout(unmount);
     },
@@ -504,6 +511,9 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
       active = false;
       pending = [];
       observer.disconnect();
+      // The page can close before the idle callbacks run.
+      for (const root of detached) root.unmount();
+      detached.clear();
       for (const root of batches.keys()) root.unmount();
       batches.clear();
     },

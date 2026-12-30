@@ -5,7 +5,7 @@
 //      閉じてから（6 秒）送る。後ろに投稿が続くものは「削除された投稿」の行で残り、末尾のものは畳む
 //   3. スレッド: bot の投稿は「削除」だけ（編集は無い）。bot が読んだ投稿を直すと帯の 2 行目に「Owl には、次に届けるときに…」。
 //      直しても bot を起こさない。最後の返信を消すと行ごと消え、元に戻すと戻る
-//   4. リモートの窓（中継越しの殻 desktop）とスマホ（殻 mobile・360 幅）: 同じ編集・削除・元に戻すが、はみ出さずに動く
+//   4. スマホ（殻 mobile・360 幅）: 同じ編集・削除・元に戻すが、はみ出さずに動く
 // 本物のサーバー（fake バックエンド・一時のデータ置き場）・中継・端末側のプロキシを立てる。実データには触れない。
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -230,7 +230,7 @@ try {
   console.log('PASS: thread — a bot post can be deleted but not edited, the told line, no wake on save, the last reply goes and comes back');
   await page.close();
 
-  // ================================================================ 4. リモートの窓・スマホ（中継越し）
+  // ================================================================ 4. スマホ（中継越し）
   const { port: relayPort } = await relay.listen(0, '127.0.0.1');
   const mark = rig.client.mark();
   await rig.client.cmd('setRemoteSettings', { relayUrl: `http://127.0.0.1:${relayPort}`, enrollSecret: secret, enabled: true, hostName: 'PC' });
@@ -245,17 +245,17 @@ try {
   const { hostId } = await pairing;
   const proxy = await device.open(hostId);
 
-  for (const { shell, viewport } of [{ shell: 'desktop', viewport: { width: 1280, height: 800 } }, { shell: 'mobile', viewport: { width: 360, height: 760 } }]) {
-    const label = shell === 'desktop' ? 'remote window' : 'phone 360';
+  {
+    const label = 'phone 360';
     const r = await invoke('channels.post', { channelId: channel.id, text: `${label} の根` });
     const reply = await invoke('channels.post', { channelId: channel.id, threadId: r.id, text: `${label} の返信` });
-    const context = await rig.browser.newContext({ viewport, locale: 'ja-JP', ...(shell === 'mobile' ? { hasTouch: true } : {}) });
+    const context = await rig.browser.newContext({ viewport: { width: 360, height: 760 }, locale: 'ja-JP', hasTouch: true });
     try {
-      await context.addInitScript(({ id, kind }) => {
-        const remote = { hostId: id, hostName: 'PC', relay: 'relay', device: 'phone', shell: kind,
-          gestureInsets: () => ({}), status: () => Promise.resolve({ state: 'connected' }), onStatus: () => () => {}, retry: () => Promise.resolve(), backToHosts: () => {}, closeWindow: () => {}, setTheme: () => {} };
+      await context.addInitScript(({ id }) => {
+        const remote = { hostId: id, hostName: 'PC', relay: 'relay', device: 'phone', shell: 'mobile',
+          gestureInsets: () => ({}), status: () => Promise.resolve({ state: 'connected' }), onStatus: () => () => {}, retry: () => Promise.resolve(), backToHosts: () => {}, setTheme: () => {} };
         Object.defineProperty(window, 'plyRemote', { value: Object.freeze(remote), writable: false, configurable: false, enumerable: false });
-      }, { id: hostId, kind: shell });
+      }, { id: hostId });
       const remotePage = await context.newPage();
       remotePage.setDefaultTimeout(WAIT_MS);
       remotePage.on('pageerror', (e) => rig.pageErrors.push(`${label}: ${e.message}`));
@@ -290,7 +290,7 @@ try {
   }
 
   assert.deepEqual(rig.pageErrors, []);
-  console.log('channels edit and delete work on the PC window, the remote window and a 360 px phone');
+  console.log('channels edit and delete work on the PC and a 360 px phone');
 } finally {
   try { await device?.closeAll(); } catch { /* 閉じ済み */ }
   try { await relay.close(); } catch { /* 閉じ済み */ }

@@ -8,6 +8,7 @@ import { N } from '../lib/dom-stub.mjs';
 import { createSide as createSidebar } from '../../web/side.mjs';
 import { threadFolderItems } from '../../web/sidebar-thread-menu.mjs';
 import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
+import { createScreenItems } from '../../web/ui/data/screen-items.mjs';
 import { createSidebar as createChannelsSidebar } from '../../web/channels/sidebar.mjs';
 import { channelSettingsArgs, saveChannelSettings } from '../../web/channels/channel-settings-model.mjs';
 import { createRoutineStore, getRoutineStore } from '../../web/channels/routine-store.mjs';
@@ -130,9 +131,42 @@ function mountFilter(seen) {
 export default async function (t) {
   setOwnHostSource(() => OWN);
   t.after?.(() => setOwnHostSource(null));
+  const parity = installDom({ collapsed: ['news'] });
+  try {
+    const seen = {};
+    let results = [];
+    const side = createSide({ mountSidebarFilter: mountFilter(seen), setSearchResults: rows => { results = rows; } });
+    const hosts = [OWN, STUDIO];
+    side.setDirectory({ hosts: HOSTS, channels: hosts.map(hostId => ({ hostId, id: 'dm', kind: 'dm', name: 'dm' })),
+      bots: hosts.map((hostId, i) => ({ hostId, id: 'bot', name: BOTS[i].name, dmChannelId: 'dm' })),
+      attention: [{ hostId: STUDIO, homeUnread: [['news', 1]] }] });
+    const sessions = hosts.flatMap(hostId => [
+      { hostId, id: 'parent', title: 'parent', cwd: '/one/demo' },
+      { hostId, id: 'child', title: 'child', cwd: '/two/demo', parent: { sessionId: 'parent' } },
+      { hostId, id: 'news', title: 'news', status: 'news' },
+    ]);
+    const threads = hosts.map(hostId => ({ id: 'thread:dm:root', hostId, title: 'needle', thread: { channelId: 'dm', threadId: 'root' } }));
+    const paint = () => side.render(sessions, { statuses: [{ status: 'news' }], threads });
+    paint();
+    const root = parity.els.get('groups');
+    const families = [];
+    walk(root, n => { if (n.classList.contains('fam-root')) families.push(n); });
+    t.ok('両ホストの同じ ID の親子は別の組にする', families.length === 2);
+    const dirs = seen.value.kinds.find(k => k.id === 'folder').options;
+    t.ok('同名の場所でもホストとパスで分ける', dirs.length === 4 && dirs.every(o => o.hint === '1'));
+    t.ok('ほかのホストだけのホーム未読も畳んだ見出しに出す', !!find(root, n => n.classList.contains('unread-mark')));
+    side.connectChannels({ matchNames: () => [] });
+    parity.els.get('resSort').querySelector = () => new N('span');
+    parity.els.get('q').value = 'needle';
+    paint();
+    t.ok('両ホストの同じ ID の直接の会話をそれぞれの bot 名で探せる',
+      BOTS.every(b => results.some(r => r.label.includes('needle') && r.label.includes(b.name))));
+  } finally { parity.restore(); }
   const pending = installDom();
   try {
-    const side = createSide({});
+    const routines = new N('div');
+    routines.dataset.sec = 'routines';
+    const side = createSide({ channelExtras: () => [routines] });
     const root = pending.els.get('groups');
     side.skeleton();
     side.setDirectory({ hosts: HOSTS, channels: [CHANNELS[1]], bots: [BOTS[1]] });
@@ -142,6 +176,8 @@ export default async function (t) {
     t.ok('自分の会話を待ち、別ホストの会話が空でもチャンネルと bot の行が見える', !!channel() && !!bot());
     side.skeleton();
     t.ok('会話の読み込み中に再描画しても両方の行が残る', !!channel() && !!bot());
+    side.setDirectory({ pending: 'down' });
+    t.ok('保存先の読み込みが失敗してもルーティンの再試行欄を隠さない', Boolean(find(root, n => n === routines)));
   } finally { pending.restore(); }
 
   // ---- ブラウザー・携帯: PC と同じ既定（すべて）。行の添え字は絞っていないときだけ
@@ -421,10 +457,10 @@ export default async function (t) {
       && localItems.length === 2);
     const settingsLabel = translate('channels:side.channelSettings');
     const openLabel = translate('channels:routines.openChannel');
-    t.ok('ほかのホストのチャンネルの見出しメニューは「チャンネルの設定」と「開く」だけ（通常・アーカイブとも。アーカイブ・削除は出さない）',
-      remoteItems.map((x) => x.label).join('|') === `${settingsLabel}|${openLabel}`
-      && remoteArchivedItems.map((x) => x.label).join('|') === `${settingsLabel}|${openLabel}`,
-      JSON.stringify([remoteItems, remoteArchivedItems].map((l) => l.map((x) => x.label))));
+    t.ok('接続中は同じ管理操作を出す。削除はアーカイブ後のみ',
+      remoteItems.some(x => x.label === settingsLabel) && remoteItems.some(x => x.label === translate('channels:side.archiveChannel'))
+      && !remoteItems.some(x => x.danger) && remoteArchivedItems.some(x => x.danger)
+      && remoteArchivedItems.some(x => x.label === translate('channels:side.unarchiveChannel')));
     remoteItems.find((x) => x.label === openLabel).onClick();
     remoteArchivedItems.find((x) => x.label === openLabel).onClick();
     t.ok('ほかのホストのチャンネルの「開く」は、そのホストで開く',
@@ -483,7 +519,7 @@ export default async function (t) {
     await Promise.all([rStore.refresh(), remoteStore.refresh()]);
     const listCalls = sent.filter((s) => s.op === 'routines.list');
     t.ok('ルーティンの一覧読み込みは手元とほかのホストで分かれ、混ざらない',
-      listCalls.some((s) => !('hostId' in s) && !('hostId' in s.args))
+      listCalls.some((s) => s.hostId === OWN && !('hostId' in s.args))
       && listCalls.some((s) => s.hostId === STUDIO && !('hostId' in s.args))
       && rStore.list()[0]?.id === 'r_local' && remoteStore.list()[0]?.id === 'r_remote', JSON.stringify(listCalls));
 
@@ -498,8 +534,10 @@ export default async function (t) {
     const prevNavigator = globalThis.navigator;
     if (!globalThis.navigator) Object.defineProperty(globalThis, 'navigator', { value: { language: 'ja' }, configurable: true });
     let routinePaints = 0;
+    let copy = null;
     const sidebarHost = {
       ...host,
+      items: { current: () => null, list: kind => kind === 'routine' ? copy : null, onChange: () => () => {} },
       side: {
         setDirectory() {},
         setFace() {},
@@ -513,7 +551,11 @@ export default async function (t) {
       localHost: () => ({ id: OWN, name: 'この PC' }),
       hostStateOf: () => 'ready',
     };
-    const chSide = createChannelsSidebar(sidebarHost, () => ({ tab: 'channels', setDot() {} }));
+    let errorRow;
+    const chSide = createChannelsSidebar(sidebarHost, () => ({ tab: 'channels', setDot() {} }), props => {
+      errorRow = props;
+      return new N('div');
+    });
     await new Promise((r) => setTimeout(r, 20));
     const rtAddBtn = find(secRt, (n) => n.classList.contains('cs-add'));
 
@@ -543,8 +585,34 @@ export default async function (t) {
       remoteRow?.dataset?.id === 'r_remote' && localRow?.dataset?.id === 'r_local',
       JSON.stringify({ remote: remoteRow?.dataset, local: localRow?.dataset }));
     await searchLink.searchPosts('hello');
-    chSide.dispose();
+    // クラウドが止まっても、オンラインの PC に問い合わせ先を変えない。
     const routineStore = getRoutineStore(sidebarHost, OWN);
+    const original = sidebarHost.invokeBase;
+    copy = [{ id: 'r_copy', hostId: STUDIO, name: 'Copy', trigger: { kind: 'interval', minutes: 60 } }];
+    sidebarHost.hostStateOf = id => id === OWN ? 'cloud-stopped' : 'ready';
+    sidebarHost.invokeBase = async () => { throw new Error('stopped'); };
+    const before = sent.length;
+    await routineStore.refresh();
+    const copied = routineStore.get('r_copy');
+    t.ok('停止中も PC が動かす写しの行が並び、PC へ聞きに行かない',
+      find(secRt, n => n.dataset?.id === 'r_copy') && copied?.runsHere === false && copied.nextAt > Date.now()
+      && !sent.slice(before).some(s => s.op === 'routines.list'));
+    copy = null;
+    await routineStore.invalidate({ reset: true });
+    const empty = () => find(secRt, n => n.textContent === translate('channels:side.routinesEmpty'));
+    const failure = errorRow;
+    t.ok('写しも読めないときは失敗と再試行だけを出す', !empty()
+      && failure?.retryLabel === translate('channels:feed.retry') && failure.message === translate('ui:settings.plus.loadFailed'));
+    copy = [];
+    failure?.retry();
+    t.ok('再試行の応答を待つ間は失敗表示を保つ', !empty() && errorRow === failure && routineStore.failed);
+    await routineStore.waitForCurrentList();
+    t.ok('本当に 0 件なら空の表示を出す', Boolean(empty()) && !routineStore.failed);
+    sidebarHost.invokeBase = original;
+    chSide.reconnected();
+    await routineStore.waitForCurrentList();
+    t.ok('再接続でホストの一覧に戻る', !routineStore.fromPlace && Boolean(find(secRt, n => n.dataset?.id === 'r_local')));
+    chSide.dispose();
     const paintsBefore = routinePaints;
     routineStore.put({ id: 'r_after_dispose', name: 'after dispose' });
     t.ok('脇を畳むとルーティンの購読も外れ、後の出来事で描き直さない', routinePaints === paintsBefore, `${routinePaints - paintsBefore} 回`);
@@ -552,7 +620,7 @@ export default async function (t) {
     const searchCall = sent.find((s) => s.op === 'channels.search');
     const pauseCalls = sent.filter((s) => s.op === 'routines.pause');
     t.ok('投稿検索は手元のまま、ルーティンの一時停止は行のホストへ送る',
-      Boolean(searchCall) && !('hostId' in searchCall) && !('hostId' in searchCall.args)
+      searchCall?.hostId === OWN && !('hostId' in searchCall.args)
       && pauseCalls.some((s) => s.hostId === STUDIO && s.args.routineId === 'r_remote')
       && pauseCalls.some((s) => s.hostId === OWN && !('hostId' in s.args) && s.args.routineId === 'r_local'),
       JSON.stringify({ searchCall, pauseCalls }));
@@ -863,6 +931,42 @@ export default async function (t) {
     local.dispose();
     const unwatch = watchCurrentWorkspace({ getState: () => ({ status: 'ready', current: 'org' }) });
     try {
+      // ホストがなく、保存先を初めて読む組織。書き込みがまだないときは写しも有効にならない。
+      for (const fail of [false, true]) {
+        const first = Promise.withResolvers();
+        const page = { epoch: 'test', seq: 0, items: [], removed: [] };
+        let reads = 0, failure;
+        const place = { watch: () => () => {}, read: () => ++reads === 1 ? first.promise : {
+          ...page, seq: 1, items: [{ kind: 'routine', id: 'r_saved', rev: 1, data: { name: 'Saved', hostId: STUDIO, paused: true } }],
+        } };
+        const items = createScreenItems({ workspaceId: () => 'org', places: async () => [{ via: 'plus', key: 'test', place }] });
+        await items.sync();
+        const sidebar = createChannelsSidebar({ ...sidebarHost, items, remoteHosts: () => ({}),
+          workspace: () => workspaceHostsFromPlus({ workspaceId: 'org', hosts: [], localId: OWN }),
+        }, () => ({ tab: 'channels', setDot() {} }), props => { failure = props; return new N('div'); });
+        try {
+          sidebar.openRoutines();
+          await new Promise(resolve => setImmediate(resolve));
+          const shown = key => find(secRt, n => n.textContent === translate('channels:side.' + key));
+          t.ok('ホストがなくても保存先の応答を待つ間は読み込み中', Boolean(shown('loading')) && !failure);
+          if (fail) first.reject(new Error('offline'));
+          else first.resolve(page);
+          await new Promise(resolve => setImmediate(resolve));
+          if (!fail) {
+            t.ok('ホストがなくても初回の読み込みが終わると 0 件に切り替わる', Boolean(shown('routinesEmpty')) && !shown('loading'));
+          } else {
+            t.ok('ホストがなくても保存先の失敗と再試行を表示する', failure?.message === translate('ui:settings.plus.loadFailed')
+              && failure.retryLabel === translate('channels:feed.retry') && !shown('routinesEmpty') && !shown('loading'));
+            failure?.retry();
+            await new Promise(resolve => setImmediate(resolve));
+            const row = find(secRt, n => n.dataset?.id === 'r_saved');
+            t.ok('再試行で保存先を読み直し、ホストがない行は操作できない', reads === 2 && row?.getAttribute('aria-disabled') === 'true');
+          }
+        } finally {
+          sidebar.dispose();
+          items.close();
+        }
+      }
       for (const own of [PRIVATE, CLOUD]) {
         const ownName = own === CLOUD ? 'cloud' : 'private';
         for (const shared of [false, true]) {

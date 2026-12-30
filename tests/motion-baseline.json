@@ -19,7 +19,7 @@
       "literal": 1
     },
     "web/channels/feed.mjs": {
-      "hidden": 8,
+      "hidden": 7,
       "reduced": 1,
       "literal": 1
     },
@@ -74,7 +74,7 @@
       "reduced": 1
     },
     "web/onboarding.mjs": {
-      "hidden": 5
+      "hidden": 4
     },
     "web/panel-handoff.mjs": {
       "hidden": 4,
@@ -156,9 +156,6 @@
     },
     "web/ui/entry.tsx": {
       "hidden": 1
-    },
-    "web/ui/frame/AppFrame.tsx": {
-      "reduced": 1
     },
     "web/ui/frame/PlusSettingsEntry.tsx": {
       "reduced": 1

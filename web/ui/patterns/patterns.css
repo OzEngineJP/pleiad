@@ -34,50 +34,99 @@
   min-width: 0;
 }
 
+.setting-row-name {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
 .setting-row-label {
-  display: block;
+  min-width: 0;
   color: var(--ink);
   overflow-wrap: anywhere;
 }
 
-.setting-row-note {
-  display: block;
-  font-size: var(--fs-meta);
+/* 名前の左の ›。押すと下の段が開き、› は下を向く */
+.setting-row-fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 24px;
+  margin-left: -4px;
+  padding: 0 4px 0 0;
+  border-radius: var(--r-s);
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.setting-row-fold > .i {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  stroke-width: 1.8;
   color: var(--ink-weak);
-  overflow-wrap: anywhere;
+  transition: transform var(--dur) var(--ease-out);
+}
+
+.setting-row-fold[aria-expanded="true"] > .i {
+  transform: rotate(90deg);
+}
+
+.setting-row-clickable:hover .setting-row-fold {
+  background: var(--surface-hover);
 }
 
 .setting-row-desc {
   display: block;
-  font-size: var(--fs-meta);
+  font-size: var(--fs-s);
+  line-height: 1.5;
   color: var(--ink-weak);
   overflow-wrap: anywhere;
+}
+
+.setting-row-desc.setting-row-strong {
+  color: var(--ink-strong);
+  font-weight: 600;
+}
+
+.setting-row.setting-row-sub {
+  padding-left: 20px;
+}
+
+.setting-row-actions .cx-sw[aria-checked=true] > .run {
+  left: auto;
+  right: 3px;
 }
 
 .setting-row-actions {
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: var(--sp-3);
+  gap: var(--sp-2);
   max-width: 100%;
-}
-
-.setting-row.setting-row-inherited .setting-row-label {
-  color: var(--ink-weak);
-}
-
-.setting-row.setting-row-inherited .setting-row-actions > :not(.setting-row-reset) {
-  opacity: .55;
-  transition: opacity var(--dur-fast) var(--ease-out);
-}
-
-.setting-row.setting-row-inherited:is(:hover, :focus-within) .setting-row-actions > * {
-  opacity: 1;
 }
 
 .setting-row.setting-row-locked .setting-row-actions > * {
   opacity: .4;
   pointer-events: none;
+}
+
+/* 面の無いボタンが行・節の見出しの最後に来たら、内側の余白のぶん外へ出し、字・絵の右端をスイッチや選択欄とそろえる。
+   画面ごとの CSS が自分の余白に合わせて上書きできるよう、強さは .btn と同じにする */
+:where(.setting-row-actions) > .btn:where(:last-child:not(.btn-quiet, .btn-primary, .btn-icon)) {
+  margin-right: -12px;
+}
+
+:where(.setting-section-actions) > .btn:where(:last-child:not(.btn-quiet, .btn-primary, .btn-icon)) {
+  margin-right: -10px;
+}
+
+:where(.setting-row-actions, .setting-section-actions) > .btn-icon:where(:last-child:not(.btn-quiet, .btn-primary)) {
+  margin-right: -7px;
 }
 
 .setting-row-reset.btn-icon {
@@ -96,6 +145,255 @@
   stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+@media (max-width: 700px) {
+  .setting-row {
+    min-height: 56px;
+  }
+
+  .setting-row-label {
+    font-size: var(--fs-target);
+  }
+
+  .setting-row-fold {
+    min-height: 32px;
+  }
+
+  .setting-row-desc {
+    font-size: var(--fs-meta);
+  }
+
+  .setting-row.setting-row-wide {
+    flex-wrap: wrap;
+    gap: 0 var(--sp-3);
+    padding-block: var(--sp-2);
+  }
+
+  .setting-row-wide > .setting-row-info {
+    flex: 1 1 100%;
+  }
+
+  .setting-row-wide > .setting-row-info:has(> .setting-row-desc) {
+    padding-bottom: 4px;
+  }
+
+  .setting-row-wide > .setting-row-actions {
+    flex: 1 1 100%;
+    justify-content: space-between;
+  }
+
+  /* 選ぶ欄が無く、ボタンだけの行は右に寄せる */
+  .setting-row-wide > .setting-row-actions:not(:has(> :is(select, .ak-selbtn, .seg, .cx-ags, form))) {
+    justify-content: flex-end;
+  }
+
+  /* 共通の選択欄（<select>）の字と同じ大きさ */
+  .setting-row-actions > .ak-selbtn {
+    font-size: var(--fs-target);
+  }
+
+  .setting-row-wide > .setting-row-actions > :is(select, .ak-selbtn, .seg) {
+    flex: 1;
+    width: auto;
+    max-width: none;
+  }
+
+  .setting-row-wide > .setting-row-actions > .seg > * {
+    flex: 1;
+    padding-inline: 4px;
+  }
+
+  .setting-row-wide > .setting-row-actions > .cx-ags {
+    flex: 1;
+    grid-auto-columns: minmax(0, 40px);
+  }
+
+  .setting-row-wide > .setting-row-actions > .cx-ags > .cx-ag {
+    width: 100%;
+  }
+
+  .setting-row-actions > .btn:not(.btn-icon),
+  .setting-row-actions > .seg > * {
+    min-height: 40px;
+  }
+
+  .setting-row-reset.btn-icon {
+    width: 40px;
+    height: 40px;
+  }
+}
+
+/* ---- HelpTip ---- */
+.help-tip {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--ink-weak);
+  cursor: help;
+  opacity: .75;
+  transition: opacity var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+
+.help-tip:is(:hover, :focus-visible) {
+  background: var(--surface-2);
+  color: var(--ink);
+  opacity: 1;
+}
+
+.help-tip .i {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+@media (max-width: 700px), (pointer: coarse) {
+  .help-tip {
+    width: 40px;
+    height: 40px;
+    margin-block: -8px;
+    margin-left: -6px;
+  }
+
+  .help-tip .i {
+    width: 16px;
+    height: 16px;
+  }
+}
+
+/* ---- WarnMark ---- */
+.setting-warn-mark {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-right: 5px;
+  vertical-align: -2px;
+}
+
+.setting-warn-mark circle {
+  fill: currentColor;
+  stroke: none;
+}
+
+.setting-warn-mark path {
+  fill: none;
+  stroke: var(--surface-paper);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+
+/* ---- SettingSection ---- */
+.setting-section {
+  margin-top: 18px;
+}
+
+.setting-section + .setting-section {
+  margin-top: 28px;
+}
+
+.setting-section-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  min-width: 0;
+}
+
+/* 節の中の小さな節（1 つのワークスペースの作業フォルダー・秘密情報）。字下げで親を示す */
+.setting-section.setting-section-sub {
+  margin-top: 0;
+  padding-left: 20px;
+}
+
+.setting-section-head > :is(h4, h5) {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--fs-s);
+  font-weight: 600;
+  color: var(--ink-strong);
+  overflow-wrap: anywhere;
+}
+
+.setting-section-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.setting-section-actions > .btn:where(:not(.btn-icon)) {
+  min-height: 30px;
+  padding: 3px 10px;
+  font-size: var(--fs-s);
+}
+
+/* 節の中の一行の補足（行の無いときの文・出典など） */
+.setting-note {
+  margin: 6px 0 0;
+  font-size: var(--fs-s);
+  line-height: 1.5;
+  color: var(--ink-weak);
+  overflow-wrap: anywhere;
+}
+
+/* 見出しのすぐ下に出す理由は、下の行ではなく見出しに付ける */
+.setting-section-head + .setting-error {
+  margin-top: 8px;
+}
+
+@media (max-width: 700px) {
+  .setting-section-head > :is(h4, h5),
+  .setting-note,
+  .setting-section > .setting-error {
+    font-size: var(--fs-meta);
+  }
+
+  .setting-section-actions > .btn:where(:not(.btn-icon)) {
+    min-height: 40px;
+  }
+}
+
+/* 節の中の設定の保存に失敗したときの一行 */
+.setting-error {
+  margin: 0;
+  font-size: var(--fs-s);
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--ink-strong);
+  overflow-wrap: anywhere;
+}
+
+.setting-error:empty {
+  display: none;
+}
+
+/* ---- AiChoiceRow ---- */
+.ai-choice-btn {
+  min-width: 176px;
+  max-width: 300px;
+}
+
+.ai-choice-btn:disabled {
+  cursor: default;
+}
+
+.ai-choice-btn > .ak-seltxt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-choice-form {
+  padding-bottom: var(--sp-3);
 }
 
 /* ---- ScopeHeaderBar ---- */

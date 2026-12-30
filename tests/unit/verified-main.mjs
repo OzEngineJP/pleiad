@@ -54,8 +54,8 @@ const job = (r, name, over = {}) => ({ id: nextId++, run_id: r.id, run_attempt: 
 const fullJobs = (r) => [
   job(r, 'decision-ledger'),
   job(r, 'ui'),
-  job(r, 'test (ubuntu-latest, 22.16, 1/1)'),
-  job(r, 'test (ubuntu-latest, 24, 1/1)'),
+  job(r, 'test (ubuntu-latest, 24, 1/2)'),
+  job(r, 'test (ubuntu-latest, 24, 2/2)'),
   job(r, 'test (windows-latest, 22.16, 1/3)'),
   job(r, 'test (windows-latest, 22.16, 2/3)'),
   job(r, 'test (windows-latest, 22.16, 3/3)'),

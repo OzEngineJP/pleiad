@@ -10,9 +10,14 @@ const MERGE_POLL_MS = 16;
 // Mac は `moved` が動いている間ずっと来るだけで「離した」が来ない。これだけ動きが止まったら離したとみなす
 const MAC_QUIET_MS = 180;
 
-// タブの決まりは画面側（ブラウザー版の ?tabs=）と同じ 1 か所（web/preview-tab-rule.mjs）。PC 版は view（リモートの partition）も通す
+// タブの決まりは画面側（ブラウザー版の ?tabs=）と同じ 1 か所（web/preview-tab-rule.mjs）。view は main が接続の記録から作る
 const rule = require('../web/preview-tab-rule.mjs');
-const sanitizeTab = (raw, { origin, ports = [] }) => rule.sanitizeTab(raw, { origin, ports, allowView: true, allowChrome: true });
+const { isHostId } = require('../web/host-ref.mjs');
+function sanitizeTab(raw, { origin, ports = [] }) {
+  const tab = rule.sanitizeTab(raw, { origin, ports, allowChrome: true });
+  if (tab?.kind !== 'chrome' || raw.hostId == null) return tab;
+  return isHostId(raw.hostId) ? { ...tab, hostId: raw.hostId } : null;
+}
 
 // ---- 窓の中のページの頼み（pleiad:page-request）。窓は未信頼の入力なので、main でも右パネルと同じ pageRequestOf で検査する ----
 const { pageRequestOf, framePoint } = require('../web/page-request.mjs');
@@ -56,8 +61,7 @@ function pageReply(message, entry) {
   return null;
 }
 
-// ---- つなぎ先の画面（リモートの窓）から窓へ入れるタブ ----
-// つなぎ先の画面の HTML・JS はそのホストが配るもの。乗っ取られても、手元で開けるのは「そのホストの画面で見られるもの」だけにする
+// 別ホストのページをそのホストの partition で開く。
 const MARK_HOST = /^[a-z0-9][a-z0-9-]{0,61}\.localhost$/;
 const PAGE_PATH = /^\/_pleiad\/s\/([^/]+)\/[^/]+$/;
 const URL_MAX = 4096;
@@ -73,23 +77,16 @@ function pageSessionOf(url) {
 }
 
 /**
- * つなぎ先の画面から窓へ入れてよいタブ（通さないものは null）。WebContentsView（kind: 'view'）にして、そのホストの partition で読む。
+ * WebContentsView（kind: 'view'）で開いてよい行き先を検査する。
  * 行き先は、そのホストのリモートのプロキシの origin（ファイルのページ）と、そのホストの隔離のポート（HTML・可視化。localhost と <印>.localhost）だけ。
- * hostId・origin・隔離のポート・partition は main が持つその窓の登録の値（ctx）で、画面が言う hostId・partition・ports・会話は使わない。
- * 画面が組んだ view は通さない。AI のブラウザーのタブ（chrome）は映像のタブとして通す。URL は見出しに出すだけで読み込まず、
- * 映像と入力はそのタブを開いたつなぎ先の画面が中継する（preview-windows.cjs が持ち主の印を付け、その画面とだけやり取りする）。
- * タブの印（id）は main が付ける（画面の言う id は使わない）
+ * hostId・origin・隔離のポート・partition は main が持つ接続の記録から取る。
  * @param {any} raw
  * @param {{ hostId: string, origin: string, isolatedPort?: number | null, partition: string }} ctx
  */
 function remoteTab(raw, ctx) {
-  if (!raw || typeof raw !== 'object' || (raw.kind != null && raw.kind !== 'frame' && raw.kind !== 'chrome')) return null;
+  if (!raw || typeof raw !== 'object' || (raw.kind != null && raw.kind !== 'frame')) return null;
   const { hostId, origin, isolatedPort = null, partition } = ctx ?? {};
   if (typeof hostId !== 'string' || !hostId || typeof origin !== 'string' || !origin || !rule.PARTITION.test(String(partition))) return null;
-  if (raw.kind === 'chrome') {
-    const tab = rule.sanitizeTab(raw, { allowView: false, allowChrome: true });
-    return tab ? { ...tab, id: null } : null;
-  }
   const url = typeof raw.url === 'string' ? raw.url : '';
   if (!/^https?:\/\//i.test(url) || url.length > URL_MAX) return null;
   let u;
@@ -104,6 +101,23 @@ function remoteTab(raw, ctx) {
   const panelSession = typeof raw.sessionId === 'string' && rule.SESSION_ID.test(raw.sessionId) ? raw.sessionId : null;
   return { id: null, kind: 'view', url: u.href, title, partition, hostId, sessionId: own ? pageSessionOf(u.href) : null, panelSession };
 }
+
+/**
+ * 主の画面から窓へ入れる、別ホストのページ（通さないものは null）。検査は remoteTab と同じで、行き先（ctx）は main が接続の記録から用意したもの
+ * （desktop/host-pages.cjs）。画面が渡すファイルのページは、行き先を含まないパス（/_pleiad/s/<会話>/<ページ>?…）だけ。
+ * 画面の言う会話とページの会話が違うもの・ファイルのページでないものは断る。隔離のページ（HTML・可視化）は URL のまま
+ * @param {any} raw
+ * @param {{ hostId: string, origin: string, isolatedPort?: number | null, partition: string } | null | undefined} ctx
+ */
+function hostTab(raw, ctx) {
+  if (!ctx || raw?.hostId !== ctx.hostId || (raw.kind != null && raw.kind !== 'frame') || typeof raw.url !== 'string') return null;
+  const page = raw.url.startsWith('/_pleiad/s/');
+  const tab = remoteTab(page ? { ...raw, url: ctx.origin + raw.url } : raw, ctx);
+  if (!tab) return null;
+  if (page ? !tab.sessionId || tab.sessionId !== raw.sessionId : new URL(tab.url).origin === ctx.origin) return null;
+  return { ...tab, hostPage: true };
+}
+
 
 /**
  * 窓の view（つなぎ先のファイルのページ）からの頼み。ページの bridge（web/pages/bridge.mjs の pleiadPage）が送る JSON の文字。
@@ -123,13 +137,13 @@ function viewPageRequest(raw, { tabId, url, pane }) {
   return { kind: 'request', tabId, sessionId, request: framePoint(request, box) };
 }
 
-/** つなぎ先の画面の返事を、view のページの bridge が待つ形（pleiad:page-result の detail）へ */
+/** 主の画面の返事を、view のページの bridge が待つ形（pleiad:page-result の detail）へ */
 function viewResult(reply) {
   return reply.ok ? { requestId: reply.requestId, ok: true, result: reply.result ?? null } : { requestId: reply.requestId, ok: false, error: reply.error };
 }
 
-// ---- AI のブラウザーのタブ（kind: 'chrome'）。映像と入力は、そのタブを開いた画面（主の画面か、つなぎ先の画面）が中継する（その画面がそのサーバーにつながっている） ----
-const CHROME_METHODS = new Set(['start', 'ack', 'input', 'navigate', 'takeOver', 'resume']);
+// ---- AI のブラウザーのタブ（kind: 'chrome'）。映像と入力は、主の画面が中継する（その画面がそのサーバーにつながっている） ----
+const CHROME_METHODS = new Set(['start', 'stop', 'ack', 'input', 'navigate', 'takeOver', 'resume']);
 const CHROME_MESSAGES = new Set(['frame', 'mark', 'video', 'interaction', 'state', 'ended', 'control', 'reply', 'restart']);
 const CHROME_ARGS_MAX = 16384, CHROME_MESSAGE_MAX = 8 * 1024 * 1024;
 const plain = value => value != null && typeof value === 'object' && !Array.isArray(value);
@@ -148,7 +162,7 @@ function chromeRequest(message, entry) {
   const args = message.args ?? {};
   if (!plain(args) || sizeOf(args) > CHROME_ARGS_MAX) return null;
   const reqId = typeof message.reqId === 'string' && message.reqId.length <= 64 ? message.reqId : null;
-  return { tabId: tab.id, sessionId: tab.sessionId, method: message.method, args, reqId };
+  return { tabId: tab.id, sessionId: tab.sessionId, ...(tab.hostId ? { hostId: tab.hostId } : {}), method: message.method, args, reqId };
 }
 
 /** タブを開いた画面 → 窓の AI のブラウザーのタブへ渡してよい知らせ（無ければ null）。映像の 1 枚は大きいので上限は広め */
@@ -239,5 +253,5 @@ function createMoveTracker({ platform, quietMs = MAC_QUIET_MS }) {
 module.exports = {
   STRIP_HEIGHT, MIN_SIZE, DEFAULT_SIZE, SPARE_DELAY_MS, MERGE_POLL_MS, MAC_QUIET_MS,
   windowOptions, snapBreakers, hitTest, insertIndex, spawnBounds, pinsAsChild, createMoveTracker, sanitizeTab, pageMessage, pageReply,
-  chromeRequest, chromeMessage, remoteTab, pageSessionOf, viewPageRequest, viewResult,
+  chromeRequest, chromeMessage, remoteTab, hostTab, pageSessionOf, viewPageRequest, viewResult,
 };

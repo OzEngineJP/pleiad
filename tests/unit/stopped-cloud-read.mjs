@@ -66,8 +66,9 @@ export default async function (t) {
     t.ok('従来の命令名 backends も同じ一覧を返す', legacy.length === 1 && legacy[0].id === 'pleiad-agent');
     t.ok('canReadStoppedCommand は backends を通し、書き込みや別の命令は通さない',
       canReadStoppedCommand('backends', {}) === true && canReadStoppedCommand('invoke', { op: 'agents.list' }) === true
-      && canReadStoppedCommand('invoke', { op: 'agents.models' }) === false && canReadStoppedCommand('invoke', { op: 'agents.modes' }) === false
-      && canReadStoppedCommand('invoke', { op: 'agents.efforts' }) === false && canReadStoppedCommand('setModel', {}) === false);
+      // モデルなどは、起きている時に覚えた値を設定のまとめ読みから返す（tests/unit/stopped-read-settings.mjs）。書き込みは通さない
+      && canReadStoppedCommand('invoke', { op: 'agents.models' }) === true && canReadStoppedCommand('prefs', {}) === true
+      && canReadStoppedCommand('invoke', { op: 'settings.set' }) === false && canReadStoppedCommand('setModel', {}) === false);
   }
 
   // ---- 一覧: lists を 1 回だけ読み、会話の行とチャンネルを返す

@@ -1,7 +1,7 @@
 // プレビューの窓のタブのページへ、コメントの道具を出すか（とコメントの置き場）。docs/specs/desktop.md
 // 決めるのは、タブを開いた画面の中継（web/panel-windows.mjs の createPreviewSessionRelay）が pleiad.preview で知らせる
 // { type: 'session', sessionId, scopes }。窓の iframe（web/ui/preview-window/PreviewWindow.tsx）と、
-// つなぎ先の画面から開いた view のページ（web/pages/bridge.mjs）が同じ決まりを使う。
+// 別ホストのページを開いた view（web/pages/bridge.mjs）が同じ決まりを使う。
 
 /**
  * 画面が知らせた「束の見えている会話 → scope」。文字列どうしの組だけを受ける（無い・形が違えば null: メインの会話だけで判断する）

@@ -10,6 +10,7 @@ const band = vi.hoisted(() => ({ current: null as null | { scope: 'host' | 'fold
 vi.mock('../../web/ui/frame/settings-scope', () => ({ useSettingScope: () => band.current }));
 
 const HOST = { scope: 'host' as const };
+const FOLDER = { scope: 'folder' as const, folder: 'D:/work/app' };
 
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
@@ -325,6 +326,53 @@ test('ログイン・ログアウト・つながるかの確認は、それぞ�
   await waitFor(() => expect(container.querySelector('[data-key="svc"] .p')?.textContent).toContain('mcp.loggedOutRevoked'));
 });
 
+test('ログインが要る行は、開かなくても行のボタンから始められる。フォルダーの範囲では、開いた中のボタンを使う', async () => {
+  const handlers = {
+    mcpMatrix: () => matrixOf([plyRow('svc')]), contextSettings: () => ({ places: [] }), mcpAuthStart: () => ({ url: 'https://auth.example/start' }),
+    listPlyMcp: () => registryOf({ name: 'svc', transport: 'http', url: 'https://x', auth: 'oauth', authStatus: { state: 'expired' } }),
+  };
+  band.current = HOST;
+  const made = makeSource(handlers);
+  const host = render(<McpSettings source={made.source} />);
+  await screen.findByText('svc');
+  expect(host.container.querySelector('[data-key="svc"] .p')?.className).toContain('cx-strong');
+  fireEvent.click(host.container.querySelector('[data-key="svc"]')!.querySelector('.plg-login') as HTMLElement);
+  await waitFor(() => expect(made.calls('mcpAuthStart')).toEqual([{ name: 'svc' }]));
+  // 同じボタンを、開いた中に重ねない
+  fireEvent.click(host.container.querySelector('.cx-tog.nm') as HTMLElement);
+  expect(screen.getAllByText('mcp.loginAgain')).toHaveLength(1);
+  host.unmount();
+
+  band.current = FOLDER;
+  const folder = render(<McpSettings source={makeSource(handlers).source} />);
+  await screen.findByText('svc');
+  expect(folder.container.querySelector('.plg-login')).toBeNull();
+  fireEvent.click(folder.container.querySelector('.cx-tog.nm') as HTMLElement);
+  expect(await screen.findByText('mcp.login')).toBeDefined();
+});
+
+test('ログインの詳細設定: 入れてあれば開いておき、保存は setPlyMcpSettings。フォルダーの範囲には出さない', async () => {
+  band.current = HOST;
+  const made = makeSource({
+    mcpMatrix: () => matrixOf([]), listPlyMcp: () => ({ ...registryOf(), settings: { clientMetadataUrl: 'https://a.example/client.json' } }),
+    contextSettings: () => ({ places: [] }), setPlyMcpSettings: () => ({}),
+  });
+  const view = render(<McpSettings source={made.source} />);
+  const field = await waitFor(() => { const i = view.container.querySelector('.plg-inline input'); expect(i).not.toBeNull(); return i as HTMLInputElement; });
+  expect(field.closest('details')!.open).toBe(true);
+  expect(field.value).toBe('https://a.example/client.json');
+  fireEvent.change(field, { target: { value: '  ' } });
+  fireEvent.submit(field.closest('form') as HTMLFormElement);
+  await waitFor(() => expect(made.calls('setPlyMcpSettings')).toEqual([{ clientMetadataUrl: null }]));
+  expect((await screen.findByRole('status')).textContent).toContain('context.saved');
+  view.unmount();
+
+  band.current = FOLDER;
+  const folder = render(<McpSettings source={made.source} />);
+  await screen.findByText('settings.plugins.mcpPcWide');
+  expect(folder.container.querySelector('.plg-inline')).toBeNull();
+});
+
 test('再接続: 外のウィンドウ（リモート）ではログインを始めず、ホストで行う案内を出す', async () => {
   band.current = HOST;
   vi.stubGlobal('window', Object.assign(globalThis.window, { plyRemote: {} }));
@@ -419,7 +467,7 @@ test('コネクターのアカウント: オンの行には「読み直す」が
   await waitFor(() => expect(container.querySelector('[data-acct="a1"]')).not.toBeNull());
   fireEvent.click(container.querySelector('[data-acct="a1"] .cx-act') as HTMLElement);
   await waitFor(() => expect(made.calls('invoke')).toEqual([{ op: 'accounts.refreshConnectors', args: { id: 'a1' } }]));
-  const open = container.querySelector('[data-acct="a1"] .cx-open') as HTMLElement;
+  const open = container.querySelector('[data-acct="a1"] .cx-tog') as HTMLElement;
   expect(open.getAttribute('aria-expanded')).toBe('false');
   fireEvent.click(open);
   await waitFor(() => expect(container.querySelectorAll('.cx-acct-peek .cx-peek-item')).toHaveLength(2));

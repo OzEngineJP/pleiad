@@ -16,7 +16,7 @@ export type TitleCommitEnd = 'enter' | 'blur';
  * While a committed value is not visible in `value` yet (or could not be saved), the typed text is kept.
  */
 export function PageTitleField({ value, label, placeholder, heading: Heading = 'h1', compact = false, readOnly = false,
-  id, inputRef, autoFocus = false, undoPage = false, maxLength = 256, className, wrap = false, onCommit, onEnter, onCancel, onBlur, children }: {
+  id, inputRef, autoFocus = false, undoPage = false, maxLength = 256, className, wrap = false, onDraft, onCommit, onEnter, onCancel, onBlur, children }: {
   value: string;
   id?: string;
   label: string;
@@ -40,6 +40,7 @@ export function PageTitleField({ value, label, placeholder, heading: Heading = '
   wrap?: boolean;
   inputRef?: Ref<HTMLInputElement>;
   autoFocus?: boolean;
+  onDraft?: (text: string | null) => void;
   onCommit?: (value: string, end: TitleCommitEnd) => void | Promise<unknown>;
   onEnter?: () => void;
   onCancel?: () => void;
@@ -102,6 +103,7 @@ export function PageTitleField({ value, label, placeholder, heading: Heading = '
       committed.current = null;
       setDraft(value);
       setDirty(false);
+      onDraft?.(null);
       onCancel?.();
     }
   }
@@ -115,7 +117,7 @@ export function PageTitleField({ value, label, placeholder, heading: Heading = '
     onKeyDown: keyDown,
     onBlur: () => { if (!composing.current && !skipBlur.current) void commit('blur'); onBlur?.(); },
   };
-  const change = (text: string) => { touched.current = true; skipBlur.current = false; setDraft(text); setDirty(true); };
+  const change = (text: string) => { touched.current = true; skipBlur.current = false; setDraft(text); setDirty(true); onDraft?.(text); };
   return <Heading id={id} className={headingClass} data-wp-undo-page={pageUndo && !touched.current && draft === value ? '' : undefined}>
     {wrap
       ? <Textarea ref={area} rows={1} {...field} onChange={event => change(event.currentTarget.value.replace(/\r?\n/g, ' '))} />

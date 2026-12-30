@@ -128,15 +128,16 @@ export default async function (t) {
     t.ok('ほかの workflow の run はやり直さない', other.outcome === 'skipped' && other.reason === 'workflow-path', JSON.stringify(other));
   }
 
-  // ---- 実行機不足だけ: やり直す（実際の mac arm64 待ち切れ + windows / mac x64 / retry 成功 + notice 併記の形を含む）
+  // 正式版の実機だけが割り当てられず、両 CPU のビルドは成功している。
   {
-    const arm = job();
+    const arm = job({ name: 'arm64 / smoke' });
     const api = fakeApi({
       jobs: [
         job({ id: 1, name: 'plan', conclusion: 'success', runner_name: 'GitHub Actions 1', steps: [{ name: 'x' }] }),
         job({ id: 2, name: 'source', conclusion: 'success', runner_name: 'GitHub Actions 2', steps: [{ name: 'x' }] }),
         job({ id: 3, name: 'windows', conclusion: 'success', runner_name: 'GitHub Actions 3', steps: [{ name: 'x' }] }),
         job({ id: 4, name: 'mac (x64)', conclusion: 'success', runner_name: 'GitHub Actions 4', steps: [{ name: 'x' }] }),
+        job({ id: 11, name: 'mac (arm64)', conclusion: 'success' }),
         arm,
         job({ id: 5, name: 'integration', conclusion: 'skipped', runner_name: null }),
         job({ id: 6, name: 'publish', conclusion: 'skipped', runner_name: null }),
@@ -159,7 +160,7 @@ export default async function (t) {
       JSON.stringify({ result, posts: api.posts }));
     const summary = summaryMarkdown(result);
     t.ok('まとめに、なぜどの job をやり直したかを残す',
-      summary.includes('mac (arm64)') && summary.includes('hosted runner') && summary.includes('やり直し'),
+      summary.includes('arm64 / smoke') && summary.includes('hosted runner') && summary.includes('やり直し'),
       summary);
   }
 
@@ -190,7 +191,7 @@ export default async function (t) {
     const arm = job();
     const testFailure = job({
       id: 2,
-      name: 'integration / test (ubuntu-latest, 22.16, 1/1)',
+      name: 'integration / test (ubuntu-latest, 24, 1/2)',
       conclusion: 'failure',
       runner_name: 'GitHub Actions 2',
       steps: [{ name: 'npm test' }],
@@ -368,7 +369,7 @@ export default async function (t) {
     for (const file of ['evaluation-release.yml']) {
       const source = parse(fs.readFileSync(path.join(ROOT, '.github', 'workflows', file), 'utf8'));
       const retry = source.jobs?.retry;
-      const others = Object.keys(source.jobs).filter((id) => id !== 'retry' && id !== 'rearm');
+      const others = Object.keys(source.jobs).filter((id) => !['retry', 'rearm', 'arm64', 'preview-smoke'].includes(id));
       const step = retry?.steps?.find((s) => typeof s.run === 'string' && s.run.includes('evaluation-release-retry.yml'));
       t.ok(`${file}: 最後の retry job が、全本編 job を待ち、cancelled の job だけのときも always() で起動して retry を run_id・run_attempt 付きで dispatch する`,
         retry

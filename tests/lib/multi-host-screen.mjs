@@ -12,6 +12,7 @@ import { once } from 'node:events';
 import { execFileSync } from 'node:child_process';
 import WebSocket, { WebSocketServer } from 'ws';
 import { listenLocal } from './listen-local.mjs';
+import { pendingNames } from './pending-destinations.mjs';
 import { startServer } from './server.mjs';
 import { open } from './ws-client.mjs';
 import { writeConversationIndex, writeSessions } from './data-store.mjs';
@@ -20,7 +21,7 @@ const CLOUD_HOST_ENTRY = fileURLToPath(new URL('./cloud-host-main.mjs', import.m
 const HOST_HTTP_PREFIX = '/_multi-host-http/';
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8' };
 
-/** 会話を、起動前のデータ置き場へ入れる（DB の行と会話ごとの本文のファイル） */
+/** 会話を、起動前のデータ置き場へ入れる（DB の行と会話ごとの本文のファイル）。row.meta は DB の行に足す項目（委譲・中断など） */
 export async function seedLegacyConversations(dataDir, rows, backend = 'fake') {
   const sessions = {};
   const conversations = {};
@@ -28,7 +29,7 @@ export async function seedLegacyConversations(dataDir, rows, backend = 'fake') {
   for (const row of rows) {
     const at = new Date(row.lastModified ?? Date.now()).toISOString();
     const info = { sessionId: row.id, title: row.title, cwd: row.cwd, createdAt: at, lastModified: row.lastModified ?? Date.now() };
-    sessions[row.id] = { ...info, backend };
+    sessions[row.id] = { ...info, backend, ...row.meta };
     conversations[row.id] = { backend, nativeId: null, base: 1, segments: [], info };
     writes.push([path.join(dataDir, 'conversations', `${row.id}.json`), JSON.stringify({ messages: row.messages })]);
   }
@@ -51,6 +52,7 @@ function forwardHttp(req, res, host, pathname = req.url) {
     reply.pipe(res);
   });
   proxy.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end(); });
+  res.on('close', () => proxy.destroy());
   req.pipe(proxy);
 }
 
@@ -60,7 +62,7 @@ async function readBody(req) {
   return Buffer.concat(chunks);
 }
 
-async function hostHttp(req, res, hosts) {
+async function hostHttp(req, res, hosts, calls) {
   const hostId = decodeURIComponent(req.url.slice(HOST_HTTP_PREFIX.length).split('?')[0]);
   const host = hosts[hostId];
   if (!host) return res.writeHead(404, JSON_HEADERS).end(JSON.stringify({ ok: false, message: 'unknown host' }));
@@ -69,8 +71,17 @@ async function hostHttp(req, res, hosts) {
   target.searchParams.set('token', host.token);
   const body = input.bodyBase64 ? Buffer.from(input.bodyBase64, 'base64') : undefined;
   const method = input.method || 'GET';
+  const headers = { ...input.headers };
+  if (target.pathname.startsWith('/workspace-data/')) {
+    // The paired device's forwarder supplies the destination cookie, never the screen's cookie.
+    if (method === 'POST' && headers['content-type'] !== 'application/json') {
+      return res.writeHead(400, JSON_HEADERS).end(JSON.stringify({ ok: false, message: 'missing content-type' }));
+    }
+    headers.cookie = 'pleiad_token=' + encodeURIComponent(host.token);
+    calls.httpRemote.push({ hostId, method, path: input.path });
+  }
   const reply = await fetch(target, {
-    method, headers: input.headers || {}, ...(body && !['GET', 'HEAD'].includes(method) ? { body } : {}),
+    method, headers, ...(body && !['GET', 'HEAD'].includes(method) ? { body } : {}),
   });
   const bytes = Buffer.from(await reply.arrayBuffer());
   res.writeHead(200, JSON_HEADERS).end(JSON.stringify({
@@ -94,10 +105,11 @@ export async function startMultiHostProxy({ local, remoteHosts }) {
   const calls = { local: [], remote: [], httpLocal: [], httpRemote: [] };
   const connections = new Map();
   const offline = new Set();
+  let answer;
   const wss = new WebSocketServer({ noServer: true });
   const server = createServer((req, res) => {
     if (req.url.startsWith(HOST_HTTP_PREFIX)) {
-      hostHttp(req, res, hosts).catch(error => res.writeHead(500, JSON_HEADERS).end(JSON.stringify({ ok: false, message: error.message })));
+      hostHttp(req, res, hosts, calls).catch(error => res.writeHead(500, JSON_HEADERS).end(JSON.stringify({ ok: false, message: error.message })));
       return;
     }
     // 本物の端末内プロキシ（core/remote/device-proxy.mjs）はホストごとにあり、token の合う HTTP をそのホストへ送る。
@@ -110,6 +122,7 @@ export async function startMultiHostProxy({ local, remoteHosts }) {
       target.searchParams.set('token', host.token);
       calls.httpRemote.push({ hostId: key, method: req.method, path: req.url });
       delete req.headers.cookie; // プロキシは手元の画面の Cookie をホストへ渡さない
+      if (target.pathname.startsWith('/workspace-data/')) req.headers.cookie = 'pleiad_token=' + encodeURIComponent(host.token);
       forwardHttp(req, res, host, target.pathname + target.search);
       return;
     }
@@ -127,6 +140,7 @@ export async function startMultiHostProxy({ local, remoteHosts }) {
     const toBrowser = [];
     const toUpstream = [];
     const runningResponses = new Set();
+    const sent = new Map();   // ほかのホストへ送ったコマンド（返事の大きさを calls に足す）
     const sendBrowser = (data, binary) => {
       if (browserSocket?.readyState === WebSocket.OPEN) browserSocket.send(data, { binary });
       else toBrowser.push([data, binary]);
@@ -145,6 +159,16 @@ export async function startMultiHostProxy({ local, remoteHosts }) {
           }
         } catch { /* JSON でない frame はそのまま */ }
       }
+      if (key !== 'local' && !binary && sent.size) {
+        try {
+          const frame = JSON.parse(String(data)), call = frame.kind === 'response' && sent.get(frame.id);
+          if (call) {
+            sent.delete(frame.id);
+            call.bytes = data.length;
+            call.rows = (Array.isArray(frame.result) ? frame.result : frame.result?.rows)?.length ?? 0;
+          }
+        } catch { /* 記録だけなので壊れた frame は捨てない */ }
+      }
       sendBrowser(data, binary);
     });
     upstream.on('close', () => browserSocket?.close());
@@ -161,7 +185,21 @@ export async function startMultiHostProxy({ local, remoteHosts }) {
             try {
               const frame = JSON.parse(String(data));
               if (frame.kind === 'command') {
-                (key === 'local' ? calls.local : calls.remote).push({ command: frame.command, args: frame.args });
+                const sensitive = frame.command === 'invoke' && ['secrets.save', 'secrets.import'].includes(frame.args?.op);
+                const call = { command: frame.command, args: sensitive ? { op: frame.args.op } : frame.args };
+                (key === 'local' ? calls.local : calls.remote).push(call);
+                const result = answer?.(key, { command: frame.command, args: frame.args });
+                if (result === 'drop-reply') return;
+                // 命令をホストへ通さず断る（画面の操作を、設定を変えずに動かす試験）
+                if (result === 'reject') {
+                  browser.send(JSON.stringify({ kind: 'response', id: frame.id, ok: false, error: 'rejected by the test' }));
+                  return;
+                }
+                if (result !== undefined) {
+                  browser.send(JSON.stringify({ kind: 'response', id: frame.id, ok: true, result }));
+                  return;
+                }
+                if (key !== 'local') sent.set(frame.id, call);
                 if (key === 'local' && frame.command === 'running') runningResponses.add(frame.id);
               }
             } catch { /* 記録だけなので壊れた frame は捨てない */ }
@@ -179,10 +217,16 @@ export async function startMultiHostProxy({ local, remoteHosts }) {
   return {
     origin: `http://127.0.0.1:${port}`,
     calls,
+    emitEvent(hostId, event) {
+      const peer = [...connections.keys()].find(socket => connections.get(socket) === hostId);
+      if (!peer) throw new Error('host is not connected');
+      peer.send(JSON.stringify({ kind: 'event', event }));
+    },
+    answerWith(fn) { answer = fn; },
     /** main の一覧で、そのホストがつながっていることにするか（次に画面が一覧を受けた時から） */
     setOnline(hostId, online) { hosts[hostId].online = online; },
     /** ホストを立て直した（token は同じ） */
-    setPort(hostId, port) { hosts[hostId].port = port; },
+    setPort(hostId, port) { (hosts[hostId] ?? local).port = port; },
     async whileDisconnected(hostId, run) {
       const peer = [...connections.keys()].find(socket => connections.get(socket) === hostId);
       if (!peer) throw new Error('host is not connected');
@@ -268,7 +312,7 @@ export async function startMultiHostScreenFixture({ root = os.tmpdir(), remoteCo
     await client.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
     // ホスト一覧と各サーバーが接続時に名乗る ID を一致させる。
     const hostId = await options.join?.(client) ?? client.ready.hostId;
-    return { name, dir, dataDir, cwd, server, client, sharedId, hostId, cloud: cloud && { ...cloud, state: cloud.startAs ?? 'ready' },
+    return { name: options.name ?? name, dir, dataDir, cwd, server, client, sharedId, hostId, cloud: cloud && { ...cloud, state: cloud.startAs ?? 'ready' },
       /** 同じデータと token で立て直す（止めるのは server.stop()） */
       async restart() {
         this.server = await startServer({ ...config, env: { ...config.env, PLEIAD_TOKEN: server.token } });
@@ -309,9 +353,11 @@ export function multiHostInitScript(fixture) {
   const tokens = Object.fromEntries(fixture.remotes.map(host => [host.hostId, host.server.token]));
   const clouds = Object.fromEntries(fixture.remotes.filter(host => host.cloud).map(host => [host.hostId, host.cloud.state]));
   return `(() => {
+    window.__pleiadPendingDestinations = new Set(${JSON.stringify(pendingNames)});
     const tokens = ${JSON.stringify(tokens)};
     const cloud = Object.fromEntries(Object.entries(${JSON.stringify(clouds)}).map(([id, state]) => [id, { state, wakes: 0, opens: [], waiters: [] }]));
     const listeners = new Set();
+    window.revokeHost = hostId => listeners.forEach(listener => listener({ hostId, status: { state: 'revoked' } }));
     const url = hostId => location.origin + '/?token=' + encodeURIComponent(tokens[hostId]);
     const settle = (hostId, result) => { for (const resolve of cloud[hostId].waiters.splice(0)) resolve(result); };
     window.__cloudHosts = {

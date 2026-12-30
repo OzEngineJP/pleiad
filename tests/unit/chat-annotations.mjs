@@ -9,6 +9,7 @@ import { createChatDelivery } from "../../web/composer/chat-delivery.mjs";
 import { createConversationRequests, createConversationWrites, createConversationDelivery } from "../../web/ui/data/conversation-writes.mjs";
 import { picturePlan, pictureName, parseChatId, renderPicture, annotatePictures } from "../../web/chat-annotations.mjs";
 import { filePlans, filePictureName, inkEntries } from "../../web/preview-ink.mjs";
+import { portRows } from '../lib/conversation-rows.mjs';
 
 export const name = "chat-annotations";
 export const title = "パスの無い絵のコメント: 印を描き込んだ PNG を送る発言に添付する";
@@ -157,6 +158,7 @@ function makeDelivery({ current = "chat", comments = [], ink = new Map(), inkMet
     return picturesOf(args);
   };
   const ports = {
+    get conversationRows() { return portRows(ports); },
     $: id => ({ prompt, settingsError, slashHint, send }[id] ?? null),
     current,
     busy: false,

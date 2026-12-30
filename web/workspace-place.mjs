@@ -23,7 +23,7 @@ import { baseName } from './path-names.mjs';
  * @param {() => string} o.getCwd 今の作業場所
  * @param {(path: string) => void} o.setCwd 作業場所を変える（次のターンから適用）
  * @param {(hostId: string, path: string) => void} [o.onDraftMainChange] 下書きのメイン変更を通知する。ホームが未取得ならパスは空
- * @param {() => { value: string }[]} [o.recent] 手元の最近のフォルダー
+ * @param {(hostId?: string) => { value: string }[]} [o.recent] 最近のフォルダー（hostId を省くと手元）
  * @param {() => string} [o.sessionId] 今の会話（まだ無ければ ''）
  * @param {() => readonly string[]} [o.getDraftChildHosts] 新しい会話の下書きに選んだ「子にも許可」を読む
  * @param {(hosts: string[]) => void} [o.setDraftChildHosts] 新しい会話の下書きに選んだ「子にも許可」を書く
@@ -248,7 +248,7 @@ export function createWorkspacePlace({
   function firstFolder(hostId) {
     if (lastFolder.has(hostId)) return lastFolder.get(hostId);
     if (isLocalId(hostId)) return recent()[0]?.value ?? getCwd();
-    return connections.hostConnection(hostId)?.ready?.homeDir ?? '';
+    return recent(hostId)[0]?.value ?? connections.hostConnection(hostId)?.ready?.homeDir ?? '';
   }
 
   async function readCapabilities(connection) {
@@ -467,7 +467,7 @@ export function createWorkspacePlace({
     if (failedMain && row(failedMain.id)) {
       const host = row(failedMain.id).name;
       return { id: failedMain.id, text: failedMain.state === 'approval-required' ? t('composer.place.pending.denied', { host })
-        : t('composer.place.pending.failed', { host, reason: hostStatusText(failedMain.state) }) };
+        : t('composer.place.pending.failed', { host, reason: hostStatusText(failedMain.state, { reason: connections.hostReasonIfOpen?.(failedMain.id) }) }) };
     }
     return null;
   }
@@ -692,6 +692,8 @@ export function createWorkspacePlace({
     },
     /** 今のメインのホスト名（案内の文に使う） */
     get mainHostName() { return nameOf(mainId()); },
+    /** そのホストの名前。一覧に無ければ空（ID は画面に出さない） */
+    hostName: (hostId) => hosts().find((host) => host.id === hostId)?.name ?? '',
     get childHostIds() {
       const sid = syncSession();
       if (!sid) return readDraftChildren();

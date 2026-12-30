@@ -8,6 +8,7 @@ import { Button } from '../components/Button';
 import { ShownButton } from '../components/Shown';
 import { Input } from '../components/Input';
 import { ConnConfirm, DefaultBadge } from './ConnCard';
+import { WarnMark } from '../patterns/WarnMark';
 import { createSpring } from '../../motion.mjs';
 import { t } from '../../i18n.mjs';
 
@@ -66,7 +67,8 @@ function Slot({ name, ref, children, ...rest }: ComponentPropsWithRef<'div'> & {
   return <div {...rest} ref={node => { own.current = node; if (typeof ref === 'function') ref(node); else if (ref) ref.current = node; }} data-slot={name}>{children}</div>;
 }
 
-export function ClaudeAccountsPanel({ store }: { store: Store }) {
+/** canLogin: ログインの操作（直すボタン・カードの中のボタン）を出すか。状態の表示は変えない */
+export function ClaudeAccountsPanel({ store, canLogin = true }: { store: Store; canLogin?: boolean }) {
   useSyncExternalStore(store.subscribe, () => store.state.version);
   const state = store.state;
   const open = state.openAgent === store.agent;
@@ -157,9 +159,9 @@ export function ClaudeAccountsPanel({ store }: { store: Store }) {
     const f = flow?.id === id ? flow : null, confirming = state.confirmId === id;
     // edit = 名前を書き換えている（［完了］を出す）。open = 中身が開いている（書き換え中か、流れが走っている）
     const isOpen = edit || Boolean(f);
-    const want = wantOf(a), fix = isOpen ? null : want, shown = fix ?? lastFix.current.get(id) ?? null;
+    const want = wantOf(a), fix = isOpen || !canLogin ? null : want, shown = canLogin ? fix ?? lastFix.current.get(id) ?? null : null;
     // 開いたカードで一番目立たせる操作は 1 つ
-    const main = f ? 'step' : dr || !hasLogin || expired ? 'lg' : 'done';
+    const main = f ? 'step' : canLogin && (dr || !hasLogin || expired) ? 'lg' : 'done';
     const pri = (k: string) => main === k ? ' btn-primary' : '';
     const toggle = dr ? [t('accounts.cancel'), t('accounts.label.cancelAdd')] : edit ? [t('accounts.done'), t('accounts.label.done', { name: a.name })] : [t('accounts.edit'), t('accounts.label.edit', { name: a.name })];
     const status = expired ? t('accounts.status.expired') : hasLogin ? t('accounts.status.done') : t('accounts.status.none');
@@ -184,7 +186,7 @@ export function ClaudeAccountsPanel({ store }: { store: Store }) {
                   }} />
               </div>
               <Slot name={`err:${key}`}>{e ? <p className="mp-state" id={`mpe-${key}`} role="alert">{e}</p> : null}</Slot>
-              <div className={`mp-fold${isOpen || dr ? '' : ' open'}`}><div className="mp-fold-in mp-sum"><small className={want ? 'warn' : undefined}>{summary}</small></div></div>
+              <div className={`mp-fold${isOpen || dr ? '' : ' open'}`}><div className="mp-fold-in mp-sum"><small className={want ? 'warn' : undefined}>{want ? <WarnMark /> : null}{summary}</small></div></div>
             </div>
             <div className={`mp-card-actions${confirming ? ' away' : ''}`}>
               <span className={`mp-hfold${fix ? ' open' : ''}`}><span>{shown ? <Button className="btn btn-quiet" data-fix={`${id}:${shown.kind}`} tabIndex={fix ? undefined : -1} onClick={() => store.fix(id)}>{shown.label}</Button> : null}</span></span>
@@ -199,11 +201,11 @@ export function ClaudeAccountsPanel({ store }: { store: Store }) {
             <div className="mp-fold-in mp-wide mp-body" role="group" aria-label={dr ? t('accounts.label.newAccount') : t('accounts.label.settings', { name: a.name })} tabIndex={-1} ref={bind(`body:${id}`)}>
               <div className="mp-cred" role="group" aria-label={label} ref={bind(`cred:${id}`)}>
                 <div className="mp-cred-info"><span>{label}</span><small aria-live="polite">{fresh[`${id}:lg`] ? t('accounts.status.loginFresh') : status}</small></div>
-                <div className={`mp-fold${f ? '' : ' open'}`}>
+                {canLogin && <div className={`mp-fold${f ? '' : ' open'}`}>
                   <div className="mp-fold-in mp-card-actions">
                     <Button className={`btn${pri('lg')}`} data-fix={`${id}:lg`} ref={bind(`fix:${id}`)} onClick={() => store.fix(id)}>{dr ? t('agentAccounts.form.addAndLogin') : hasLogin ? t('conn.relogin') : t('conn.login')}</Button>
                   </div>
-                </div>
+                </div>}
                 <Slot name={`flow:${key}:lg`} className="mp-flow" tabIndex={-1} ref={bind(`slot:${id}`)}>{f ? step(f) : null}</Slot>
               </div>
             </div>

@@ -2,6 +2,7 @@
 // ログインの基盤の値（projectId・apiKey）や各 URL はアプリに焼き込まず、実行時にここから読む。
 // 読めた値は <dataDir>/plus-config.json に写しを置き、起動直後や api に届かないときはその写しを使う。
 // 読み取りは 5 分だけ覚え、同時の呼び出しは 1 本にまとめる（single-flight）。
+// 期限を過ぎた覚え（起動直後は写し）はすぐ返して裏で読み直し、値が変わったら onChange で知らせる。
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { writeAtomic } from '../atomic-file.mjs';
@@ -81,8 +82,9 @@ export function createPlusConfig({ env = process.env, dataDir, appVersion = '0.0
   // 開発と試験のため: 印が無くても入口を出す（visibility: optin を飛ばす）
   const forced = String(env?.PLEIAD_PLUS ?? '') === '1';
   const copyFile = dataDir ? path.join(dataDir, COPY_FILE) : null;
-  let memory = null;          // { config, at }
+  let memory = null;          // { config, at }。写しから入れたものは at が -Infinity（返せるが期限切れ）
   let reading = null;         // single-flight
+  const listeners = new Set();
 
   async function readCopy() {
     if (!copyFile) return null;
@@ -98,16 +100,34 @@ export function createPlusConfig({ env = process.env, dataDir, appVersion = '0.0
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const config = parseAuthConfig(await res.json().catch(() => null));
     if (!config) throw new Error('bad config');
+    const before = memory?.config;
     memory = { config, at: now() };
     await writeCopy(config);
+    if (before && JSON.stringify(before) !== JSON.stringify(config)) {
+      for (const fn of listeners) { try { fn(); } catch {} }
+    }
     return config;
   }
 
-  /** 今の設定。5 分以内の覚えがあればそれ、無ければ読み直す。読めなければ写し（記憶→ファイル）、それも無ければ null */
-  async function get({ fresh = false } = {}) {
-    if (!fresh && memory && now() - memory.at < CONFIG_TTL_MS) return memory.config;
+  function read() {
     reading ??= fetchConfig().catch(async () => memory?.config ?? await readCopy()).finally(() => { reading = null; });
     return reading;
+  }
+
+  /**
+   * 今の設定。覚え（メモリか写し）があれば期限切れでもすぐ返し、裏で 1 本だけ読み直す（api が黙っていても呼び出しは待たない）。
+   * 覚えが無いときと fresh は読み終わるまで待つ。読めなければ写し（記憶→ファイル）、それも無ければ null
+   */
+  async function get({ fresh = false } = {}) {
+    if (fresh) return read();
+    if (!memory) {
+      const copy = await readCopy();
+      if (copy) memory ??= { config: copy, at: -Infinity };
+    }
+    if (!memory) return read();
+    const { config, at } = memory;
+    if (now() - at >= CONFIG_TTL_MS) void read();
+    return config;
   }
 
   return {
@@ -115,6 +135,8 @@ export function createPlusConfig({ env = process.env, dataDir, appVersion = '0.0
     jwksUrl,
     enabled,
     get,
+    /** 読み直した値が前と違ったときに呼ぶ */
+    onChange(fn) { listeners.add(fn); },
     /** 最後に知った値（メモリ→ファイルの順。読みには行かない） */
     async known() { return memory?.config ?? await readCopy(); },
     /** 状態の表示に使う導出値 */

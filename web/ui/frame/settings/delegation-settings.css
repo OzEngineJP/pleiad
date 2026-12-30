@@ -1,0 +1,118 @@
+/* 設定 › 委譲（DelegationSettings.tsx）。候補の行と推論の深さの選択は web/ui/channels/RoutingLevels.tsx の stacked（bot のページの形は web/manage-panel.css） */
+
+/* ---- 上の部分: 自動で選ぶのに効いていない理由と、直す場所へのボタン ---- */
+.rt-eff{margin:8px 0 0;display:flex;flex-direction:column;gap:4px}
+.rt-eff p{display:flex;align-items:center;gap:8px;min-width:0;margin:0;font-size:var(--fs-s);font-weight:600;color:var(--ink-strong)}
+.rt-eff p>span{min-width:0;overflow-wrap:anywhere}
+.rt-eff .btn{flex:none;font-size:inherit;font-weight:400;color:var(--ink-blue)}
+.rt-lead{margin:6px 0 0;font-size:var(--fs-s);color:var(--ink-weak)}
+
+/* ---- 候補 ---- */
+.rt-candidates:focus{outline:none}
+.rt-candidates:focus-visible{border-radius:var(--r-s)}
+.rt-usage-at{display:flex;align-items:center;justify-content:flex-end;gap:4px;min-height:30px;margin:-8px 0 -16px;font-size:var(--fs-s);color:var(--ink-weak)}
+.rt-usage-at .btn{margin-right:-8px;padding:3px 10px;font-size:var(--fs-s)}
+.rt-usage-at .rm-skel{width:min(12em,50%)}
+
+.rt-stack .rt-tier{margin-top:18px}
+.rt-stack .rt-tier-head{gap:4px;margin-bottom:0}
+.rt-stack .rt-tier-name{min-width:0;margin:0;font-size:var(--fs-s);font-weight:600;color:var(--ink-strong);overflow-wrap:anywhere}
+.rt-tier-tools{flex:none;display:flex;align-items:center;gap:4px;margin-left:auto}
+.rt-stack .rt-lv-in{background:var(--surface-1)}
+.rt-depth{font-size:var(--fs-s)}
+.rt-more{margin-right:-7px;color:var(--ink-weak)}
+.rt-stack .rt-cand-list{gap:0}
+.rt-stack .mp-note{margin:6px 0}
+
+/* 引いて動かす間の影は body の直下に置かれるので、行の形は行のクラスだけで決める */
+.rt-cand-row.rt-flat{display:flex;gap:8px;min-height:44px;padding:0;border-radius:var(--r-s)}
+.rt-order-ghost.rt-flat{background:var(--surface-paper)}
+.rt-flat .rt-grip{flex:none;align-self:center;width:24px;min-width:24px;height:30px;min-height:30px;margin-left:-4px}
+.rt-flat .rt-grip svg{width:14px;height:14px}
+.rt-pill{flex:0 1 auto;display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:60%;min-height:30px;margin:0;padding:3px 10px;border-radius:var(--r-pill);
+  background:var(--surface-1);color:var(--ink);text-align:start;cursor:pointer;transition:background-color var(--dur-fast) var(--ease-out)}
+.rt-pill:hover,.rt-pill[aria-expanded=true],.rt-pill[aria-expanded=false]:hover{background:var(--surface-2)}
+.rt-pill .row-be{flex:none;width:16px;height:16px}
+.rt-pill .v{display:flex;min-width:0}
+.rt-pill .mn{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rt-pill .ef{flex:none;white-space:pre;color:var(--ink-weak)}
+.rt-pill svg.caret{flex:none;width:12px;height:12px;color:var(--ink-weak)}
+.rt-flat .rt-cand-usage{flex:1;min-width:0}
+.rt-flat .rt-cand-usage small{display:block;font-size:var(--fs-s);line-height:1.4;color:var(--ink-weak);overflow-wrap:anywhere}
+.rt-flat .rt-cand-usage .rt-strong{color:var(--ink-strong);font-weight:600}
+.rt-flat .rt-cand-usage .rm-skel{width:8em;height:10px;vertical-align:-1px}
+.rt-flat .rt-off-ic{width:13px;height:13px;margin:0 5px 0 0;vertical-align:-2px}
+.rt-flat .rt-relogin{display:inline;padding:0 2px;font-size:inherit;font-weight:400;color:var(--ink-blue)}
+.rt-flat .rt-relogin:hover{background:none;text-decoration:underline}
+.rt-flat .rt-move{flex:none;margin-right:-7px}
+.rt-cand-row.rt-flat.off .rt-pill{color:var(--ink-weak)}
+.rt-flat.off .rt-pill .row-be{opacity:.45}
+.rt-stack .rt-add{margin:0 0 0 -8px;padding:3px 10px}
+.rt-add-level .i,.rt-stack .rt-add .i,.rt-kind-add .i{width:14px;height:14px}
+
+/* レベルの削除（移し先を選ぶ） */
+.rt-ask{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:0 0 6px;padding:8px 8px 8px 14px;background:var(--surface-1);border-radius:var(--r-m);font-size:var(--fs-s)}
+.rt-ask .q{flex:1 1 200px;min-width:0;margin:0;color:var(--ink);font-weight:600;overflow-wrap:anywhere}
+.rt-ask .ak-selbtn{font-size:inherit}
+.rt-ask .acts{display:flex;gap:4px;margin-left:auto}
+
+/* ---- 作業の種類 ---- */
+.rt-kinds-area{margin-top:18px;container-type:inline-size}
+.rt-kinds{width:100%;border-collapse:collapse}
+.rt-kinds :is(th,td){padding:4px 0;border:0;background:transparent;text-align:start}
+.rt-kinds thead th{font-size:var(--fs-s);font-weight:500;color:var(--ink-weak)}
+.rt-kinds tbody th{font-weight:400;color:var(--ink)}
+.rt-kinds tr>:is(th,td):not(:first-child){width:112px;padding-left:8px}
+.rt-cell{width:100%}
+.rt-cell .ak-seltxt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rt-cell-no{display:none}
+.rt-kind{display:inline-flex;align-items:center;gap:4px;min-width:0;min-height:24px;padding:0 4px 0 0;border-radius:var(--r-s);background:transparent;color:inherit;text-align:start;cursor:pointer}
+.rt-kind .t{min-width:0;overflow-wrap:anywhere}
+.rt-kind .i{flex:none;width:12px;height:12px;color:var(--ink-weak);transition:transform var(--dur) var(--ease-out)}
+.rt-kind[aria-expanded=true] .i{transform:rotate(90deg)}
+.rt-kind-card{display:grid;gap:12px;margin:0 0 8px;padding:12px 14px 14px;background:var(--surface-1);border-radius:var(--r-l);font-size:var(--fs-s)}
+.rt-kind-card label{display:grid;gap:4px;min-width:0;color:var(--ink-weak)}
+.rt-kind-card :is(input,textarea){width:100%;min-width:0;min-height:30px;padding:4px 12px;border:0;border-radius:var(--r-s);background:var(--surface-paper);color:var(--ink);font:inherit;font-size:var(--fs)}
+.rt-kind-card textarea{padding-block:8px;line-height:1.7;resize:vertical;field-sizing:content}
+.rt-kind-card :is(input,textarea):focus{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
+.rt-kind-card .rt-count{justify-self:end;font-size:var(--fs-xs)}
+.rt-kind-foot{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+.rt-kind-foot .btn{font-size:inherit}
+.rt-kind-foot:not(.rt-kind-ask){margin-left:-12px}
+.rt-kind-ask .q{flex:1 1 200px;min-width:0;margin:0;color:var(--ink);font-weight:600;overflow-wrap:anywhere}
+.rt-kind-ask .acts{display:flex;gap:4px;margin-left:auto}
+.rt-kind-add{margin:4px 0 0 -12px;color:var(--ink-blue)}
+/* 表の置かれた所が狭いときは、レベルの列を番号だけにする（窓が広くても左の列があると狭くなるので、窓の幅では決めない）。
+   480px = レベルの列 360px + 名前の矢印と余白 20px + 一番長い既定の名前（3D の行を除く。指で押すときの字の大きさで約 94px）と少しの余り */
+@container (max-width:480px){
+  .rt-kinds tr>:is(th,td):not(:first-child){width:62px;padding-left:4px}
+  .rt-cell-name{display:none}
+  .rt-cell-no{display:inline}
+}
+
+/* ---- 詳細 ---- */
+.rt-number{display:inline-flex;align-items:center;gap:6px;color:var(--ink-weak)}
+.rt-number input{width:64px;min-height:30px;padding:4px 12px;border:0;border-radius:var(--r-s);background:var(--surface-1);color:var(--ink);font:inherit;text-align:right;font-variant-numeric:tabular-nums;appearance:textfield}
+.rt-number input::-webkit-inner-spin-button{display:none}
+.rt-number input:is(:hover,:focus):not(:disabled){background:var(--surface-2)}
+.rt-number input:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
+
+@media (max-width:700px){
+  .rt-eff p,.rt-lead,.rt-usage-at,.rt-usage-at .btn,.rt-ask,.rt-kind-card,.rt-flat .rt-cand-usage small{font-size:var(--fs-meta)}
+  .rt-usage-at .btn,.rt-eff .btn{min-height:40px}
+  .rt-eff .btn{margin:0 -12px 0 auto}
+  .rt-add-level{min-height:40px}
+  .rt-depth{font-size:var(--fs-ui)}
+  .rt-more,.rt-flat .rt-move{width:44px;height:44px}
+  .rt-more{margin-right:-14px}
+  .rt-cand-row.rt-flat{flex-wrap:wrap;gap:6px 8px;padding:4px 0}
+  .rt-flat .rt-cand-usage{order:3;flex:1 0 100%;padding-left:28px}
+  .rt-flat .rt-grip{height:40px}
+  .rt-flat .rt-move{margin-right:-14px}
+  .rt-pill{max-width:calc(100% - 72px);min-height:40px;margin-right:auto;font-size:var(--fs-target)}
+  .rt-flat .rt-relogin{min-height:32px}
+  .rt-stack .rt-add,.rt-kind-add{min-height:40px}
+  .rt-kind{min-height:40px;font-size:var(--fs-target)}
+  .rt-number input{min-height:40px}
+}
+@media (prefers-reduced-motion:reduce){.rt-kind .i{transition:none}}

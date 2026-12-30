@@ -258,7 +258,7 @@ try {
       const rows = await fixedRows();
       assert.ok(rows.indexOf('storage') >= 0 && (rows.indexOf('billing') < 0 || rows.indexOf('billing') < rows.indexOf('storage')),
         `固定のページの行の並び: ${rows}`);
-      assert.equal(await desk.locator('[data-plus-entry="storage"]').innerText().then(label => label.trim()), 'ストレージ');
+      assert.equal(await desk.locator('[data-plus-entry="storage"]').getAttribute('aria-label'), 'ストレージ');
       await deskOverflow('設定 › ワークスペース');
       await deskShot('storage-settings-fixed');
 

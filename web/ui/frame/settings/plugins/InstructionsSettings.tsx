@@ -6,14 +6,16 @@ import { MarkdownContent } from '../../../components/MarkdownContent';
 import { Button } from '../../../components/Button';
 import { RunningMark } from '../../../components/RunningMark';
 import { ConfirmDialog } from '../../../patterns/ConfirmDialog';
-import { SettingResetButton, scopedReset } from '../../../patterns/SettingRow';
+import { scopedReset } from '../../../patterns/SettingRow';
+import { useSettingChanges } from '../../../patterns/SettingSave';
+import { SettingSection } from '../../../patterns/SettingSection';
 import { Input, Textarea } from '../../../components/Input';
 import { ChoiceButton } from './controls';
 import { DocList, docTokenTotal, type DocGrid } from './DocList';
 import { PinnedSources } from './PinnedSources';
 import {
-  AgentChip, AgentStrip, CONFIRM_MS, LoadState, NoFolder, WholeSwitch, useBrands, useLoad, usePluginPlace, useStatus,
-  type PluginsSource,
+  AddButton, AgentChip, AgentMark, AgentStrip, CONFIRM_MS, ChangedMark, CloseButton, Fold, LoadState, NoFolder, PluginRow, RowGlyph, WholeSwitch,
+  useBrands, useLoad, usePluginPlace, useStatus, type PluginsSource,
 } from './shared';
 
 /** 目安。これを超えたら、毎ターン入るので長いと使用量が増えることを知らせる */
@@ -34,6 +36,7 @@ type Draft = { id: string | null; name: string; body: string; target: Target; ag
 // i18n-dynamic: context.ply.target.
 // i18n-dynamic: context.ply.targetOpt.
 export function InstructionsSettings({ source }: { source: PluginsSource }) {
+  const { stopped } = useSettingChanges();
   const place = usePluginPlace();
   useBrands(source);
   const status = useStatus();
@@ -41,7 +44,8 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
   const [opened, setOpened] = useState<Set<string>>(new Set());
   const [draft, setDraft] = useState<Draft | null>(null);
   const [armed, setArmed] = useState<string | null>(null);
-  const [fileRows, setFileRows] = useState(0);
+  // ファイルの指示の行の数（読み終わるまで・読めなかったときは null）とトークンの合計
+  const [fileRows, setFileRows] = useState<number | null>(null);
   const [fileTokens, setFileTokens] = useState(0);
   // 層のあいだで移している行（押した所の中で印が回る。移しているあいだは押せない）と、移したあとに入ってくる行
   const [moving, setMoving] = useState<string | null>(null);
@@ -127,15 +131,19 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
   };
 
   const heading = (name: string) => String(data?.heading ?? NAME_SLOT).replace(NAME_SLOT, name);
-  const total = data ? (readOnly ? t('context.matrix.tokensTotal', { n: fmt.number(data.total) }) : t('context.ply.scope', { tokens: fmt.number(data.total) })) : '';
+  // アカウントの範囲では、ここに並ぶ分（アカウントの層でオンの指示）だけを数える
+  const total = accountView
+    ? visibleItems.filter(accountOn).reduce((sum, item) => sum + estimateTokens(`${heading(item.name)}\n${item.body}`), 0)
+    : (data?.total ?? 0);
+  const totalNote = [
+    accountView ? t('settings.plugins.accountReach') : '',
+    data ? t('settings.plugins.tokens', { n: fmt.number(total) }) : '',
+  ].filter(Boolean).join(' · ');
 
-  return <div className="cx-block cx-ply">
-    <div className="cx-sec">
-      <h5 className="n">{t('context.scope.sec.plyInstruction')}</h5>
-      <span className="r">{total || t('context.ply.scopePlain')}</span>
-    </div>
+  return <div className="cx-ply">
+    <SettingSection title={t('context.scope.sec.plyInstruction')} help={t('settings.plugins.help.instructions')}
+      actions={totalNote && <span className="plg-note">{totalNote}</span>}>
     {readOnly && <p className="cx-sub">{t('settings.plugins.pcWide')}</p>}
-    {!readOnly && place.scope === 'account' && <p className="cx-sub">{t('settings.plugins.accountReach')}</p>}
     {!data && (error ? <LoadState error={error} loading={false} /> : <p className="cx-empty">{t('context.ply.unavailable')}</p>)}
     {data && <div className={`cx-list${readOnly ? ' ro' : ''}`} role="group" aria-label={t('context.scope.sec.plyInstruction')}>
       {visibleItems.map(item => {
@@ -148,24 +156,21 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
         const index = movable.findIndex(i => i.id === item.id);
         const reset = rowReset(item);
         return <div key={item.id} className={`cx-item${arrived === item.id ? ' sk-arrive' : ''}`}>
-          <div className={`cx-row ag${off ? ' off' : ''}`} data-id={item.id}>
-            <Button className="cx-open" aria-expanded={open} onClick={() => toggleOpen(item.id)}>
-              <span className="t">
-                <span className="nm">{item.name}{item.layer?.account && !accountView && <span className="cbadge">{t('pattern.scope.account')}</span>}</span>
-                <span className="p">{sub}</span>
-              </span>
-            </Button>
-            {reset && <SettingResetButton reset={reset} />}
+          <PluginRow className="ag" data-id={item.id} saveKey={item.id} name={item.name} off={off} open={open} onToggle={() => toggleOpen(item.id)} sub={sub}
+            marks={<>
+              {item.layer?.account && !accountView && <span className="cbadge">{t('pattern.scope.account')}</span>}
+              {reset && <ChangedMark reset={reset} />}
+            </>}>
             {!readOnly && <span className="tmove">
               <Button className="tbtn" disabled={index <= 0} aria-label={t('settings.plugins.moveUp', { name: item.name })}
-                title={t('settings.plugins.moveUpShort')} onClick={() => move(item.id, -1)}>↑</Button>
+                title={t('settings.plugins.moveUpShort')} onClick={() => move(item.id, -1)}><RowGlyph name="up" /></Button>
               <Button className="tbtn" disabled={index < 0 || index >= movable.length - 1}
                 aria-label={t('settings.plugins.moveDown', { name: item.name })} title={t('settings.plugins.moveDownShort')}
-                onClick={() => move(item.id, 1)}>↓</Button>
+                onClick={() => move(item.id, 1)}><RowGlyph name="down" /></Button>
             </span>}
             <WholeSwitch state={on ? 'true' : 'false'} next={on ? 'off' : 'on'}
               name={item.name} disabledReason={readOnly ? t('settings.plugins.pcWide') : null}
-              onToggle={() => change({ action: 'toggle', id: item.id, on: !on })} />
+              saveKey={item.id} onToggle={() => change({ action: 'toggle', id: item.id, on: !on })} />
             <AgentStrip name={item.name} split={on && data.agents.some(a => !item.agents.includes(a.id))}>
               {data.agents.map(a => {
                 if (!on) return <AgentChip key={a.id} agent={a.id} cell={null} name={item.name} />;
@@ -173,11 +178,11 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
                 if (readOnly) return <AgentChip key={a.id} agent={a.id} name={item.name}
                   cell={{ locked: true, on: has, reason: 'readOnly', tip: t('settings.plugins.pcWide') }} />;
                 return <AgentChip key={a.id} agent={a.id} name={item.name} cell={{ on: has }}
-                  onToggle={() => change({ action: 'toggleAgent', id: item.id, agent: a.id, on: !has })} />;
+                  saveKey={`${item.id}/${a.id}`} onToggle={() => change({ action: 'toggleAgent', id: item.id, agent: a.id, on: !has })} />;
               })}
             </AgentStrip>
-          </div>
-          {open && <div className="cx-peek">
+          </PluginRow>
+          {open && draft?.id !== item.id && <div className="cx-peek">
             <MarkdownContent className="body" source={item.body} translate={t} />
             <div className="acts">
               {!readOnly && <>
@@ -200,48 +205,43 @@ export function InstructionsSettings({ source }: { source: PluginsSource }) {
             }} />}
         </div>;
       })}
-      {accountView && hostOnlyItems.length > 0 && <details className="cx-fold cx-host-only" open={foldOpen} onToggle={e => setFoldOpen(e.currentTarget.open)}>
-        <summary>{t('settings.plugins.hostOnlyFold', { n: hostOnlyItems.length })}</summary>
-        <div className="cx-block">
-          {hostOnlyItems.map(item => <div key={item.id} className="cx-item">
-            <div className="cx-row" data-id={item.id}>
-              <span className="t">
-                <span className="nm">{item.name}</span>
-                <span className="p">{t(`context.ply.target.${item.target}`)}</span>
-              </span>
-              <Button className="btn btn-quiet" disabled={moving !== null} aria-busy={moving === item.id}
-                aria-label={t('settings.plugins.moveToAccountAria', { name: item.name })} onClick={() => void moveLayer(item, 'account')}>
-                {moving === item.id && <RunningMark />}{t('settings.plugins.moveToAccount')}
-              </Button>
-            </div>
-          </div>)}
-        </div>
-      </details>}
+      {accountView && hostOnlyItems.length > 0 && <Fold className="cx-host-only" open={foldOpen} onToggle={setFoldOpen}
+        title={t('settings.plugins.hostOnlyFold', { n: hostOnlyItems.length })}>
+        {hostOnlyItems.map(item => <div key={item.id} className="cx-item">
+          <PluginRow className="low" data-id={item.id} name={item.name} sub={t(`context.ply.target.${item.target}`)}>
+            <Button className="btn btn-quiet" disabled={moving !== null} aria-busy={moving === item.id}
+              aria-label={t('settings.plugins.moveToAccountAria', { name: item.name })} onClick={() => void moveLayer(item, 'account')}>
+              {moving === item.id && <RunningMark />}{t('settings.plugins.moveToAccount')}
+            </Button>
+          </PluginRow>
+        </div>)}
+      </Fold>}
       {!readOnly && !draft?.id && (draft
         ? <InstructionForm draft={draft} state={data} heading={heading} onChange={setDraft}
           onSave={async value => {
+            if (stopped) setDraft(null);
             const ok = await change({ action: 'save', ...value });
-            if (ok) setDraft(null);
+            if (ok && !stopped) setDraft(null);
             return ok;
           }} />
-        : <Button className="cx-add"
-          onClick={() => setDraft({ id: null, name: '', body: '', target: 'all', agents: data.agents.map(a => a.id) })}>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>{t('context.ply.add')}
-        </Button>)}
+        : <AddButton label={t('context.ply.add')}
+          onClick={() => setDraft({ id: null, name: '', body: '', target: 'all', agents: data.agents.map(a => a.id) })} />)}
     </div>}
     {data && data.total > HEAVY_TOKENS && <p className="cx-sub">{t('context.ply.heavy')}</p>}
-    {status.node}
+    </SettingSection>
     {leaving && <ConfirmDialog title={t('secrets.leave.title')} confirmLabel={t('secrets.leave.confirm')} danger
       confirmDisabled={moving !== null} message={t('secrets.leave.message', { name: leaving.name })}
       onClose={() => { if (!movingRef.current) setLeaving(null); }}
       onConfirm={() => { const item = leaving; void moveLayer(item, 'host').then(() => setLeaving(null)); }} />}
-    {fileRows > 0 && <div className="cx-sec">
-      <h5 className="n">{t('settings.plugins.docsTitle')}</h5>
-      {fileTokens > 0 && <span className="r">{t('context.matrix.tokensTotal', { n: fmt.number(fileTokens) })}</span>}
-    </div>}
-    <DocList source={source} kind="instruction" place={place} empty="" run={status.run}
-      onGrid={(grid: DocGrid | null) => { setFileRows(grid?.rows.length ?? 0); setFileTokens(docTokenTotal(grid)); }} />
-    {!place.isFolder && <PinnedSources source={source} />}
+    {/* ファイルの指示の決まりにはアカウントの層が無いので、アカウントの範囲には出さない（この PC とフォルダーで変える）。見つからなければ節ごと出さない */}
+    {!accountView && <SettingSection title={t('settings.plugins.docsTitle')} help={t('settings.plugins.help.files')}
+      className={fileRows === 0 ? 'plg-none' : undefined}
+      actions={fileTokens > 0 && <span className="plg-note">{t('settings.plugins.tokens', { n: fmt.number(fileTokens) })}</span>}>
+      <DocList source={source} kind="instruction" place={place} empty="" run={status.run}
+        onGrid={(grid: DocGrid | null) => { setFileRows(grid ? grid.rows.length : null); setFileTokens(docTokenTotal(grid)); }} />
+    </SettingSection>}
+    {place.scope === 'host' && <PinnedSources source={source} />}
+    {status.node}
   </div>;
 }
 
@@ -269,7 +269,7 @@ function InstructionForm({ draft, state, heading, onChange, onSave }: {
   return <form className="cx-card ply-form" aria-labelledby={titleId} onSubmit={submit}>
     <div className="cx-khead">
       <h5 id={titleId}>{draft.id ? t('context.ply.sheet.editTitle') : t('context.ply.sheet.addTitle')}</h5>
-      <Button className="tbtn" aria-label={t('settings.plugins.close')} title={t('settings.plugins.close')} onClick={() => onChange(null)}>×</Button>
+      <CloseButton onClick={() => onChange(null)} />
     </div>
     <label className="mcp-field">{t('context.ply.sheet.name')}
       <Input value={draft.name} autoComplete="off" placeholder={t('context.ply.sheet.namePlaceholder')} onChange={e => patch({ name: e.target.value })} />
@@ -282,16 +282,16 @@ function InstructionForm({ draft, state, heading, onChange, onSave }: {
     {lintWords.length > 0 && <p className="cx-sub">{t('context.ply.sheet.lint', { words: lintWords.join('・') })}</p>}
     <div className="mcp-field">
       <span id={`${titleId}-target`}>{t('context.ply.sheet.target')}</span>
-      <div className="cx-chips" role="group" aria-labelledby={`${titleId}-target`}>
-        {TARGETS.map(id => <ChoiceButton key={id} className="cx-chip" checked={draft.target === id}
+      <div className="seg plg-seg" role="group" aria-labelledby={`${titleId}-target`}>
+        {TARGETS.map(id => <ChoiceButton key={id} className={draft.target === id ? 'on' : undefined} checked={draft.target === id}
           onClick={() => patch({ target: id })}>{t(`context.ply.targetOpt.${id}`)}</ChoiceButton>)}
       </div>
     </div>
     <div className="mcp-field">
       <span id={`${titleId}-agents`}>{t('context.ply.sheet.agents')}</span>
       <div className="cx-chips" role="group" aria-labelledby={`${titleId}-agents`}>
-        {state.agents.map(a => <Button key={a.id} type="button" className="cx-chip" aria-pressed={draft.agents.includes(a.id)}
-          onClick={() => toggleAgent(a.id)}>{a.label}</Button>)}
+        {state.agents.map(a => <Button key={a.id} type="button" className={`plg-agent be-${a.id}`} aria-pressed={draft.agents.includes(a.id)}
+          onClick={() => toggleAgent(a.id)}><AgentMark agent={a.id} />{a.label}</Button>)}
       </div>
     </div>
     {error && <p className="mcp-error" role="alert">{error}</p>}

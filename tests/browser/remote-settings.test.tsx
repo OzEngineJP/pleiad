@@ -161,6 +161,9 @@ test('devices left on a relay that was removed stay in their own group and can b
   const group = (await screen.findByText('settings.remote.relays.orphanTitle')).closest('[data-orphans]') as HTMLElement;
   expect(within(group).getByText('Old phone')).toBeDefined();
   expect(within(group).getByText('Plus phone')).toBeDefined();
+  // 使えない理由は行に、ここに残る訳は見出しの「？」に出す
+  expect(within(group).getAllByText('settings.remote.relays.orphanState').length).toBe(2);
+  expect(group.querySelector('.help-tip')!.getAttribute('data-tip') ?? group.textContent).toContain('settings.remote.relays.orphanHint');
   expect(screen.queryByText('settings.remote.relays.empty')).not.toBeNull();
   fireEvent.click(within(within(group).getByText('Old phone').closest('.setting-row') as HTMLElement).getByRole('button', { name: 'settings.remote.relays.detach' }));
   const dialog = await screen.findByRole('dialog', { name: 'settings.remote.relays.removeDeviceTitle' });
@@ -175,7 +178,7 @@ test('a device opens its details: method, relay, who approved it, when it was ad
   ] };
   open(status);
   const row = (await screen.findByText('Test phone')).closest('.setting-row') as HTMLElement;
-  fireEvent.click(within(row).getByRole('button', { name: 'settings.remote.relays.detail' }));
+  fireEvent.click(within(row).getByRole('button', { name: 'Test phone' }));
   const list = row.parentElement!.querySelector('dl.hs-detail') as HTMLElement;
   expect(row.isConnected).toBe(true); // 押しても行は作り直されない（焦点が残る）
   expect(list.textContent).toContain('settings.remote.detail.method');
@@ -186,17 +189,23 @@ test('a device opens its details: method, relay, who approved it, when it was ad
   expect(list.textContent).toContain('ago 2026-02-03T00:00:00Z');
   // 開くのは 1 つだけ。もう一度押すと閉じる
   const other = screen.getByText('Other').closest('.setting-row') as HTMLElement;
-  fireEvent.click(within(other).getByRole('button', { name: 'settings.remote.relays.detail' }));
+  fireEvent.click(within(other).getByRole('button', { name: 'Other' }));
   expect(document.querySelectorAll('dl.hs-detail').length).toBe(1);
   expect(document.querySelector('dl.hs-detail')!.textContent).toContain('settings.remote.detail.thisPc');
-  fireEvent.click(within(other).getByRole('button', { name: 'settings.remote.relays.detail' }));
+  fireEvent.click(within(other).getByRole('button', { name: 'Other' }));
   expect(document.querySelectorAll('dl.hs-detail').length).toBe(0);
 });
 
 test('a revoked device shows who approved and who revoked it', async () => {
   open({ ...base, revoked: [{ key: 'k1', name: 'Gone phone', platform: 'ios', via: 'own', revokedAt: '2026-03-04T00:00:00Z', approvedBy: 'host', by: 'd1', byName: 'Test phone' }] });
-  const row = (await screen.findByText('Gone phone')).closest('.setting-row') as HTMLElement;
-  fireEvent.click(within(row).getByRole('button', { name: 'settings.remote.relays.detail' }));
+  // はじめは閉じていて、名前（件数つき）を押すと開く
+  const toggle = await screen.findByRole('button', { name: 'settings.remote.groups.revoked 1' });
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  expect(screen.queryByText('Gone phone')).toBeNull();
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  const row = screen.getByText('Gone phone').closest('.setting-row') as HTMLElement;
+  fireEvent.click(within(row).getByRole('button', { name: 'Gone phone' }));
   const text = (row.parentElement!.querySelector('dl.hs-detail') as HTMLElement).textContent!;
   expect(text).toContain('settings.remote.detail.approvedBy');
   expect(text).toContain('settings.remote.detail.thisPc');
@@ -211,7 +220,7 @@ test('the Plus row opens the Plus settings when this PC was taken, and the sign-
   open(taken, true, { plusStatus: plusOn, open: openPage });
   const link = await screen.findByRole('button', { name: 'settings.remote.relays.openPlusSettings' });
   fireEvent.click(link);
-  expect(openPage).toHaveBeenCalledWith('plus');
+  expect(openPage).toHaveBeenCalledWith('profile');
   cleanup();
   open(plusBase, true, { plusStatus: { ...plusOn, signedIn: false } });
   expect(await screen.findByRole('button', { name: 'settings.remote.plus.loginButton' })).toBeDefined();
@@ -227,7 +236,8 @@ test('a relay set by an environment variable has no remove button and says why',
   open({ ...base, relayUrlFromEnv: true, enrollSecretFromEnv: true });
   await screen.findByText('Test phone');
   const group = document.querySelector('[data-relay="own"]') as HTMLElement;
-  expect(within(group).queryByRole('button', { name: 'settings.remote.relays.detach' })).not.toBeNull(); // 端末の外す
+  const device = screen.getByText('Test phone').closest('.setting-row') as HTMLElement;
+  expect(within(device).getByRole('button', { name: 'settings.remote.relays.detach' })).toBeDefined();
   const relayRow = group.querySelector('.hs-relay') as HTMLElement;
   expect(within(relayRow).queryByRole('button', { name: 'settings.remote.relays.detach' })).toBeNull();
   expect(within(group).getByText(/settings\.remote\.relays\.removeRelayEnv/)).toBeDefined();
@@ -295,11 +305,11 @@ test('the workspace list for this PC loads on demand, saves one switch and ignor
   expect(request).not.toHaveBeenCalledWith('remotePcWorkspaces', expect.anything());
   await act(async () => { fireEvent.click(toggle); });
   const group = await screen.findByRole('group', { name: 'settings.remote.workspaces.title' });
-  await waitFor(() => expect(group.querySelectorAll('input[data-workspace], [data-workspace]').length).toBe(3));
+  await waitFor(() => expect(within(group).getAllByRole('switch').map(item => item.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false']));
   expect(within(group).getByText('settings.remote.workspaces.personal')).toBeDefined();
   expect(within(group).getByText('settings.remote.workspaces.pcNotAllowed')).toBeDefined();
-  const teamB = group.querySelector('[data-workspace="t2"]') as HTMLInputElement;
-  expect(teamB.disabled).toBe(true);
+  const teamB = within(group).getByRole('switch', { name: 'Team B' }) as HTMLButtonElement;
+  expect([teamB.dataset.workspace, teamB.disabled]).toEqual(['t2', true]);
   await act(async () => { fireEvent.click(group.querySelector('[data-workspace="t1"]')!); });
   // B1(a): 組織への共有を ON にするときは、組織の仕事専用の PC であることを確認してから送る
   expect(calls).not.toContainEqual({ pcHostId: 'hostzzzzzzzzzzzzzzzgvkomka', tenantId: 't1', enabled: true });

@@ -80,18 +80,16 @@ export default async function (t) {
   t.ok('壊れていたら前の版の印へ・どちらも無ければ null', j(readAddress(memoryStorage({ [VIEW_KEY]: '{', 'pleiad-current': 's9' }))) === j({ channelId: HOME, sessionId: 's9' })
     && readAddress(memoryStorage()) === null);
 
-  const prevLoc = globalThis.location, prevLs = globalThis.localStorage;
+  const prevLoc = globalThis.location, prevLs = globalThis.localStorage, prevHistory = globalThis.history;
   globalThis.location = { hash: '' };
   globalThis.localStorage = memoryStorage();
   try {
     const frameNoted = [];
     const frameNavigated = [];
     const shownChannels = [];
-    let hostChannels = 0;
     const ports = {
       frame: {
         noteNative: (a) => frameNoted.push(a),
-        noteHostChannel: () => { hostChannels++; },
         navigate: (r, d) => frameNavigated.push({ r, d }),
       },
       state: { current: null },
@@ -109,17 +107,31 @@ export default async function (t) {
       panels: { browserDestinationChanged() {} },
     };
     const routes = createClientNativeRoutes(ports);
+    globalThis.history = { replaceState(_state, _title, url) { globalThis.location = url; } };
+    for (const [hash, expected] of [
+      ['#pleiad/channels/channel/c_link/root', ['host', STUDIO, 'channel', 'c_link', 'root']],
+      ['#pleiad/channels/channel/c_link/root?msg=reply', ['host', STUDIO, 'channel', 'c_link', 'root']],
+      ['#pleiad/channels/host/' + HOST_B + '/channel/c_link/root', ['host', HOST_B, 'channel', 'c_link', 'root']],
+      ['#pleiad/chats/s_link', [STUDIO, 's_link']],
+    ]) {
+      globalThis.location = new URL('https://example.test/?workspace=test&host=' + STUDIO + hash);
+      const start = createClientNativeRoutes(ports);
+      t.ok('起動時の住所にリンクのホストを含める ' + hash, j(start.initialNativeRoute.path) === j(expected)
+        && location.search === '?workspace=test' && location.hash.endsWith(expected.join('/') + (hash.includes('?') ? '?msg=reply' : '')));
+    }
+    globalThis.location = { hash: '' };
     routes.noteNativeAddress({ kind: 'channel', id: 'c_local' });
     t.ok('手元のチャンネルでは lastChannelAddress と frame.noteNative を更新する',
       ports.lastChannelAddress?.id === 'c_local' && frameNoted.length === 1 && frameNoted[0].channelId === 'c_local');
     routes.nativeNavigation.open({ kind: 'channel', id: 'c_remote', hostId: STUDIO });
-    t.ok('ほかのホストのチャンネルを開くと、面が替わった事だけを枠に伝える', hostChannels === 1);
-    t.ok('ほかのホストを開いても frame.navigate・frame.noteNative を呼ばず、lastChannelAddress も変えない',
-      shownChannels.length === 1 && shownChannels[0].id === 'c_remote' && shownChannels[0].hostId === STUDIO
-      && frameNavigated.length === 0 && frameNoted.length === 1
-      && ports.lastChannelAddress?.id === 'c_local',
-      j({ shownChannels, frameNavigated, frameNoted, lastChannelAddress: ports.lastChannelAddress }));
-    // ほかのホストの会話（bot のページの記憶・通知の発言）。URL の経路はホストを持たないので、脇の一覧のほかのホストの行と同じ口（openFromSearch）へホストを添えて開く
+    t.ok('別ホストも枠と最後のチャンネルにホストを残す',
+      frameNoted.at(-1).hostId === STUDIO && ports.lastChannelAddress.hostId === STUDIO);
+    await routes.nativeNavigation.applyRoute({ area: 'channels', path: ['host', STUDIO, 'channel', 'c_remote', 'thread'] });
+    t.ok('履歴からもそのホストのスレッドを開く', shownChannels.at(-1).hostId === STUDIO && shownChannels.at(-1).threadId === 'thread');
+    const rejected = await routes.nativeNavigation.applyRoute({ area: 'channels', path: ['host', 'bad', 'channel', 'c_wrong'] });
+    t.ok('履歴のホストが壊れていても手元で開かない', rejected === false && shownChannels.at(-1).hostId === STUDIO);
+    routes.noteNativeAddress({ sessionId: 's_remote', hostId: STUDIO });
+    t.ok('会話の履歴にもホストを残す', frameNoted.at(-1).sessionId === 's_remote' && frameNoted.at(-1).hostId === STUDIO);
     const searched = [];
     const tabs = [];
     ports.openFromSearch = (id, jump, hostId) => { searched.push({ id, jump, hostId }); };
@@ -139,6 +151,7 @@ export default async function (t) {
       && frameNavigated[1].r.path.join('/') === 's_own',
       j({ frameNavigated, searched }));
   } finally {
+    if (prevHistory === undefined) delete globalThis.history; else globalThis.history = prevHistory;
     if (prevLoc === undefined) delete globalThis.location; else globalThis.location = prevLoc;
     if (prevLs === undefined) delete globalThis.localStorage; else globalThis.localStorage = prevLs;
   }

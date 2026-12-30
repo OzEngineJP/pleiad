@@ -26,6 +26,7 @@ export type ScopeHeaderBarProps = {
   scope: SettingScope;
   onScopeChange: (scope: SettingScope) => void;
   workspaceName?: string;
+  hostButton?: ReactNode;
   scopeLabels?: Partial<Record<SettingScope, string>>;
   title?: ReactNode;
   icon?: ReactNode;
@@ -83,7 +84,7 @@ export function ScopeHeaderBar({
   scope,
   onScopeChange,
   workspaceName,
-  scopeLabels,
+  hostButton, scopeLabels,
   title,
   icon,
   actions,
@@ -223,19 +224,12 @@ export function ScopeHeaderBar({
     <div className="scope-header-bar-row">
       {(icon || title) && <div className="scope-header-bar-title">{icon}{title}</div>}
       <div className="scope-header-bar-controls">
-        <div className="seg scope-header-bar-seg" role="group" aria-label={t('context.scope.listAria')}>
-          {scopes.map(item => {
-            const selected = scope === item;
-            const label = scopeLabels?.[item] ?? defaultScopeLabel(item, workspaceName);
-            return <Button key={item} className={selected ? 'btn on' : 'btn'} aria-pressed={selected}
-              onClick={() => handleScopeSelect(item)}>{label}</Button>;
-          })}
-        </div>
+        {/* フォルダーのボタンは左。出たり消えたりしても、範囲の切り替えの位置は動かない */}
         {scope === 'folder' && hasFolderPicker && (
           <div className="scope scope-header-bar-folder">
             <Button ref={folderButtonRef} className="scope-btn" aria-haspopup="listbox"
               aria-expanded={folderOpen} aria-controls={listId}
-              aria-label={t('pattern.scope.folderButtonAria', { name: folderLabel })}
+              aria-label={t('pattern.scope.folderButtonAria', { name: folderLabel })} title={currentFolder?.path}
               onClick={() => { if (folderOpen) closePopover(); else openList(); }}
               onKeyDown={event => {
                 if (!folderOpen && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
@@ -245,11 +239,19 @@ export function ScopeHeaderBar({
               }}>
               <FolderIcon />
               <span className="nm">{folderLabel}</span>
-              {currentFolder?.path && <span className="p" title={currentFolder.path}>{currentFolder.path}</span>}
               <ChevronIcon />
             </Button>
           </div>
         )}
+        <div className="seg scope-header-bar-seg" role="group" aria-label={t('context.scope.listAria')}>
+          {scopes.map(item => {
+            if (item === 'host' && hostButton) return hostButton;
+            const selected = scope === item;
+            const label = scopeLabels?.[item] ?? defaultScopeLabel(item, workspaceName);
+            return <Button key={item} className={selected ? 'btn on' : 'btn'} aria-pressed={selected}
+              onClick={() => handleScopeSelect(item)}>{label}</Button>;
+          })}
+        </div>
         {actions}
       </div>
     </div>

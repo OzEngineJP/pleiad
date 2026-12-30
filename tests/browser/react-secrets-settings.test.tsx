@@ -5,7 +5,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { ScopedSection } from '../../web/ui/frame/settings-scope';
 import { SecretsSettings, type SecretsSettingsOptions } from '../../web/ui/frame/settings/SecretsSettings';
-import { MASK } from '../../web/ui/frame/settings/secrets-view';
+import { CHOOSE } from '../../web/ui/frame/settings/SecretsDialogs';
+import { MASK, arrangeRows, type Row } from '../../web/ui/frame/settings/secrets-view';
 
 vi.mock('../../web/i18n.mjs', async importOriginal => ({ ...(await importOriginal<object>()), t: (key: string) => key }));
 
@@ -68,8 +69,8 @@ const toAccount = () => fireEvent.click(screen.getByRole('button', { name: 'patt
 const toHost = () => fireEvent.click(screen.getByRole('button', { name: 'pattern.scope.host' }));
 const names = () => [...document.querySelectorAll('.secrets-name')].map(node => node.textContent);
 const dialog = () => document.querySelector('dialog[open]') as HTMLElement;
-// 上書きをやめるボタンの名前は「アカウントの値に戻す」（行の部品の既定の言い方）
-const RESET = 'pattern.settingRow.resetToScope';
+// 上書きをやめるボタンの名前は「（名前）をアカウントの値に戻す（値）」（行の部品の既定の言い方）
+const RESET = 'pattern.settingRow.resetNamed';
 const SCOPE = /^secrets\.uses\.scope(?!Hint)/;
 
 async function ready() { await waitFor(() => expect(document.querySelector('.secrets-row')).not.toBeNull()); }
@@ -78,9 +79,9 @@ test('the band scope is the layer that is written: this PC by default, the accou
   const { request, calls } = host();
   mount(request);
   await ready();
-  // 既定はこの PC: この PC の行と、継承したアカウントの行
-  expect(names()).toEqual(['Fake provider', 'LOCAL_TOKEN', 'NODE_ENV', 'NODE_ENV', 'API_TOKEN']);
-  fireEvent.click(screen.getByRole('button', { name: 'secrets.add.open' }));
+  // 既定はこの PC: この PC の行と、アカウントから継いだ行。API キーは次の節。上書きしたアカウントの行は、上書きした行にまとめる
+  expect(names()).toEqual(['API_TOKEN', 'LOCAL_TOKEN', 'NODE_ENV', 'Fake provider']);
+  fireEvent.click(screen.getByRole('button', { name: 'secrets.add.title' }));
   fireEvent.change(within(dialog()).getByLabelText('secrets.fields.envName'), { target: { value: 'FAKE_ONE' } });
   fireEvent.change(within(dialog()).getByLabelText('secrets.fields.value'), { target: { value: FAKE_VALUE } });
   expect((within(dialog()).getByLabelText('secrets.layer.label') as HTMLSelectElement).value).toBe('host');
@@ -93,7 +94,7 @@ test('the band scope is the layer that is written: this PC by default, the accou
   toAccount();
   expect(names()).toEqual(['API_TOKEN', 'NODE_ENV']);
   expect(screen.getByText('secrets.layer.apiKeyHostOnly')).toBeDefined();
-  fireEvent.click(screen.getByRole('button', { name: 'secrets.add.open' }));
+  fireEvent.click(screen.getByRole('button', { name: 'secrets.add.title' }));
   fireEvent.change(within(dialog()).getByLabelText('secrets.fields.envName'), { target: { value: 'FAKE_TWO' } });
   fireEvent.change(within(dialog()).getByLabelText('secrets.fields.value'), { target: { value: FAKE_VALUE } });
   expect((within(dialog()).getByLabelText('secrets.layer.label') as HTMLSelectElement).value).toBe('account');
@@ -102,14 +103,46 @@ test('the band scope is the layer that is written: this PC by default, the accou
   expect(calls.filter(call => call.op === 'secrets.save')[1].args).toMatchObject({ label: 'FAKE_TWO', layer: 'account' });
 });
 
-test('inherited account rows are not editable on this PC, and API keys are not shown in the account', async () => {
+test('an inherited account row leads to the account scope to be edited, and API keys are not shown in the account', async () => {
   const { request } = host();
   mount(request);
   await ready();
-  expect((screen.getByRole('button', { name: 'secrets.actions.editAria:API_TOKEN' }) as HTMLButtonElement).disabled).toBe(true);
-  expect((screen.getByRole('button', { name: 'secrets.actions.editAria:LOCAL_TOKEN' }) as HTMLButtonElement).disabled).toBe(false);
-  toAccount();
+  // この PC の範囲では編集を開けない。押すと範囲がアカウントに替わり、そこで編集する
+  expect(screen.queryByRole('button', { name: 'secrets.actions.editAria:API_TOKEN' })).toBeNull();
+  expect(rowOf('API_TOKEN').textContent).toContain('secrets.layer.account');
+  expect(screen.getByRole('button', { name: 'secrets.actions.editAria:LOCAL_TOKEN' })).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: 'secrets.actions.editInAccountAria:API_TOKEN' }));
+  expect(screen.getByRole('button', { name: 'pattern.scope.account' }).getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByRole('button', { name: 'secrets.actions.editAria:API_TOKEN' })).toBeDefined();
   expect(names()).not.toContain('Fake provider');
+});
+
+test('each section adds its own kind, and the kind can still be changed in the dialog', async () => {
+  const { request } = host();
+  mount(request);
+  await ready();
+  const kind = () => (within(dialog()).getByLabelText('secrets.add.kind') as HTMLSelectElement);
+  for (const [button, value] of [['secrets.add.title', 'secret'], ['secrets.add.apiKeyAria', 'apiKey'], ['secrets.add.loginAria', 'login']]) {
+    fireEvent.click(screen.getByRole('button', { name: button }));
+    expect(kind().value).toBe(value);
+    expect([...kind().options].map(option => option.value)).toEqual(['secret', 'var', 'apiKey', 'login']);
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'dialog.close' }));
+    await waitFor(() => expect(document.querySelector('dialog[open]')).toBeNull());
+  }
+  // アカウントには API キーを置けないので、その節には追加も無い
+  toAccount();
+  expect(screen.queryByRole('button', { name: 'secrets.add.apiKeyAria' })).toBeNull();
+});
+
+test('an account row stays listed while it is still used outside the overriding folder', () => {
+  const env = (scope: 'all' | { folders: string[] }) => ({ name: 'NODE_ENV', scope });
+  const row = (id: string, layer: 'host' | 'account', scope: 'all' | { folders: string[] }, extra: Partial<Row>): Row =>
+    ({ id, kind: 'var', layer, label: 'NODE_ENV', note: '', by: 'human', env: env(scope), ...extra });
+  const shown = (scope: 'all' | { folders: string[] }) => arrangeRows([
+    row('h', 'host', scope, { overrides: ['a'] }), row('a', 'account', 'all', { overriddenBy: ['h'] }),
+  ], 'host', item => item.label).map(item => `${item.row.id}:${item.state}`);
+  expect(shown('all')).toEqual(['h:own']);
+  expect(shown({ folders: ['D:\\work'] })).toEqual(['h:own', 'a:overridden']);
 });
 
 test('moving an account item to this PC asks first, then sends leaveAccount', async () => {
@@ -192,7 +225,7 @@ test('secret values never reach the screen: rows show a mask, the typed value is
   // 変数の値だけは出す
   expect(document.body.textContent).toContain('fake-host');
 
-  fireEvent.click(screen.getByRole('button', { name: 'secrets.add.open' }));
+  fireEvent.click(screen.getByRole('button', { name: 'secrets.add.title' }));
   const value = within(dialog()).getByLabelText('secrets.fields.value') as HTMLInputElement;
   expect(value.type).toBe('password');
   fireEvent.change(within(dialog()).getByLabelText('secrets.fields.envName'), { target: { value: 'FAKE_THREE' } });
@@ -212,7 +245,7 @@ test('an API key is added from the same dialog; its value is masked and it stays
   const { request } = host();
   mount(request);
   await ready();
-  fireEvent.click(screen.getByRole('button', { name: 'secrets.add.open' }));
+  fireEvent.click(screen.getByRole('button', { name: 'secrets.add.title' }));
   fireEvent.change(within(dialog()).getByLabelText('secrets.add.kind'), { target: { value: 'apiKey' } });
   const key = within(dialog()).getByLabelText('apiKeys.add.key') as HTMLInputElement;
   expect(key.type).toBe('password');
@@ -225,11 +258,26 @@ test('an API key is added from the same dialog; its value is masked and it stays
   expect(document.body.innerHTML).not.toContain(FAKE_KEY);
 });
 
+test('a scope error echoing a credential never reaches the dialog', async () => {
+  const value = crypto.randomUUID();
+  const { request } = host(call => call.op === 'secrets.save'
+    ? Object.assign(new Error(value), { code: 'INVALID_SCOPE' }) : {});
+  mount(request);
+  await ready();
+  fireEvent.click(screen.getByRole('button', { name: 'secrets.add.title' }));
+  type('secrets.fields.envName', 'EXAMPLE_TOKEN');
+  type('secrets.fields.value', value);
+  fireEvent.click(within(dialog()).getByRole('button', { name: 'secrets.add.submit' }));
+  const alert = await within(dialog()).findByRole('alert');
+  expect(alert.textContent?.includes(value)).toBe(false);
+  expect(document.body.textContent?.includes(value)).toBe(false);
+});
+
 test('a rejected scope is shown in the dialog and the dialog stays open', async () => {
   const { request } = host(call => (call.op === 'secrets.save' ? Object.assign(new Error('bad scope text'), { code: 'INVALID_SCOPE' }) : {}));
   mount(request);
   await ready();
-  fireEvent.click(screen.getByRole('button', { name: 'secrets.add.open' }));
+  fireEvent.click(screen.getByRole('button', { name: 'secrets.add.title' }));
   fireEvent.change(within(dialog()).getByLabelText('secrets.fields.envName'), { target: { value: 'FAKE_FOUR' } });
   fireEvent.change(within(dialog()).getByLabelText('secrets.fields.value'), { target: { value: FAKE_VALUE } });
   fireEvent.click(within(dialog()).getByRole('button', { name: 'secrets.add.submit' }));
@@ -244,7 +292,7 @@ test('a drive root is shown whole as the delivery place, and an empty folder lis
   mount(request, { recentFolders: () => [] });
   await ready();
   const row = [...document.querySelectorAll('.secrets-row')].find(item => item.querySelector('.secrets-name')?.textContent === 'LOCAL_TOKEN')!;
-  expect(row.textContent).toContain('secrets.row.scope:D:\\');
+  expect(row.querySelector('.setting-row-desc')!.textContent).toBe('secrets.row.secret · D:\\');
   fireEvent.click(screen.getByRole('button', { name: 'secrets.actions.editAria:LOCAL_TOKEN' }));
   const place = within(dialog()).getByLabelText(SCOPE) as HTMLSelectElement;
   expect(place.value).toBe('D:\\');
@@ -297,7 +345,7 @@ test('"don\'t pass" can be chosen, is the only choice while the name is empty, a
   const { request, calls } = host();
   mount(request);
   await ready();
-  fireEvent.click(screen.getByRole('button', { name: 'secrets.add.open' }));
+  fireEvent.click(screen.getByRole('button', { name: 'secrets.add.title' }));
   const place = () => within(dialog()).getByLabelText(SCOPE) as HTMLSelectElement;
   expect(place().disabled).toBe(true);
   expect([...place().options].map(option => option.value)).toEqual(['\u0000none']);
@@ -354,12 +402,25 @@ test('the list shows the display name and the variable name when they differ', a
   expect(rowOf('example.test').textContent).toContain('secrets.row.envName:LOGIN_PASS');
 });
 
+test('the last use shows the year when it is not this year, and the site when it differs from the only registered one', async () => {
+  const one = { ...login, sites: ['example.test'] };
+  const { request } = host(undefined, [...rowsOf(),
+    { ...one, id: 'h-old', label: 'old.test', lastUse: { at: '2001-06-15T03:04:05Z', site: 'www.example.test' } },
+    { ...one, id: 'h-now', label: 'now.test', lastUse: { at: new Date().toISOString(), site: 'example.test' } },
+  ]);
+  mount(request);
+  await ready();
+  expect(rowOf('old.test').textContent).toMatch(/secrets\.uses\.lastUseAt:[^|]*2001[^|]*\|www\.example\.test/);
+  expect(rowOf('now.test').textContent).toContain('secrets.uses.lastUse:');
+  expect(rowOf('now.test').textContent).not.toContain(String(new Date().getFullYear()));
+});
+
 test('a login item shows the last use and keeps extra sites when only the note changes', async () => {
   const { request, calls } = host(undefined, [...rowsOf(), login]);
   mount(request);
   await ready();
   const row = rowOf('example.test').textContent!;
-  expect(row).toContain('secrets.uses.lastUse:');
+  expect(row).toContain('secrets.uses.lastUseAt:');
   expect(row).toContain('|a.example.test');
   edit('example.test');
   type('secrets.fields.note', 'fake note');
@@ -416,6 +477,116 @@ test('the delivery of an existing login can be changed and removed', async () =>
   save();
   await waitFor(() => expect(sentSaves(calls)).toHaveLength(2));
   expect(sentSaves(calls)[1].args).toEqual({ id: 'h-login', env: null });
+});
+
+test('choosing a folder with an empty path cannot be added until a path is entered', async () => {
+  const { request, calls } = host();
+  mount(request);
+  await ready();
+  fireEvent.click(screen.getByRole('button', { name: 'secrets.add.title' }));
+  type('secrets.fields.envName', 'FAKE_CHOSEN');
+  type('secrets.fields.value', FAKE_VALUE);
+  const place = () => within(dialog()).getByLabelText(SCOPE) as HTMLSelectElement;
+  const submit = () => within(dialog()).getByRole('button', { name: 'secrets.add.submit' }) as HTMLButtonElement;
+  fireEvent.change(place(), { target: { value: CHOOSE } });
+  expect(place().value).toBe(CHOOSE);
+  expect((within(dialog()).getByLabelText('secrets.scope.pathAria') as HTMLInputElement).value).toBe('');
+  expect(submit().disabled).toBe(true);
+  fireEvent.click(submit());
+  expect(sentSaves(calls)).toEqual([]);
+  type('secrets.scope.pathAria', 'D:\\fake');
+  expect(submit().disabled).toBe(false);
+  fireEvent.click(submit());
+  await waitFor(() => expect(sentSaves(calls)).toHaveLength(1));
+  expect(sentSaves(calls)[0].args).toMatchObject({ env: { name: 'FAKE_CHOSEN', scope: { folders: ['D:\\fake'] } } });
+});
+
+test('clearing the typed path keeps the chosen folder empty and cannot be saved until all folders is chosen', async () => {
+  const { request, calls } = host();
+  mount(request);
+  await ready();
+  edit('LOCAL_TOKEN');
+  const place = () => within(dialog()).getByLabelText(SCOPE) as HTMLSelectElement;
+  const saveButton = () => within(dialog()).getByRole('button', { name: 'secrets.edit.save' }) as HTMLButtonElement;
+  fireEvent.change(place(), { target: { value: CHOOSE } });
+  expect(place().value).toBe(CHOOSE);
+  expect(saveButton().disabled).toBe(true);
+  type('secrets.scope.pathAria', 'D:\\fake');
+  expect(saveButton().disabled).toBe(false);
+  type('secrets.scope.pathAria', '');
+  expect(place().value).toBe(CHOOSE);
+  expect(saveButton().disabled).toBe(true);
+  expect(sentSaves(calls)).toEqual([]);
+  fireEvent.change(place(), { target: { value: 'all' } });
+  expect(place().value).toBe('all');
+  expect(saveButton().disabled).toBe(false);
+  save();
+  await waitFor(() => expect(sentSaves(calls)).toHaveLength(1));
+  expect(sentSaves(calls)[0].args).toMatchObject({ env: { name: 'LOCAL_TOKEN', scope: 'all' } });
+});
+
+test('the import dialog cannot import while a chosen folder has an empty path', async () => {
+  const { request, calls } = host(call => (call.op === 'secrets.import' ? { created: ['x'], updated: [], skipped: [] } : {}));
+  mount(request);
+  await ready();
+  fireEvent.click(screen.getByRole('button', { name: 'secrets.import.open' }));
+  fireEvent.change(within(dialog()).getByLabelText('secrets.import.text'), { target: { value: `FAKE_SEVEN=${FAKE_VALUE}` } });
+  const place = () => within(dialog()).getByLabelText(SCOPE) as HTMLSelectElement;
+  const submit = () => within(dialog()).getByRole('button', { name: 'secrets.import.submit:1' }) as HTMLButtonElement;
+  fireEvent.change(place(), { target: { value: CHOOSE } });
+  expect(place().value).toBe(CHOOSE);
+  expect(submit().disabled).toBe(true);
+  type('secrets.scope.pathAria', 'D:\\fake');
+  expect(submit().disabled).toBe(false);
+  type('secrets.scope.pathAria', '');
+  expect(place().value).toBe(CHOOSE);
+  expect(submit().disabled).toBe(true);
+  expect(calls.find(call => call.op === 'secrets.import')).toBeUndefined();
+  fireEvent.change(place(), { target: { value: 'all' } });
+  expect(submit().disabled).toBe(false);
+  fireEvent.click(submit());
+  await waitFor(() => expect(calls.find(call => call.op === 'secrets.import')).toBeDefined());
+  expect(calls.find(call => call.op === 'secrets.import')!.args).toMatchObject({ scope: 'all' });
+});
+
+test('typing a folder path with spaces keeps the spaces in the field and in the saved scope', async () => {
+  const { request, calls } = host();
+  mount(request);
+  await ready();
+  fireEvent.click(screen.getByRole('button', { name: 'secrets.add.title' }));
+  type('secrets.fields.envName', 'FAKE_SPACED');
+  type('secrets.fields.value', FAKE_VALUE);
+  const place = () => within(dialog()).getByLabelText(SCOPE) as HTMLSelectElement;
+  const pathField = () => within(dialog()).getByLabelText('secrets.scope.pathAria') as HTMLInputElement;
+  fireEvent.change(place(), { target: { value: CHOOSE } });
+  const typed = 'C:/My Folder';
+  for (const char of typed) fireEvent.change(pathField(), { target: { value: pathField().value + char } });
+  expect(pathField().value).toBe(typed);
+  expect(place().value).toBe(typed);
+  fireEvent.click(within(dialog()).getByRole('button', { name: 'secrets.add.submit' }));
+  await waitFor(() => expect(sentSaves(calls)).toHaveLength(1));
+  expect(sentSaves(calls)[0].args).toMatchObject({ env: { name: 'FAKE_SPACED', scope: { folders: ['C:/My Folder'] } } });
+});
+
+test('choosing the folder option again after another choice starts with an empty field', async () => {
+  const { request } = host();
+  mount(request);
+  await ready();
+  edit('LOCAL_TOKEN');
+  const place = () => within(dialog()).getByLabelText(SCOPE) as HTMLSelectElement;
+  const pathField = () => within(dialog()).getByLabelText('secrets.scope.pathAria') as HTMLInputElement;
+  fireEvent.change(place(), { target: { value: CHOOSE } });
+  fireEvent.change(pathField(), { target: { value: 'D:\\fake' } });
+  expect(pathField().value).toBe('D:\\fake');
+  fireEvent.change(place(), { target: { value: 'all' } });
+  expect(within(dialog()).queryByLabelText('secrets.scope.pathAria')).toBeNull();
+  fireEvent.change(place(), { target: { value: CHOOSE } });
+  expect(pathField().value).toBe('');
+  fireEvent.change(pathField(), { target: { value: 'D:\\fake\\another' } });
+  fireEvent.change(place(), { target: { value: 'D:\\' } });
+  expect(within(dialog()).queryByLabelText('secrets.scope.pathAria')).toBeNull();
+  fireEvent.change(place(), { target: { value: CHOOSE } });
+  expect(pathField().value).toBe('');
 });
 
 test('a list reload while the dialog is open does not bring back old values for fields that were not changed', async () => {

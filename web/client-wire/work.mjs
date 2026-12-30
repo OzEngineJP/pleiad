@@ -44,6 +44,10 @@ export function wireWork() {
   app.chromeWindowRows = [];
   app.conversationBrowserWindows = createConversationBrowserWindows({
     state: app.state, runtime: app.runtime,
+    waitingCards: id => {
+      const host = app.hostRouter?.knownHostOfSession(id);
+      return host ? app.approvals.cardsOf(host).values() : [];
+    },
     visibleSession: () => visiblePanelSession(app.state, app.channelsUi),
     get chromeWindowRows() { return app.chromeWindowRows; }, set chromeWindowRows(value) { app.chromeWindowRows = value; },
     get panels() { return app.panels; }, $: app.$,
@@ -153,6 +157,7 @@ export function wireWork() {
   ({
     historyPresent: app.historyPresent, readonlyThread: app.readonlyThread,
   } = createReadonlyHistory({
+    get conversationRows() { return app.conversationRows; },
     activeBackendId: app.activeBackendId, backFromWorktree: app.backFromWorktree, capsOf: app.capsOf, get clockIcon() { return app.clockIcon; }, historyBodies: app.historyBodies,
     historyRow: app.historyRow, itemAccount: app.itemAccount, labelOf: app.labelOf, openOnHost: app.openOnHost, startWorktree: app.startWorktree, state: app.state, userMsg: app.userMsg, worktreeLineMode: app.worktreeLineMode, wrap: app.wrap,
   }));
@@ -163,6 +168,7 @@ export function wireWork() {
     isDelegateTool: app.isDelegateTool, clockIcon: app.clockIcon, goButton: app.goButton, watchValueWidth: app.watchValueWidth, linkDelegateCard: app.linkDelegateCard, routingNames: app.routingNames, routingLogo: app.routingLogo,
     paintDelegateCards: app.paintDelegateCards, paintDelegateStates: app.paintDelegateStates, cardNote: app.cardNote,
   } = createDelegateCards({
+    conversationHostId: () => app.hostRouter?.currentHostId,
     $: app.$, activeBackendId: app.activeBackendId, backgroundItems: app.backgroundItems, cachedVocabFor: app.cachedVocabFor, capsOf: app.capsOf, cardCtx: app.cardCtx, clockOf: app.clockOf,
     clockText: app.clockText, closeChildChromeWindow: app.closeChildChromeWindow, closingChildWindows: app.closingChildWindows, conversationSupport: app.conversationSupport, delegateRoots: app.delegateRoots, elapsedText: app.elapsedText,
     hostMark: app.hostMark, labelOf: app.labelOf, loadVocab: app.loadVocab, markOf: app.markOf, modelText: app.modelText, get onboarding() { return app.onboarding; },

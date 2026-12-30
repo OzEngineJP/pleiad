@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { makeEnv } from '../lib/window-env.mjs';
 import { loadReactView } from '../lib/load-react-view.mjs';
-import { createRoot } from 'react-dom/client';
+import { createRoot } from '../lib/react-views.mjs';
 import { setupHeaderUsage, usagePopBounds } from '../../web/header-usage.mjs';
 import { createUsageSource } from '../../web/usage.mjs';
 import { fmt, t as tr } from '../../web/i18n.mjs';
@@ -53,9 +53,9 @@ export default async function(t) {
   const backends = [{ id: 'current', label: 'Current' }, { id: 'other', label: 'Other' }];
   const quota = used => ({ windows: [{ label: '5h', usedPercent: used,
     resetsAt: new Date(Date.now() + 3600_000).toISOString() }], checkedAt: Date.now() });
-  const logins = [];
+  const logins = [], destinations = [];
   const ui = setupHeaderUsage({ $: id => id === 'usageChip' ? chip : pop, source, mount: (...hosts) => mountHeaderUsage(createRoot, ...hosts),
-    getBackends: () => backends, onUsageLogin: id => logins.push(id), openSettings() {} });
+    getBackends: () => backends, onUsageLogin: id => logins.push(id), openSettings: id => destinations.push(id) });
   const open = () => chip.click();
   const sections = () => pop.querySelectorAll('.usage-agent');
   const unknownChip = () => {
@@ -331,6 +331,19 @@ export default async function(t) {
     assert.equal(ui.hidden(), true);
     t.ok('クレジットは前の会話の遅い応答で上書きせず、残高と会話の目安だけを出す', true);
 
+    const hostId = 'b'.repeat(26);
+    const usageSource = createUsageSource(async () => ({ label: 'Remote', quota: quota(38) }));
+    await usageSource.load('current');
+    ui.show({ backend: 'current', scope: { hostId, usageSource, getBackends: () => backends, accountName: () => '', activate() {} } });
+    await tick();
+    open();
+    await tick();
+    pop.querySelector('[data-usage-focus="settings"]').click();
+    assert.deepEqual(destinations, [hostId]);
+    ui.show({ hidden: true });
+    usageSource.dispose();
+    t.ok('使用量から会話と同じホストの設定を開く', true);
+
     const view = { left: 0, top: 0, right: 1280, bottom: 900 };
     assert.deepEqual(usagePopBounds({ left: 648, top: 780 }, { left: 292, right: 806, top: 0 }, view),
       { left: 458, width: 340, bottom: 774, maxHeight: 560 });
@@ -342,7 +355,6 @@ export default async function(t) {
     t.ok('会話列・上端の帯・表示ビューポートの内側に幅と高さを収める', true);
   } finally {
     ui.dispose();
-    await tick();
-    env.restore();
+    await env.restore();
   }
 }

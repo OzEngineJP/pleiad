@@ -1,8 +1,6 @@
-// 設定 › API キー（承認済み 2026-10-07）の部品。
-// 設定 › API キーのページと、使う側の 3 画面（接続先のフォーム・コンピューター操作・委譲先の自動選択）が同じものを使う:
-//   - キーの状態の 1 行（登録済み · 確認 ✓ / ⚠ 確認に失敗）
-//   - 「使うキー」の選択（既存の .pop のリストボックス。↑↓ Enter Esc。標準の select ではない）
-//   - その場の登録欄（登録先は API キー）
+// 登録したキーを見せる・選ぶ画面で共通の部品（秘密情報と変数・接続先のフォーム・使う AI の行 web/ui/patterns/AiChoiceRow.tsx）:
+//   - キーの名前と、確認の結果の文（登録済み · 確認 ✓ / 確認に失敗）
+//   - 接続先のフォームの「使うキー」の選択（既存の .pop のリストボックス。↑↓ Enter Esc。標準の select ではない）
 // キーの値は画面に持たない（入力欄を出すだけで、送ったら捨てる）。
 import { el } from './dom.mjs';
 import { t, fmt } from './i18n.mjs';
@@ -30,7 +28,7 @@ export function statusParts(key) {
 }
 export const statusText = key => { const s = statusParts(key); return s.text; };
 
-/** 「登録済み」を言い終えた後ろに続ける確認の結果（「確認 ✓ 10/7」「⚠ 確認に失敗: …」）。まだ確かめていなければ null */
+/** 「登録済み」を言い終えた後ろに続ける確認の結果（「確認 ✓ 10/7」「確認に失敗: …」）。まだ確かめていなければ null */
 export function checkParts(key) {
   const c = key.lastCheck;
   if (!c) return null;
@@ -38,28 +36,7 @@ export function checkParts(key) {
   return { text: c.ok ? t('apiKeys.status.checkedBare', { when: when(c.at) }) : s.text, failed: s.failed };
 }
 
-/** 状態の 1 行を、要素（small）へ。失敗のときは「登録済み · 」の後ろだけ強くする */
-export function statusLine(key, cls = '') {
-  const s = statusParts(key);
-  const small = el('small', cls);
-  if (s.failed) small.append(`${t('apiKeys.status.registeredPrefix')} `, el('span', 'mp-warn', s.text));
-  else small.textContent = s.text;
-  return small;
-}
-
-/**
- * 秘密を入れる場所で共通の 1 行（storage は apiKeys.list の storage）。
- * openPage を渡すと「直し方」（秘密情報と変数の警告へ）を足す。ダイアログの中では渡さない
- */
-export function notEncryptedNote(storage, openPage = null) {
-  if (!storage || storage.encrypted !== false) return null;
-  const p = el('p', 'mp-warn ak-warn', `⚠ ${t('apiKeys.notEncrypted')}`);
-  if (openPage) p.append(pageLink(t('apiKeys.howToFix'), openPage));
-  return p;
-}
-
-export const CHEV = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
-const chev = () => { const s = el('span', 'ak-chev'); s.setAttribute('aria-hidden', 'true'); s.innerHTML = CHEV; return s; };
+const chev = () => { const s = el('span', 'ak-chev'); s.setAttribute('aria-hidden', 'true'); return s; };
 
 /** 回る弧（既存の .run。確かめている間） */
 export function spinner(label) {
@@ -79,11 +56,10 @@ export function spinner(label) {
  * @param {string} [o.provider]  未登録のとき「＋ <プロバイダー> のキーを登録…」を出すプロバイダー
  * @param {() => void} [o.register]  その場の登録欄を開く
  * @param {'left'|'right'} [o.align]
- * @param {string} [o.noneLabel]  選んでいないときのボタンの字（既定は apiKeys.select.none）
  */
-export function keySelect({ keys, current, label, focusKey, choose, provider, register, align = 'right', noneLabel, noNone = false }) {
+export function keySelect({ keys, current, label, focusKey, choose, provider, register, align = 'right' }) {
   const cur = keys.find(k => k.id === current);
-  const text = cur ? keyName(cur) : (noneLabel ?? t('apiKeys.select.none'));
+  const text = cur ? keyName(cur) : t('apiKeys.select.none');
   const wrap = el('span', 'ak-selwrap');
   const btn = el('button', 'ak-selbtn'); btn.type = 'button';
   btn.setAttribute('aria-haspopup', 'listbox'); btn.setAttribute('aria-expanded', 'false');
@@ -115,11 +91,8 @@ export function keySelect({ keys, current, label, focusKey, choose, provider, re
       const c = k.lastCheck;
       pop.append(item(keyName(k), c && c.ok === false ? t('apiKeys.select.failedHint') : c?.ok ? t('apiKeys.select.checkedHint', { when: when(c.at) }) : '', k.id === current, () => pick(k.id)));
     }
-    // noNone: 「使わない」を別の行（ラジオ）で選ぶ画面では、プルダウンに出さない
-    if (!noNone) {
-      if (keys.length) pop.append(el('div', 'sep'));
-      pop.append(item(t('apiKeys.select.none'), '', !cur, () => pick(null)));
-    }
+    if (keys.length) pop.append(el('div', 'sep'));
+    pop.append(item(t('apiKeys.select.none'), '', !cur, () => pick(null)));
     if (!keys.length && register) {
       pop.append(el('div', 'sep'));
       pop.append(item(t('apiKeys.select.register', { provider: providerName(provider) || provider }), '', false, () => { close(false); btn.focus(); register(); }));
@@ -141,45 +114,8 @@ export function keySelect({ keys, current, label, focusKey, choose, provider, re
   return { element: wrap, button: btn, open: () => { if (!pop) open(); } };
 }
 
-/** 値を打つ欄（伏せ字＋表示/隠す）。値は呼び出し側が submit で受け取ったら捨てる */
-export function keyInput({ ariaLabel, placeholder = '', focusKey = '' }) {
-  const input = el('input'); input.type = 'password'; input.autocomplete = 'new-password'; input.spellcheck = false; input.placeholder = placeholder;
-  input.setAttribute('aria-label', ariaLabel);
-  if (focusKey) input.dataset.fk = focusKey;
-  const show = el('button', 'btn', t('apiKeys.show')); show.type = 'button';
-  show.onclick = () => { input.type = input.type === 'password' ? 'text' : 'password'; show.textContent = input.type === 'password' ? t('apiKeys.show') : t('apiKeys.hide'); };
-  const row = el('div', 'mp-keyrow'); row.append(input, show);
-  return { row, input };
-}
-
-/**
- * その場の登録欄（コンピューター操作・委譲の「＋ キーを登録…」）。登録先は API キー。
- * @param {object} o  { provider, label（読み上げ）, storage, onSubmit(value), onCancel, focusKey, openPage（「直し方」の行き先） }
- */
-export function registerForm({ provider, label, storage, onSubmit, onCancel, focusKey, openPage = null }) {
-  const form = el('form', 'rt-key-form'); form.setAttribute('aria-label', label);
-  const { row, input } = keyInput({ ariaLabel: label, placeholder: 'sk-or-…', focusKey });
-  const submit = el('button', 'btn btn-primary', t('apiKeys.register.useNow')); submit.type = 'submit';
-  const cancel = el('button', 'btn', t('apiKeys.cancel')); cancel.type = 'button'; cancel.onclick = () => onCancel();
-  const actions = el('div', 'mp-card-actions'); actions.append(cancel, submit);
-  form.append(row, el('small', 'ak-cost', t('apiKeys.register.hint')));
-  const warn = notEncryptedNote(storage, openPage); if (warn) form.append(warn);
-  form.append(actions);
-  form.onsubmit = e => { e.preventDefault(); const v = input.value.trim(); input.value = ''; if (v) onSubmit(v); };
-  form.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); onCancel(); } };
-  return form;
-}
-
 /** 描き直しの前後でフォーカスを戻す（data-fk の印）。root の中にフォーカスがあったときだけ */
 export function keepFocus(root, wanted = null) {
   const fk = wanted ?? (root.contains(document.activeElement) ? document.activeElement.dataset?.fk : null);
   return () => { if (!fk) return; const target = root.querySelector(`[data-fk="${CSS.escape(fk)}"]`); target?.focus({ preventScroll: true }); };
-}
-
-/** 使っているキーの管理へのリンク（設定 › API キーへ移る） */
-export function manageLink(openPage) { return pageLink(t('apiKeys.manage'), openPage); }
-/** 文字だけのボタン（秘密情報と変数のページへ移る） */
-function pageLink(label, openPage) {
-  const b = el('button', 'ak-link', label); b.type = 'button'; b.onclick = () => openPage('apiKeys');
-  return b;
 }

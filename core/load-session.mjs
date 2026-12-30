@@ -5,6 +5,7 @@ import { mergeCompactionHistory, attachCompactSummaries, withoutSummaries } from
 import { liveSnapshot } from './live-snapshot.mjs';
 import { sniffImage, imageSize } from './image-import.mjs';
 import { serveHistory, subagentToolSet } from '../web/history-sync.mjs';
+import { beforeCutValue } from '../web/before-cut.mjs';
 import { digestOf } from '../web/outline.mjs';
 
 function placeBotStartFailures(messages, failures) {
@@ -116,11 +117,15 @@ export async function loadSession(msg, reply, {
     // ツール結果や提示まで載せると、家族を開くたびに数十MBが流れて画面が止まる。
     // `outline: { digest: true }` で頼まれたら、本文も運ばず、本文とツール名の指紋と人の発言の抜粋だけを返す（web/outline.mjs）。
     // `outline: true`（古い画面）は今までの形。本文・ツール名を返す
-    if (msg.args?.outline) timing.note({ served: data.messages.length, total: data.messages.length });
-    if (msg.args?.outline) return loadReply(true, { messages: msg.args.outline?.digest === true ? data.messages.map(digestOf) : data.messages.map(m => ({
-      uuid: m.uuid, role: m.role, text: m.text,
-      ...(m.toolCalls ? { toolCalls: m.toolCalls.map(call => ({ name: call.name })) } : {}),
-    })) });
+    if (msg.args?.outline) {
+      timing.note({ served: data.messages.length, total: data.messages.length });
+      const messages = data.messages.map(m => {
+        const row = { uuid: m.uuid, role: m.role, text: m.text,
+          ...(m.toolCalls ? { toolCalls: m.toolCalls.map(call => ({ name: call.name })) } : {}) };
+        return msg.args.outline.digest === true ? digestOf(beforeCutValue(row)) : row;
+      });
+      return loadReply(true, { messages });
+    }
     data.messages = placeBotStartFailures(data.messages, sidecar.botStartFailures);
     const draft = (await store.get(sessionId)).draft ?? null;
     const nativeCompactions = backend.getCompactions ? await timing.run('compactions', () => backend.getCompactions(sessionId).catch(() => [])) : [];

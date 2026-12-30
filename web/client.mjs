@@ -84,16 +84,17 @@ function startClient({ changed, session, socket }) {
 function onEvent(ev, replay = false, sourceHost = app.ownHostId?.() || null) {
   if (ev.type === 'todosChanged') app.openWaits?.onTodoChanged(ev, sourceHost);
   if (handleOtherHostSessionEvent(ev, sourceHost)) return;
+  const noticeHost = app.desktopNotices ? sourceHost : undefined;
+  if (app.notificationEvents.completion(ev, replay, noticeHost)) return;
+  if (app.notificationEvents.permission(ev, replay, noticeHost)) return;
   if (ev.type === 'brainChanged') app.sessionTodo.onEvent(ev);
-  if (app.conversationPanels.browserEvent(ev)) return;
+  if (app.conversationPanels.browserEvent(ev, sourceHost)) return;
   if (app.sessionSidebar.onChannelEvent(ev, replay, sourceHost)) return;
-  if (app.notificationEvents.inboxChanged(ev, replay)) return;
+  if (app.notificationEvents.inboxChanged(ev, replay, noticeHost)) return;
   if (ev.type === 'todosChanged' || ev.type === 'todoListChanged') { app.sessionTodo.onEvent(ev, sourceHost); return; }
   if (ev.type?.startsWith('shell.')) return app.chatShell.receiveShell(ev);
-  if (app.notificationEvents.completion(ev, replay)) return;
   if (ev.type === 'outbox') return app.chatDelivery.receiveOutbox(ev);
   app.sessionRouting.turnEnd(ev, replay, sourceHost);
-  if (app.notificationEvents.permission(ev, replay)) return;
   // 子の会話のモーダルが見ている会話の出来事なら、詳細を読み直す（間引いて）
   if (!replay) app.followDetail(ev);
   if (!replay && app.sessionLoads.capture(ev, app.state.current)) return;
@@ -106,7 +107,7 @@ function onEvent(ev, replay = false, sourceHost = app.ownHostId?.() || null) {
   // 別の窓・別の端末（この窓も含む）で完了を確認した。一覧の青い丸だけが変わる
   if (app.displayed.onEvent(ev)) return;
   if (app.clientSettings.accountSettingsEvent(ev)) return;
-  if (app.conversationPanels.worktreeEvent(ev)) return;
+  if (app.conversationPanels.worktreeEvent(ev, sourceHost)) return;
   if (app.clientSettings.usageEvent(ev)) return;
   if (app.cards.receiveTaskSettings(ev)) return;
   if (app.receiveHistoryLineage(ev, replay)) return;
@@ -279,7 +280,7 @@ function onHostMessage(m) {
       return onEvent(savedEvent(m.event), false, own);
     }
     // PC の内蔵ブラウザーの画面（見ている接続にだけ届く）
-    if (m.kind === "screencast") return m.source === 'chrome' ? app.panels.onEvent(m) : undefined;
+    if (m.kind === "screencast") return m.source === 'chrome' ? app.panels.onEvent(m, app.ownHostId?.()) : undefined;
 
     if (m.kind === "error") app.sys(`error: ${escText(m.error)}`);
 }

@@ -234,7 +234,8 @@ export function createHostSessionSearch({
     /** scope.workspaceId を渡すと、そのワークスペースの会話だけを探す（個人は null。省けば全部） */
     async search(input, scope = {}) {
       normalizeInput(input);
-      const result = await read('search', scope.workspaceId === undefined ? [input] : [input, { workspaceId: scope.workspaceId }], emptySearch);
+      const options = { ...(scope.workspaceId === undefined ? {} : { workspaceId: scope.workspaceId }), ...(scope.maskValues === undefined ? {} : { maskValues: scope.maskValues }) };
+      const result = await read('search', Object.keys(options).length ? [input, options] : [input], emptySearch);
       const sessions = result.sessions.filter(row => !deleted.has(row.sessionId) && canSee(row.sessionId));
       return sessions.length === result.sessions.length ? result : { sessions, total: sessions.length, partial: true };
     },

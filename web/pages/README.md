@@ -83,6 +83,7 @@ iframe は同じ origin の親から対応する message を送る。
 | イベント | CustomEvent の detail | iframe の message |
 | --- | --- | --- |
 | `pleiad:env` | `{theme?,lang?}` | `{type:'pleiad:env',env}`（iframe だけ `env.comments`・`env.commentScope` も。コメントの道具を出すかと、コメントの束の scope。親の無いプレビューの窓の view は、印 `pleiadPreviewView` があるとき `pleiad.preview` の BroadcastChannel で開いた画面の今の会話を聞き、同じ決まり（`web/preview-comment-scope.mjs`）で決める） |
+| `pleiad:preview-window` | `{max:boolean\|null}` | `{type:'pleiad:preview-window',window}`（プレビューの OS の窓の中であることと最大化状態。別ホストの view は `pleiadPreviewView` と `pleiadPreviewWindow` の口で main と同じ状態をやり取りし、道具の行や窓の操作を iframe と揃える） |
 | `pleiad:page-command` | `{type:'view',view:'source'|'preview'}` | `{type:'pleiad:page-command',command}` |
 | `pleiad:page-command` | `{type:'changed'}` | 同上 |
 | `pleiad:page-command` | `{type:'reread'}` | 同上（Pleiad のページだけ。触ったかどうかは親が決め、そのまま読み直す） |

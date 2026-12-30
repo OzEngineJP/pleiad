@@ -3,7 +3,7 @@ import { createContext } from 'react';
 export type DatabasePageOptions = {
   heading?: {
     title: string; parentId: string | null; parent: string;
-    autoFocus: boolean; onBlur: () => void; rename: (title: string) => Promise<unknown>;
+    autoFocus: boolean; onBlur: () => void; onDraft?: (text: string | null) => void; rename: (title: string) => Promise<unknown>;
   };
   initialRowId?: string;
 };

@@ -7,7 +7,7 @@
 //       （「✓ ログインし直して、もう一度送りました」）、そろわなければ「✓ ログインしました」と［もう一度送る］
 //   - より前に保存された、Claude のアカウントの会話用のトークンの中断（mode: token）: ［ログインし直す］（Claude のアカウントの面を開いて
 //     claude.ai のログインし直しを始める）。自動では送らない。いまの Claude のアカウントの失敗は mode: connectorsLogin（web/connectors-fail.mjs）
-//   - リモートの窓は CLI のログインを始めない（ログインの戻り先はホストの PC）。ボタンの代わりに remote.loginOnHost の一文
+//   - スマホのアプリは CLI のログインを始めない（ログインの戻り先はホストの PC）。ボタンの代わりに remote.loginOnHost の一文
 // 行は会話の流れの中だけ（ほかの失敗の行と同じく、開き直すと出ない）。動き（ログイン・送り直し・面を開く）は呼び手（web/client.mjs）が渡す
 import { t } from './i18n.mjs';
 
@@ -35,7 +35,7 @@ export function shouldAutoResend({ fromRow = false, pristine = false, before = n
 /**
  * 失敗の行を描く。node は会話の出来事の行（.m.sys）。返すのは { signedIn(), authUrl(url) }: ほか（設定）からのログインが済んだ・ログインの URL が届いたと伝える口
  * opts:
- *   auth, pristine, agent, accountName, before（失敗した時点のアカウント）, remote（リモートの窓）,
+ *   auth, pristine, agent, accountName, before（失敗した時点のアカウント）, remote（スマホのアプリ）,
  *   elsewhere（別のホストの会話。ログインもアカウントの開き直しもその PC の画面で行う。ボタンは出さず、一文だけ）
  *   login() → Promise<{ account }>（authLogin。失敗は reject、取り消しは code: 'CANCELLED'）, cancel()
  *   resend({ auto }) → Promise<boolean>（送れたら true）, reissue(), project(props)（React の描画口）

@@ -1,78 +1,129 @@
-/* 設定の画面の枠（AppFrame・SettingsNavigation）。
-   左の列は 2 段: 1 段目は分類、2 段目は開いている分類の項目。本文は同じ分類の項目を重ねた 1 枚のページで、
+/* 設定の画面の枠（SettingsNavigation・SettingsBody）。
+   左の列は見出しで区切った 1 段の一覧で、1 行が 1 ページ。本文は 1 ページの見出し（名前・範囲・操作）とタブの下に中身を描く。
    スクロールは右の端（.settings-content）で受け、本文はチャットと同じ列（--col）の幅で中央に置く。 */
 
-/* ---- 左の列: 分類 ---- */
-.settings-workspace-name{padding:0 var(--sp-2);margin-inline:var(--sp-1);color:var(--ink-weak);font-size:var(--fs-s);font-weight:500;
+/* ---- 左の列 ---- */
+body.settings .settings-menu{display:block;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:var(--sp-1) var(--sp-1) var(--sp-4)}
+.settings-search{display:flex;align-items:center;gap:var(--sp-2);min-height:var(--hit);padding:0 var(--sp-3);
+  border-radius:var(--r-pill);background:var(--surface-paper);color:var(--ink-weak)}
+.settings-search input{flex:1;width:100%;min-width:0;padding:0;border:0;background:transparent;color:var(--ink);font:inherit}
+.settings-search input::-webkit-search-cancel-button{display:none}
+.settings-search input:focus-visible{outline:none}
+.settings-search:focus-within{outline:var(--hair) solid var(--line-focus);outline-offset:calc(-1 * var(--hair))}
+.settings-search-clear{flex:none;display:grid;place-items:center;width:20px;height:20px;margin-inline-end:-6px;padding:0;border-radius:var(--r-pill);
+  background:transparent;color:inherit;cursor:pointer}
+.settings-search-clear:hover{background:var(--surface-2);color:var(--ink)}
+.settings-search-clear svg{width:12px;height:12px}
+.settings-pages,.settings-hits{margin:12px var(--sp-1) 0}
+.settings-group + .settings-group:not([hidden]){margin-top:12px}
+.settings-group > h2{min-height:calc(1lh + 3px);margin:0;padding:0 var(--sp-2) 3px;color:var(--ink-weak);font-size:var(--fs-s);font-weight:500;line-height:var(--lh);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-/* 下の段（ワークスペース）の見出しの上の間。列の gap（12px）と足して 24px */
-.settings-menu .settings-group-gap{margin-top:var(--sp-3)}
+.settings-link{display:flex;align-items:center;gap:var(--sp-2);width:100%;min-height:var(--hit);padding:var(--sp-1) var(--sp-2);border-radius:var(--r-m);
+  background:transparent;color:var(--ink);font-size:var(--fs-target);line-height:1.4;text-align:start;cursor:pointer;
+  transition:background-color var(--dur-fast) var(--ease-out)}
+.settings-link > :is(.i,.side-face-ico){flex:none;width:16px;height:16px;color:var(--ink-weak)}
+.settings-link .side-face-ico{fill:currentColor}
+.settings-link > span{min-width:0;overflow-wrap:anywhere}
+.settings-link:hover{background:var(--surface-hover)}
+.settings-link[aria-current]{background:var(--surface-paper);color:var(--ink-blue);font-weight:600}
+.settings-link[aria-current] > :is(.i,.side-face-ico){color:inherit}
+.settings-link:focus-visible{outline-offset:-2px}
+.settings-link > .setting-warn-mark{margin:0 0 0 auto;color:var(--ink-strong)}
+.settings-entry-text{display:flex;flex-direction:column}
+.settings-entry-text small{overflow:hidden;color:var(--ink-weak);font-size:var(--fs-xs);font-weight:400;text-overflow:ellipsis;white-space:nowrap}
+/* 検索の結果。欄の名前の下に、それがあるページとタブ */
+.settings-hit{display:block;padding:6px var(--sp-2)}
+.settings-hit small{display:block;color:var(--ink-weak);font-size:var(--fs-xs)}
+.settings-hit mark{background:transparent;color:var(--ink-blue);font-weight:600}
+.settings-nohit{margin:14px var(--sp-2);color:var(--ink-weak);font-size:var(--fs-s)}
+
+/* ---- 本文の列と、上に残る見出し ---- */
+.settings-top > .back-chat{margin-inline-start:auto}
 .settings-top-workspace{color:var(--ink-weak);font-size:var(--fs-s);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.settings-category{display:flex;flex-direction:column;min-width:0;margin-inline:var(--sp-1)}
-.settings-menu .settings-category-button{width:100%}
-.settings-menu .settings-category-button[aria-current]{background:var(--surface-paper);color:var(--ink-blue);font-weight:600}
-.settings-category-name{min-width:0;overflow-wrap:anywhere}
-.settings-menu button svg.settings-category-arrow{margin-inline-start:auto;width:12px;height:12px;opacity:.7;
-  transition:transform var(--dur) var(--ease-out)}
-.settings-menu button[aria-expanded=true] > svg.settings-category-arrow{transform:rotate(90deg)}
-
-/* ---- 左の列: 項目（開いている分類だけ広げる。たたんだ分類の項目は inert で焦点も外れる） ---- */
-.settings-links{display:grid;grid-template-rows:1fr;padding-block:2px var(--sp-1);
-  transition:grid-template-rows var(--dur) var(--ease-out),padding-block var(--dur) var(--ease-out)}
-.settings-links.shut{grid-template-rows:0fr;padding-block:0}
-.settings-links > div{display:grid;gap:2px;min-height:0;overflow:hidden;margin-inline-start:15px;padding-inline-start:10px}
-.settings-menu .settings-link{width:100%;min-height:30px;font-size:var(--fs-s);color:var(--ink-weak);text-align:start}
-.settings-menu .settings-link[aria-current=location]{background:var(--surface-paper);color:var(--ink-blue);font-weight:600}
-/* 開閉で隠れる行の焦点の輪は、たたむ枠（overflow:hidden）に切られないよう内側に描く */
-.settings-menu .settings-link:focus-visible{outline-offset:-2px}
-
-/* ---- 本文: 項目を重ねる列 ---- */
 .settings-lane{min-width:0;padding-inline:max(var(--sp-2),calc((100% - var(--col)) / 2)) max(22px,calc((100% - var(--col)) / 2))}
-.settings-section{min-width:0;scroll-margin-block-start:14px}
-.settings-lane > * + *,.settings-scope-run > .settings-section + .settings-section{margin-top:var(--sp-6)}
-/* 同じ範囲の項目の連なり。範囲の帯は連なりの上端の枠に入り、連なりの間は本文を送っても本文の上の端に貼りつく。
-   貼りつく先は本文（.settings-content）の上の端。余白（14px）の分だけ上へ出して、帯の地で余白まで覆う（.cx-tabs・.band と同じ） */
-.settings-scope-run{display:flow-root;min-width:0}
-.settings-scope-slot{position:sticky;top:-14px;z-index:6;margin-top:-6px;padding:8px 0 var(--sp-3);background:var(--surface-paper)}
-.settings-scope-slot:empty{display:none}
-/* 貼りつく役目は枠が持つ。帯そのもの（共有の .band）は枠の中で動かさず、余白も枠に任せる */
-.settings-content .settings-scope-slot .settings-scope-band{position:static;margin:0;padding:0;background:transparent}
-.settings-content h3.settings-heading{display:flex;align-items:center;gap:var(--sp-2);min-width:0;margin:0 0 var(--sp-3);padding:0;
-  color:var(--ink);font-size:var(--fs-l);font-weight:600}
-.settings-heading:focus{outline:none}
-.settings-heading:focus-visible{outline:var(--ring-width) solid var(--line-focus);outline-offset:var(--ring-inset)}
-.settings-heading svg,.settings-scope-band .scope-header-bar-title > svg{flex:none;width:16px;height:16px}
-/* 範囲を持つ項目は、範囲を切り替える帯が見出しになる。帯の中の見出しは下の余白を帯に任せる */
-.settings-content .settings-scope-band{margin-bottom:var(--sp-3)}
-.settings-content .settings-scope-band h3.settings-heading{margin:0}
+/* 節や欄へ送ったとき、上に残る見出し（1 行のとき 44px）の下に隠れないようにする */
+.settings-content{scroll-padding-top:52px}
+.settings-page-head{position:sticky;top:0;z-index:6;padding:2px 0 var(--sp-2);background:var(--surface-paper)}
+.settings-page-title{display:flex;align-items:center;flex-wrap:wrap;gap:var(--sp-2) var(--sp-3);min-height:34px}
+.settings-content h3.settings-heading{min-width:0;margin:0;color:var(--ink-strong);font-size:var(--fs-xl);font-weight:600;line-height:1.4;overflow-wrap:anywhere}
+/* ページが替わったことを読み上げに伝えるためだけに焦点を受ける。押せる物ではないので枠は出さない */
+.settings-heading:is(:focus,:focus-visible){outline:none}
+/* 範囲の切り替えは名前の右。共有の帯（.band）の貼りつき・余白・地は、見出しの塊が持つ */
+.settings-page-title > .settings-scope-bar{position:static;flex:none;max-width:100%;min-width:0;margin:0 0 0 auto;padding:0;background:transparent}
+.settings-scope-bar .scope-header-bar-folder .scope-btn{max-width:220px}
+.settings-scope-bar .scope-btn .nm{flex:0 1 auto;min-width:0;overflow:hidden;font-weight:400;text-overflow:ellipsis}
+.settings-page-actions{display:flex;align-items:center;flex-wrap:wrap;gap:var(--sp-1) var(--sp-2);min-width:0;margin-inline-start:auto}
+.settings-host + .settings-page-actions,.scoped > .settings-page-actions{margin-inline-start:0}
+.settings-page-actions:empty,.settings-page-lead:empty{display:none}
+.settings-tabs.shared-tablist{flex-wrap:nowrap;gap:var(--sp-1);margin:10px calc(-1 * var(--sp-1)) 0;padding:2px 0;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none}
+.settings-tabs::-webkit-scrollbar{display:none}
+.settings-tab{flex:none;min-height:var(--hit);padding:3px var(--sp-3);border-radius:var(--r-pill);background:transparent;color:var(--ink-weak);white-space:nowrap;cursor:pointer;
+  transition:background-color var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out)}
+.settings-tab:hover{background:var(--surface-hover);color:var(--ink)}
+.settings-tab[aria-selected=true]{background:var(--surface-sel);color:var(--ink-blue);font-weight:600}
+.settings-tab:focus-visible{outline-offset:-2px}
+/* 見出しと本文の間。最初の節が持つ同じ余白とは重なって 1 つになる */
+.settings-page-body{min-width:0;margin-top:18px}
+
+.vc-reply-focus{border-radius:var(--r-m)}
+.settings-lane :is(.vc-reply-focus,.oa-subhead:focus-visible,.oa-profiles-at:focus-visible,.rt-candidates:focus-visible){
+  outline:var(--ring-width) solid var(--line-focus); /* allow-outer-ring: 移動先の端の文字や選択欄に重ねず、本文の余白に描く */
+  outline-offset:var(--ring-width)}
 
 /* ---- 本文の中の灰色の面をなくす（項目の中の札・箱は本文の地に置き、区切りは余白で付ける） ---- */
-.settings-lane :is(.nf-card,.mp-panel,.cx-card,.agent-list,.mp-card,.rt-tier,.rt-policy,.rm-group,.ps-section,
-  .ta-panel,.usage-card,.tenant-billing,.billing-metrics,.st-col,.st-use,.t-head,.t-prefs,.rn-group,.cx-fold,.cx-block){
+.settings-lane :is(.mp-panel,.cx-card,.agent-list,.mp-card,.rt-tier,.rm-group,.ps-section,
+  .ta-panel,.tenant-billing,.billing-metrics,.st-col,.st-use,.t-head,.t-prefs,.rn-group,.cx-fold,.cx-block){
   background:transparent;box-shadow:none;border-radius:0;padding-inline:0}
 .settings-lane :is(.agent-card,.rt-cand-row,.cx-list,.cx-note){background:transparent}
 /* 接続先の行は、札にせず 1 行ずつ並べる（左端は見出しに揃える） */
 .settings-lane .agent-list{gap:0;padding-block:0}
 .settings-lane .agent-card{padding:var(--sp-1) 0}
-.settings-lane .rt-table :is(th,td){background:transparent}
 
-/* ---- 設定 › エージェント › チャットの既定値。1 行に 1 つの値。押すと一覧が開く（面は敷かず、触れたときだけ地を変える） ---- */
-.chat-defaults-sub{margin:0 0 var(--sp-1);font-size:var(--fs-s);font-weight:600;color:var(--ink-strong)}
-.chat-defaults-pick{display:inline-flex;align-items:center;gap:var(--sp-1);min-height:var(--hit);max-width:100%;padding-inline:var(--sp-2);
-  background:transparent;color:var(--ink);border-radius:var(--r-pill)}
-.chat-defaults-pick:hover{background:var(--surface-1)}
-.chat-defaults-pick .i{flex:none;width:14px;height:14px;color:var(--ink-weak)}
-.chat-defaults-value{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.chat-defaults-note{margin:var(--sp-2) 0 0}
-.chat-defaults-note:empty{display:none}
-
+@media (max-width:1000px) and (min-width:701px){
+  .settings-lane{padding-inline:var(--sp-4) 22px}
+}
 @media (max-width:700px){
   /* 左の列を引き出しにしている間は、幕の下の本文を送らない（幕の下にスクロールバーを出さない。溝の幅は残るので本文は動かない） */
   html.side-open .settings-content{overflow-y:hidden}
-  .settings-lane{padding-inline:0 var(--sp-2)}
-  .settings-lane > * + *,.settings-scope-run > .settings-section + .settings-section{margin-top:var(--sp-5)}
-  .settings-menu .settings-link{min-height:36px}
+  .settings-content{scrollbar-gutter:stable}
+  .settings-search-clear{width:32px;height:32px}
+  .settings-link > :is(.i,.side-face-ico){width:var(--icon);height:var(--icon)}
+  .settings-group > h2{font-size:var(--fs-meta)}
+  .settings-lane{padding-inline:var(--sp-4)}
+  .settings-lane .conn-panel{margin-inline:0}
+  .settings-content h3.settings-heading{font-size:var(--fs-title)}
+  .settings-page-title.scoped > .settings-scope-bar{flex:1 1 100%;margin:0}
+  .settings-scope-bar .scope-header-bar-seg .btn{min-height:40px;font-size:var(--fs-ui)}
+  .settings-scope-bar .scope-header-bar-folder{order:1}
+  .settings-scope-bar .scope-header-bar-folder .scope-btn{width:auto;max-width:100%}
+  .settings-top > .back-chat{min-height:44px;font-size:var(--fs-ui)}
+  .settings-top > .back-chat svg{width:20px;height:20px}
+  /* 横に送れることが分かるよう、タブの列は画面の端まで広げる */
+  .settings-tabs.shared-tablist{margin-inline:calc(-1 * var(--sp-4));padding-inline:var(--sp-3)}
+  .settings-tab{min-height:40px;font-size:var(--fs-ui)}
 }
-@media (prefers-reduced-motion:reduce){
-  .settings-menu button svg.settings-category-arrow,.settings-links{transition:none}
-}
+
+.settings-host.btn{display:inline-flex;align-items:center;gap:6px;max-width:min(18em,60vw);min-width:0;font-weight:400;border-radius:var(--r-pill)}
+.settings-page-title>.settings-host,.setting-section .settings-host,.settings-host-state strong+.btn{background:var(--surface-2);padding:0 10px;min-height:var(--hit);font-size:var(--fs-ui);width:max-content}
+.settings-host span{min-width:0;max-width:10em;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.settings-host .i,.settings-host-menu .i{width:15px;height:15px;flex:none}
+.settings-page-title>.settings-host{margin-inline-start:auto}
+.setting-section-head h4>.settings-host{margin-inline-start:-10px}
+.settings-lane .settings-host.btn.away{font-weight:600;color:var(--ink-blue)}
+.settings-host-menu{border-radius:var(--r-l);box-shadow:0 6px 22px var(--shadow);width:min(336px,calc(100vw - 16px));padding:6px;background:var(--surface-paper)}
+.settings-host-menu :is(.plist,.chead,.host-picker-child-cell){display:none}
+.settings-host-menu .host-picker-grid{grid-template-columns:1fr}
+.settings-host-menu .host-picker-option{display:flex;align-items:center;gap:10px;min-height:52px;padding:7px 10px;border-radius:var(--r-m)}
+.settings-host-menu .host-picker-option:hover{background:var(--surface-hover)}
+.settings-host-menu .host-picker-option .tick{order:1;margin-left:auto;color:var(--ink-blue)}
+.settings-host-menu .cbody{min-width:0;overflow-wrap:anywhere}
+.settings-host-menu .sub,.settings-host-state small{display:block;font-weight:400;color:var(--ink-weak);font-size:var(--fs-s)}
+.settings-host-state{display:flex;align-items:center;gap:var(--sp-2);margin-block:var(--sp-2);color:var(--ink-weak);font-size:var(--fs-s)}
+.settings-host-state strong{flex:1;color:var(--ink-strong)}
+.settings-host-state .btn{flex:none}
+.settings-page-lead[inert],.settings-page-body[inert],.setting-section>[inert]{opacity:.5}
+.setting-section-actions > .btn.settings-host:last-child{margin-right:0}
+.settings-host-menu .host-picker-option .sub{white-space:normal}
+.settings-revoke{display:flex;align-items:center;gap:var(--sp-2);padding:var(--sp-3);background:var(--surface-2);border-radius:var(--r-l);font-size:var(--fs-s);line-height:1.6}
+.settings-revoke strong{flex:1;overflow-wrap:anywhere}
+.settings-revoke .btn{flex:none}

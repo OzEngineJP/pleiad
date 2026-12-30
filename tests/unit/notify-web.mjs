@@ -3,7 +3,7 @@
 import { createRequire } from 'node:module';
 import { EventEmitter } from 'node:events';
 import { flushSync } from 'react-dom';
-import { createRoot } from 'react-dom/client';
+import { createRoot } from '../lib/react-views.mjs';
 import { makeEnv } from '../lib/window-env.mjs';
 import { loadReactView } from '../lib/load-react-view.mjs';
 import { createCompletionNotifications, createClientCompletionNotifications, desktopFront } from '../../web/notifications.mjs';
@@ -452,7 +452,7 @@ export default async function (t) {
     } finally {
       mounted?.presenceReporter.stop(); mounted?.channelPresence.stop();
       if (previousAdd) Object.defineProperty(globalThis, 'addEventListener', previousAdd); else delete globalThis.addEventListener;
-      env.restore();
+      await env.restore();
     }
   }
   const failing = createPresenceReporter({ send: () => Promise.reject(new Error('not connected')), current: () => 's1', visible: () => true, now: () => clock });
@@ -465,16 +465,17 @@ export default async function (t) {
   const todayLocal = new Date(now);
   const sameDayIso = new Date(todayLocal.getFullYear(), todayLocal.getMonth(), todayLocal.getDate(), 1, 5).toISOString();
   t.ok('最後に送った時刻: 無ければ「まだ送っていません」', lastSentText(null, now) === 'まだ送っていません' && lastSentText('bad', now) === 'まだ送っていません');
-  t.ok('最後に送った時刻: 今日なら時刻、前の日なら日付つき', /^最後に送った \d{1,2}:\d{2}$/.test(lastSentText(sameDayIso, now)) && /^最後に送った \d{1,2}\/\d{1,2}/.test(lastSentText('2026-10-01T03:00:00Z', now)));
+  t.ok('最後に送った時刻: 今日なら時刻、前の日なら日付つき', /^最後の通知は \d{1,2}:\d{2}$/.test(lastSentText(sameDayIso, now)) && /^最後の通知は \d{1,2}\/\d{1,2}/.test(lastSentText('2026-10-01T03:00:00Z', now)));
   t.ok('スマホの状態: 登録済み・端末で入・止めていない → オン（切り替えられる）', JSON.stringify(phoneState({ notify: { registered: true, enabled: true, muted: false } })) === JSON.stringify({ on: true, switchable: true, hint: '' }));
   t.ok('スマホの状態: ホストで止めた → オフ（戻せる）', phoneState({ notify: { registered: true, enabled: true, muted: true } }).on === false && phoneState({ notify: { registered: true, enabled: true, muted: true } }).switchable === true);
-  t.ok('スマホの状態: スマホ側でオフ → ここでは切り替えられず、理由を添える', (() => { const s = phoneState({ notify: { registered: true, enabled: false, muted: false } }); return !s.on && !s.switchable && s.hint === 'スマホ側でオフ'; })());
+  t.ok('スマホの状態: スマホ側で通知がオフです → ここでは切り替えられず、理由を添える', (() => { const s = phoneState({ notify: { registered: true, enabled: false, muted: false } }); return !s.on && !s.switchable && s.hint === 'スマホ側で通知がオフです'; })());
   t.ok('スマホの状態: 一度も登録していない → オフで理由なし', (() => { const s = phoneState({ notify: { registered: false } }); return !s.on && !s.switchable && s.hint === ''; })());
 
   // ── スマホのアプリの帯と通知から開く会話 ──
   const opened = [];
   const { createMobileNotifyBand } = await loadReactView(new URL('../../web/ui/conversation-support/MobileNotifyBand.tsx', import.meta.url));
   const env = makeEnv();
+  let bandRoot;
   try {
     const bandEl = env.side;
     bandEl.hidden = true;
@@ -487,7 +488,7 @@ export default async function (t) {
       location: { href: 'http://127.0.0.1:41000/?token=abc&open=sess-9' },
       history: { replaceState: (_s, _t, url) => { shellHost.location.href = 'http://127.0.0.1:41000' + url; } },
     };
-    const mobile = setupMobileNotify({ host: shellHost, present: createMobileNotifyBand(bandEl, createRoot), openSession: id => opened.push(id) });
+    const mobile = setupMobileNotify({ host: shellHost, present: createMobileNotifyBand(bandEl, host => (bandRoot = createRoot(host))), openSession: id => opened.push(id) });
     await mobile.completed(true);
     t.ok('帯: 履歴の再生（リプレイ）の完了では出さない', bandEl.hidden === true);
     await mobile.completed(false);
@@ -514,8 +515,8 @@ export default async function (t) {
     await plain.completed(false);
     t.ok('スマホのアプリでなければ何もしない', plain.available === false && plain.takeOpenRequest() === null);
   } finally {
-    await new Promise(resolve => setImmediate(resolve));
-    env.restore();
+    bandRoot?.unmount();
+    await env.restore();
   }
   void EventEmitter;
 }

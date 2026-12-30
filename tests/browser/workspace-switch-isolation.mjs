@@ -320,8 +320,8 @@ try {
   await assert.rejects(invoke('channels.markRead', { channelId: acme.channel.id, threadId: acme.post.id }), /CHANNEL_NOT_FOUND|見つかりません|not found/i);
   const phone = watch(await context.newPage());
   await phone.setViewportSize({ width: 390, height: 844 });
-  // スマホのアプリの殻が通知を押したときに呼ぶ口（web/client.mjs の plyRemote.onOpenSession）
-  await phone.addInitScript(() => { window.plyRemote = { onOpenSession(callback) { window.openFixtureNotice = callback; } }; });
+  // スマホのアプリの殻が通知を押したときに呼ぶ口（web/mobile-notify.mjs の plyremote:open）
+  await phone.addInitScript(() => { window.plyRemote = { notify: {} }; });
   await load(phone, '#pleiad/chats');
   await triggerIs(phone, 'Personal');
   // 手で切り替える: 開いていた個人の会話は残らず、引き出しも閉じる。通知で開く前に、スマホ幅の手動の経路を確かめる
@@ -339,8 +339,7 @@ try {
     return !text.includes('個人: 設計の見直し');
   });
   await choosePhone('Personal');
-  await phone.waitForFunction(() => typeof window.openFixtureNotice === 'function');
-  await phone.evaluate(id => window.openFixtureNotice(id), `channel:${acme.channel.id}:${acme.post.id}:${acme.reply.id}`);
+  await phone.evaluate(id => window.dispatchEvent(new CustomEvent('plyremote:open', { detail: { sessionId: id } })), `channel:${acme.channel.id}:${acme.post.id}:${acme.reply.id}`);
   await triggerIs(phone, 'Acme');
   await phone.waitForFunction(next => location.hash === next, channelHash(acme.channel.id, acme.post.id));
   await phone.locator(`#chThread [data-post-id="${acme.reply.id}"]`).waitFor();

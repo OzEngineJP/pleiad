@@ -1,5 +1,47 @@
 {
+  "settingsHost": {
+    "fromHost": "{{name}} の設定",
+    "overrides": "{{name}} で上書き",
+    "save": "{{name}} に保存",
+    "mcpEdit": "追加・編集・削除は「{{name}}」でします",
+    "mcpLogin": "ブラウザーでのログインは、{{name}} の前で行います",
+    "env": "この端末で .env ファイルを選ぶ",
+    "fileError": "ファイルを読めませんでした",
+    "connect": "{{name}} につなぐ",
+    "relay": "接続の許可と中継先は、{{name}} の前で変えます",
+    "sharing": "メンバーに使ってもらう設定は、{{name}} の前で変えます",
+    "self": "この PC",
+    "detach": "{{host}} から {{device}} を外します。{{device}} で、{{host}} を使えなくなります。",
+    "auth": "ログインとログアウトは、{{name}} の前で行います",
+    "cliAuth": "CLI のログインとログアウトは、{{name}} の前で行います",
+    "install": "インストールは、{{name}} の前で行います",
+    "chrome": "Chrome の接続と使えるプロフィールは、{{name}} の前で変えます",
+    "app": "アプリの追加は、{{name}} の前で行います",
+    "permission": "{{name}} の操作の権限を広げますか？",
+    "permit": "許可する",
+    "login": "Pleiad Plus へのログインは、{{name}} で行います",
+    "cloud": "クラウド",
+    "missing": "登録のないホスト",
+    "count": "変更 {{n}} 件を{{saving}}",
+    "denied": "この PC は、{{name}} で取り消されました",
+    "approve": "もう一度許可を依頼する",
+    "offline": "{{name}} はオフラインです",
+    "failed": "{{name}} の設定を読み込めませんでした",
+    "last": "最後の接続 {{date}}",
+    "update": "{{name}} の Pleiad を更新すると使えます",
+    "checked": "停止中 · 最後に確認した日時 {{date}}",
+    "wake": "起動する",
+    "saving": "{{name}} の変更を保存しています（{{n}} 件）",
+    "saveFailed": "{{name}} の変更を保存できませんでした（{{n}} 件）",
+    "view": "見る",
+    "addPhone": "スマホの追加は、{{name}} で行います"
+  },
   "stopped": {
+    "retry": "もう一度",
+    "fetch": "取り直す",
+    "saveFailed": "保存できませんでした：{{reason}}",
+    "rejected": "変更が受け付けられませんでした",
+    "lastRead": "最後に確認した日時 {{time}}",
     "unavailable": "停止中のため使えません。起動すると使えます",
     "background": "停止中は更新されません。起動すると反映されます"
   },
@@ -10,9 +52,6 @@
       }
     },
     "settings": {
-      "scopeTitle": {
-        "host": "クラウドの{{name}}"
-      },
       "plugins": {
         "fromHost": "クラウドの設定",
         "pcWide": "クラウド全体の設定です。フォルダーごとには変えられません",
@@ -26,9 +65,6 @@
         "skillLayer": {
           "host": "クラウド"
         }
-      },
-      "nav": {
-        "remote": "クラウドへの接続"
       },
       "shell": {
         "hostNote": "クラウドの設定です。エージェントごとに決めます"
@@ -44,18 +80,13 @@
           "switch": "クラウド：{{label}}"
         },
         "phone": {
-          "empty": "ペアリングしたスマホはありません。ホストと端末 › クラウドへの接続で追加します。"
+          "empty": "ペアリングしたスマホはありません。設定 › リモート接続で追加します。"
         }
       },
       "plus": {
         "syncWhatItem": {
           "settings": "設定（アカウント全体の値。クラウド・フォルダーだけの値は除く）"
         }
-      }
-    },
-    "app": {
-      "frame": {
-        "settingsAccountGroup": "アカウントとクラウド"
       }
     },
     "secrets": {
@@ -87,13 +118,13 @@
   "pattern": {
     "settingRow": {
       "default": "既定値",
-      "inheritedFrom": "{{scope}}から継承",
-      "setIn": "{{scope}}で設定",
       "resetToDefault": "既定値に戻す",
       "resetToDefaultWithValue": "既定値に戻す（{{value}}）",
       "resetToScope": "{{scope}}の値に戻す",
       "resetToScopeWithValue": "{{scope}}の値に戻す（{{value}}）",
-      "resetNamed": "{{name}}を{{action}}"
+      "resetNamed": "{{name}}を{{action}}",
+      "on": "オン",
+      "off": "オフ"
     },
     "scope": {
       "workspace": "ワークスペース",
@@ -130,6 +161,9 @@
       "deleteAria": "{{kind}} のフィルターを削除",
       "chipAria": "{{kind}} のフィルター",
       "chipWithValueAria": "{{kind}} のフィルター: {{value}}"
+    },
+    "help": {
+      "aria": "{{name}}の説明"
     }
   },
   "todoTabs": {
@@ -213,36 +247,23 @@
     "appearance": {
       "language": {
         "title": "言語",
-        "auto": "OS に合わせる",
-        "autoResolved": "OS に合わせる（{{lang}}）",
+        "auto": "自動",
+        "autoResolved": "自動（{{lang}}）",
         "saveFailed": "言語を保存できませんでした: {{error}}"
       },
       "theme": {
-        "title": "配色",
+        "title": "テーマ",
         "auto": "自動",
-        "light": "明",
-        "dark": "暗"
-      }
-    },
-    "category": {
-      "general": "一般",
-      "agents": "エージェント",
-      "plugins": "プラグイン",
-      "secrets": "秘密情報と変数",
-      "hosts": "ホストと端末",
-      "account": "アカウント",
-      "workspace": "ワークスペース"
-    },
-    "scopeTitle": {
-      "account": "アカウントの{{name}}",
-      "host": "この PC の{{name}}",
-      "folder": "フォルダーの{{name}}"
+        "light": "ライト",
+        "dark": "ダーク"
+      },
+      "title": "表示"
     },
     "plugins": {
       "noFolder": "設定するフォルダーがありません",
       "fromHost": "この PC の設定",
       "pcWide": "この PC 全体の設定です。フォルダーごとには変えられません",
-      "mcpPcWide": "追加・編集・削除はこの PC の設定で行います。ここでは、このフォルダーで使うかどうかを選べます",
+      "mcpPcWide": "追加・編集・削除は「この PC」でします",
       "mcpEmpty": "登録した外部 MCP はありません",
       "skillsEmpty": "渡している Skill はありません",
       "docsTitle": "ファイルの指示",
@@ -251,12 +272,11 @@
       "moveUpShort": "上へ",
       "moveDownShort": "下へ",
       "close": "閉じる",
-            "accountReach": "アカウントの範囲なので、Plus の同期でほかの PC のエージェントにも届きます",
+            "accountReach": "ほかの PC のエージェントにも届きます",
       "hostOnlyFold": "この PC だけの指示（{{n}}）",
       "moveToAccount": "アカウントに移す",
       "moveToAccountAria": "{{name}} をアカウントに移す",
       "moveToHostAria": "{{name}} をこの PC だけにする",
-      "accountUnsupported": "外部 MCP と Hooks は、この PC とフォルダーで設定します",
       "hostOverrideOn": "この PC では入にしています",
       "hostOverrideOff": "この PC では切にしています",
       "skillShadowed": "この PC の同名の Skill が優先されています",
@@ -289,18 +309,40 @@
       },
       "agentOwn": {
         "title": "エージェント自身の設定（{{n}}）",
-        "noteMcp": "各エージェントの設定ファイル・Claude のプラグイン・claude.ai のコネクターにあるものです。ここで変えた入り切りは Pleiad の設定に残ります。",
-        "noteHooks": "各エージェントの設定ファイルにある Hook です。ここで変えた入り切りは Pleiad の設定に残ります。"
+        "noteMcp": "各エージェントの設定ファイル・プラグイン・claude.ai のコネクターにあるものです",
+        "noteHooks": "各エージェントの設定ファイルにある Hook です"
       },
       "placeStatus": "{{name}} の設定の状態",
       "pinned": {
         "title": "読み込んでいる設定ファイル",
-        "notice": "これまでと同じに動くよう、エージェントの設定ファイルからの読み込みを設定に書き残しました。ここで外せます。",
-        "note": "指示・Skills・外部 MCP を、次のエージェントの設定ファイルからも読んでいます。外すと、その分は渡さなくなります。",
-        "reads": "{{n}} 種類を読む",
+        "note": "エージェントの設定ファイルからも読んでいます。外すと、その分は渡さなくなります。",
         "remove": "外す",
         "removeAria": "{{name}} の設定ファイルの読み込みを外す",
         "removed": "{{name}} の読み込みを外しました"
+      },
+      "mcpTitle": "Pleiad に登録",
+      "hooksTitle": "Pleiad に登録",
+      "skillFilesTitle": "エージェントの設定ファイルから",
+      "tokens": "{{n}} トークン",
+      "accountUnsupportedMcp": "外部 MCP は、この PC とフォルダーで設定します",
+      "accountUnsupportedHooks": "Hooks は、この PC とフォルダーで設定します",
+      "help": {
+        "instructions": "上から順に渡します。右のアイコンは渡すエージェントで、押すと切り替わります。",
+        "files": "右のアイコンは使うエージェントで、押すと切り替わります。鍵の付いたものは、エージェントが自分で読むため止められません。",
+        "skills": "すべてのエージェントに渡します。",
+        "mcp": "右のアイコンは、使うエージェントです。押すと切り替わります。",
+        "hooks": "右のアイコンは実行するエージェントで、押すと切り替わります。空いている所は、そのエージェントでは実行できません。"
+      },
+      "kind": {
+        "instruction": "指示",
+        "skill": "Skills",
+        "mcp": "外部 MCP",
+        "join": "・"
+      },
+      "outside": {
+        "json": "MCP の設定",
+        "claude": "claude mcp add のコマンド",
+        "copy": "コピー"
       }
     },
     "workspace": {
@@ -319,31 +361,21 @@
       "openInPlus": "Pleiad Plus で管理"
     },
     "nav": {
-      "chatDefaults": "チャットの既定値",
       "connections": "接続先",
-      "apiKeys": "秘密情報と変数",
-      "apiKeysUnencrypted": "秘密情報と変数（暗号化せずに保存しています）",
-      "usage": "使用量",
-      "appearance": "外観と言語",
-      "sync": "データの保存先",
-      "input": "入力",
-      "instructions": "指示",
-      "skills": "Skills",
-      "mcp": "外部 MCP",
-      "hooks": "Hooks",
-      "services": "外部サービス",
-      "context": "プラグイン",
       "notify": "通知",
-      "voice": "通話",
-      "remote": "この PC への接続",
-      "plus": "Pleiad Plus",      "about": "Pleiad について",
+      "voice": "音声",
+      "remote": "リモート接続",
+      "about": "バージョン情報",
       "delegation": "委譲",
-      "memory": "bot",
-      "autoCompaction": "自動圧縮",
-      "browser": "ブラウザー",
-      "computer": "コンピューターの操作",
-      "operationAccess": "操作の権限",
-      "sharing": "共有"
+      "general": "一般",
+      "chat": "チャット",
+      "access": "操作の権限",
+      "plugins": "プラグイン",
+      "secrets": "秘密情報と変数",
+      "secretsUnencrypted": "秘密情報と変数（暗号化せずに保存しています）",
+      "profile": "プロフィール",
+      "links": "連携",
+      "data": "データの保存先"
     },
     "sharing": {
       "consent": "メンバーにこの PC を使ってもらう",
@@ -367,45 +399,45 @@
       "saveFailed": "保存できませんでした：{{error}}"
     },
     "shell": {
-      "title": "シェルの実行方法",
-      "hostNote": "この PC の設定です。エージェントごとに決めます",
-      "plyOnly": "{{agent}}: pleiad_shell だけを使う",
-      "description": "オンにすると、エージェント自身のシェルを切り、Pleiad のシェルだけを使います。実行前の確認は、会話の承認モードのままです。",
-      "saveFailed": "保存できませんでした：{{error}}"
+      "title": "Pleiad のシェルだけを使う",
+      "plyOnly": "{{agent}}: Pleiad のシェルだけを使う",
+      "saveFailed": "保存できませんでした：{{error}}",
+      "help": "オンにすると、エージェント自身のシェルを切ります（切れるエージェントだけを並べています）。実行前の確認は、会話の承認モードのままです。"
     },
     "chatDefaults": {
       "pickFolder": "フォルダーを選ぶと、そのフォルダーで開く会話の既定値を決められます",
-      "agentAndModel": "エージェントとモデル",
       "agent": "エージェント",
       "connection": "接続先",
-      "connectionDefault": "既定の接続先",
       "model": "モデル",
       "effort": "推論の深さ",
       "mode": "動作モード",
       "useDefault": "エージェントの既定",
-      "saveFailed": "保存できませんでした：{{error}}"
+      "saveFailed": "保存できませんでした：{{error}}",
+      "title": "新しいチャット",
+      "hostEndpoint": "この PC の既定は「{{name}}」で、そちらが先に使われます。変えるには「この PC」を選びます"
     },
     "input": {
       "historyRecall": {
-        "title": "↑ キーで送信済みのメッセージを呼び出す",
-        "description": "入力欄の先頭で ↑ を押すと、前に送ったメッセージが入ります。"
+        "title": "↑ キーで前のメッセージを出す"
       },
       "suggestions": {
-        "title": "次のメッセージの候補を表示する",
-        "description": "返答の後、空の入力欄に候補を表示します。Tab で入力できます（{{agents}}）。{{covered}}{{stopped}}",
-        "descriptionNoAgents": "候補を出せるエージェントはありません。{{stopped}}",
-        "coveredNote": "{{agents}} は候補を作るのに使用量を少し使います。",
-        "stoppedNote": "{{agents}} は内部の呼び出しを会話と分けて実行できないため、候補を出せません。"
+        "title": "次のメッセージの候補",
+        "description": "返答の後、空の入力欄に出ます。Tab で入ります。",
+        "descriptionNoAgents": "候補を出せるエージェントはありません。",
+        "coveredNote": "作るのに使用量を少し使います"
       },
-      "saveFailed": "保存できませんでした: {{error}}"
+      "saveFailed": "保存できませんでした: {{error}}",
+      "title": "入力"
     },
     "usage": {
-      "refresh": "更新"
+      "refresh": "使用量を更新",
+      "fetched": "{{when}} に取得",
+      "unavailable": "ここには出せません"
     },
     "memory": {
-      "botEnabled": "bot をオンにする",
+      "botEnabled": "bot を使う",
       "botOffNote": "bot がオフなので、記憶は使えません。",
-      "botOffLink": "設定 › ホストと端末 › bot で bot をオンにする",
+      "botOffLink": "設定 › 一般で bot をオンにする",
       "enableTitle": "bot をオンにしますか？",
       "enableTitleHost": "{{host}}で bot をオンにしますか？",
       "enable": "オンにする",
@@ -484,7 +516,9 @@
       "row": {
         "sdkNone": "未取得",
         "sdkReady": "取得済み",
-        "openInstall": "公式の入れ方を開く"
+        "openInstall": "公式の入れ方を開く",
+        "missing": "入っていません",
+        "waitingInstall": "インストールを待っています"
       },
       "claudeSdk": {
         "terms": "SDK には Anthropic の規約が適用されます",
@@ -495,7 +529,9 @@
         "progressLabel": "Claude Agent SDK の取得の進み",
         "failed": "取得できませんでした",
         "failedWith": "取得できませんでした: {{error}}"
-      }
+      },
+      "recheckOne": "状態を確かめ直す",
+      "recheckOf": "{{agent}} の状態を確かめ直す"
     },
     "updates": {
       "loading": "読み込み中…",
@@ -510,36 +546,34 @@
       "blockers": "止めている会話",
       "blockerUntitled": "無題の会話",
       "switchNow": "今すぐ切り替える",
-      "channel": "配布チャネル",
+      "channel": "受け取る版",
       "channelStable": "正式版",
       "channelBeta": "ベータ",
-      "experimental": "試験的な機能",
-      "alpha": "α 版を受け取る",
       "alphaConfirm": {
-        "title": "α 版を受け取りますか？",
-        "unstable": "α 版には作りかけの画面が入っていて、動きが不安定なことがあります。",
-        "leave": "あとでオフにすると、今の α 版より新しい β 版か安定版が出たときに、そちらへ移ります。前の版には戻りません。",
-        "data": "新しい β 版や安定版が出てそちらへ移っても、データはそのまま読めます。",
+        "title": "アルファを受け取りますか？",
+        "unstable": "アルファには作りかけの画面が入っていて、動きが不安定なことがあります。",
+        "leave": "ほかの版を選ぶと、今のアルファより新しい対象の版が出たときに、そちらへ移ります。前の版には戻りません。",
+        "data": "新しいベータや正式版が出てそちらへ移っても、データはそのまま読めます。",
         "report": "不具合を見つけたら知らせてください。",
         "accept": "受け取る"
       },
-      "releaseNotes": "リリースノート",
+      "releaseNotes": "新しくなったこと",
       "docs": "使い方の文書",
-      "mcpTitle": "外の AI から Pleiad を使う",
-      "mcpMigration": "以前に登録した設定は、ここからコピーした新しい設定に置き換えてください。古い設定はインストール先の実行ファイルを使うため、更新を妨げることがあります。",
+      "mcpMigration": "前に登録した設定は、ここでコピーした設定に置き換えてください。古い設定は、更新の妨げになることがあります",
       "copyMcpJson": "MCP の設定をコピー",
       "copyMcpClaude": "claude mcp add をコピー",
       "copied": "コピーしました",
       "copyFailed": "コピーできませんでした",
       "resident": {
         "launchAtLogin": "ログイン時に起動",
-        "launchAtLoginNote": "ウィンドウは出さずに起動します",
+        "launchAtLoginNote": "ウィンドウは出さずに起動します。",
         "launchAtLoginBlockedWin": "Windows の設定またはタスクマネージャーの「スタートアップ」で無効になっています。そこで有効にすると起動します。",
         "launchAtLoginBlockedMac": "システム設定の「ログイン項目」で許可すると起動します。",
-        "sleep": "スリープ",
-        "sleepWorking": "作業中だけ防ぐ",
-        "sleepOff": "防がない"
-      }
+        "sleep": "作業中はスリープしない"
+      },
+      "channelAlpha": "アルファ",
+      "channelHelp": "ベータは、次の正式版を先に試せます。アルファは作りかけの画面が入り、不安定なことがあります。",
+      "license": "ライセンス"
     },
     "notify": {
       "pc": {
@@ -547,23 +581,21 @@
         "done": "終わったとき",
         "reply": "返事が要るとき（承認・質問）",
         "failed": "失敗したとき",
-        "viewing": "その会話を見ている間は出しません。",
+        "viewing": "その会話を見ている間は出ません。",
         "switch": "この PC：{{label}}"
       },
       "phone": {
         "title": "スマホ",
-        "empty": "ペアリングしたスマホはありません。ホストと端末 › この PC への接続で追加します。",
-        "lastSent": "最後に送った {{when}}",
+        "empty": "スマホはまだつないでいません",
+        "lastSent": "最後の通知は {{when}}",
         "never": "まだ送っていません",
-        "on": "オン",
-        "off": "オフ",
-        "offOnPhone": "スマホ側でオフ",
-        "noRelay": "中継につながっていません。つながるまでスマホには届きません。",
-        "switch": "{{name}}：通知"
+        "offOnPhone": "スマホ側で通知がオフです",
+        "noRelay": "中継につながっていません。つながるまでスマホには届きません",
+        "switch": "{{name}}：通知",
+        "add": "スマホを追加"
       }
     },
       "plus": {
-        "account": "アカウント",
         "sectionPc": "この PC の接続",
         "organizationBilling": "組織の使用状況と請求",
         "signedOut": "ログインしていません",
@@ -642,36 +674,33 @@
         "rebindYes": "作り直す",
         "hostLimit": "このアカウントの上限に達しています",
         "autoNotice": "委譲先の自動選択に Pleiad Plus を使います",
-        "syncSwitch": "設定と Pleiad の skill を同期する",
-        "syncWhat": "同期するもの",
-        "syncWhatItem": {
-          "settings": "設定（アカウント全体の値。この PC・フォルダーだけの値は除く）",
-          "pleiadSkills": "Pleiad の skill"
-        },
+        "syncSwitch": "設定と Skill を同期する",
+        "syncTitle": "設定の同期",
+        "syncHelp": "アカウントの設定と Pleiad の Skill を Pleiad Plus に保存し、ほかの PC でも使います。この PC やフォルダーだけで変えた値は送りません。",
         "syncOff": "同期を切っています",
         "syncSynced": "同期済み · {{time}}",
         "syncPreparing": "準備しています…",
         "syncPreparingAt": "準備しています · {{time}} に始まります",
         "syncPreparingRelogin": "続けるには、ログインし直してください。",
         "syncing": "同期しています…",
-        "syncQuota": "同期の容量の上限に達しました",
-        "syncQuotaUsage": "{{used}} / {{limit}}",
-        "syncQuotaNote": "新しく変えたものは送られません。",
+        "syncQuota": "同期の容量の上限に達しました（{{used}} / {{limit}}）",
+        "syncQuotaNote": "新しく変えたものは送られません",
         "syncFailed": "同期できませんでした",
-        "syncErrUnavailable": "サーバーにつながりません。しばらくして自動でやり直します。",
-        "syncErrRetry": "しばらくして自動でやり直します。",
-        "syncErrOther": "もう一度お試しください。",
-        "syncErrServer": "サーバーの応答を確かめられないため止めています。Pleiad を起動し直すと、もう一度試します。",
+        "syncLine": "{{title}}。{{detail}}",
+        "syncErrUnavailable": "サーバーにつながりません。しばらくして自動でやり直します",
+        "syncErrRetry": "しばらくして自動でやり直します",
+        "syncErrOther": "もう一度お試しください",
+        "syncErrServer": "サーバーの応答を確かめられないため止めています。Pleiad を起動し直すと、もう一度試します",
         "paused": "Pleiad Plus が一時的に止まっています（再開を待っています）",
-        "syncPausedNote": "再開したら自動で同期します。",
+        "syncPausedNote": "再開したら自動で同期します",
         "syncStopped": "同期は止まっています",
-        "syncStoppedDisabled": "このアカウントでは今は同期を使えません。使えるようになると自動で再開します。",
-        "syncStoppedNotPlus": "Pleiad Plus に戻ると自動で再開します。",
+        "syncStoppedDisabled": "このアカウントでは今は同期を使えません。使えるようになると自動で再開します",
+        "syncStoppedNotPlus": "Pleiad Plus に戻ると自動で再開します",
         "syncNow": "今すぐ同期",
         "syncChangeFailed": "変えられませんでした",
         "syncUnnamedPc": "名前の無い PC",
         "syncUnregistered": "この PC の登録が外れているため、同期を止めています",
-        "syncUnregisteredHint": "登録し直すと、自動で再開します。",
+        "syncUnregisteredHint": "登録し直すと、自動で再開します",
         "syncSharedTo": "{{name}} の同期を許可しました（{{time}}）",
         "syncWaitApproval": "ほかの PC の許可を待っています",
         "syncWaitApprovalHint": "{{names}} で Pleiad を開いてください。",
@@ -692,7 +721,7 @@
         },
         "syncRelogin": "ログインし直す",
         "syncUpdateRequired": "この版の Pleiad では同期を続けられません",
-        "syncUpdateRequiredHint": "Pleiad を新しい版に更新すると、再開します。",
+        "syncUpdateRequiredHint": "Pleiad を新しい版に更新すると、再開します",
         "syncRestarted": "{{name}} で同期が始め直されました",
         "syncRestartedHint": "知らない PC なら押さないでください。",
         "syncAcceptRestart": "{{name}} と同期する",
@@ -713,10 +742,13 @@
         "hostReregistered": "この PC の登録が外れていたので、登録し直しました"
       },
     "remote": {
-      "allow": "この PC への接続を許可",
+      "allow": "接続を許可",
+      "accessNotice": "つないだ端末は、この PC でできることがすべてできます",
       "relays": {
         "title": "中継先",
-        "add": "＋ 中継先を追加",
+        "add": "追加",
+        "help": "外にいる端末と、この PC をつなぐサーバーです。",
+        "devices": "端末",
         "addTitle": "中継先を追加",
         "plusHint": "Pleiad のアカウントで中継します",
         "plusAdded": "追加済み",
@@ -728,7 +760,7 @@
         "ownConnected": "自分の中継サーバー · 接続中",
         "online": "オンライン",
         "empty": "中継先はまだありません。",
-        "gated": "この PC への接続を許可すると、中継先と端末を使えます",
+        "gated": "オフの間は、下の中継先と端末を使えません",
         "removeRelayTitle": "中継先を外す",
         "removeRelay": "「{{name}}」を外します。登録した端末は取り消しません。",
         "removeRelaySecret": "「{{name}}」を外します。この PC に保存した登録用の秘密も消えます。登録した端末は取り消しません。",
@@ -737,12 +769,11 @@
         "workspaceHost": "ワークスペースのホスト",
         "workspaceLink": "ワークスペース設定",
         "removeRelayEnv": "「{{name}}」は環境変数（PLEIAD_RELAY_URL・PLEIAD_RELAY_SECRET）の値を使っているので、この画面からは外せません。",
-        "orphanTitle": "つながっていない中継の端末",
+        "orphanTitle": "中継先を外した端末",
         "orphanHint": "中継先を外したあとも、登録した端末はここに残ります。使わなくなった端末は外してください。",
+        "orphanState": "つながりません。中継先をもう一度追加すると使えます",
         "openPlusSettings": "設定を開く",
         "manageAccount": "アカウントを管理",
-        "otherTitle": "ほかの PC へ",
-        "otherHint": "この PC から、ほかの PC の Pleiad につなぎます。",
         "detail": "詳細"
       },
       "workspaces": {
@@ -777,7 +808,7 @@
         "plusNeedsUpdate": "Pleiad を更新してください",
         "own": "自分の中継サーバー",
         "reapprove": "もう一度の許可が要る端末",
-        "revoked": "取り消した端末"
+        "revoked": "取り消した端末（{{n}}）"
       },
       "state": {
         "connected": "つながっています · {{where}}",
@@ -818,7 +849,8 @@
         "hideRevoked": "一覧から消す",
         "approvedBy": "許可した端末",
         "revokedAt": "取り消した日",
-        "revokedBy": "取り消した端末"
+        "revokedBy": "取り消した端末",
+        "revokedOn": "{{date}}に取り消し"
       },
       "wizard": {
         "steps": {
@@ -848,8 +880,6 @@
         "hostConnecting": "相手の PC につないでいます…"
       },
       "hosts": {
-        "open": "開く",
-        "opening": "開いています…",
         "rename": "名前を変える",
         "renameLabel": "PC の名前",
         "renameSave": "変更",
@@ -860,9 +890,12 @@
         "detachBody": "{{host}}で始めたチャットとスレッド {{count}} 件も、一覧から消えます。",
         "removeConfirm": "「{{host}}」をこの PC から削除しますか。相手の PC の端末の一覧には残るので、使わなくなったら相手の PC で取り消してください。",
         "removeYes": "削除する",
-        "revoked": "取り消されました",
+        "revoked": "取り消されました。使うには、その PC で追加し直します",
+        "revokedPlus": "取り消されました。使うには、もう一度許可を依頼します",
         "revokedHint": "もう一度つなぐには、相手の PC で新しいコードを作り、「PC を追加」に貼り付けます。",
         "revokedPlusHint": "もう一度つなぐには「もう一度許可を依頼する」を押し、相手の PC に出る確認コードを見比べてから許可してもらいます。",
+        "ask": "許可を依頼",
+        "unpaired": "まだ許可されていません",
         "requestApproval": "もう一度許可を依頼する",
         "agent": {
           "notAllowed": "{{host}} の Pleiad を更新すると使えます"
@@ -916,40 +949,35 @@
       },
       "fullAccess": "つないだ端末は、この PC でできることがすべてできます"
     },
-    "accessLevel": { "always": "常に許可", "ask": "確認する", "off": "使用しない" },
+    "accessLevel": { "always": "常に許可", "ask": "確認する", "off": "使わない" },
     "operationAccess": {
-      "addSite": "＋ サイトを追加",
-      "addSiteTitle": "サイトを追加",
+      "addSite": "サイトを追加",
       "siteField": "サイト",
       "siteInvalid": "https://example.com の形で入力してください",
-      "addApp": "＋ アプリを追加",
-      "addAppTitle": "アプリを追加",
+      "addApp": "アプリを追加",
       "appName": "アプリの名前",
       "appLocation": "場所",
       "appInvalid": "アプリの名前と場所を入力してください",
       "add": "追加",
       "removeSite": "「{{origin}}」を許可したサイトから消す",
       "usableCount_other": "使える {{count}} 個",
-      "backToProfiles": "Chrome のプロフィールの一覧を閉じる",
-      "profileGroupLabel": "既定のプロフィールと使えるプロフィール",
-      "defaultColumn": "既定のプロフィール",
-      "usableColumn": "使える",
       "makeDefault": "{{name}} を既定にする",
       "allowProfile": "{{name}} を使えるようにする",
       "defaultLocked": "既定のプロフィールは外せません",
-      "lastLocked": "使えるプロフィールは 1 つ以上残します",
-      "permitSite": "「{{origin}}」を許可する"
+      "lastLocked": "最後の 1 個は外せません",
+      "permitSite": "「{{origin}}」を許可する",
+      "defaultBadge": "既定",
+      "setDefault": "既定にする"
     },
     "browser": {
       "saveFailed": "保存できませんでした: {{error}}",
       "access": "ブラウザーの操作",
       "profiles": {
-        "title": "Chrome のプロフィール",
+        "title": "使うプロフィール",
         "allowed": "使ってよいプロフィール",
         "all": "すべてのプロフィール",
         "lastUsed": "Chrome の最後に使ったもの",
-        "notesTitle": "メモ",
-        "notesNote": "エージェントがプロフィールを選ぶときの手がかりです（例: 「仕事のアカウント。社内のサイトはここ」）。メモはエージェントの一覧にも載ります。",
+        "notesNote": "メモは、エージェントがプロフィールを選ぶ手がかりです",
         "notePlaceholder": "メモ（任意）",
         "noteLabel": "{{name}} のメモ"
       },
@@ -960,42 +988,39 @@
           "copyFailed": "コピーできませんでした。アドレスを選んでコピーしてください。",
           "unreachable": "Chrome が起動していないか、リモート デバッグがオフです",
           "unreachableNote": "Chrome を閉じているなら、起動すると自動で進みます。起動しているのに進まないときは、次の手順でオンにしてください。",
-          "step1": "次のアドレスをコピーします",
-          "step2": "Chrome のアドレス欄に貼り付けて開き、「Allow remote debugging for this browser instance」をオンにしてください",
-          "note": "オンになったら自動で進みます（押し直しは要りません）。この設定は 1 回だけで、Chrome を起動し直しても残ります。",
-          "copy": "アドレスをコピー"
+          "step2": "Chrome のアドレス欄に貼り付けて開き、「Allow remote debugging for this browser instance」をオンにします。オンになると自動で進みます",
+          "note": "この設定は 1 回だけで、Chrome を起動し直しても残ります。",
+          "copy": "コピー"
         },
         "permission": {
           "status": "Chrome に許可の確認が出ています",
-          "raise": "ダイアログを前に出す",
+          "raise": "確認を前に出す",
           "note": "Chrome が確認を出し直しても、そのまま待ちます。「許可する」を押すまで続きます。",
           "allowing": "Chrome につないでいます…"
         },
         "idleClose": {
-          "label": "使われていない Chrome のウィンドウを自動で閉じる",
-          "note": "最後の操作からこの時間が経った会話の専用ウィンドウを閉じ、直前の画面を会話に残します。ターン中・あなたが操作中・入力待ちのウィンドウは閉じません。",
-          "never": "自動で閉じない",
+          "label": "使い終わったら閉じる",
+          "note": "最後の操作からの時間です。操作中と入力待ちのウィンドウは閉じません。",
+          "never": "閉じない",
           "minutes_other": "{{count}} 分",
           "hours_other": "{{count}} 時間"
         },
         "windowReuse": {
-          "label": "ボットとルーティンの Chrome のウィンドウ",
-          "bot": "同じボットの会話で使い回す",
-          "routine": "同じルーティンの実行で使い回す",
-          "conversation": "会話ごとに新しく開く",
-          "note": "使い回すと、前の会話がウィンドウを使い終えていれば、新しいウィンドウを開かずにそのウィンドウとタブを引き継ぎます。前の会話がターン中・あなたが操作中のときは引き継ぎません。Pleiad の画面で始めた会話は、いつも会話ごとのウィンドウです。"
+          "label": "bot とルーティン",
+          "bot": "同じ bot で使い回す",
+          "routine": "同じルーティンで使い回す",
+          "conversation": "会話ごとに開く",
+          "note": "使い回すと、前の会話が使い終えたウィンドウとタブを引き継ぎます。Pleiad の画面で始めた会話は、いつも会話ごとに開きます。"
         },
         "windowBackground": {
           "label": "新しいウィンドウを裏で開く",
-          "note": "macOS で新しいウィンドウを開いたとき、それまで使っていたアプリに前面を戻します。Windows ではウィンドウをいつも画面の外に隠して開きます。"
+          "note": "開いたあと、それまで使っていたアプリに前面を戻します。"
         },
         "denied": {
           "status": "Chrome で許可されませんでした",
           "retry": "もう一度"
         },
         "title": "エージェントのブラウザー",
-        "name": "Chrome",
-        "description": "この PC の Chrome につなぎ、エージェントが操作します。",
         "unsupportedOs": "この OS ではまだ使えません",
         "unsupportedEnv": "この環境ではまだ使えません",
         "giveUp": "やめる",
@@ -1004,9 +1029,9 @@
         "off": {
           "status": "つながっていません",
           "connect": "つなぐ",
-          "chromeClosed": "Chrome が閉じました。",
-          "revoked": "Chrome で許可が取り消されました。",
-          "protocol": "Chrome が想定外の応答をしました。"
+          "chromeClosed": "つながっていません。Chrome が閉じました",
+          "revoked": "つながっていません。Chrome で許可が取り消されました",
+          "protocol": "つながっていません。Chrome が想定外の応答をしました"
         },
         "consent": {
           "status": "会話のエージェントが Chrome への接続の許可を待っています",
@@ -1019,14 +1044,15 @@
           "connect": "オンにしてつなぐ",
           "working": "Chrome の設定をオンにしています…",
           "failed": "Chrome の設定をオンにできませんでした",
-          "note": "押すと、Pleiad が Chrome の設定の画面を開き、リモート デバッグをオンにしてつなぎます。",
+          "note": "押すと、Pleiad が Chrome の設定の画面を開き、リモート デバッグをオンにしてつなぎます",
           "manual": "自分でオンにする"
         },
         "connected": {
           "status": "つながっています · {{browser}}",
-          "disconnect": "切る",
-          "note": "つないでいる間、Chrome のウィンドウに「Chrome は自動テスト ソフトウェアによって制御されています」の帯が出ることがあります。"
-        }
+          "disconnect": "切る"
+        },
+        "connection": "Chrome との接続",
+        "help": "この PC の Chrome につなぎ、エージェントが操作します。つないでいる間、Chrome のウィンドウに「Chrome は自動テスト ソフトウェアによって制御されています」の帯が出ることがあります。"
       },
       "confirm": {
         "external": "外部の読み込みの前に確認",
@@ -1036,40 +1062,95 @@
         "agentList": "エージェントの利用",
         "always": "常に",
         "ask": "毎回聞く",
-        "remove": "消す",
         "load": "読み込む",
         "settings": "設定",
         "blocked_other": "外部の読み込みを {{count}} 件止めています",
         "once": "一度だけ",
         "alwaysSite": "このサイトは常に",
         "deny": "断る",
-        "stopped": "止めた出どころ",
+        "stopped": "止めたサイト",
         "permit": "許可"
-      }
+      },
+      "windows": "ウィンドウ"
     },
     "computer": {
       "access": "コンピューターの操作",
       "enable": "エージェントに PC のアプリを操作させる",
       "allowAll": "すべてのアプリを許可",
-      "antigravity": "Antigravity は、承認モードが「全部自動」の会話では承認を聞かず、操作できないアプリ以外は承認なしで操作します。ほかのモードでは、ほかのエージェントと同じく承認を聞きます。",
+      "antigravity": "Antigravity の「全部自動」では、確認せずに操作します",
       "allowedTitle": "常に許可したアプリ",
       "empty": "まだありません",
-      "remove": "消す",
       "removeApp": "「{{name}}」を常に許可から消す",
-      "forbiddenTitle": "操作できないアプリ",
-      "forbidden": {
-        "terminal": { "name": "ターミナル", "apps": "Windows Terminal、PowerShell、コマンド プロンプト、WSL、Git Bash ほか" },
-        "password": { "name": "パスワード管理", "apps": "1Password、Bitwarden、KeePass、LastPass ほか" },
-        "security": { "name": "セキュリティ", "apps": "Windows セキュリティ、ウイルス対策ソフト" },
-        "system": { "name": "Windows の内部", "apps": "ロック画面、スタート、検索、ユーザー アカウント制御" },
-        "agent": { "name": "エージェント自身", "apps": "Claude、Codex、ChatGPT、Antigravity" }
-      },
       "unsupported": {
         "desktop": "デスクトップ版の Pleiad で使えます。この起動では PC のアプリを操作できません。",
-        "platform": "Windows または macOS 14 以上の PC で使えます。",
+        "platform": "Windows または macOS 14 以上の PC で使えます",
         "native": "この PC では画面を操作する部品を読み込めませんでした。Pleiad を入れ直すと直ることがあります。"
       },
-      "saveFailed": "保存できませんでした: {{error}}"
+      "saveFailed": "保存できませんでした: {{error}}",
+      "accessHelp": "ターミナル・パスワード管理・セキュリティ・Windows の内部・エージェントのアプリは、許可しても操作できません。"
+    },
+    "group": {
+      "app": "Pleiad",
+      "agents": "エージェント",
+      "account": "アカウント",
+      "workspace": "ワークスペース"
+    },
+    "tab": {
+      "agents": "エージェント",
+      "usage": "使用量",
+      "candidates": "候補",
+      "kinds": "作業の種類",
+      "detail": "詳細",
+      "browser": "ブラウザー",
+      "computer": "コンピューター",
+      "shell": "シェル",
+      "instructions": "指示",
+      "skills": "Skills",
+      "mcp": "外部 MCP",
+      "hooks": "Hooks",
+      "outside": "外の AI から使う",
+      "allow": "この PC につなぐ",
+      "hosts": "ほかの PC",
+      "share": "組織と共有"
+    },
+    "search": {
+      "clear": "検索をやめる",
+      "count": "{{count}} 件見つかりました",
+      "none": "「{{query}}」は見つかりません"
+    },
+    "searchWords": {
+      "general": "外観と言語 入力 アプリ",
+      "about": "Pleiad について アップデート 更新",
+      "voice": "通話 読み上げ 聞き取り",
+      "connections": "エージェント設定 アカウント ログイン CLI 実行ファイル",
+      "usage": "トークン 費用 コスト 使用枠",
+      "chat": "チャットの既定値 会話の既定",
+      "access": "承認 許可",
+      "computer": "コンピューターの操作 画面の操作",
+      "browser": "Chrome ブラウザーの操作",
+      "plugins": "コンテキスト",
+      "instructions": "CLAUDE.md AGENTS.md 読み込んでいる設定ファイル",
+      "mcp": "外部サービス OAuth ログインの詳細設定",
+      "outside": "外部サービス MCP の設定",
+      "secrets": "API キー 環境変数 トークン パスワード",
+      "profile": "Pleiad Plus アカウント",
+      "remote": "ホストと端末 この PC への接続 スマホ",
+      "allow": "ペアリング スマホ 端末",
+      "share": "共有 チーム",
+      "data": "同期 バックアップ 移す",
+      "workspace": "組織 メンバー 請求 課金 ストレージ",
+      "theme": "テーマ 外観 配色 ダークモード ライト",
+      "language": "日本語 英語 English",
+      "sleep": "スリープ 電源",
+      "launch": "自動起動 スタートアップ",
+      "channel": "α 版 β 版 アルファ ベータ 試験的な機能 配布チャネル",
+      "releaseNotes": "リリースノート 更新履歴",
+      "compaction": "自動圧縮 コンテキスト compact",
+      "ai": "OpenRouter 判定 キー",
+      "screenWait": "wait_until 決定モデル",
+      "routing": "ルーティング 自動選択",
+      "pairing": "ペアリング ホストと端末 この PC への接続",
+      "sync": "設定同期 同期 ほかの PC"
     }
   },
   "time": {
@@ -1118,7 +1199,7 @@
     "bgSpoken": "バックグラウンド: {{items}}。一覧を開く",
     "bgEndedSpoken": "バックグラウンド: 完了 {{n}}。一覧を開く"
   },
-  "conn": {"toggle": "接続先", "count": "接続先 {{n}}", "needFix": "⚠ 対応が要る接続先 {{n}}", "cliLogin": "CLI のログイン", "isDefault": "· 新しい会話の既定", "makeDefault": "既定にする", "login": "ログインする", "relogin": "ログインし直す", "logout": "ログアウト", "logoutGuide": "外すには、端末で次のコマンドを実行します", "logoutElsewhere": "外すには、{{agent}} の CLI 側でログアウトします（Pleiad からは外せません）", "check": "接続を確認", "edit": "編集", "delete": "削除", "cancel": "やめる", "official": "公式", "officialAs": "公式 · {{email}}", "signedIn": "公式 · ログイン済み", "signedOut": "公式 · ⚠ ログインしていません", "expired": "公式 · ⚠ ログインが切れています", "pending": "公式 · ログインを待っています", "compatLine": "{{kind}} · {{host}} · {{check}}", "add": "＋ 接続先を追加", "kindTitle": "接続先の種類", "kindOfficial": "公式", "kindCompat": "互換（{{kind}}）", "officialPreset": "公式のアカウント", "officialHint": "{{agent}} にログインして足す", "envKey": "⚠ 環境変数 ANTHROPIC_API_KEY があるため、どの接続先でもそのキーが使われます。", "logoutConfirm": {"antigravity": "Antigravity からログアウトしますか？この PC の Antigravity のアプリと、端末の agy もログアウトします。"}, "confirmDelete": "「{{name}}」を削除しますか？この接続先を選んでいる会話は、選び直すまで送れません。", "keyAlsoDeleted": "保存したキーも消えます。", "loggedInNote": "ログインしました。入力欄でこの接続先を選べます。", "defaultFailed": "既定にできませんでした: {{error}}", "subSignedOut": "⚠ ログインしていません", "subFailed": "{{kind}} · ⚠ 確認に失敗", "endpointDefault": "接続先の既定"},
+  "conn": {"toggle": "{{agent}} の接続先", "count": "接続先 {{n}}", "needFix": "直しが要る接続先 {{n}}", "cliLogin": "CLI のログイン", "isDefault": "既定", "makeDefault": "既定にする", "login": "ログイン", "relogin": "ログインし直す", "logout": "ログアウト", "logoutGuide": "外すには、端末で次のコマンドを実行します", "logoutElsewhere": "外すには、{{agent}} の CLI 側でログアウトします（Pleiad からは外せません）", "check": "接続を確認", "edit": "編集", "delete": "削除", "cancel": "やめる", "official": "公式", "officialAs": "公式 · {{email}}", "signedIn": "ログイン済み", "signedOut": "ログインしていません", "expired": "ログインが切れています", "pending": "ログインを待っています", "add": "接続先を追加", "kindTitle": "接続先の種類", "kindOfficial": "公式", "kindCompat": "互換（{{kind}}）", "officialPreset": "公式のアカウント", "officialHint": "{{agent}} にログインして足す", "envKey": "環境変数 ANTHROPIC_API_KEY があるため、どの接続先を選んでも、そのキーが使われます", "logoutConfirm": {"antigravity": "Antigravity からログアウトしますか？この PC の Antigravity のアプリと、端末の agy もログアウトします。"}, "confirmDelete": "「{{name}}」を削除しますか？この接続先を選んでいる会話は、選び直すまで送れません。", "keyAlsoDeleted": "保存したキーも消えます。", "loggedInNote": "ログインしました。入力欄でこの接続先を選べます。", "defaultFailed": "既定にできませんでした: {{error}}", "subSignedOut": "⚠ ログインしていません", "subFailed": "{{kind}} · ⚠ 確認に失敗", "endpointDefault": "接続先の既定"},
   "compat": {
     "kind": {
       "anthropic": "Anthropic 互換",
@@ -1177,8 +1258,8 @@
     "loading": "読み込んでいます…",
     "check": {
       "never": "未確認",
-      "ok": "✓ 確認済み（{{when}}）",
-      "failed": "⚠ 確認に失敗: {{error}}（{{when}}）"
+      "ok": "確認済み（{{when}}）",
+      "failed": "確認に失敗: {{error}}（{{when}}）"
     },
     "action": {
       "cancel": "やめる"
@@ -1623,8 +1704,8 @@
     "notStarted": "この会話はまだ始まっていません。最初の送信で、何を渡したかをここに記録します。",
     "remote": {
       "title": "{{host}} の会話です",
-      "hint": "スキルの選び方・フック・MCP のログイン・プラグインの設定は {{host}} のもので、この PC からは変えられません。変えるときは {{host}} の画面を開いてください。",
-      "open": "設定 › リモートで {{host}} を開く",
+      "hint": "プラグインは設定で変更できます。ブラウザーでのログインは {{host}} の前で行います。",
+      "open": "{{host}} のプラグインを開く",
       "otherPc": "ほかの PC"
     },
     "guarded": {
@@ -1873,8 +1954,8 @@
       "removed": "{{name}} の設定を消しました",
       "confirmBody": "{{name}} で{{what}}を消します。",
       "confirmJoin": "と、",
-      "revertAll": "{{from}}に戻す…",
-      "removeAll": "設定を消す…",
+      "revertAll": "{{from}}に戻す",
+      "removeAll": "設定を消す",
       "confirmRevert": "戻す",
       "confirmRemove": "消す",
       "confirmChanged_other": "変えた {{count}} 件",
@@ -1907,7 +1988,6 @@
       "ariaState": "{{name}}（{{state}}）"
     },
     "matrix": {
-      "tokensTotal": "約 {{n}} トークン",
       "agentsAria": "{{name}} を使うエージェント",
       "agentAria": "{{agent}} で {{name}} を使う",
       "askAria": "{{name}} を {{to}} にも渡す確認",
@@ -1934,8 +2014,6 @@
     "repairedDocAgents": "直しました。壊れたファイルは {{file}} として残しています",
     "ply": {
       "title": "Pleiad の指示",
-      "scope": "すべての場所に共通 · {{tokens}} トークン",
-      "scopePlain": "すべての場所に共通",
       "unavailable": "Pleiad の指示を読めませんでした",
       "add": "指示を追加",
       "heavy": "毎ターン入るので、長いとそのぶん使用量が増えます",
@@ -1982,14 +2060,14 @@
     "accounts": {
       "status": {
         "nologin": "未ログイン · 接続先で「ログインする」が必要です",
-        "off": "オフ · claude.ai のログイン済み",
+        "off": "オフ",
         "stopped": "オン · 止めています · {{why}}",
         "unusable": "使用不可 · {{why}}",
-        "readFailed": "オン · コネクターの一覧を読めませんでした",
-        "reading": "オン · コネクターを読み込み中…",
-        "none": "オン · claude.ai にコネクターがありません",
-        "on": "オン · {{n}} 件利用可能",
-        "onAuth": "オン · {{n}} 件利用可能 · {{auth}} 件要認可",
+        "readFailed": "コネクターの一覧を読めませんでした",
+        "reading": "コネクターを読み込み中…",
+        "none": "claude.ai にコネクターがありません",
+        "on": "{{n}} 件利用可能",
+        "onAuth": "{{n}} 件利用可能 · {{auth}} 件は認可が必要",
         "login": "claude.ai のログインを読めません",
         "version": "未確認の Claude Code の版",
         "platform": "この OS ではまだ使えません",
@@ -2072,7 +2150,7 @@
     },
     "choice": {
       "aria": "{{name}} の定義を選ぶ",
-      "lead": "どちらの定義を使いますか（選ばなければ先に見つかった方）"
+      "lead": "同じ名前が {{n}} つあります。使う方"
     },
     "fact": {
       "transport": "つなぎ方",
@@ -2107,8 +2185,8 @@
     },
     "advanced": {
       "summary": "ログインの詳細設定",
-      "desc": "クライアント ID メタデータ文書の URL（任意）。公開した文書の https の URL を入れると、対応するサービスではアプリ登録の代わりに使います。空のままで構いません。",
-      "aria": "クライアント ID メタデータ文書の URL"
+      "desc": "対応するサービスで、アプリの登録の代わりに使います。空のままで構いません。",
+      "aria": "クライアント ID の文書の URL"
     },
     "sheet": {
       "editTitle": "{{name}} を編集",
@@ -2300,7 +2378,8 @@
       "answeredByHost": "{{host}} で{{what}} · {{time}}",
       "answeredByDevice": "{{device}} で{{what}} · {{time}}",
       "hostOnly": "この承認はホストの画面で答えます。ホストの画面で答えてください。",
-      "hostOnlyDesktop": "この承認はホストの画面で答えます。ホストの画面で答えてください（「詳細を見る」→「ホストで開く」からも開けます）。",
+      "hostOnlyBrowser": "この承認はホストの画面で答えます。ホストの画面で答えてください（「詳細を見る」→「ホストで開く」からも開けます）。",
+      "hostOnlyDesktop": "「詳細を見る」から子の会話を開いて、この承認に答えてください。",
       "answered": "答えた",
       "hostOffline": "ホストがオフライン",
       "viewDetail": "詳細を見る",
@@ -2726,6 +2805,8 @@
       "unknownReason": "理由不明",
       "modeSaveFailed": "承認モードを保存できませんでした: {{error}}",
       "historyFailed": "履歴を読めなかった: {{error}}",
+      "pcDisconnected": "この PC の接続が切れています。つなぎ直しています",
+      "pcReconnecting": "つなぎ直しています",
       "hostOffline": "{{host}} がオフラインです",
       "bodyUnavailable": "本文を読み込めません: {{reason}} · 送ると起動します",
       "bodyReason": {
@@ -2957,12 +3038,12 @@
     },
     "account": {
       "chooseAgain": "選び直してください",
-      "noTokenWarning": "接続先「{{name}}」はログインしていません。設定 › エージェント設定の接続先からログインしてください"
+      "noTokenWarning": "接続先「{{name}}」はログインしていません。設定 › 接続先からログインしてください"
     },
     "endpoint": {
       "deleted": "削除された接続先",
       "deletedWarning": "選択中の接続先は削除されています。モデルのチップの面で接続先を選び直してください",
-      "failedWarning": "接続先「{{name}}」は前回の確認に失敗しています。設定 › エージェント設定の「接続先」で確認し直してください",
+      "failedWarning": "接続先「{{name}}」は前回の確認に失敗しています。設定 › 接続先で確認し直してください",
       "noWebSearch": "この接続先（{{name}}）では Web 検索を使えません。",
       "details": "接続先の詳細",
       "failedNote": "⚠ 確認に失敗"
@@ -3195,7 +3276,6 @@
       "readOnlyPage": "読み取り専用",
       "viewCode": "ソースを表示",
       "searchSettings": "設定を検索",
-      "settingsAccountGroup": "アカウントとこの PC",
       "consumption": "使用状況と請求",
       "storage": "ストレージ",
       "organization": "組織",
@@ -3243,7 +3323,7 @@
       "back": "ホストの一覧へ",
       "revoked": { "title": "この端末はホストで取り消されました", "body": "ホストの一覧に戻ると、承認を頼み直せます。" },
       "reapprove": { "title": "ホストでもう一度の許可が要ります", "body": "ホストの一覧に戻ってこの PC を選び、PC の画面で許可してください。" },
-      "removed": { "title": "この PC は Pleiad Plus のアカウントから外されています", "body": "その PC の 設定 › Pleiad Plus で「この PC を登録し直す」を押すと、またつなげます。" },
+      "removed": { "title": "この PC は Pleiad Plus のアカウントから外されています", "body": "その PC の 設定 › プロフィールで「この PC を登録し直す」を押すと、またつなげます。" },
       "blocked": { "title": "このアカウントでは公式の中継を使えません", "body": "Pleiad Plus のアカウントの状態を確かめてください。" },
       "limit": { "title": "このアカウントの上限に達しています", "body": "使っていない端末や PC を外すと、またつなげます。" },
       "update": { "title": "この版の Pleiad では公式の中継を使えません", "body": "Pleiad を更新してください。" },
@@ -3771,7 +3851,7 @@
         "updateRequired": "アップデートが必要です",
         "error": "つながりません",
         "noTransport": "ここからはまだ使えません",
-        "reapproveTip": "もう一度の許可が要ります · 設定 › ほかの PC へ から許可を頼めます",
+        "reapproveTip": "もう一度の許可が要ります · 設定 › リモート接続 › ほかの PC から許可を頼めます",
         "notInWorkspace": "このワークスペースにつないでいません",
         "pcNotAllowed": "この組織は個人の PC の利用を許可していません"
       }
@@ -3982,11 +4062,11 @@
       "unavailable": "この接続先の使用量は表示できません。",
       "noLogin": "ログインしていません",
       "expired": "ログインが切れています",
-      "notSubscribed": "未契約",
+      "notSubscribed": "契約していません",
       "failed": "取得できませんでした",
-      "retry": "再試行",
+      "retry": "もう一度",
       "loginHelp": "ログイン方法を見る",
-      "goLink": "Go を確認 ↗",
+      "goLink": "Go を見る",
       "stale": "{{when}}の値",
       "others": "ほかの接続先 {{count}}"
     },
@@ -3996,11 +4076,10 @@
     "retryWait": "再試行待ち",
     "percentUnknown": "使用率・残量: 不明",
     "percent": "使用 {{used}}% · 残り {{remaining}}%",
-    "plan": "プラン: {{plan}}",
     "meter": "{{label}}の使用率",
-    "resetsAt": "リセット: {{when}}",
+    "resetsAt": "{{when}} に戻る",
     "resetsUnknown": "リセット日時: 不明",
-        "staleValue": "読めなかったため、{{when}}の値を出しています。",
+        "staleValue": "取得できませんでした。{{when}} の値です",
     "held": {
       "until": "{{slot}}: 短い間隔の上限で止まっています。{{time}} に解除の見込みです",
       "unknown": "{{slot}}: 上限で止まっています。解除の時刻は分からないため、{{time}} まで委譲の自動の振り分けで選びません",
@@ -4020,30 +4099,29 @@
         "seven_day_overage_included": "週次（追加の使用量を含む）",
         "overage": "追加の使用量"
       },
-      "note": "日次・週次の使用率が低くても、この間は委譲の自動の振り分けがここを選びません。"
+      "note": "それまで、委譲の自動の選択では選びません"
     },
     "local": {
       "title": "Pleiad での使用実績",
       "period": "期間",
-      "input": "入力 tokens",
-      "output": "出力 tokens",
+      "input": "入力",
+      "output": "出力",
       "cost": "参考費用",
-      "fiveHour": "直近5時間",
-      "sevenDay": "直近7日間",
+      "fiveHour": "5 時間",
+      "sevenDay": "7 日間",
       "none": "記録なし",
       "partial": "（一部）",
       "measured_other": "{{count}} 回の完了した実行のうち {{measured}} 回を計測",
-      "noteSince": "記録開始: {{when}}。この機能の導入後に Pleiad で完了した実行のみ。入力はキャッシュを含みます。参考費用はエージェントの推計で、サブスクの請求額ではありません。",
-      "noteEmpty": "まだ使用実績がありません。この機能の導入後に Pleiad で完了した実行のみ。入力はキャッシュを含みます。参考費用はエージェントの推計で、サブスクの請求額ではありません。"
+      "noteSince": "{{when}} から Pleiad で終わった作業の合計で、入力はキャッシュを含みます。参考費用は推計で請求額ではなく、互換の接続先の分は当てになりません。",
+      "noteEmpty": "Pleiad で終わった作業の合計で、入力はキャッシュを含みます。参考費用は推計で請求額ではなく、互換の接続先の分は当てになりません。",
+      "agent": "エージェント"
     },
-    "endpoint": "接続先 {{name}}",
-    "endpointLocal": "使用量は表示できません（ローカル）。",
-    "endpointRemote": "使用量は表示できません。残高は {{name}} の管理画面で確認してください。",
-    "endpointCost": "互換の接続先の分の参考費用は当てになりません（単価が不明）。",
+    "endpointLocal": "ここには出せません（この PC の中で動いています）",
+    "endpointRemote": "ここには出せません。{{host}} の管理画面で確認してください",
     "waiting": "エージェントの接続を待っています。接続後に更新してください。",
     "loading": "取得中…",
     "checkedAt": "最終取得: {{when}}",
-    "failed": "取得できませんでした。接続を確認して更新してください。",
+    "failed": "取得できませんでした。接続を確認してください",
     "header": {
       "close": "閉じる",
       "otherAgents": "ほかのエージェント",
@@ -4098,10 +4176,10 @@
     "phase": {
       "idle": "更新を確認できます",
       "checking": "更新を確認しています…",
-      "current": "最新バージョンです",
-      "available": "新しいバージョンがあります",
+      "current": "最新です",
+      "available": "新しい版があります",
       "downloading": "ダウンロード中",
-      "downloaded": "再起動すると更新を適用できます",
+      "downloaded": "再起動すると更新できます",
       "installing": "更新を準備しています…",
       "error": "更新を取得できませんでした",
       "unavailable": "自動更新は配布版のデスクトップアプリで利用できます"
@@ -4110,6 +4188,7 @@
       "installing": "更新を適用する準備をしています…",
       "saving": "会話と下書きを保存しています…",
       "downloading": "ダウンロード中…",
+      "downloadingTarget": "{{target}} をダウンロード中",
       "downloadingPercent": "ダウンロード中 · {{percent}}%"
     },
     "hint": {
@@ -4130,7 +4209,7 @@
       "count_other": "{{count}} バージョン",
       "showMore_other": "ほか {{count}} バージョンを表示",
       "more": "さらに表示",
-      "current": "現在のバージョン"
+      "current": "今の版"
     },
     "switch": {
       "reason": "（{{reason}}）",
@@ -4142,8 +4221,7 @@
       "next": "動いている作業が終わると自動で切り替えます。次の確認は {{when}} ごろです。急ぐときは「今すぐ切り替える」を押してください。",
       "hint": "動いている作業が終わると自動で切り替えます。急ぐときは「今すぐ切り替える」を押してください。"
     },
-    "lastChecked": "最終確認：{{when}}",
-    "retry": "再試行",
+    "lastChecked": "{{when}} に確認",
     "settingsHasUpdate": "設定・更新があります",
     "updated": "Pleiad {{version}} に更新しました",
     "promptReady": "Pleiad {{target}} の更新準備ができました",
@@ -4324,9 +4402,9 @@
       "thread": "#{{channel}} › {{thread}}",
       "channel": "#{{channel}}",
       "chat": "チャット › {{title}}",
-      "remote": "設定 › リモート",
-      "sync": "設定 › Pleiad Plus",
-      "memory": "設定 › bot › 記憶のエージェント"
+      "remote": "設定 › リモート接続",
+      "sync": "設定 › データの保存先",
+      "memory": "設定 › 一般"
     },
     "outcome": {
       "allowed": "承認済み",
@@ -4470,16 +4548,15 @@
     "dropFailed": "フォルダーを読めませんでした（{{error}}）"
   },
   "secrets": {
-    "lead": "登録しただけでは、どこにも渡しません。使い道を選んだときから使われます。",
-    "empty": "秘密情報はまだありません",
+    "empty": "まだありません",
     "broken": "秘密情報と変数の台帳（secrets.json）を読めません。ファイルを直すか退避してください。",
     "unencrypted": {
-      "heading": "秘密情報を暗号化せずに保存しています",
-      "noKeyring": "OS の鍵束が見つからないため、キー・パスワード・トークンを本人だけが読めるファイルに保存しています。",
-      "noElectron": "Pleiad デスクトップで動いていないため、キー・パスワード・トークンを本人だけが読めるファイルに保存しています。",
-      "unavailable": "OS の鍵の保管庫を使えないため、キー・パスワード・トークンを本人だけが読めるファイルに保存しています。",
-      "fixKeyring": "GNOME Keyring か KWallet を入れて Pleiad を開き直すと、保存済みのものも暗号化します。",
-      "fixDesktop": "Pleiad デスクトップで開くと、保存済みのものも暗号化します。"
+      "heading": "暗号化せずに保存しています。",
+      "noKeyring": "OS の鍵束が見つからないため、本人だけが読めるファイルに置いています。",
+      "noElectron": "Pleiad デスクトップで動いていないため、本人だけが読めるファイルに置いています。",
+      "unavailable": "OS の鍵の保管庫を使えないため、本人だけが読めるファイルに置いています。",
+      "fixKeyring": "GNOME Keyring か KWallet を入れて Pleiad を開き直すと、保存済みのものも暗号化します",
+      "fixDesktop": "Pleiad デスクトップで開くと、保存済みのものも暗号化します"
     },
     "scope": {
       "none": "渡さない",
@@ -4491,8 +4568,8 @@
     },
     "uses": {
       "scope": "渡す場所",
-      "lastUse": "最後の入力",
-      "lastUseAt": "{{when}} · {{site}}",
+      "lastUse": "最後に使ったのは {{when}}",
+      "lastUseAt": "最後に使ったのは {{when}}（{{site}}）",
       "sitesOn": "サイトで自動入力に使う",
       "sitesEmpty": "サイトを入れてください",
       "scopeHint": "名前を入れた項目だけ、環境変数として渡します。"
@@ -4505,21 +4582,25 @@
       "value": "値を入れてください"
     },
     "row": {
-      "scope": "渡す場所: {{scope}}",
-      "inherited": "アカウントから継承",
       "overridden": "この PC で上書きされています",
       "overrides": "この PC で上書き",
       "overridesValue": "この PC で上書き（アカウント: {{value}}）",
       "envName": "環境変数: {{name}}",
       "label": "表示名: {{name}}",
-      "noEnv": "渡さない"
+      "noEnv": "渡さない",
+      "secret": "秘密",
+      "usedBy": "使っている所",
+      "unchecked": "未確認",
+      "checked": "確認済み（{{when}}）",
+      "rejected": "キーが使えません（{{when}} に確認）",
+      "unreachable": "確かめに行けませんでした（{{when}}）"
     },
     "valueHidden": "値は表示しません",
     "layer": {
       "label": "保存先",
       "account": "アカウント",
       "host": "この PC",
-      "apiKeyHostOnly": "API キーはこの PC にだけ保存します。アカウントには置けません。"
+      "apiKeyHostOnly": "API キーは「この PC」にだけ保存します"
     },
     "release": {
       "title": "上書きをやめる",
@@ -4560,7 +4641,9 @@
       "title": "秘密情報と変数を追加",
       "kind": "種類",
       "submit": "追加",
-      "done": "{{name}} を追加しました。"
+      "done": "{{name}} を追加しました。",
+      "apiKeyAria": "API キーを追加",
+      "loginAria": "サイトのログインを追加"
     },
     "fields": {
       "label": "表示名",
@@ -4593,15 +4676,16 @@
       "sitesEffect": "AI が入力できなくなります"
     },
     "card": {
-      "username": "ユーザー名 {{name}}",
       "byAi": "AI が登録"
     },
     "actions": {
       "edit": "編集",
-      "editAria": "編集 · {{name}}"
+      "editAria": "編集 · {{name}}",
+      "editInAccount": "アカウントで編集",
+      "editInAccountAria": "アカウントで編集 · {{name}}"
     },
     "import": {
-      "open": "取り込む",
+      "open": ".env を取り込む",
       "title": ".env を取り込む",
       "text": "内容",
       "preview": "取り込む内容",
@@ -4619,15 +4703,21 @@
       "overwrite": "登録済みの名前を上書きする",
       "layer": "保存先: {{layer}}",
       "done": "取り込みました（新規 {{created}} · 上書き {{updated}} · 取り込まない {{skipped}}）。"
+    },
+    "sections": {
+      "values": "秘密情報と変数",
+      "valuesHelp": "登録しただけでは、どこにも渡しません。渡す場所を選んだものだけを渡します。",
+      "apiKeys": "API キー",
+      "logins": "サイトのログイン",
+      "loginsHelp": "エージェントは入力欄に入れるだけで、値は読めません。"
     }
   },
   "apiKeys": {
     "call": {
       "title": "通話の返事と音声入力に使うキー",
-      "note": "bot の設定、スレッドやチャンネルの最近の投稿、通話の書き起こしを OpenRouter に送ります。Pleiad Plus を選ぶと Plus のサーバーを経由します。",
-      "missing": "通話の返事に使えるキーがないため、bot が通話で返事できません。",
-      "limit": "今月の Plus の上限に達したため、{{date}} まで bot が通話で返事できません。",
-      "choose": "キーを選ぶ",
+      "missing": "使う AI がないため、bot が通話で返事できません",
+      "limit": "今月の Pleiad Plus の上限に達しました。{{date}} まで、bot が通話で返事できません",
+      "choose": "AI を選ぶ",
       "nextMonth": "来月"
     },
     "unnamed": "名前のないキー",
@@ -4650,10 +4740,9 @@
     "deferredShort": "移行を保留中です（設定 › 秘密情報と変数）",
     "status": {
       "registered": "登録済み",
-      "registeredPrefix": "登録済み ·",
       "checked": "登録済み · 確認 ✓ {{when}}",
       "checkedBare": "確認 ✓ {{when}}",
-      "failed": "⚠ 確認に失敗: {{reason}}（{{when}}）",
+      "failed": "確認に失敗: {{reason}}（{{when}}）",
       "reason": {
         "invalid": "キーが受け付けられませんでした",
         "unreachable": "確かめに行けませんでした"
@@ -4662,7 +4751,7 @@
     "select": {
       "none": "使わない",
       "register": "＋ {{provider}} のキーを登録…",
-      "failedHint": "⚠ 確認に失敗",
+      "failedHint": "確認に失敗",
       "checkedHint": "確認 ✓ {{when}}"
     },
     "register": {
@@ -4706,7 +4795,7 @@
       "failed": "{{name}} のキーを確かめました。確認に失敗しました。"
     },
     "uses": {
-      "none": "どこにも使われていません",
+      "none": "使っている所はありません",
       "aria": "{{name}} を使っている所",
       "endpoint": "{{agent}} の接続先「{{name}}」",
       "judge": "委譲先の自動選択",
@@ -4739,8 +4828,7 @@
       "keyFailed": "確認に失敗: キーが受け付けられませんでした",
       "error": "確認に失敗: {{error}}",
       "openEndpoint": "接続先を開く",
-      "openSettings": "設定を開く",
-      "close": "閉じる"
+      "openSettings": "設定を開く"
     },
     "delete": {
       "withUses": "{{name}} のキーを削除しますか。次の所が使えなくなります。",
@@ -4750,10 +4838,10 @@
       "doneWithUses": "{{name}} のキーを削除しました。使っていた所（{{uses}}）は、キーを選び直してください。"
     },
     "guide": {
-      "title": "{{name}} のキーが {{count}} つあります",
+      "title": "{{name}} のキーが {{count}} つあります。1 つにまとめますか",
       "body": "移行のとき、値の違う {{name}} のキーが見つかりました。まとめると、差し替えや削除が 1 回で済みます。",
-      "merge": "まとめる…",
-      "keep": "このままにする",
+      "merge": "まとめる",
+      "keep": "そのまま残す",
       "kept": "このままにしました。この案内はもう出しません。",
       "pick": "残すキー",
       "usedBy": "使っている所: {{uses}}",
@@ -4762,25 +4850,18 @@
       "merged": "{{name}} のキーを 1 つにまとめました"
     },
     "computer": {
-      "title": "wait_until の問いに使うキー",
-      "note": "wait_until に問いを付けたとき、撮った画面が OpenRouter（Perplexity）へ送られます。Pleiad Plus を選んだときは、Pleiad Plus のサーバーを通ります",
-      "selectLabel": "wait_until の問いに使うキー",
-      "none": "使わない",
-      "noneSub": "問いは使わず、画面の差分だけで待ちます",
-      "plusChosen": "Pleiad Plus を wait_until の問いに使います。",
-      "plusLimit": "今月の Pleiad Plus の上限に達したため、問いは使わず画面の差分だけで待ちます。",
-      "plusUnusable": "Pleiad Plus を使えないため、問いは使わず画面の差分だけで待ちます。",
-      "chosen": "OpenRouter のキーを wait_until の問いに使います。",
-      "unchosen": "wait_until の問いにキーを使わないようにしました。",
-      "registered": "OpenRouter のキーを登録し、wait_until の問いに使います。"
+      "title": "画面の待ち方を AI に判断させる",
+      "noneSub": "画面の変化が止まるまで待ちます",
+      "plusChosen": "画面の待ち方の判断に Pleiad Plus を使います。",
+      "chosen": "画面の待ち方の判断に OpenRouter のキーを使います。",
+      "unchosen": "画面の待ち方の判断に AI を使わないようにしました。",
+      "registered": "OpenRouter のキーを登録し、画面の待ち方の判断に使います。",
+      "help": "使わないときは、画面の変化が止まるまで待ちます。"
     },
     "delegation": {
-      "title": "委譲先の自動選択に使うキー",
       "selectKey": "キーを選ぶ",
-      "selectLabel": "{{service}} に使うキー",
       "plusNotUsing": "Pleiad Plus を使っていません",
-      "plusLimit": "今月の上限に達しました（{{date}} に戻ります）",
-      "note": "キーを選ぶと、委譲の依頼文と作業の種類がそのサービスに送られます。"
+      "plusLimit": "今月の上限に達しました（{{date}} に戻ります）"
     },
     "endpoint": {
       "registered": "登録済みのキー",
@@ -4794,6 +4875,22 @@
       "keyRequired": "別のキーを入力してください",
       "registersOpenrouter": "秘密情報と変数に登録され、委譲でも選べます。",
       "registersNamed": "接続先の名前で秘密情報と変数に登録されます。"
+    },
+    "choice": {
+      "label": "使う AI",
+      "unset": "選んでいません",
+      "sent": "{{what}}を {{to}} に送ります",
+      "sentPlus": "{{what}}を Pleiad Plus 経由で {{to}} に送ります",
+      "sentAfter": "選ぶと、{{what}}を {{to}} に送ります",
+      "manage": "キーを管理",
+      "signIn": "Pleiad Plus にログイン…",
+      "register": "キーを登録…",
+      "toPerplexity": "OpenRouter（Perplexity）",
+      "what": {
+        "call": "bot の設定・最近の投稿・関連する記憶の引用・通話の書き起こし",
+        "screen": "撮った画面",
+        "delegation": "依頼文と作業の種類"
+      }
     }
   },
   "routing": {
@@ -4952,7 +5049,9 @@
       "now": "今は {{value}}",
       "perAgent": "エージェントごと",
       "recommended": "推奨",
-      "fitNote": "モデルが持たない強さは、いちばん近い下の強さに合わせて走ります。"
+      "fitNote": "モデルが持たない強さは、いちばん近い下の強さに合わせて走ります。",
+      "depthValue": "推論の深さ: {{value}}",
+      "depthHead": "推論の深さ · {{tier}}"
     },
     "retry": {
       "open": "別の候補でやり直す",
@@ -4976,24 +5075,21 @@
       "pace": "{{name}} {{window}} {{pace}} 倍",
       "noCandidates": "試す候補がありません。設定 › 委譲で候補を追加してください。",
       "tried_other": "試した候補 {{count}} 件",
-      "openAgents": "エージェント設定を開く",
+      "openAgents": "接続先を開く",
       "openDelegation": "委譲の設定を開く",
       "openUsage": "使用量を開く"
     },
     "settings": {
       "enable": "委譲先を自動で選ぶ",
       "judgeTitle": "難しさの判定",
-      "judgeModel": "判定に使うモデル",
+      "judgeModel": "モデル",
       "judgeNone": "しない",
       "effective": {
-        "noKey": "OpenRouter のキーが登録されていないため、難しさを「中」として扱います。",
-        "noCandidates": "使える委譲先がないため、自動の委譲はすべて失敗します。",
-        "viewCandidates": "候補を見る"
+        "noKey": "OpenRouter のキーがないため、難しさをいつも「中」として選びます",
+        "noCandidates": "使える候補がないため、自動の委譲はすべて失敗します",
+        "viewCandidates": "候補を見る",
+        "noAi": "難しさは「中」として選びます"
       },
-      "service": {
-        "openrouter": "OpenRouter"
-      },
-      "keyInput": "{{service}} のキー",
       "levelsTitle": "レベルごとの候補",
       "levelName": "レベル {{n}}",
       "levelEmpty": "レベルがありません",
@@ -5017,13 +5113,13 @@
       "delCancel": "やめる",
       "delYes": "削除",
       "nameJoin": "・",
-      "kindAdd": "＋ 作業の種類を追加",
+      "kindAdd": "作業の種類を追加",
       "kindNew": "新しい作業の種類",
       "kindName": "名前",
-      "kindDesc": "AI に渡す説明",
-      "kindDelete": "この作業の種類を削除",
+      "kindDesc": "説明（委譲先を選ぶ手がかり）",
+      "kindDelete": "この種類を削除…",
       "kindDelConfirm": "「{{name}}」を削除しますか？",
-      "usageAt": "使用量の取得: {{time}}",
+      "usageAt": "使用量は {{time}} に取得",
       "refresh": "取り直す",
       "candidateRemove": "{{name}} を外す",
       "addCandidate": "＋ 候補を追加",
@@ -5036,8 +5132,8 @@
       "accountLogin": "CLI のログイン",
       "accountLoginSame": "CLI のログイン（{{name}}）",
       "relogin": "ログインし直す",
-      "reloginLabel": "{{account}} にログインし直す（設定 › エージェント設定）",
-      "endpointNoUsage": "使用量は読めない",
+      "reloginLabel": "{{account}} にログインし直す（設定 › 接続先）",
+      "endpointNoUsage": "使用量は読めません",
       "recheck": "確認し直す",
       "recheckLabel": "{{name}} を確認し直す",
       "empty": "候補がありません",
@@ -5046,17 +5142,27 @@
       "tableCell": "{{kind}}・{{difficulty}}: {{tier}}",
       "policyTitle": "使用量の方針",
       "lowHeadroom": "余裕が少ない（{{reason}}）",
-      "avoid": "後回しにする使用率（5時間以外）",
-      "avoidUnit": "% 以上",
+      "avoid": "後回しにする使用率",
+      "avoidUnit": "%",
       "avoidValue": "{{value}}%",
-      "pace": "週次のペース",
-      "paceUnit": "倍を超えたら後回し",
+      "pace": "週のペースの上限",
+      "paceUnit": "倍",
       "paceValue": "{{value}} 倍",
       "saveFailed": "保存できませんでした: {{error}}",
       "loadFailed": "読み込めませんでした: {{error}}",
       "loading": "読み込んでいます",
       "folderPick": "上の帯でフォルダーを選ぶと、そのフォルダーだけの設定を変えられます。",
-      "retry": "再試行"
+      "retry": "再試行",
+      "enableHelp": "作業の種類・難しさ・使用量から、任せる相手を選びます。",
+      "judgeHelp": "「しない」では、難しさをいつも「中」として選びます。",
+      "addLevel": "レベルを追加",
+      "addCandidateTo": "{{name}} に候補を追加",
+      "levelDelMove": "「{{name}}」を削除します。使っている作業の種類（{{names}}）の移し先を選んでください",
+      "modelNotListed": "モデルの一覧に見当たりません。使えるかは CLI が決めます",
+      "tableDifficulty": "難しさ {{difficulty}}",
+      "policyHost": "「この PC」で変えます",
+      "avoidHelp": "使用率がこれ以上の候補は後に回します。5 時間の枠は数えません。",
+      "paceHelp": "1 週間の枠を均等に使ったときを 1 倍として、これより速く減っている候補を後に回します。"
     }
   },
   "schedule": {
@@ -5183,23 +5289,19 @@
     "agentManaged": "{{agent}} が必要に応じて自動で圧縮します",
     "agentAutoManaged": "{{agent}} が自動で管理",
     "agentEnabled": "{{agent}} の自動圧縮",
-    "ruleExcludedTitle": "対象外",
-    "ruleExcluded": "委譲の子の会話（結果を返した後はほとんど再開されないため）、実行中、承認待ち、失敗・中断したターン",
-    "ruleSkipTitle": "見送り",
-    "ruleSkip": "予定から 8 分を超えたら実行せず、予告を消します",
-    "ruleOnceTitle": "回数",
-    "ruleOnce": "正常に終わったターンごとに 1 回（あなたの送信と、委譲の結果を受け取ったターン）。次の送信、手動圧縮、未送信会話の削除、バックエンド切替、対象外への設定変更、キャンセルで予約を取り消します",
     "settingFailed": "自動圧縮の設定を保存できませんでした: {{error}}",
     "otherConversationFailed": "「{{title}}」の圧縮操作を完了できませんでした: {{error}}",
-    "autoEnabled": "放置した会話を自動で圧縮する",
-    "perAgent": "エージェント別の自動圧縮",
-    "fixedValues": "自動圧縮の線（コンテキスト）は、会話・候補ごとにモデルの選択の「コンテキスト」で選べます。選んでいなければ今までの値（対象にする大きさ 15 万トークン）のままです。委譲の子の圧縮までの空き（10 万トークン）、離れてからの待ち時間（Claude Code は 50 分、ほかは 25 分）は固定で、変えられません",
-    "saveFailed": "自動圧縮の設定を保存できませんでした：{{error}}"
+    "autoEnabled": "自動で圧縮する",
+    "saveFailed": "自動圧縮の設定を保存できませんでした：{{error}}",
+    "section": "長い会話",
+    "autoHelp": "しばらく使っていない会話を短くまとめ、続きの使用量を減らします。",
+    "whileRebuild": "下の「記録から組み立て直す」がオンの間は使いません",
+    "agents": "圧縮するエージェント"
   },
   "contextRebuild": {
-    "name": "会話の区切りで、要約せず記録から組み立て直す",
-    "hostOnly": "この PC の設定です。「この PC」を選ぶと変えられます",
-    "description": "すべての会話に効きます。要約の代わりに、あなたの発言・索引・直近のやりとりを渡します。オンの間は、放置した会話の自動の圧縮はしません。入切は次の区切りから効きます",
+    "name": "要約せず、記録から組み立て直す",
+    "hostOnly": "「この PC」で変えます",
+    "description": "要約の代わりに、あなたの発言と直近のやりとりを渡します。オンの間、自動の圧縮はしません。",
     "done": "記録から組み立て直しました",
     "recovered": "前の Claude の会話は残っていなかったため、これまでの記録を引き継いで新しい会話で続けています",
     "failed": "組み立て直せなかったため、前の続きから再開しました",
@@ -5337,7 +5439,7 @@
       "plugin": "プラグイン",
       "managed": "管理者",
       "compat": "互換の読み込み元",
-      "addUser": "ユーザースコープに追加"
+      "addUser": "エージェントの設定に追加"
     },
     "state": {
       "claude": "登録あり · 個別停止なし",
@@ -5769,17 +5871,18 @@
       "saved": "保存しました",
       "failed": "保存できませんでした: {{error}}",
       "polishDictation": "音声入力の文字を整える",
-      "polishDictationHint": "話し終わったときに、聞き違い・つなぎ言葉・言い直しを直します。話した文字と、その会話の最近のやり取り、bot が覚えている名前を OpenRouter に送ります。",
-      "polishDictationNoKey": "キーを選ぶと使えます。",
-      "callPages": "終わった通話をページに残す",
-      "callPagesHint": "書き起こしを「この PC › 通話の記録」に残します。この PC が通話を管理するときは、通話のまとめもスレッドに投稿します",
+      "polishDictationHint": "話した文字・その会話の最近のやり取りと題名・チャンネル名・フォルダー名・bot の名前と覚えている名前",
+      "polishDictationNoKey": "使う AI を選ぶと使えます",
+      "callPages": "通話の記録を残す",
+      "callPagesHint": "書き起こしを「この PC › 通話の記録」に残します。この PC が通話を管理するときは、通話のまとめもスレッドに投稿します。",
+      "callSummary": "終わった通話のまとめをスレッドに投稿する",
+      "callSummaryHint": "通話が終わると、まとめをそのスレッドに投稿します",
       "models": {
-        "engine": "読み上げ",
-        "standard": "Supertonic 3（標準）",
-        "download": "Qwen3-TTS 1.7B（初回 約2.3 GB）",
-        "extra": "代読用の Supertonic 3 も約 {{mb}} MB 取り込みます。",
+        "engine": "読み上げの品質",
+        "standard": "標準（Supertonic 3）",
+        "extra": "「高い」を選ぶと代読用の Supertonic 3 も約 {{mb}} MB 取り込みます",
         "progress": "{{model}} を取り込み中 {{percent}}%",
-        "fallback": "現在は Supertonic 3 で読み上げます。",
+        "fallback": "今は「標準」で読み上げます",
         "unavailable": "対応する GPU が見つかりません。ドライバーを確認してください。",
         "recheck": "再確認",
         "space": "ディスクの空き容量を増やしてください。",
@@ -5788,20 +5891,25 @@
         "network": "取得に失敗しました。通信状態を確認してください。",
         "fallbackFailed": "Supertonic 3 を準備できません。通信状態と空き容量を確認してください。通話の内容は文字で確認できます。",
         "startFailed": "Qwen3-TTS を準備できませんでした。",
-        "tts": "読み上げ · Supertonic 3 · BigScience OpenRAIL-M",
+        "ttsHelp": "標準は Supertonic 3 を使います。「高い」は GPU を使って Qwen3-TTS 1.7B で読み上げます。",
+        "tts": "読み上げのモデル:",
         "restrictions": "利用制限（Attachment A）",
-        "sttEngine": "聞き取りのモデル",
-        "sttStandard": "標準（Nano）",
-        "sttHigh": "高精度（2B・GPU）",
-        "sttDownload": "高精度（2B・GPU）（初回 約 {{size}}）",
-        "sttFallback": "現在は標準（Nano）で聞き取ります。",
+        "sttEngine": "聞き取りの精度",
+        "sttHelp": "標準は Nano を使います。「高い」は GPU を使って 2B モデルで聞き取ります。",
+        "sttStandard": "標準",
+        "sttFallback": "今は「標準」で聞き取ります",
         "sttStartFailed": "高精度（2B）のモデルを準備できませんでした。",
         "voice": "声",
-        "language": "聞き取りと読み上げの言語",
+        "language": "言語",
         "auto": "自動（画面の言語）",
         "ja": "日本語",
-        "en": "英語"
-      }
+        "en": "英語",
+        "high": "高い",
+        "highDownload": "高い（初回 約 {{size}}）"
+      },
+      "modelSection": "聞き取りと読み上げ",
+      "callSection": "通話と音声入力",
+      "polishHelp": "聞き違い・つなぎ言葉・言い直しを直します。"
     }
   },
   "storage": {
@@ -6293,6 +6401,11 @@
       "deleted": "「{{page}}」をゴミ箱に移しました",
       "deletedWithChildren": "「{{page}}」と下の {{count}} ページをゴミ箱に移しました",
       "inTrash": "このページはゴミ箱にあります",
+      "thisPc": "この PC",
+      "offline": "オフライン",
+      "pcOffline": "{{name}} がオフラインです",
+      "saveOnReconnect": "つながり次第、保存します",
+      "choosePc": "ページのある PC",
       "breadcrumb": "ページの場所",
       "showFullPath": "すべての場所を表示",
       "restore": "元に戻す",
@@ -6548,15 +6661,12 @@
   "cliSelection": {
     "aria": "{{agent}} の実行ファイル",
     "pathAria": "{{agent}} の実行ファイルのパス",
-    "auto": "自動（一番新しい安定版）",
-    "custom": "パスを指定",
-    "change": "変更",
-    "others": "ほか {{count}} 件",
-    "inUse": "使用中",
+    "auto": "自動",
+    "custom": "パスを指定…",
     "pendingBadge": "切り替え待ち",
-    "missingRow": "⚠ 実行ファイルが見つかりません",
-    "missing": "⚠ 見つかりません",
-    "unreadable": "⚠ 版を読めません",
+    "missingRow": "実行ファイルが見つかりません",
+    "missing": "見つかりません",
+    "unreadable": "版を読めません",
     "newer": "新しい版 {{version}} があります",
     "update": "更新",
     "updating": "更新しています…",
@@ -6568,7 +6678,7 @@
     "confirm": "実行中の会話 {{count}} 件を中断して切り替えますか？",
     "cancel": "やめる",
     "confirmGo": "切り替える",
-    "envOverride": "環境変数 {{env}} が優先されています。画面では選べません",
+    "envOverride": "環境変数 {{env}} で決まっているため、ここでは選べません",
     "checkingAria": "パスを確かめています",
     "switchingAria": "切り替えています",
     "pendingAria": "実行中の会話が終わると切り替わります",
@@ -6582,13 +6692,23 @@
       "claude-local": "Claude のローカル",
       "winget": "WinGet",
       "homebrew": "Homebrew",
+      "install-dir": "標準の置き場",
       "usr-local-bin": "/usr/local/bin",
       "other": "ほか"
     },
     "alpha": "α版",
     "beta": "β版",
     "pre": "プレリリース",
-    "rec": "おすすめ"
+    "executable": "実行ファイル",
+    "autoVersion": "自動 · {{version}}",
+    "autoNote": "おすすめ。一番新しい安定版を選びます",
+    "customPath": "指定したパス",
+    "reselect": "選び直す",
+    "missingPath": "{{path}} が見つかりません",
+    "insteadPath": "今は {{path}} を使っています",
+    "inUse": "使用中",
+    "pendingTitle": "{{version}} への切り替え待ち",
+    "pendingNote": "動いている会話 {{count}} 件が終わると替わります"
   },
   "preview": {
     "headOnly": "先頭だけ表示しています。",
@@ -6800,7 +6920,7 @@
       "sizeSessions": "会話 {{sessions}}"
     },
     "action": {
-      "change": "変更",
+      "change": "変更…",
       "check": "今すぐ確かめる",
       "checking": "確かめています…",
       "reconnect": "つなぎ直す",
@@ -6832,11 +6952,11 @@
       "planEnds": "契約は {{date}}まで",
       "planEnded": "契約は {{date}}に終わりました",
       "movableUntil": "{{date}}まで移行できます",
-      "keptUntil": "{{date}}まで",
+      "keptUntil": "{{date}} まで残ります",
       "subscribed": "契約中",
       "rebuilt": "サーバーを作り直したとき",
       "rebuiltHint": "新しいサーバーにつなぎ直します",
-      "left": "未移行のデータ",
+      "left": "まだ移していないデータ",
       "botsStopped": "bot 停止中",
       "online": "オンライン",
       "offline": "オフライン · 次に接続したときに追加できます",

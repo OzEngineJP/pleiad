@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld('previewWindow', {
   titleBar: colors => send('pleiad:preview-title-bar', colors),
   chrome: message => send('pleiad:preview-chrome', message),   // AI のブラウザーのタブの頼み（主の画面が中継する）
   overlay: on => send('pleiad:preview-overlay', on === true),  // メニューを出している間（view のタブを隠す。view は画面の上に重なるので）
+  backdropReady: seq => send('pleiad:preview-backdrop-ready', seq),   // 隠す前の view の絵を敷き終えた（main が view を隠す）
   // main → 画面
   onAddTab: listener => on('pleiad:preview-add-tab', listener),
   onRemoveTab: listener => on('pleiad:preview-remove-tab', listener),
@@ -34,6 +35,8 @@ contextBridge.exposeInMainWorld('previewWindow', {
   onHot: listener => on('pleiad:preview-hot', listener),
   onPinned: listener => on('pleiad:preview-pinned', listener),
   onMaximized: listener => on('pleiad:preview-maximized', listener),
+  onBackdrop: listener => on('pleiad:preview-backdrop', listener),   // メニューの間 view の代わりに敷く絵（null で外す）
+  onTabTitle: listener => on('pleiad:preview-tab-title', listener), // 別ホストの view の題の変化（iframe の watchTitle と同じ setTitle へ渡す）
   onCapture: listener => on('pleiad:preview-capture', listener),
   onPage: listener => on('pleiad:preview-page-reply', listener),
   onChrome: listener => on('pleiad:preview-chrome', listener),

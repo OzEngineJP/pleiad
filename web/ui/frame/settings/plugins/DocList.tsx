@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useRef, useState } from 'react';
 import { t, fmt } from '../../../../i18n.mjs';
 import { agentName, rememberAgentNames } from '../../../../agent-brands.mjs';
 import { freshAgents } from '../../../../context-matrix.mjs';
@@ -8,13 +8,9 @@ import { Input, Radio } from '../../../components/Input';
 import { scopedReset } from '../../../patterns/SettingRow';
 import { DocPeek, shortPath } from './DocPeek';
 import {
-  AgentChip, AgentStrip, ChangedMark, LoadState, NoFolder, WholeSwitch, baseName, inheritedFrom, useBrands, useLoad,
+  AgentChip, AgentStrip, AskBox, ChangedMark, LoadState, NoFolder, PluginRow, WholeSwitch, baseName, inheritedFrom, parentNote, requestScan, useBrands, useLoad,
   type PluginPlace, type PluginsSource, type SwitchNext, type SwitchState,
 } from './shared';
-
-/** 読み込み中の別の走査が終わるのを待つ回数と間隔 */
-const BUSY_RETRIES = 15; // wait: 別の走査が終わるまでの再試行の回数
-const BUSY_WAIT_MS = 200; // wait: 別の走査が終わるのを待つ 1 回の間隔
 
 type Cell = { on?: boolean; locked?: boolean; native?: boolean; mode?: string; tip?: string; reason?: string };
 type Duplicate = { path: string; realPath?: string };
@@ -29,21 +25,14 @@ export type DocRow = {
 export type DocGrid = { agents: string[]; rows: DocRow[]; labels?: Record<string, string>; prefer?: Record<string, string> };
 export type DocKind = 'instruction' | 'skill';
 
-const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const pathKey = (path: unknown) => String(path ?? '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 const parent = (path: string) => String(path ?? '').replace(/[\\/][^\\/]*$/, '');
 
 async function loadGrid(source: PluginsSource, kind: DocKind, place: PluginPlace): Promise<DocGrid> {
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      const grid = await source.request('docMatrix', { kind, ...(place.cwd ? { cwd: place.cwd } : {}), place: place.docPlace });
-      rememberAgentNames(grid?.labels);
-      return grid;
-    } catch (e) {
-      if ((e as { code?: string }).code !== 'SCAN_BUSY' || attempt >= BUSY_RETRIES) throw e;
-      await sleep(BUSY_WAIT_MS);
-    }
-  }
+  const grid = await requestScan(source, 'docMatrix', { kind, ...(place.cwd ? { cwd: place.cwd } : {}), place: place.docPlace });
+  rememberAgentNames(grid?.labels);
+  // 受け継ぎ元（親のフォルダー）は ruleFrom で届く
+  return { ...grid, rows: grid.rows.map((row: DocRow & { ruleFrom?: string | null }) => ({ ...row, from: row.from ?? row.ruleFrom ?? null })) };
 }
 
 /** 別のエージェントの設定から、まだ読んでいないエージェントへ広げるとき、行ごとに 1 回だけ確かめる */
@@ -76,18 +65,18 @@ export const docTokenTotal = (grid: DocGrid | null | undefined) =>
  * 行を押すと中身（パス・frontmatter・本文）が下に開く。Skills は名前で絞り込め、同じ名前が複数あるときはどれを使うかを選べる。
  * 保存したら読み直す。押したトグルは、読み直しが終わるまで共通の待ち表示（usePendingToggle）で回り、押せない
  */
-export function DocList({ source, kind, place, empty, run, onGrid, children }: {
+export function DocList({ source, kind, place, empty, run, onGrid }: {
   source: PluginsSource; kind: DocKind; place: PluginPlace; empty: string;
   run: (action: () => Promise<string | void>) => Promise<boolean>;
   onGrid?: (grid: DocGrid | null) => void;
-  /** 一覧の末尾に置く追加の入口 */
-  children?: ReactNode;
 }) {
   useBrands(source);
   const { data, error, reload } = useLoad<DocGrid>(source, async () => {
-    const grid = await loadGrid(source, kind, place);
-    onGrid?.(grid);
-    return grid;
+    try {
+      const grid = await loadGrid(source, kind, place);
+      onGrid?.(grid);
+      return grid;
+    } catch (e) { onGrid?.(null); throw e; }
   }, [kind, place.docPlace], !place.noFolder);
   const confirmed = useRef(new Set<string>());
   const [ask, setAsk] = useState<{ key: string; agent: string; from: string } | null>(null);
@@ -141,7 +130,7 @@ export function DocList({ source, kind, place, empty, run, onGrid, children }: {
   };
   // フォルダーはその場所の決まりを外して上（親のフォルダー・この PC）を受け継ぐ。この PC（とアカウント）は、Pleiad で変えた分を外して既定に戻す
   const revert = (row: DocRow) => {
-    const from = place.folder ? inheritedFrom(row.from) : t('pattern.settingRow.default');
+    const from = place.folder ? inheritedFrom(row.from, place.hostName) : t('pattern.settingRow.default');
     void run(async () => {
       await source.request('revertDocRows', { kind, keys: [row.key], place: place.docPlace });
       await reload();
@@ -171,7 +160,7 @@ export function DocList({ source, kind, place, empty, run, onGrid, children }: {
   const needle = query.trim().toLowerCase();
   const hit = (row: DocRow) => !needle || `${row.name}\n${row.path ?? ''}`.toLowerCase().includes(needle);
   const rows = data.rows.filter(hit);
-  return <div className="cx-list" role="group" aria-label={t(kind === 'skill' ? 'settings.nav.skills' : 'settings.nav.instructions')}>
+  return <div className="cx-list" role="group" aria-label={t(kind === 'skill' ? 'settings.tab.skills' : 'settings.tab.instructions')}>
     {kind === 'skill' && data.rows.length > 0 && <label className="cx-find">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.2-4.2" /></svg>
       <Input type="search" value={query} autoComplete="off" placeholder={t('context.find.placeholder')} aria-label={t('context.find.aria')}
@@ -190,32 +179,18 @@ export function DocList({ source, kind, place, empty, run, onGrid, children }: {
       const where = row.kind === 'skill' ? parent(parent(path)) : parent(path);
       const note = row.status === 'shadowed' ? t('context.row.shadowed')
         : row.conditional && Array.isArray(row.paths) ? t('context.row.conditional', { paths: row.paths.join(', ') }) : '';
-      const wanted = data.prefer?.[row.name];
-      const sub = choices
-        ? t('sessionContext.skill.choice', {
-          n: choices.length, place: shortPath(where),
-          by: wanted && pathKey(wanted) === pathKey(path) ? t('sessionContext.mcp.byPrefer') : t('sessionContext.mcp.byFirst'),
-        })
-        : [row.root || !path ? '' : shortPath(where), note, place.isFolder && !row.changedHere ? inheritedFrom(row.from) : ''].filter(Boolean).join(' · ');
+      const sub = [row.root || !path ? '' : shortPath(where), note, place.isFolder && !row.changedHere ? parentNote(row.from) : ''].filter(Boolean).join(' · ');
       const open = opened.has(row.key);
       const tokens = kind === 'instruction' && Number.isFinite(row.tokens)
-        ? <span className="cx-tok">{t('sessionContext.amount.about', { n: fmt.number(row.tokens) })}</span> : null;
+        ? <span className="cx-tok" title={t('settings.plugins.tokens', { n: fmt.number(row.tokens) })}>{fmt.number(row.tokens)}</span> : null;
       return <div key={row.key}>
-        <div className={`cx-row ag${on ? '' : ' off'}`} data-key={row.key}>
-          <span className="cx-open">
-            <span className="t">
-              <span className="nl">
-                <Button className="cx-tog nm" aria-expanded={open} onClick={() => toggleOpen(row.key)}>{row.name}</Button>
-                {row.changedHere && <ChangedMark reset={rowReset(row)} />}
-              </span>
-              {sub && <span className="p">{sub}</span>}
-            </span>
-          </span>
+        <PluginRow className="ag" data-key={row.key} saveKey={row.key} name={row.name} off={!on} open={open} onToggle={() => toggleOpen(row.key)}
+          marks={row.changedHere && <ChangedMark reset={rowReset(row)} />} sub={sub}>
           {tokens}
           <WholeSwitch state={state} next={next} name={row.name} fixed={Boolean(row.rowFixed) && !row.rowChangeableOn}
             fixedReason={joinLockReasons(lockedReasons)}
             disabledReason={row.rowLocked ? (joinLockReasons(lockedReasons) ?? t('context.lockReason.own', { agent: '' })) : null}
-            onToggle={() => toggleRow(row)} />
+            saveKey={row.key} onToggle={() => toggleRow(row)} />
           <AgentStrip name={row.name}>
             {data.agents.map(a => {
               const cell = row.cells[a];
@@ -223,25 +198,26 @@ export function DocList({ source, kind, place, empty, run, onGrid, children }: {
               if (cell.locked) return <AgentChip key={a} agent={a} name={row.name}
                 cell={{ locked: true, on: Boolean(cell.on), tip: cell.tip, reason: cell.reason, mode: cell.mode }} />;
               if (!on && !cell.on) return <AgentChip key={a} agent={a} cell={null} name={row.name} />;
-              return <AgentChip key={a} agent={a} name={row.name} cell={{ on: Boolean(cell.on) }} onToggle={() => toggleCell(row, a)} />;
+              return <AgentChip key={a} agent={a} name={row.name} cell={{ on: Boolean(cell.on) }} saveKey={`${row.key}/${a}`} onToggle={() => toggleCell(row, a)} />;
             })}
           </AgentStrip>
-        </div>
-        {asking && <div className="cx-ask" role="group"
-          aria-label={t('context.matrix.askAria', { name: row.name, to: agentName(asking.agent) })}>
-          <span className="q">{t('context.matrix.ask', {
+        </PluginRow>
+        {asking && <AskBox label={t('context.matrix.askAria', { name: row.name, to: agentName(asking.agent) })}
+          question={t('context.matrix.ask', {
             from: asking.from === 'common' ? t('context.matrix.originCommon') : agentName(asking.from),
             name: row.name, to: agentName(asking.agent),
-          })}</span>
-          <Button className="tbtn" aria-label={t('settings.plugins.close')} title={t('settings.plugins.close')} onClick={() => setAsk(null)}>×</Button>
-          <Button className="btn btn-primary" onClick={() => toggleCell(row, asking.agent, true)}>{t('context.matrix.confirm')}</Button>
-        </div>}
+          })}
+          confirm={t('context.matrix.confirm')} onCancel={() => setAsk(null)} onConfirm={() => void toggleCell(row, asking.agent, true)} />}
         {choices && <div className="cx-choice" role="radiogroup" aria-label={t('mcp.choice.aria', { name: row.name })}>
-          <span>{t('mcp.choice.lead')}</span>
-          {choices.map(item => <label key={item.path}>
-            <Radio name={`skill-choice-${row.key}`} checked={pathKey(item.path) === pathKey(path)} onChange={() => choose(row, item.path)} />
-            {shortPath(parent(parent(item.path)))}<span className="cx-mono">{row.name}</span>
-          </label>)}
+          <span>{t('mcp.choice.lead', { n: choices.length })}</span>
+          {choices.map(item => {
+            const used = pathKey(item.path) === pathKey(path);
+            return <label key={item.path}>
+              <Radio name={`skill-choice-${row.key}`} checked={used} onChange={() => choose(row, item.path)} />
+              <span className="cx-mono">{shortPath(parent(parent(item.path)))}</span>
+              {used && <span className="plg-by">{pathKey(data.prefer?.[row.name]) === pathKey(path) ? t('sessionContext.mcp.byPrefer') : t('sessionContext.mcp.byFirst')}</span>}
+            </label>;
+          })}
         </div>}
         {open && path && <DocPeek kind={row.kind ?? kind} path={path} content={row.content} />}
       </div>;
@@ -249,6 +225,5 @@ export function DocList({ source, kind, place, empty, run, onGrid, children }: {
     {!data.rows.length && empty && <p className="cx-empty">{empty}</p>}
     {needle && data.rows.length > 0 && !rows.length && <p className="cx-empty">{t('context.find.none')}</p>}
     {repaired && <p className="cx-status" role="status">{repaired}</p>}
-    {children}
   </div>;
 }

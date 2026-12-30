@@ -1,28 +1,70 @@
-import { isOtherHost } from './host-ref.mjs';
+import { isHostId, isOtherHost } from './host-ref.mjs';
 const PREFIX = '#pleiad/';
 export const frameId = /^[a-z][a-z0-9-]*$/;
 
-export function frameHash({ area, path }) {
+/** @param {{area: string, path: readonly string[], hostId?: string}} route */
+export function frameHash({ area, path, hostId = undefined }) {
+  if (area === 'settings' && hostId) path = ['host', hostId, ...path];
   return PREFIX + [area, ...path].map(encodeURIComponent).join('/');
 }
 
-// アカウントの入口は設定の「Pleiad Plus」1 つにまとめた。古い履歴・ブックマークの住所（#pleiad/account/… と、なくなった項目）は
-// 同じ中身を持つ Pleiad Plus のページへ読み替える。
-const retiredSettings = new Set(['profile', 'local-account', 'billing', 'organization', 'organization-billing', 'operator']);
+/** @param {string|null} hostId @param {readonly string[]} [path] */
+export function pageRoutePath(hostId, path = []) {
+  return hostId === null ? [...path] : ['host', hostId, ...path];
+}
 
-// 設定の左の「使用量」の項目は、設定 › エージェント（setup）の中の使用量（setup/usage）に組み込んだ。古い住所はそこへ読み替える。
-const movedSettings = new Map([['usage', ['setup', 'usage']], ['general', ['remote']]]);
+/** An invalid explicit destination has no route. The unqualified route belongs to this PC.
+ * @param {readonly string[]} path
+ */
+export function readPageRoute(path) {
+  if (path[0] !== 'host') return { hostId: null, path };
+  return isHostId(path[1]) && path.length <= 4 ? { hostId: path[1], path: path.slice(2) } : null;
+}
 
-export function currentFrameRoute({ area, path }) {
+// 設定の前の項目の名前から、今のページ・タブ（web/frame-settings.mjs）への読み替え。古い履歴・ブックマーク・通知の行き先が、同じ中身を開く。
+// 値は [ページ, タブ]。前の名前の後ろに続く道筋（エージェントの ID・folder/<パス> など）は、その後ろへそのまま付ける。
+const movedSettings = new Map(Object.entries({
+  appearance: ['general'], input: ['general'], memory: ['general'],
+  updates: ['about'],
+  chatDefaults: ['chat'], autoCompaction: ['chat'],
+  setup: ['connections', 'agents'], usage: ['connections', 'usage'],
+  browser: ['access', 'browser'], computer: ['access', 'computer'],
+  instructions: ['plugins', 'instructions'], skills: ['plugins', 'skills'], mcp: ['plugins', 'mcp'], hooks: ['plugins', 'hooks'],
+  services: ['plugins', 'outside'],
+  apiKeys: ['secrets'],
+  sync: ['data'], sharing: ['remote', 'share'],
+  // アカウントの入口はプロフィール 1 つ。なくなった項目も、同じ中身を持つプロフィールへ
+  plus: ['profile'], 'local-account': ['profile'], billing: ['profile'], organization: ['profile'], 'organization-billing': ['profile'], operator: ['profile'],
+}));
+
+/**
+ * 設定の道筋を、今のページ・タブのものに直す（今の道筋はそのまま）。
+ * @param {readonly string[]} path
+ * @returns {string[]}
+ */
+export function currentSettingsPath(path) {
+  const [page, ...rest] = path;
+  // 「接続先」の中で使用量・エージェントを指していたもの
+  if (page === 'setup' && rest[0] === 'usage') return ['connections', 'usage', ...rest.slice(1)];
+  // この PC を使うワークスペースの一覧は「組織と共有」のタブ
+  if (page === 'remote' && rest[0] === 'workspaces') return ['remote', 'share', ...rest];
+  const moved = movedSettings.get(page);
+  return moved ? [...moved, ...rest] : [...path];
+}
+
+export function currentFrameRoute({ area, path, hostId = undefined }) {
   if (area === 'hosts') {
     const [hostId, kind, ...rest] = path;
     if (hostId && kind === 'chats') return { area: 'chats', path: rest[0] ? [hostId, rest[0]] : [] };
     if (hostId && kind === 'channels') return { area: 'channels', path: ['host', hostId, ...rest] };
     return { area: 'chats', path: [] };
   }
-  if (area === 'account') return { area: 'settings', path: path.length === 0 || retiredSettings.has(path[0]) ? ['plus'] : path };
-  if (area === 'settings' && retiredSettings.has(path[0])) return { area, path: ['plus'] };
-  if (area === 'settings' && movedSettings.has(path[0])) return { area, path: movedSettings.get(path[0]) };
+  // #pleiad/account/… は、アカウントが設定に入る前の住所
+  if (area === 'account') return { area: 'settings', path: currentSettingsPath(path.length ? path : ['profile']) };
+  if (area === 'settings') {
+    if (path[0] === 'host' && path[1]) [, hostId, ...path] = path;
+    return { area, path: currentSettingsPath(path), ...(hostId && { hostId }) };
+  }
   return { area, path };
 }
 
@@ -32,12 +74,15 @@ const QUERY = '?';
 
 export function readFrameRoute(hash) {
   if (!hash.startsWith(PREFIX)) return null;
+  const parts = hash.slice(PREFIX.length).split(QUERY)[0].split('/');
+  let explicitPageHost = false;
   try {
-    const [area, ...path] = hash.slice(PREFIX.length).split(QUERY)[0].split('/').map(decodeURIComponent);
-    return frameId.test(area) && path.every(Boolean) ? currentFrameRoute({ area, path }) : null;
-  } catch {
-    return null;
-  }
+    const area = decodeURIComponent(parts[0]);
+    explicitPageHost = area === 'pages' && decodeURIComponent(parts[1] ?? '') === 'host';
+    const path = parts.slice(1).map(decodeURIComponent);
+    if (frameId.test(area) && path.every(Boolean)) return currentFrameRoute({ area, path });
+  } catch { /* Invalid encoding. Preserve an explicit page destination below. */ }
+  return explicitPageHost ? { area: 'pages', path: ['host'] } : null;
 }
 
 /** 住所の後ろの ?msg= が指す発言の id。無ければ null */

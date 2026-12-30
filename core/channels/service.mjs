@@ -77,6 +77,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { isUnreadCompletion } from '../../web/unread.mjs';
+import { beforeCut } from '../../web/before-cut.mjs';
 import { EMOJI_RE } from '../../web/emoji.mjs';
 import { firstLineExcerpt, hasText, isTurnFailure, replyExcerpt } from '../../web/channels/reply-excerpt.mjs';
 import { promptTitle } from '../prompt-title.mjs';
@@ -1018,7 +1019,7 @@ export function createChannelService({ dir, places, chats, emit = () => {}, hook
       return { ...saved, changed };
     },
 
-    async search({ query, channelId, limit = LIMITS.searchDefault }, { visible } = {}) {
+    async search({ query, channelId, limit = LIMITS.searchDefault }, { visible, masker = null } = {}) {
       const q = foldName(query).trim();
       if (!q) return { hits: [] };
       const max = Math.min(Math.max(1, Math.floor(limit) || LIMITS.searchDefault), LIMITS.searchMax);
@@ -1029,10 +1030,12 @@ export function createChannelService({ dir, places, chats, emit = () => {}, hook
         const archive = usesStatusSet(channel) ? await archivedIds(channel) : new Set();
         for (const p of await store.snapshot(channel.id)) {
           if (p.deletedAt || !p.text) continue;
-          const at = foldName(p.text).indexOf(q);
+          // 抜粋は切る前に秘密の値を伏せる（切れ目にまたがる値の前半を残さない）
+          const text = masker ? masker.json(p.text) : beforeCut(p.text);
+          const at = foldName(text).indexOf(q);
           if (at < 0) continue;
           const from = Math.max(0, at - 40);
-          const snippet = `${from > 0 ? '…' : ''}${p.text.slice(from, at + q.length + 80)}${at + q.length + 80 < p.text.length ? '…' : ''}`;
+          const snippet = `${from > 0 ? '…' : ''}${text.slice(from, at + q.length + 80)}${at + q.length + 80 < text.length ? '…' : ''}`;
           hits.push({ channelId: channel.id, channelName: channel.name, postId: p.id, threadId: p.threadId ?? (archive.has(p.id) ? p.id : null), author: clone(p.author), at: p.at, snippet });
         }
       }

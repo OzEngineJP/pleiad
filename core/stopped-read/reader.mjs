@@ -1,7 +1,7 @@
 // 止まったクラウドホストの読み取り専用リーダー本体。
 // Pleiad 本体の op（defineOp の whenStopped === 'read' から自動導出）と createFixedScopeNarrow・
 // createChannelService({ readOnly: true })・createBotService({ readOnly: true }) を使って答える。
-// 元のデータ置き場には一切書かない。DB の開き方は open-db.mjs。
+// 設定の画面が読む値（kind: 'settings'）は settings.mjs が組み立てる。元のデータ置き場には一切書かない。DB の開き方は open-db.mjs。
 import os from 'node:os';
 import path from 'node:path';
 import { registry } from '../ops/index.mjs';
@@ -33,9 +33,13 @@ import {
 import {
   READ_ID, READ_LIMIT, paged, readSessionHistory, readSessionsList, mayReadWorkspace,
 } from './sessions.mjs';
+import { createStoppedSettings } from './settings.mjs';
+import { stoppedSettingKey } from '../../web/stopped-settings-key.mjs';
 
 export const ALLOWED_COMMANDS = Object.freeze(['listSessions', 'loadSession']);
-const ALLOWED_KINDS = new Set(['lists', 'chat', 'channel', 'people']);
+const ALLOWED_KINDS = new Set(['lists', 'chat', 'channel', 'people', 'settings']);
+// 一覧・チャットの読み出しが使う op。ほかの停止中に読める op は、設定の読み出し（settings.mjs）が答える
+const LIST_OPS = /^(bots|channels|statuses)\./;
 const HUMAN_PRINCIPAL = Object.freeze({ by: 'human', via: 'ui' });
 
 /**
@@ -158,6 +162,7 @@ export function createStoppedReader({
   let closed = false;
   let queue = Promise.resolve();
   const dbs = stoppedDbs(dataDir, scratchDir);
+  const settings = createStoppedSettings({ dataDir, opRegistry });
 
   const safeDataReadFile = (file, kind) => readTextSafe(dataDir, file, kind === 'log' ? READ_FILE_CAP : READ_INDEX_CAP);
 
@@ -539,6 +544,14 @@ export function createStoppedReader({
     return sanitizePeopleAnswer(res.result);
   }
 
+  /** 設定の読み出し。ボットの機能の入り切りを一度も保存していないホストは、起きている時と同じく、ボットの有無で決める */
+  const readSettings = (st, who) => settings.read(who, {
+    botExisting: async () => {
+      const all = await st.bots.list();
+      return all.some(bot => !bot.plain) || await st.channels.hasBotHistory(all.filter(bot => bot.plain).map(bot => bot.id));
+    },
+  });
+
   async function handleOp(st, who, request) {
     const opId = request.op;
     if (typeof opId !== 'string' || !allowedOps.has(opId)) {
@@ -547,6 +560,10 @@ export function createStoppedReader({
     const args = request.args === undefined ? {} : request.args;
     if (!args || typeof args !== 'object' || Array.isArray(args)) {
       throw new InvalidRequestError('invalid args');
+    }
+    if (!LIST_OPS.test(opId)) {
+      const entry = (await readSettings(st, who)).entries[stoppedSettingKey(opId, args)];
+      return entry ? { state: 'ready', ok: true, result: entry.result } : { state: 'ready', ok: false, code: 'UNAVAILABLE' };
     }
     if (!mayReadWorkspace(who)) {
       if (opId === 'bots.list') return { state: 'ready', ok: true, result: { bots: [] } };
@@ -640,6 +657,7 @@ export function createStoppedReader({
         if (request.kind === 'chat') return await handleChat(st, who, request);
         if (request.kind === 'channel') return await handleChannel(st, who, request);
         if (request.kind === 'people') return await handlePeople(st, who, request);
+        if (request.kind === 'settings') return await readSettings(st, who);
       }
       if (typeof request.op === 'string') return await handleOp(st, who, request);
       if (typeof request.command === 'string') return await handleCommand(st, who, request);
@@ -669,7 +687,7 @@ export function createStoppedReader({
 
   return {
     allowedOps: () => new Set(allowedOps),
-    /** 1 件の要求（4 種・op・command）を処理する（直列実行で activeOwnerUid が混ざらない） */
+    /** 1 件の要求（5 種・op・command）を処理する（直列実行で activeOwnerUid が混ざらない） */
     handle(request) {
       const run = queue.then(() => answer(request), () => answer(request));
       queue = run.then(() => {}, () => {});

@@ -4,7 +4,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from '../Icon';
 import type { Block } from '../model';
 
-export function MarkdownTable({ attrs, write }: { attrs: NonNullable<Block['attrs']>; write?: (attrs: Block['attrs']) => void }) {
+export function MarkdownTable({ attrs, write, frozen }: { frozen?: boolean; attrs: NonNullable<Block['attrs']>; write?: (attrs: Block['attrs']) => void }) {
   const { header = [], rows = [], align = [] } = attrs;
   const [draft, setDraft] = useState<{ header: string[]; rows: string[][] } | null>(null);
   const table = draft ?? { header, rows };
@@ -26,9 +26,9 @@ export function MarkdownTable({ attrs, write }: { attrs: NonNullable<Block['attr
   }
 
   function cell(column: number, value: string, row?: number) {
-    if (!write) return value;
+    if (!write && !frozen) return value;
     const label = row === undefined ? t('workspacePages.editor.columnHeading', { column: column + 1 }) : t('workspacePages.editor.tableCell', { row: row + 1, column: column + 1 });
-    return <Input aria-label={label} value={value} ref={input => {
+    return <Input readOnly={frozen} aria-label={label} value={value} ref={input => {
       const key = `${row}-${column}`;
       if (input) rowRefs.current.set(key, input); else rowRefs.current.delete(key);
     }} onChange={event => {
@@ -60,14 +60,14 @@ export function MarkdownTable({ attrs, write }: { attrs: NonNullable<Block['attr
   }
 
   // 行の間の「＋」の行が tbody の子に混ざるので、縞は :nth-child ではなく印（data-stripe）で付ける
-  return <div className="table-wrap wp-markdown-table">
+  return <div className="table-wrap wp-markdown-table" inert={frozen}>
     <table aria-label={t('workspacePages.editor.markdownTable')}>
       <thead><tr>{table.header.map((text, column) => <th key={column} scope="col" data-align={align[column]}>{cell(column, text)}</th>)}</tr></thead>
       <tbody>
-        {table.rows.map((row, index) => <Fragment key={index}>{write && gap(index)}
+        {table.rows.map((row, index) => <Fragment key={index}>{(write || frozen) && gap(index)}
           <tr data-stripe={index % 2 === 1 || undefined}>{row.map((text, column) => <td key={column} data-align={align[column]}>{cell(column, text, index)}</td>)}</tr>
         </Fragment>)}
-        {write && gap(table.rows.length)}
+        {(write || frozen) && gap(table.rows.length)}
       </tbody>
     </table>
   </div>;

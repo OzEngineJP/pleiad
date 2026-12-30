@@ -100,14 +100,14 @@ export default async function(t) {
   assert.equal(L.sanitizeTab({ id: 'bad id!', url: origin + '/' }, { origin }).id, null, '不正な id は捨てる');
   assert.equal(L.sanitizeTab({ url: origin + '/', title: 'x'.repeat(500) }, { origin }).title.length, 200);
   const view = L.sanitizeTab({ kind: 'view', url: 'https://relay.example/x', partition: 'persist:remote-h1', hostId: 'h1' }, { origin });
-  assert.equal(view.kind, 'view'); assert.equal(view.partition, 'persist:remote-h1');
+  assert.equal(view, null, '画面が組んだ view は通さない');
   assert.equal(L.sanitizeTab({ kind: 'view', url: 'https://relay.example/x', partition: 'persist:other' }, { origin }), null, 'リモート以外の partition は入れない');
   assert.equal(L.sanitizeTab({ kind: 'view', url: 'https://relay.example/x', partition: 'persist:remote-../x' }, { origin }), null);
   t.ok('sanitizeTab: 自分の画面だけを iframe へ、リモートは専用の partition だけ', true);
 
   // ---- 同じ決まりを画面側（ブラウザー版の ?tabs=）も使う: 1 か所（web/preview-tab-rule.mjs）。view は PC だけ ----
   const rule = await import('../../web/preview-tab-rule.mjs');
-  const ok = u => rule.sanitizeTab({ url: u }, { origin, allowView: false });
+  const ok = u => rule.sanitizeTab({ url: u }, { origin });
   assert.equal(ok('https://evil.example/x'), null, 'ブラウザー版も外のサイトは通さない');
   assert.equal(ok('http://evil.example:7499/x'), null);
   assert.equal(ok('https://127.0.0.1:7499/x'), null, 'origin（scheme）が違えば外');
@@ -118,9 +118,9 @@ export default async function(t) {
   assert.equal(rule.frameUrlAllowed('http://localhost:5173/', origin, [7520]), false, 'ブラウザー版も別のポートは通さない');
   assert.equal(rule.frameUrlAllowed('http://v1.localhost:7520/', origin, [7520]), true);
   assert.equal(rule.frameUrlAllowed('http://v1.localhost:7520/', origin), false, 'ポートの知らせが無ければ主のポートだけ');
-  assert.equal(rule.sanitizeTab({ kind: 'view', url: 'https://relay.example/x', partition: 'persist:remote-h1', hostId: 'h1' }, { origin, allowView: false }), null, 'ブラウザー版は view を通さない');
+  assert.equal(rule.sanitizeTab({ kind: 'view', url: 'https://relay.example/x', partition: 'persist:remote-h1', hostId: 'h1' }, { origin }), null, 'ブラウザー版は view を通さない');
   for (const raw of [{ url: origin + '/a' }, { url: 'https://example.com/' }, { url: 'http://x.localhost:1/' }, { url: 'file:///x' }, { id: 'bad id', url: origin + '/' }]) {
-    assert.deepEqual(L.sanitizeTab(raw, { origin }), rule.sanitizeTab(raw, { origin, allowView: true }), 'PC と同じ判定: ' + JSON.stringify(raw));
+    assert.deepEqual(L.sanitizeTab(raw, { origin }), rule.sanitizeTab(raw, { origin }), 'PC と同じ判定: ' + JSON.stringify(raw));
   }
   t.ok('タブの決まりは 1 か所（PC とブラウザー版が同じ）', true);
 
@@ -159,7 +159,8 @@ export default async function(t) {
   assert.deepEqual(creq({ tabId: 'w', method: 'start', args: { width: 10 }, reqId: 'r', sessionId: 'other' }), { tabId: 'w', sessionId: 's1', method: 'start', args: { width: 10 }, reqId: 'r' }, '会話の印は main の記録から');
   assert.deepEqual(creq({ tabId: 'w', method: 'ack', args: { seq: 1 } }), { tabId: 'w', sessionId: 's1', method: 'ack', args: { seq: 1 }, reqId: null });
   for (const method of ['start', 'ack', 'input', 'navigate', 'takeOver', 'resume']) assert.ok(creq({ tabId: 'w', method }), method);
-  assert.equal(creq({ tabId: 'w', method: 'stop' }), null, '知らない頼み');
+  assert.equal(creq({ tabId: 'w', method: 'stop' }).method, 'stop', '隠れた窓の配信を止める');
+  assert.equal(creq({ tabId: 'w', method: 'unknown' }), null, '知らない頼み');
   assert.equal(creq({ tabId: 'a', method: 'input' }), null, 'ファイルのタブからは渡さない');
   assert.equal(creq({ tabId: 'zz', method: 'input' }), null, 'この窓に無いタブ');
   assert.equal(creq({ tabId: 'w', method: 'input', args: [1] }), null, 'args は object');

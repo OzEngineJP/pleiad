@@ -29,7 +29,7 @@ const UNUSED = ['armedChip', 'draftSaved', 'armedNote', 'draftFail', 'connNote',
 /**
  * @param {object} h 呼び出し側（web/client.mjs）が渡す持ち分
  * @param {HTMLElement} h.slot 入力欄を置く場所（#workComposerSlot）
- * @param {(cwd: string, backend?: string) => AsyncIterable<object>|Promise<any>} h.slashSkills 「/」の候補（読めたものから順に届くイテレーター。web/slash-skills.mjs）
+ * @param {(cwd: string, backend?: string, options?: { current: () => boolean, hostId?: string }) => AsyncIterable<object>|Promise<any>} h.slashSkills 「/」の候補（読めたものから順に届くイテレーター。web/slash-skills.mjs）
  * @param {(sessionId: string, messageId: string) => Promise<any>} h.editQueued
  * @param {{ get: (id: string) => object|undefined, set: (id: string, value: object) => Promise<void> }} h.drafts 会話ごとの下書き（メインと同じ入れ物）
  * @param {object} h.attachHost 添付が使うホスト（operations・whenOnline・openImage・filePreview）
@@ -45,10 +45,11 @@ const UNUSED = ['armedChip', 'draftSaved', 'armedNote', 'draftFail', 'connNote',
  * @param {(childId: string) => { cwd?: string, mode?: string }} h.sendOptions 送るときに添える作業場所・承認モード
  * @param {(childId: string) => object|undefined} h.captureSettings 押した時の子の設定（メインの captureSendSettings と同じ形。決められなければ undefined）
  * @param {{ get: (childId: string) => object, on: Record<string, (childId: string, ...args: any[]) => void> }} h.controls チップ（モデル・effort・作業場所・承認モード）
- * @param {{ schedules: (id: string) => object[], cancelSchedule: (id: string) => Promise<any>, sendScheduledNow: (id: string) => Promise<any> }} h.outbox 送信予定（送信待ちは会話の中の吹き出し）
+ * @param {{ schedules: (id: string) => object[], cancelSchedule: (id: string, hostId: string) => Promise<any>, sendScheduledNow: (id: string, hostId: string) => Promise<any> }} h.outbox 送信予定（送信待ちは会話の中の吹き出し）
  * @param {() => Promise<object>} h.environment 送信の日時の面の前提（常駐しているか）
  * @param {(childId: string) => string} h.cwdOf スキル候補を引く作業場所（添付のメニューでホストのファイルを最初に開く場所でもある）
- * @param {() => string} h.hostName 添付のメニューの見出しに出すホストの名前
+ * @param {(id: string) => string | null} h.hostOf 子の会話のホスト（分からなければ null）
+ * @param {(hostId: string | null) => string | undefined} h.hostName 添付のメニューの見出しに出すホストの名前
  * @param {(childId: string) => string} h.compactNote /compact を使えない理由
  * @param {(item: object) => void} h.onStop 中断ボタンを押した（送るものは呼び出し側が決める。web/work-stop.mjs）
  * @param {() => void} h.onStripLevel 帯を縮める段が変わった（呼び出し側が narrow を見て帯の字を描き直す）
@@ -268,6 +269,7 @@ export function createWorkComposer(h) {
   c.useSlash({
     cwd: () => (childId ? h.cwdOf(childId) : ''),
     backend: () => (childId ? h.backendOf?.(childId) ?? '' : ''),
+    host: () => (childId ? h.hostOf(childId) : ''),
     canCompact: () => false,
     compactNote: () => (childId ? h.compactNote(childId) : ''),
     load: h.slashSkills,
@@ -275,13 +277,13 @@ export function createWorkComposer(h) {
   });
 
   // クリップ: メインと同じ「この端末から / ホストから」のメニュー（web/attach-menu.mjs）。面は欄の中（ダイアログの中）に置く。
-  // フォルダーを送る入口（デスクトップ版のリモートの窓だけ）は、送り先がメインの会話なのでここでは出さない
+  // フォルダーを送る入口は、送り先がメインの会話なのでここでは出さない
   const attachMenu = setupAttachMenu({
     button: els.attach, id: 'wkAttachPop', anchor: els.cwdPop,
     sources: () => ({ folder: false }), upload: null,
     pickFiles: () => { if (childId) els.fileIn.click(); },
     recent: () => [], listFiles: h.attachHost.operations.listFiles,
-    hostName: h.hostName, startDir: () => (childId ? h.cwdOf(childId) : ''),
+    hostId: () => (childId ? h.hostOf(childId) : null), hostName: h.hostName, startDir: () => (childId ? h.cwdOf(childId) : ''),
     attachHost: (files) => { if (childId) att.attachHost(files); },
   });
   els.attach.title = t('chat.attach.source.buttonTitle');
@@ -324,11 +326,11 @@ export function createWorkComposer(h) {
   };
   const scheduleActions = {
     get sendBlocked() { return h.connStatus?.sendBlocked; },
-    now: async (entry) => { await h.outbox.sendScheduledNow(entry.id); },
-    cancel: async (entry) => { await h.outbox.cancelSchedule(entry.id); },
+    now: async (entry) => { await h.outbox.sendScheduledNow(entry.id, entry.hostId); },
+    cancel: async (entry) => { await h.outbox.cancelSchedule(entry.id, entry.hostId); },
     edit: async (entry) => {
       const id = childId;
-      const taken = await h.outbox.cancelSchedule(entry.id);
+      const taken = await h.outbox.cancelSchedule(entry.id, entry.hostId);
       if (childId !== id) return;
       const args = taken?.entry?.args ?? entry.args ?? {};
       restoreText(args.prompt ?? '', (args.attachments ?? []).map((a) => ({ path: a.path, name: a.name, kind: 'file', mime: a.mime ?? '', from: 'host' })));

@@ -97,7 +97,7 @@ export function createConversationBootTitle(ports) {
 
   // 前に開いていた会話の題を覚えておき、殻（スマホのアプリ）では接続を待つ間も、その題と骨組みを出す（「新しいセッション」を見せない）。
   const BOOT_TITLE_KEY = "pleiad-current-title";
-  /** モバイル版の殻の中か（デスクトップ版のリモートの窓も plyRemote を持つので、殻の印まで見る） */
+  /** モバイル版の殻の中か */
   const inMobileShell = () => remoteInfo(remoteBridge(window))?.shell === "mobile";
   function rememberTitle(id, title) {
     const value = JSON.stringify({ id, title });

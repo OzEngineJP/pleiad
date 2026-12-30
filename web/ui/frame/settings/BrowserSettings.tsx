@@ -1,15 +1,20 @@
+import { useHostView, usePermissionConfirmation } from '../SettingsHost';
+import { useShows } from '../../patterns/useShows';
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
+import { chevRightIcon, closeIcon, plusIcon } from '../../../icons.mjs';
 import { Button } from '../../components/Button';
-import { Checkbox } from '../../components/Checkbox';
-import { Input, Radio, Select } from '../../components/Input';
+import { Glyph } from '../../components/Glyph';
+import { Input, Select } from '../../components/Input';
+import { Switch } from '../../components/Switch';
 import { ConfirmDialog } from '../../patterns/ConfirmDialog';
-import { SettingRow, formatSettingResetLabel, formatSettingSourceNote } from '../../patterns/SettingRow';
+import { SettingRow } from '../../patterns/SettingRow';
+import { applySettingLocally, resetSettingLocally } from '../../data/browser-settings.mjs';
+import { useSettingChanges } from '../../patterns/SettingSave';
+import { SettingSection } from '../../patterns/SettingSection';
 import { browserAccessOf, browserSitesOf } from '../../../operation-access.mjs';
 import { profileKey, noteOf, browserLabel, validProfileRef, profileLabel, NOTE_MAX } from '../../../chrome-profile-model.mjs';
 import { blockedPreviewOrigins, onBlockedPreviewOrigins } from '../../../preview-confirm.mjs';
-import type { createDeviceSettings } from '../../data/device-settings.mjs';
 import { ChromeConnection, type ChromeAction, type ChromeState } from './ChromeConnection';
-import { ComputerSettings } from './ComputerSettings';
 import type { Translate } from '../types';
 import './operation-access.css';
 
@@ -25,7 +30,11 @@ type Prefs = {
   chromeNewProfile?: ProfileRef | null; chromeProfiles?: ProfileRef[] | null;
   chromeProfileNotes?: (ProfileRef & { note: string })[];
 };
-type Snapshot = { prefs: Prefs; chromeCapability: boolean | 'available' | 'unsupported' | null; chromeWaiting: readonly string[]; hostRevision?: number };
+type Snapshot = {
+  prefs: Prefs; chromeCapability: boolean | 'available' | 'unsupported' | null; chromeWaiting: readonly string[]; hostRevision?: number;
+  /** ホストの PC の OS（process.platform）。答えない版のホストでは undefined */
+  hostPlatform?: string;
+};
 // 会話の Chrome の窓の使い回し（core/chrome/window-reuse.mjs と同じ値・既定）
 type WindowReuse = 'conversation' | 'routine' | 'bot';
 const WINDOW_REUSE: readonly WindowReuse[] = ['bot', 'routine', 'conversation'];
@@ -50,7 +59,6 @@ export interface BrowserSettingsOptions {
     command: (action: ChromeAction) => Promise<unknown>;
   };
   getAgentLabel: (id: string) => string;
-  computer?: ReturnType<typeof createDeviceSettings>['computer'];
 }
 
 const DEFAULT_IDLE_MINUTES = 1440;
@@ -78,9 +86,6 @@ function idleCloseLabel(minutes: number, t: Translate) {
 }
 
 const has = (prefs: Prefs, key: keyof Prefs) => Object.prototype.hasOwnProperty.call(prefs, key);
-const hostSource = (custom: boolean, t: Translate) => custom
-  ? { kind: 'local' as const, scopeName: t('pattern.scope.host') }
-  : { kind: 'default' as const };
 
 function normalizeSiteOrigin(raw: string): string | null {
   const trimmed = raw.trim();
@@ -94,41 +99,22 @@ function normalizeSiteOrigin(raw: string): string | null {
   } catch { return null; }
 }
 
-function ResetIcon() {
-  return <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M4 12a8 8 0 1 0 2.4-5.7" />
-    <path d="M4 4v4.5h4.5" />
-  </svg>;
-}
-
-function ChevronRightIcon() {
-  return <svg className="i" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M10 7l5 5-5 5" />
-  </svg>;
-}
-
-function ChevronLeftIcon() {
-  return <svg className="i" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-    <path d="m14 6-6 6 6 6" />
-  </svg>;
-}
-
 function AccessSelect({ id, value, label, onChange, t }: { id: string; value: string; label: string; onChange: (value: string) => void; t: Translate }) {
-  return <Select id={id} className="oa-access" aria-label={label} value={value} onChange={event => onChange(event.currentTarget.value)}>
+  return <Select id={id} className="oa-select" aria-label={label} value={value} onChange={event => onChange(event.currentTarget.value)}>
     {(['always', 'ask', 'off'] as const).map(level => <option key={level} value={level}>{t(`settings.accessLevel.${level}`)}</option>)}
   </Select>;
 }
 
 function SiteRow({ site, save, t }: { site: Site; save: (mode?: Site['mode']) => void; t: Translate }) {
-  return <div className="oa-site-row">
-    <span className="oa-site-name" title={site.origin}>{site.origin}</span>
-    <div className="oa-site-actions">
+  const remove = t('settings.operationAccess.removeSite', { origin: site.origin });
+  return <div className="oa-ent oa-fold">
+    <span className="oa-name" title={site.origin}>{site.origin}</span>
+    <div className="oa-acts">
       <div className="seg sec" role="group" aria-label={site.origin}>
         {(['always', 'ask'] as const).map(mode => <Button key={mode} className={site.mode === mode ? 'on' : undefined}
           aria-pressed={site.mode === mode} onClick={() => save(mode)}>{t(`settings.browser.confirm.${mode}`)}</Button>)}
       </div>
-      <Button className="btn btn-quiet oa-remove-btn" aria-label={t('settings.operationAccess.removeSite', { origin: site.origin })}
-        onClick={() => save()}>{t('settings.browser.confirm.remove')}</Button>
+      <Button className="btn btn-icon oa-remove" aria-label={remove} title={remove} onClick={() => save()}><Glyph markup={closeIcon} /></Button>
     </div>
   </div>;
 }
@@ -148,6 +134,7 @@ function ProfileNote({ value, onSave, label, placeholder }: {
     }} />;
 }
 
+/** 使うプロフィール: 1 行に既定と使える個数、押すとその場に一覧（既定・使える・メモ）を開く */
 function ChromeProfiles({ prefs, profiles, save, reset, t }: {
   prefs: Prefs;
   profiles: Profile[];
@@ -156,47 +143,29 @@ function ChromeProfiles({ prefs, profiles, save, reset, t }: {
   t: Translate;
 }) {
   const [open, setOpen] = useState(false);
-  const radioName = useId();
-  const summaryRef = useRef<HTMLButtonElement>(null);
-  const radiosRef = useRef(new Map<string, HTMLInputElement>());
-  const wasOpenRef = useRef(false);
-  const restoreFocusRef = useRef(false);
+  const listId = useId();
+  const openerRef = useRef<HTMLButtonElement>(null);
 
+  const shows = useShows();
+  const manage = shows('chrome.manage');
   const multiBrowser = new Set(profiles.map(p => p.browser)).size > 1;
-  const nameOf = (p: Profile) => multiBrowser ? `${browserLabel(p.browser)} · ${profileLabel(p, profiles)}` : profileLabel(p, profiles);
+  const withBrowser = (p: Profile, name: string) => multiBrowser ? `${browserLabel(p.browser)} · ${name}` : name;
+  const nameOf = (p: Profile) => withBrowser(p, profileLabel(p, profiles));
   const explicit = validProfileRef(prefs.chromeNewProfile) ? profileKey(prefs.chromeNewProfile!) : '';
   const limited = Array.isArray(prefs.chromeProfiles) ? new Set(prefs.chromeProfiles.filter(validProfileRef).map(profileKey)) : null;
   const allowedOf = (p: Profile) => limited ? limited.has(profileKey(p)) : true;
   const allowedCount = profiles.filter(allowedOf).length;
   const defaultProfile = explicit ? profiles.find(p => profileKey(p) === explicit) : undefined;
-  const summary = defaultProfile ? nameOf(defaultProfile) : t('settings.browser.profiles.lastUsed');
-  const hasCustomDefault = Boolean(defaultProfile);
-  const hasCustomAllowed = limited !== null && allowedCount < profiles.length;
-  const custom = hasCustomDefault || hasCustomAllowed;
+  const custom = Boolean(defaultProfile) || (manage && limited !== null && allowedCount < profiles.length);
+  const summary = `${defaultProfile ? nameOf(defaultProfile) : t('settings.browser.profiles.lastUsed')} · ${t('settings.operationAccess.usableCount', { count: allowedCount })}`;
 
-  useLayoutEffect(() => {
-    const wasOpen = wasOpenRef.current;
-    wasOpenRef.current = open;
-    if (!wasOpen && open) {
-      const firstKey = defaultProfile ? profileKey(defaultProfile) : profiles[0] ? profileKey(profiles[0]) : '';
-      radiosRef.current.get(firstKey)?.focus({ preventScroll: true });
-    } else if (wasOpen && !open && restoreFocusRef.current) {
-      restoreFocusRef.current = false;
-      summaryRef.current?.focus({ preventScroll: true });
-    }
-  }, [open, defaultProfile, profiles]);
-
-  const closePanel = (restore = true) => {
-    restoreFocusRef.current = restore;
+  // 開いた一覧の中と、開くボタンの上の Escape は、設定を閉じる前に一覧だけを閉じる
+  const closeOnEscape = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== 'Escape' || !open) return;
+    event.preventDefault();
+    event.stopPropagation();
     setOpen(false);
-  };
-
-  const handlePanelKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      closePanel(true);
-    }
+    openerRef.current?.focus({ preventScroll: true });
   };
 
   const saveAllowed = async (p: Profile, allowed: boolean) => {
@@ -227,7 +196,7 @@ function ChromeProfiles({ prefs, profiles, save, reset, t }: {
   };
 
   const resetAll = async () => {
-    if (limited !== null) await reset('chromeProfiles');
+    if (manage && limited !== null) await reset('chromeProfiles');
     if (validProfileRef(prefs.chromeNewProfile)) await reset('chromeNewProfile');
   };
 
@@ -236,85 +205,61 @@ function ChromeProfiles({ prefs, profiles, save, reset, t }: {
     void save('chromeProfileNotes', note ? [...rows, { browser: p.browser, dir: p.dir, note }] : rows);
   };
 
-  const sourceNote = formatSettingSourceNote(hostSource(custom, t));
-  const resetLabel = formatSettingResetLabel({ targetValue: t('settings.browser.profiles.lastUsed') });
-
-  if (!open) {
-    return <div className={custom ? 'oa-chrome-summary-wrap' : 'oa-chrome-summary-wrap oa-chrome-inherited'}>
-      <Button ref={summaryRef} className="prow oa-chrome-summary" aria-expanded={false} aria-controls="oaChromeProfiles"
-        onClick={() => setOpen(true)}>
-        <span className="oa-chrome-label">
-          <span className="setting-row-label">{t('settings.browser.profiles.title')}</span>
-          <span className="setting-row-note">{sourceNote}</span>
-        </span>
-        <span className="oa-chrome-val">
-          <span className="oa-chrome-name">{summary}</span>
-          <span className="oa-chrome-count">{t('settings.operationAccess.usableCount', { count: allowedCount })}</span>
-        </span>
-        <span className="end" aria-hidden="true"><ChevronRightIcon /></span>
+  return <>
+    <SettingRow item="chromeProfiles" className="oa-profile-row" label={t('settings.browser.profiles.title')}
+      reset={custom ? { onReset: () => void resetAll(), targetValue: t('settings.browser.profiles.lastUsed') } : undefined}>
+      <Button ref={openerRef} className="btn oa-profile-open" aria-expanded={open} aria-controls={open ? listId : undefined}
+        aria-label={`${t('settings.browser.profiles.title')}: ${summary}`} onClick={() => setOpen(!open)} onKeyDown={closeOnEscape}>
+        <span>{summary}</span><Glyph markup={chevRightIcon} />
       </Button>
-      {custom && <Button className="btn btn-icon setting-row-reset" aria-label={resetLabel} title={resetLabel}
-        onClick={() => void resetAll()}><ResetIcon /></Button>}
-    </div>;
-  }
-
-  return <div className="host-picker host-picker-panel oa-chrome-panel" id="oaChromeProfiles" onKeyDown={handlePanelKeyDown}>
-    <div className="plist">
-      <Button className="prow backhead host-picker-back" aria-label={t('settings.operationAccess.backToProfiles')}
-        onClick={() => closePanel(true)}>
-        <span className="ic" aria-hidden="true"><ChevronLeftIcon /></span>
-        <span className="lb oa-chrome-back-label">{t('settings.browser.profiles.title')}</span>
-        <span className="val" />
-        <span className="end" aria-hidden="true" />
-      </Button>
-    </div>
-    <div className="host-picker-grid oa-profile-grid" role="group" aria-label={t('settings.operationAccess.profileGroupLabel')}>
-      <span className="chead">{t('settings.operationAccess.defaultColumn')}</span>
-      <span className="chead host-picker-child-cell">{t('settings.operationAccess.usableColumn')}</span>
-      {profiles.map(p => {
+    </SettingRow>
+    {open && <div className="oa-sub oa-profiles" id={listId} role="list" aria-label={t('settings.browser.profiles.title')} onKeyDown={closeOnEscape}>
+      {profiles.map((p, index) => {
         const key = profileKey(p);
+        const name = nameOf(p);
         const isDefault = key === explicit;
         const allowed = allowedOf(p);
         const locked = isDefault || (allowed && allowedCount <= 1);
-        const title = isDefault ? t('settings.operationAccess.defaultLocked') : locked ? t('settings.operationAccess.lastLocked') : undefined;
-        return <div className="host-picker-row" key={key}>
-          <label className="copt host-picker-option">
-            <Radio ref={node => { if (node) radiosRef.current.set(key, node); else radiosRef.current.delete(key); }}
-              name={radioName} value={key} checked={isDefault}
-              aria-label={t('settings.operationAccess.makeDefault', { name: nameOf(p) })}
-              onChange={() => void chooseDefault(p)} />
-            <span className="tick" aria-hidden="true">{isDefault ? '✓' : ''}</span>
-            <span className="cbody">
-              <span className="main">{nameOf(p)}</span>
-              <span className="sub">{p.dir}</span>
-            </span>
-          </label>
-          <Checkbox className="host-picker-child-cell"
-            aria-label={t('settings.operationAccess.allowProfile', { name: nameOf(p) })}
-            checked={allowed} disabled={locked} title={title}
-            onChange={event => void saveAllowed(p, event.currentTarget.checked)} />
+        const why = isDefault ? t('settings.operationAccess.defaultLocked') : locked ? t('settings.operationAccess.lastLocked') : undefined;
+        return <div className="oa-ent oa-fold" role="listitem" key={key}>
+          <span className="oa-avatar" data-color={index % 6 + 1} aria-hidden="true">{Array.from(p.name || p.dir)[0]?.toUpperCase()}</span>
+          <span className="oa-name">{withBrowser(p, p.name || p.dir)}
+            <small className="oa-dir">{p.dir}</small>
+            {isDefault && <span className="oa-badge">{t('settings.operationAccess.defaultBadge')}</span>}</span>
+          <div className="oa-acts">
+            <ProfileNote value={noteOf(prefs.chromeProfileNotes ?? [], p)} placeholder={t('settings.browser.profiles.notePlaceholder')}
+              label={t('settings.browser.profiles.noteLabel', { name })} onSave={note => saveNote(p, note)} />
+            {!isDefault && (manage || allowed) && <Button className="btn" aria-label={t('settings.operationAccess.makeDefault', { name })}
+              onClick={() => void chooseDefault(p)}>{t('settings.operationAccess.setDefault')}</Button>}
+            {/* 外せない理由は、押せないスイッチでも読めるように disabled でなく aria-disabled で止める */}
+            {manage && <Switch checked={allowed} aria-disabled={locked || undefined} title={why} aria-description={why}
+              aria-label={t('settings.operationAccess.allowProfile', { name })}
+              onClick={() => { if (!locked) void saveAllowed(p, !allowed); }} />}
+          </div>
         </div>;
       })}
-    </div>
-    <div className="oa-notes">
-      <h4 className="oa-subhead">{t('settings.browser.profiles.notesTitle')}</h4>
-      <p className="browser-setting-note">{t('settings.browser.profiles.notesNote')}</p>
-      {profiles.map(p => <label className="oa-note-row" key={profileKey(p)}>
-        <span className="oa-note-name" title={p.dir}>{nameOf(p)}</span>
-        <ProfileNote value={noteOf(prefs.chromeProfileNotes ?? [], p)} placeholder={t('settings.browser.profiles.notePlaceholder')}
-          label={t('settings.browser.profiles.noteLabel', { name: p.name || p.dir })} onSave={note => saveNote(p, note)} />
-      </label>)}
-    </div>
-  </div>;
+      <p className="oa-lead">{t('settings.browser.profiles.notesNote')}</p>
+    </div>}
+  </>;
 }
 
-export function BrowserSettings({ available, source, computer, focusConfirmation, focusProfile, t }: BrowserSettingsOptions & {
+export function BrowserSettings({ available, source, focusConfirmation, focusProfile, t }: BrowserSettingsOptions & {
   focusConfirmation?: boolean; focusProfile?: boolean; t: Translate;
 }) {
-  const { prefs, chromeCapability, chromeWaiting, hostRevision } = useSyncExternalStore(source.subscribe, source.getSnapshot);
+  const host = useHostView();
+  const shows = useShows();
+  const manage = shows('chrome.manage');
+  const { confirm, dialog } = usePermissionConfirmation();
+  const { prefs: saved, chromeCapability, chromeWaiting, hostRevision, hostPlatform } = useSyncExternalStore(source.subscribe, source.getSnapshot);
+  // 停止中のクラウドで保存を待つ変更は、保存した後の値で見せる
+  let prefs = saved;
+  for (const job of useSettingChanges().jobs) {
+    if (!job.row || job.error) continue;
+    prefs = job.value === undefined ? resetSettingLocally(prefs, job.row) : applySettingLocally(prefs, job.row, job.value);
+  }
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [chrome, setChrome] = useState<ChromeState | null>(null);
-  const [blocked, setBlocked] = useState(blockedPreviewOrigins);
+  const [blocked, setBlocked] = useState(() => host.remote ? [] : blockedPreviewOrigins());
   const [error, setError] = useState('');
   const [addSiteOpen, setAddSiteOpen] = useState(false);
   const [siteInput, setSiteInput] = useState('');
@@ -328,13 +273,14 @@ export function BrowserSettings({ available, source, computer, focusConfirmation
 
   const save = (key: string, value: unknown, keepError = false) => {
     if (!keepError) setError('');
-    return source.setSetting(key, value).catch(err => setError(t('settings.browser.saveFailed', { error: err.message })));
+    return source.setSetting(key, value).catch(err => { if (!err.settingFailed) setError(t('settings.browser.saveFailed', { error: err.message })); });
   };
   const reset = (key: string) => {
     setError('');
-    return source.resetSetting(key).catch(err => setError(t('settings.browser.saveFailed', { error: err.message })));
+    return source.resetSetting(key).catch(err => { if (!err.settingFailed) setError(t('settings.browser.saveFailed', { error: err.message })); });
   };
-  const saveSites = (next: Site[]) => void save('browserSites', next);
+  const saveSites = (next: Site[]) => confirm(next.some(row => row.mode === 'always' &&
+    !sites.some(site => site.origin === row.origin && site.mode === 'always')), () => void save('browserSites', next));
   // 切り替えた行は、一覧の元の位置のまま。新しいサイトだけ末尾に足す
   const setSiteMode = (origin: string, mode?: Site['mode']) => {
     if (!mode) { saveSites(sites.filter(site => site.origin !== origin)); return; }
@@ -351,9 +297,12 @@ export function BrowserSettings({ available, source, computer, focusConfirmation
   const reuseCustom = has(prefs, 'chromeWindowReuse') && windowReuse !== DEFAULT_WINDOW_REUSE;
   const windowBackground = prefs.chromeWindowBackground !== false;
   const backgroundCustom = has(prefs, 'chromeWindowBackground') && !windowBackground;
-  const showProfiles = available && access !== 'off' && chromeCapability === 'available' && profiles.length > 0;
+  // 効くのは macOS だけ（Windows のウィンドウは、いつも画面の外に隠して開く）。OS の分からないホストでは出す
+  const showBackground = !hostPlatform || hostPlatform === 'darwin';
+  const canList = available && (!manage || chromeCapability === 'available');
+  const showProfiles = canList && access !== 'off' && profiles.length > 0;
   const pendingOrigins = blocked.filter(origin => !sites.some(site => site.origin === origin && site.mode === 'always'));
-  // 接続の節は、使用しないでは隠す（つながっている時だけは、切れるように残す）
+  // 接続の行は、使わないでは隠す（つながっている時だけは、切れるように残す）
   const showConnection = available && Boolean(chromeCapability) && chrome !== null && (access !== 'off' || chrome.state === 'connected');
 
   useLayoutEffect(() => {
@@ -369,19 +318,20 @@ export function BrowserSettings({ available, source, computer, focusConfirmation
   }, [focusProfile, showProfiles]);
 
   useEffect(() => {
+    if (host.remote) return;
     const stop = onBlockedPreviewOrigins(() => setBlocked(blockedPreviewOrigins()));
     return () => { stop(); };
   }, []);
 
   // プロフィールの一覧と Chrome の接続の状態。つながった時にも一覧を取り直す
   useEffect(() => {
-    if (!available || chromeCapability == null || chromeCapability === false) { setProfiles([]); return; }
+    if (!available || (manage && !chromeCapability)) { setProfiles([]); return; }
     let mounted = true;
     let eventReceived = false;
     let previous: string | undefined;
     const loadProfiles = () => {
       const request = ++profileRequest.current;
-      if (chromeCapability !== 'available') { setProfiles([]); return; }
+      if (!canList) { setProfiles([]); return; }
       void source.profiles().then(rows => {
         if (mounted && request === profileRequest.current) setProfiles(rows);
       }, () => { if (mounted && request === profileRequest.current) setProfiles([]); });
@@ -392,12 +342,12 @@ export function BrowserSettings({ available, source, computer, focusConfirmation
       previous = next.state;
       setChrome(next);
     });
-    void source.status().then(next => {
+    if (manage) void source.status().then(next => {
       if (mounted && !eventReceived) { previous = next.state; setChrome(next); }
     }, () => {});
     loadProfiles();
     return () => { mounted = false; stop(); };
-  }, [source, available, chromeCapability, hostRevision]);
+  }, [source, available, chromeCapability, hostRevision, manage, canList]);
 
   const closeAddSite = () => {
     setAddSiteOpen(false);
@@ -416,67 +366,63 @@ export function BrowserSettings({ available, source, computer, focusConfirmation
   };
 
   return <>
-    <div className="oa-rows">
-      <SettingRow label={t('settings.browser.access')}
-        source={hostSource(accessCustom, t)}
-        reset={accessCustom ? { onReset: () => void reset('browserAccess'), targetValue: t('settings.accessLevel.always') } : undefined}>
+    <SettingSection>
+      <SettingRow item="browserAccess" wide label={t('settings.browser.access')}
+        reset={accessCustom ? { onReset: () => confirm(true, () => void reset('browserAccess')), targetValue: t('settings.accessLevel.always') } : undefined}>
         <AccessSelect id="oaBrowserAccess" label={t('settings.browser.access')} value={access} t={t}
-          onChange={value => void save('browserAccess', value)} />
+          onChange={value => confirm(access === 'off' || value === 'always', () => void save('browserAccess', value))} />
       </SettingRow>
-      {access === 'ask' && <div className="oa-allow">
+      {access === 'ask' && <div className="oa-sub">
         <div className="oa-subbar">
-          <h4 className="oa-subhead" ref={allowedRef} tabIndex={-1}>{t('settings.browser.confirm.sites')}</h4>
-          <Button ref={addSiteOpener} className="linkbtn oa-sub-action" onClick={() => setAddSiteOpen(true)}>
-            {t('settings.operationAccess.addSite')}
+          <h4 className="oa-subhead" ref={allowedRef} tabIndex={-1} data-setting-label={t('settings.browser.confirm.sites')}>{t('settings.browser.confirm.sites')}</h4>
+          <Button ref={addSiteOpener} className="btn oa-add" onClick={() => setAddSiteOpen(true)}>
+            <Glyph markup={plusIcon} />{t('settings.operationAccess.addSite')}
           </Button>
         </div>
-        <div className="oa-allow-rows">
-          {sites.map(site => <SiteRow key={site.origin} site={site} t={t} save={mode => setSiteMode(site.origin, mode)} />)}
-          {!sites.length && <div className="oa-empty">{t('settings.computer.empty')}</div>}
-        </div>
+        {sites.map(site => <SiteRow key={site.origin} site={site} t={t} save={mode => setSiteMode(site.origin, mode)} />)}
+        {!sites.length && <p className="oa-lead">{t('settings.computer.empty')}</p>}
         {pendingOrigins.length > 0 && <>
           <div className="oa-subbar"><h4 className="oa-subhead">{t('settings.browser.confirm.stopped')}</h4></div>
-          <div className="oa-allow-rows">
-            {pendingOrigins.map(origin => <div className="oa-site-row" key={origin}>
-              <span className="oa-site-name" title={origin}>{origin}</span>
-              <div className="oa-site-actions">
-                <Button className="btn" aria-label={t('settings.operationAccess.permitSite', { origin })}
-                  onClick={() => allowSite(origin)}>{t('settings.browser.confirm.permit')}</Button>
-              </div>
-            </div>)}
-          </div>
+          {pendingOrigins.map(origin => <div className="oa-ent" key={origin}>
+            <span className="oa-name" title={origin}>{origin}</span>
+            <div className="oa-acts">
+              <Button className="btn btn-quiet" aria-label={t('settings.operationAccess.permitSite', { origin })}
+                onClick={() => allowSite(origin)}>{t('settings.browser.confirm.permit')}</Button>
+            </div>
+          </div>)}
         </>}
       </div>}
-      {showProfiles && <div ref={profilesRef} tabIndex={-1}>
+      {dialog}
+      {!manage && available && <p className="setting-note">{t('settingsHost.chrome', { name: host.name ?? '' })}</p>}
+      {manage && showConnection && chrome && <ChromeConnection chrome={chrome} waiting={chromeWaiting} command={source.command} t={t} />}
+      {showProfiles && <div className="oa-profiles-at" ref={profilesRef} tabIndex={-1}>
         <ChromeProfiles prefs={prefs} profiles={profiles} save={save} reset={reset} t={t} />
       </div>}
-      {access !== 'off' && <SettingRow label={t('settings.browser.agentBrowser.idleClose.label')}
-        description={t('settings.browser.agentBrowser.idleClose.note')}
-        source={hostSource(idleCustom, t)}
+    </SettingSection>
+    {access !== 'off' && <SettingSection item="chromeIdleCloseMinutes" title={t('settings.browser.windows')}>
+      <SettingRow item="chromeIdleCloseMinutes" wide label={t('settings.browser.agentBrowser.idleClose.label')}
+        help={t('settings.browser.agentBrowser.idleClose.note')}
         reset={idleCustom ? { onReset: () => void reset('chromeIdleCloseMinutes'), targetValue: idleCloseLabel(DEFAULT_IDLE_MINUTES, t) } : undefined}>
-        <Select className="oa-idle" aria-label={t('settings.browser.agentBrowser.idleClose.label')} value={idleMinutes}
+        <Select className="oa-select" aria-label={t('settings.browser.agentBrowser.idleClose.label')} value={idleMinutes}
           onChange={event => void save('chromeIdleCloseMinutes', Number(event.currentTarget.value))}>
           {idleCloseOptions(idleMinutes).map(minutes => <option key={minutes} value={minutes}>{idleCloseLabel(minutes, t)}</option>)}
         </Select>
-      </SettingRow>}
-      {access !== 'off' && <SettingRow label={t('settings.browser.agentBrowser.windowReuse.label')}
-        description={t('settings.browser.agentBrowser.windowReuse.note')}
-        source={hostSource(reuseCustom, t)}
+      </SettingRow>
+      <SettingRow item="chromeWindowReuse" wide label={t('settings.browser.agentBrowser.windowReuse.label')}
+        help={t('settings.browser.agentBrowser.windowReuse.note')}
         reset={reuseCustom ? { onReset: () => void reset('chromeWindowReuse'), targetValue: t(WINDOW_REUSE_LABEL[DEFAULT_WINDOW_REUSE]) } : undefined}>
-        <Select aria-label={t('settings.browser.agentBrowser.windowReuse.label')} value={windowReuse}
+        <Select className="oa-select" aria-label={t('settings.browser.agentBrowser.windowReuse.label')} value={windowReuse}
           onChange={event => void save('chromeWindowReuse', normalizeWindowReuse(event.currentTarget.value))}>
           {WINDOW_REUSE.map(value => <option key={value} value={value}>{t(WINDOW_REUSE_LABEL[value])}</option>)}
         </Select>
-      </SettingRow>}
-      {access !== 'off' && <SettingRow label={t('settings.browser.agentBrowser.windowBackground.label')}
-        description={t('settings.browser.agentBrowser.windowBackground.note')}
-        source={hostSource(backgroundCustom, t)}
-        reset={backgroundCustom ? { onReset: () => void reset('chromeWindowBackground') } : undefined}
+      </SettingRow>
+      {showBackground && <SettingRow item="chromeWindowBackground" label={t('settings.browser.agentBrowser.windowBackground.label')}
+        help={t('settings.browser.agentBrowser.windowBackground.note')}
+        reset={backgroundCustom ? { onReset: () => void reset('chromeWindowBackground'), targetValue: t('pattern.settingRow.on') } : undefined}
         toggle={{ checked: windowBackground, onChange: () => void save('chromeWindowBackground', !windowBackground) }} />}
-      {showConnection && chrome && <ChromeConnection chrome={chrome} waiting={chromeWaiting} command={source.command} t={t} />}
-    </div>
+    </SettingSection>}
     {addSiteOpen && <ConfirmDialog
-      title={t('settings.operationAccess.addSiteTitle')}
+      title={t('settings.operationAccess.addSite')}
       confirmLabel={t('settings.operationAccess.add')}
       opener={() => addSiteOpener.current}
       onClose={closeAddSite}
@@ -490,7 +436,6 @@ export function BrowserSettings({ available, source, computer, focusConfirmation
         onChange: next => { setSiteInput(next); setSiteError(''); },
       }}
     />}
-    {computer && <ComputerSettings source={computer} t={t} />}
     {error && <p className="oa-error" role="status">{error}</p>}
   </>;
 }

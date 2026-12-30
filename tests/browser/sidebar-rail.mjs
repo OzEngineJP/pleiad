@@ -9,6 +9,7 @@ import path from 'node:path';
 import { installFakePlusWorkspace } from '../lib/fake-plus-workspace.mjs';
 import { startPlusHost } from '../lib/plus-host.mjs';
 import { open } from '../lib/ws-client.mjs';
+import { openSettingsPage } from '../lib/settings-page.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PW_CORE || 'playwright-core');
@@ -33,7 +34,7 @@ try {
   ws.close();
   browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
 
-  async function withPage(width, { desktop = false, remote = false, csp = null, ...options }, fn) {
+  async function withPage(width, { desktop = false, csp = null, ...options }, fn) {
     const context = await browser.newContext({ viewport: { width, height: width === 360 ? 800 : 900 }, locale: 'ja-JP', ...options });
     const page = await context.newPage();
     if (csp) await page.addInitScript(policy => {
@@ -47,10 +48,9 @@ try {
       apply();
       new MutationObserver(apply).observe(document, { childList: true, subtree: true });
     }, csp);
-    if (desktop) await page.addInitScript(({ platform, remote }) => {
+    if (desktop) await page.addInitScript(({ platform }) => {
       window.plyDesktop = { platform, setTitleBar: colors => { window.titleBarColors = colors; } };
-      if (remote) window.plyRemote = { hostId: 'test-host', shell: 'desktop', status: () => ({ state: 'connected' }) };
-    }, { platform: desktop === true ? 'win32' : desktop, remote });
+    }, { platform: desktop === true ? 'win32' : desktop });
     page.setDefaultTimeout(8000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -204,7 +204,7 @@ try {
     await page.locator('#appAreaBodies').getByRole('button', { name: '新規ページを追加' }).waitFor();
 
     await page.locator('#settings').click();
-    await page.locator('#setupPanel').waitFor();
+    await page.locator('#connectionsPanel').waitFor();
     assert.deepEqual(await railIconAppearance(page.locator('#settings')), activeChatIcon);
     {
       // 設定の一覧も、チャットの一覧と同じ余白（検索欄は列から 4px、行は 8px）
@@ -213,24 +213,28 @@ try {
       assert.equal((await left('.settings-search')) - railRight, 4, '設定の検索欄');
       assert.equal((await left('#settingsNav button:not([hidden])')) - railRight, 8, '設定の行');
     }
-    for (const id of ['appearance', 'notify', 'setup', 'apiKeys', 'delegation', 'memory', 'input', 'autoCompaction', 'browser', 'voice', 'remote', 'plus', 'updates']) {
-      assert.equal(await page.locator(`#settingsNav #${id}Tab`).count(), 1, id);
-    }
-    // 「プラグイン」の下の 5 画面（指示・Skills・外部 MCP・Hooks・外部サービス）が並ぶ
-    for (const id of ['instructions', 'skills', 'mcp', 'hooks', 'services']) {
+    // 1 行 = 1 ページで、押さなくても全部見えている（開閉は無い）
+    for (const id of ['general', 'notify', 'voice', 'about', 'connections', 'chat', 'delegation', 'access', 'plugins', 'secrets', 'profile', 'remote']) {
       assert.equal(await page.locator(`#settingsNav #${id}Tab`).isVisible(), true, id);
     }
-    // 課金・組織・プロフィールは設定の「Pleiad Plus」の中にあり、設定の一覧には別の行として出ない
-    assert.equal(await page.locator('#settingsNav :is(#billingTab,#organizationTab,#operatorTab,#profileTab):visible').count(), 0);
-    await page.locator('#settingsSearch').fill('外観');
-    assert.equal(await page.locator('#setupTab').isVisible(), false);
-    assert.equal(await page.locator('#appearanceTab').isVisible(), true);
-    // 検索で絞った間は、当たった項目の分類が開いている。分類を開き直さずに、そのまま項目を押す
-    await page.locator('#appearanceTab').click();
-    await page.waitForURL(/#pleiad\/settings\/appearance$/);
-    await page.getByRole('heading', { name: '外観と言語', exact: true }).waitFor();
+    assert.equal(await page.locator('#settingsNav [aria-expanded]').count(), 0);
+    // 「プラグイン」の 5 画面は、ページの上のタブ
+    await openSettingsPage(page, 'plugins');
+    assert.deepEqual(await page.getByRole('tablist', { name: 'プラグイン' }).getByRole('tab').allInnerTexts(), ['指示', 'Skills', '外部 MCP', 'Hooks', '外の AI から使う']);
     await page.goBack();
-    await page.locator('#setupPanel').waitFor();
+    await page.locator('#connectionsPanel').waitFor();
+    // 課金・組織は設定の「ワークスペース」の中にあり、設定の一覧には別の行として出ない
+    assert.equal(await page.locator('#settingsNav :is(#billingTab,#organizationTab,#operatorTab):visible').count(), 0);
+    // 検索は前の名前でも当たり、場所と一緒に並ぶ。押すとそのページが開く
+    await page.locator('#settingsSearch').fill('プロンプト集');
+    await page.getByText('「プロンプト集」は見つかりません').waitFor();
+    await page.locator('#settingsSearch').fill('外観');
+    assert.equal(await page.locator('#connectionsTab').count(), 0);
+    await page.locator('#settingsNav .settings-hit').filter({ hasText: '一般' }).first().click();
+    await page.waitForURL(/#pleiad\/settings\/general$/);
+    await page.getByRole('heading', { name: '一般', exact: true }).waitFor();
+    await page.goBack();
+    await page.locator('#connectionsPanel').waitFor();
     await page.locator('#settingsSearch').fill('');
     await page.keyboard.press('Escape');
     assert.equal(await selected(page), 'pages');
@@ -301,7 +305,7 @@ try {
     assert.equal(main.y, titlebar.y + titlebar.height);
     assert.equal(Math.round(main.height), 900 - 40);
     await page.locator('#settings').click();
-    await page.locator('#setupPanel').waitFor();
+    await page.locator('#connectionsPanel').waitFor();
     assert.equal((await page.locator('body > main').boundingBox()).y, main.y);
     console.log('OK 1280 desktop shell: title row, renderer layout, settings');
   });
@@ -330,15 +334,13 @@ try {
     await drawer(page, true);
     await page.locator('#settings').click();
     await drawer(page, false);
-    await page.locator('#setupPanel').waitFor();
+    await page.locator('#connectionsPanel').waitFor();
     await openDrawer(page, 'settingsOpener');
     await drawer(page, true);
-    // 引き出しでは、分類（一般）を押しても閉じず、中の項目を選ばせる
-    await page.locator('#settings-category-general').click();
-    await drawer(page, true);
-    await page.locator('#appearanceTab').click();
+    // 引き出しで行を選ぶと、閉じて本文が見える
+    await page.locator('#generalTab').click();
     await drawer(page, false);
-    await page.locator('#appearancePanel').waitFor();
+    await page.locator('#generalPanel').waitFor();
     await page.locator('#backToChat').click();
     assert.equal(await selected(page), 'pages');
     await openDrawer(page, 'appAreaOpener');
@@ -383,7 +385,7 @@ try {
           }
           await shot(page, `frame-${width}-${theme}`);
           await page.locator('#settings').click();
-          await page.locator('#setupPanel').waitFor();
+          await page.locator('#connectionsPanel').waitFor();
           if (width === 360) {
             await openDrawer(page, 'settingsOpener');
             await drawer(page, true);

@@ -330,6 +330,30 @@ test('posting wakes the channel cloud and waits for its connection before readin
   m.composer.destroy();
 });
 
+test('pagehide でページを保持した後も、接続を閉じる前に最新の下書きを送る', () => {
+  const server = fakeDraftServer();
+  const key = 'th:c1:p1';
+  let atClose: string | undefined;
+  const close = (event: PageTransitionEvent) => {
+    if (!event.persisted) atClose = server.store.get(key);
+  };
+  window.addEventListener('pagehide', close);
+  try {
+    const m = mountThreadComposer({ invoke: server.invoke });
+    m.composer.setDraftKey(key);
+    fireEvent.input(m.prompt, { target: { value: '途中' } });
+    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+    expect(server.store.get(key)).toBe('途中');
+    fireEvent.input(m.prompt, { target: { value: '途中からの続き' } });
+    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }));
+    expect(atClose).toBe('途中からの続き');
+    expect(m.drafts.get(key)?.text).toBe(atClose);
+    expect(saves(server.invoke)).toHaveLength(2);
+  } finally {
+    window.removeEventListener('pagehide', close);
+  }
+});
+
 test.each([true, false])('許可待ちの再読み込みでも端末とホストに下書きが残る（許可 %s）', async allowed => {
   const server = fakeDraftServer();
   const m = mountThreadComposer({ invoke: server.invoke });
@@ -726,7 +750,7 @@ test('thread: the child watch is released when the dialog closes, and a late sig
   m.composer.destroy();
 });
 
-// ほかのホストのスレッドは画面の状態が古くなる。確かめを開いた時にそのホストの今の印を読み直し、読めなければ印なしで止める（何も止めずに閉じない）
+// ほかのホストのスレッドは画面の状態が古くなる。確かめを開いた時にそのホストの今の印を読み直し、読めなければ止めずに、もう一度押すように出す
 
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
@@ -765,10 +789,10 @@ test('thread (remote): pressing 中断する while the mark is still being read 
   m.composer.destroy();
 });
 
-test('thread (remote): when the mark cannot be read, the dialog stays and 中断する stops without a mark (the old behavior), not silently nothing', async () => {
+test('thread (remote): when the mark cannot be read, 中断する does not stop (a markless stop would also stop the next response), says so, and the next press reads again', async () => {
   const onStop = vi.fn();
   const marks: Record<string, number> = { 'b-owl': 111 };
-  const readStopMark = vi.fn(async () => { throw new Error('host unreachable'); });
+  const readStopMark = vi.fn(async (): Promise<Record<string, number>> => { throw new Error('host unreachable'); });
   const m = mountThreadComposer({ onStop, stopMark: () => marks, readStopMark });
   m.composer.setStop({ show: true, disabled: false });
   fireEvent.click(m.abort);
@@ -777,8 +801,15 @@ test('thread (remote): when the mark cannot be read, the dialog stays and 中断
   expect(abortDialog()).toBeTruthy();   // 印が無いので「替わった」と見なして閉じない
   fireEvent.click(abortYes());
   await flush();
+  expect(onStop).not.toHaveBeenCalled();
+  expect(m.composer.el.textContent).toContain(t('ui:interrupt.confirm.failed'));
+  readStopMark.mockImplementation(async () => ({ ...marks }));
+  fireEvent.click(m.abort);
+  await flush();
+  fireEvent.click(abortYes());
+  await flush();
   expect(onStop).toHaveBeenCalledTimes(1);
-  expect(onStop).toHaveBeenCalledWith(undefined);
+  expect(onStop).toHaveBeenCalledWith({ 'b-owl': 111 });
   m.composer.destroy();
 });
 

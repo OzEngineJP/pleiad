@@ -16,6 +16,7 @@ import { PageTitleField } from '../PageTitleField';
 import { RightPanePortal, RightPaneProvider, useRightPane, type RightPaneSpec } from '../right-pane';
 import { RowShareRegisterContext } from '../row-share';
 import { BackToChat } from '../BackToChat';
+import { Icon as PageIcon } from '../Icon';
 import { CapabilitiesContext, changeAllowed, usePagesCapabilities } from './capabilities';
 import { Action, EditorForm, Icon } from './controls';
 import { ProgressCount, ViewLayout, type RowMenu, type TitleEnd } from './Layouts';
@@ -31,16 +32,16 @@ import {
   type BlockLocation, type Database, type Location,
   type Option, type Page, type Property, type RowData, type RowPatch, type Value, type View, type ViewData, type ViewRow, withFileNames,
 } from './model';
-import { useDatabaseQuery, useLiveDatabase, writeDatabase, type DatabaseClient } from './queries';
+import { useDatabaseQuery, useLiveDatabase, withRowDrafts, writeDatabase, type DatabaseClient } from './queries';
 import './database.css';
 
 type RenderRowPage = (input: { pageId: string }) => ReactNode;
 
 /** Names offered by a user cell: the saved local history first, then names already visible in this database. */
-function peopleSuggestions(database: Database, data?: ViewData) {
+function peopleSuggestions(database: Database, historyKey: string, data?: ViewData) {
   const people = database.properties.filter(property => property.kind === 'person').map(property => property.id);
   const visible = data?.rows.flatMap(row => people.map(id => row.values[id]?.value)) ?? [];
-  return [...readPeople(database.id), ...visible].filter((name, index, all): name is string =>
+  return [...readPeople(historyKey), ...visible].filter((name, index, all): name is string =>
     typeof name === 'string' && !!name.trim() && all.indexOf(name) === index);
 }
 
@@ -68,6 +69,8 @@ const editorNames = {
   property: t('workspacePages.properties.settings'), cell: t('workspacePages.properties.cellValue'), deleteView: t('workspacePages.views.delete'),
 };
 const mobileQuery = '(max-width: 700px)';
+const noSubscription = () => () => {};
+
 function subscribeMobile(listener: () => void) {
   const media = matchMedia(mobileQuery);
   media.addEventListener('change', listener);
@@ -113,6 +116,7 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
   const [pageMenu, setPageMenu] = useState<PageMenuState | null>(null);
   // The menu of one row: opened from a row ("…" or right-click) or from the heading of the opened row
   const [rowMenu, setRowMenu] = useState<(PageMenuState & { id: string }) | null>(null);
+  const frozen = client.pageHost?.offline || client.pageHost?.blocked;
   const removeRow = client.readOnly ? undefined : onDeleteRow;
   const [selection, setActive] = useState(preferred);
   const active = selection ?? definition.views[0]?.id;
@@ -148,7 +152,7 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
   const toolbarAdd = useRef<HTMLButtonElement>(null);
   const id = useId();
   const canReuse = resolved?.view.id === active;
-  const linked = client.readOnly ? undefined : block;
+  const linked = client.readOnly && !frozen ? undefined : block;
   const query = useDatabaseQuery<ViewData | null>(client, linked ? 'resolveView' : 'getView', !active || canReuse ? null :
     { ...(linked ?? { databaseId: definition.id }), viewId: active });
   const page = useDatabaseQuery<Page>(client, 'getPage', heading ? null : { id: definition.id });
@@ -159,7 +163,13 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
   const capabilities = usePagesCapabilities(client);
   // File cells show their attachments by name through the same map as related rows
   const loaded = canReuse ? resolved : query.data;
-  const data = useMemo(() => loaded && withFileNames(loaded), [loaded]);
+  const data = useMemo(() => {
+    if (!loaded) return loaded;
+    return withFileNames(client.pageHost ? { ...loaded, rows: withRowDrafts(client, loaded.rows) } : loaded);
+  }, [client, loaded, frozen]);
+  const recovery = client.pageHost?.recovery;
+  const rowError = useSyncExternalStore(recovery?.subscribe ?? noSubscription,
+    () => recovery && data?.rows.find(row => recovery.error(row.id)));
   // A view has the title and cells already. Start opening the body while refreshing the row.
   const rowData = useMemo(() => {
     if (row.data) return withFileNames(row.data);
@@ -176,7 +186,7 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
 
   useEffect(() => {
     function undoKey(event: globalThis.KeyboardEvent) {
-      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'z' && deletedColumn.current
+      if (!frozen && (event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'z' && deletedColumn.current
         && !(event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable]'))) {
         event.preventDefault();
         void restoreColumn();
@@ -407,7 +417,7 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
     await saveView({ ...data.view, settings: { ...data.view.settings, columns } });
   }
   async function updateRow(target: ViewRow, patch: RowPatch) {
-    return writeDatabase<RowData>(client, 'updateRow', { id: target.id, ifVersion: target.version, ...patch }, { idempotent: true });
+    return writeDatabase<RowData>(client, 'updateRow', { id: target.id, ifVersion: target.version, ...patch }, { idempotent: true, original: target });
   }
   function saveDatabaseTitle(title: string) {
     if (heading) return heading.rename(title);
@@ -480,15 +490,16 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
       // The column as it is now: an option created or edited from this cell (or by someone else) shows at once
       const property = database.properties.find(item => item.id === open.property.id) ?? open.property;
       const choices = property.kind === 'select' || property.kind === 'multi_select';
+      const historyKey = client.pageHost ? client.pageHost.id + '/' + database.id : database.id;
       return <CellEditor client={client} pageId={target.id} database={database} property={property} cell={target.values[property.id]}
-        titles={target === rowData ? rowData.relatedTitles : data?.relatedTitles ?? {}} people={peopleSuggestions(database, data ?? undefined)}
+        titles={target === rowData ? rowData.relatedTitles : data?.relatedTitles ?? {}} people={peopleSuggestions(database, historyKey, data ?? undefined)}
         instant={property.kind === 'select' || property.kind === 'multi_select' || property.kind === 'relation'} onInstantClose={() => closeEditor()}
         onSave={async value => {
           const plusPerson = property.kind === 'person' && capabilities.propertyKinds !== undefined;
           if (!plusPerson || value !== (target.values[property.id]?.value ?? null)) {
             await updateRow(target, { cells: { [property.id]: value } });
           }
-          if (property.kind === 'person' && !plusPerson) rememberPerson(database.id, value);
+          if (property.kind === 'person' && !plusPerson) rememberPerson(historyKey, value);
           // A list of several picks stays open (each pick is saved at once); Esc or a click outside closes it
           if (!(property.kind === 'multi_select' || property.kind === 'relation' && property.multiple)) closeEditor();
         }} onOptions={choices && changeAllowed(capabilities) ? options => saveDefinition(
@@ -574,7 +585,10 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
 
   return <CapabilitiesContext.Provider value={capabilities}><section className="workspace-db" data-display={display} aria-label={name}>
     {display === 'full' && <header className="wp-top" inert={Boolean(overlay)}>
-      {listOpener}{onBack && <Action icon="back" label={t('workspacePages.actions.previousPage')} onClick={onBack} />}<strong>{heading?.parent ?? name}</strong><BackToChat />
+      {listOpener}{onBack && <Action icon="back" label={t('workspacePages.actions.previousPage')} onClick={onBack} />}
+      <strong className={client.pageHost ? 'wp-host-location' : undefined}>{client.pageHost && <PageIcon name="monitor" />}{heading?.parent ?? client.pageHost?.name ?? name}
+        {client.pageHost?.offline && <small className="wp-offline">{t('workspacePages.pages.offline')}</small>}</strong>
+      <BackToChat />
       {onShare && <Button type="button" className="btn" onClick={onShare}>{t('workspacePages.sharing.title')}</Button>}
       {(onDelete || onShare || onCopyLink) && <Action icon="more" label={t('workspacePages.pages.pageActions')} aria-haspopup="menu" aria-expanded={Boolean(pageMenu)}
         onClick={event => setPageMenu({ anchor: below(event.currentTarget), opener: event.currentTarget })} />}
@@ -582,7 +596,7 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
     {pageMenu && (onDelete || onShare || onCopyLink) && <PageMenu onShare={onShare} onCopyLink={onCopyLink} state={pageMenu} onClose={() => setPageMenu(null)}
       onDelete={onDelete && (() => { setPageMenu(null); onDelete(); })} />}
     {rowMenu && removeRow && <PageMenu state={rowMenu} onClose={() => setRowMenu(null)} onDelete={() => deleteRow(rowMenu.id)} />}
-    {tabMenu && tabMenuView && <Menu label={t('workspacePages.views.menu', { name: tabMenuView.name })} anchor={tabMenu.anchor} opener={tabMenu.opener}
+    {!frozen && tabMenu && tabMenuView && <Menu label={t('workspacePages.views.menu', { name: tabMenuView.name })} anchor={tabMenu.anchor} opener={tabMenu.opener}
       onClose={() => setTabMenu(undefined)} items={[
         { label: t('workspacePages.views.rename'), icon: <Icon name="pencil" />, onClick: () => { setTabMenu(undefined); setRenamingView(tabMenuView.id); } },
         { label: t('workspacePages.views.duplicate'), icon: <Icon name="copy" />, onClick: () => { setTabMenu(undefined); void duplicateView(tabMenuView); } },
@@ -592,19 +606,19 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
             if (anchor) setEditor({ kind: 'deleteView', view: tabMenuView, anchor });
           } }]),
       ]} />}
-    {viewPicker && <Menu label={t('workspacePages.views.title')} anchor={viewPicker.anchor} opener={viewPicker.opener}
+    {!frozen && viewPicker && <Menu label={t('workspacePages.views.title')} anchor={viewPicker.anchor} opener={viewPicker.opener}
       onClose={() => setViewPicker(undefined)} items={database.views.map(item => ({
         label: item.name, icon: <Icon name={item.kind} />, onClick: () => { setViewPicker(undefined); selectView(item.id); },
       }))} />}
     {display === 'full' && banner}
     <div className="workspace-db-split">
-      <div className="workspace-db-main" inert={Boolean(overlay)}>
+      <div className="workspace-db-main" data-offline={frozen || undefined} inert={Boolean(overlay || frozen)}>
         <div className="workspace-db-content">
           <div className="workspace-db-heading">
             {title === undefined ? <LoadState error={page.error} retry={page.retry} /> :
               <PageTitleField heading={display === 'full' ? 'h1' : 'h2'} value={title}
                 autoFocus={focusTitle || heading?.autoFocus} undoPage={Boolean(focusTitle)} onBlur={heading?.onBlur} label={t('workspacePages.database.name')}
-                placeholder={databaseTitle('')} readOnly={client.readOnly}
+                placeholder={databaseTitle('')} readOnly={client.readOnly} onDraft={heading?.onDraft}
                 onCommit={async title => {
                   setFailure('');
                   try { await saveDatabaseTitle(title); }
@@ -653,7 +667,7 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
                 }}
                 onKeyDown={event => keyOnTab(event, index)}>{item.name}</Action>)}
             </TabList>
-            {!client.readOnly && <><Action icon="plus" className="workspace-db-add-view" label={t('workspacePages.views.add')} aria-haspopup="dialog" aria-expanded={editor?.kind === 'newView'}
+            {(!client.readOnly || frozen) && <><Action icon="plus" className="workspace-db-add-view" label={t('workspacePages.views.add')} aria-haspopup="dialog" aria-expanded={editor?.kind === 'newView'}
               onClick={launchEditor('newView')} />
             <div className="workspace-db-tools" role="group" aria-label={t('workspacePages.views.settings')}>
               <Action icon="filter" label={t('workspacePages.views.filter')} disabled={!data} data-active={!!view?.settings.filters.length || undefined}
@@ -679,8 +693,10 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
           </div>}
           <div role="status" className="workspace-db-visually-hidden">{notice}</div>
           {failure && <p role="alert">{failure}</p>}
+          {rowError && recovery && <p role="alert" className="wp-error">{rowTitle(rowError.title)} {recovery.error(rowError.id)}{' '}
+            {!client.readOnly && <Button type="button" onClick={() => recovery.retry(rowError.id)}>{t('workspacePages.actions.retry')}</Button>}</p>}
           {active && <TabPanel id={`${id}-view`} aria-labelledby={`${id}-tab-${active}`}>
-            {data ? <ViewLayout key={data.view.id} onOrder={reportOrder} data={data} selected={rowId} readOnly={client.readOnly} rowMenu={rowMenuOf} titleEdit={titleEdit} finishTitle={finishTitle}
+            {data ? <ViewLayout key={data.view.id} onOrder={reportOrder} data={data} selected={rowId} readOnly={client.readOnly && !frozen} rowMenu={rowMenuOf} titleEdit={titleEdit} finishTitle={finishTitle}
               openRow={(target, event) => openRow(target.id, event.currentTarget)} openCell={beginCell} createRow={(...input) => void addRow(...input)}
               openProperty={(property, anchor, initialKind) => setEditor({ kind: 'property', property, anchor, initialKind })}
               updateRow={async (target, patch) => {
@@ -735,7 +751,7 @@ function DatabaseSurface({ client, definition, heading, initialRowId, preferred,
         </RowShareRegisterContext.Provider>
       </RightPanePortal>}
     </div>
-    {editor && <DatabasePopover key={editor.kind} anchor={editor.anchor} label={editorNames[editor.kind]}
+    {!frozen && editor && <DatabasePopover key={editor.kind} anchor={editor.anchor} label={editorNames[editor.kind]}
       modal={editor.kind === 'import'} onClose={closeEditor}>
       {editorContent(editor)}
     </DatabasePopover>}

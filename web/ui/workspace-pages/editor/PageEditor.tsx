@@ -9,7 +9,7 @@ import { wholeUrl } from '../../../url-detect.mjs';
 import { type Block, type Comment, type Edit, type Page, type PageDocument, type Segment, type Selection,
   hiddenReference, isKnownBlock, newId, pageName, paragraph, segments, staleChildPages, textSplice, withText } from '../model';
 import type { PagePeer } from '../../data/workspace-http';
-import { retryable, type PagesStore } from '../pages-store';
+import { retryable, textFieldKey, type PagesStore } from '../pages-store';
 import type { WorkspaceClient } from '../workspace-client';
 import { CommentPopover, CommentsPanel, type CommentTarget } from '../comments/Comments';
 import { PageTitleField } from '../PageTitleField';
@@ -148,6 +148,8 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   const { id } = doc;
   // The page is read and written through the client bound to the place it is kept in. A page kept on this PC has no comments (Plus's only)
   const keptOn = useStore(store, state => state.keptOn);
+  const pendingText = useStore(store, state => state.pendingText[id]);
+  const pendingTitle = useStore(store, state => store.client.pageHost ? state.titles[id] : undefined);
   const client = store.screenClient();
   const place = keptOn === 'this-pc' || keptOn === 'server' ? 'pc' : keptOn;
   const canComment = place !== 'pc';
@@ -163,6 +165,9 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   // A live page tells whether this person may edit it (a page shared read-only to them receives others' edits only)
   const access = useStore(store, state => state.live[id]);
   const trash = useStore(store, state => state.trashed[id]);
+  const host = client.pageHost;
+  const frozen = host?.offline || host?.blocked;
+  const keepSpacing = frozen && access !== 'read' && !trash;
   const readOnly = client.readOnly || access === 'read' || Boolean(trash);
   const capabilities = usePagesCapabilities(client);
   const pages = useStore(store, state => state.pages);
@@ -221,9 +226,9 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     lineage.unshift(item);
     at = item.parentId;
   }
-  const home = team ? options.workspaceName ?? team : undefined;
+  const home = store.client.pageHost?.name ?? (team ? options.workspaceName ?? team : undefined);
   const crumbs = [
-    ...(home ? [{ id: '', label: home, icon: null }] : []),
+    ...(home ? [{ id: '', label: home, icon: store.client.pageHost ? <Icon name="monitor" /> : null }] : []),
     ...lineage.map(page => ({ id: page.id, label: pageName(page), icon: <Icon name={page.kind === 'database' ? 'table' : 'page'} /> })),
     { id, label: pageName(doc), icon: <Icon name={doc.kind === 'database' ? 'table' : 'page'} /> },
   ];
@@ -231,7 +236,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     ? [crumbs[0], { id: 'more', label: '…', icon: null }, ...crumbs.slice(-2)] : crumbs;
 
   function copyLinkOf(pageId: string) {
-    void copyPageLink(pageId, place === 'pc' ? undefined : workspace?.current).then(copied => {
+    void copyPageLink(pageId, place === 'pc' ? undefined : workspace?.current, store.client.pageHost?.id).then(copied => {
       if (copied) options.notify?.(t('chat.message.linkCopied'));
     }).catch(() => {});
   }
@@ -375,9 +380,8 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
 
   // how many saves of this field's text are still out: keep the draft (the typed characters) until all of them return
   const [writing, setWriting] = useState<Record<string, number>>({});
-  const fieldKey = (field: Segment) => `${field.blockId}:${field.path.join('.')}:${field.segment}`;
   function write(field: TextField, value: string) {
-    const key = fieldKey(field);
+    const key = textFieldKey(field);
     setWriting(state => ({ ...state, [key]: (state[key] ?? 0) + 1 }));
     return store.writeText(id, field, value).finally(() => setWriting(state => {
       const count = (state[key] ?? 1) - 1;
@@ -900,7 +904,8 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   function openLink(href: string) {
     const action = textLinkAction(href, { href: window.location.href, origin: window.location.origin });
     if (action?.kind === 'app') {
-      if (action.route.area === 'pages' && action.route.path.length) open(action.route.path);
+      // Only unqualified page links inherit this editor's PC.
+      if (action.route.area === 'pages' && action.route.path.length && action.route.path[0] !== 'host') open(action.route.path);
       else window.location.hash = action.hash;
     } else if (action?.kind === 'external') openExternalLink(action.url);
     else if (action?.kind === 'mail') openMailLink(action.url);
@@ -967,13 +972,15 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     }
     function field(placeholder?: string) {
       return segments(block).map((parts, segment) => {
+        const key = textFieldKey({ blockId, path, segment });
+        const draft = pendingText?.[key];
         const leaf = cursor.leaf;
         if (parts.length) cursor.leaf++;
         const focus = focusBlock === blockId && !cursor.focused;
         cursor.focused = true;
         return <Fragment key={segment}>{segment > 0 && <br />}
-          <EditableText target={{ blockId, path, segment }} leaf={leaf} parts={parts} focus={focus}
-            label={blockLabel(type, attrs.level)} placeholder={placeholder} multiline={type === 'codeBlock' || type === 'mermaid'} readOnly={readOnly} live={Boolean(access)} saving={(writing[fieldKey({ blockId, path, segment })] ?? 0) > 0}
+          <EditableText target={{ blockId, path, segment }} leaf={leaf} parts={draft ? [{ type: 'text', text: draft.value }] : parts} focus={focus}
+            label={blockLabel(type, attrs.level)} placeholder={placeholder} multiline={type === 'codeBlock' || type === 'mermaid'} readOnly={readOnly} live={Boolean(access)} saving={(writing[key] ?? 0) > 0}
             highlights={highlights(blockId, leaf, parts.reduce((length, part) => length + (part.text?.length ?? 0), 0))}
             menuId={menu?.field?.blockId === blockId && menu.field.segment === segment && menu.field.path.join('.') === path.join('.') ? menuId : undefined}
             onValue={onText} onKey={textKey} onThread={openThread} onPage={pageId => open([pageId])} onLink={openLink} onUrl={linkText} />
@@ -1023,7 +1030,13 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         </div>;
       }
       case 'horizontalRule': return <hr />;
-      case 'markdownTable': return <MarkdownTable attrs={attrs} write={readOnly ? undefined : patch => attributes(patch, blockId + ':table', blockId + ':table')} />;
+      case 'markdownTable': {
+        const draft = host?.keep?.restored.find(item => item.kind === 'page' && item.id === id && item.table === blockId);
+        const key = blockId + ':table';
+        return <MarkdownTable attrs={draft?.kind === 'page' ? { ...attrs, ...JSON.parse(draft.value) } : attrs}
+          frozen={keepSpacing} write={readOnly ? undefined : patch => void store.writeTable(id, blockId, patch,
+            () => run(() => [{ type: 'attributes', blockId, attributes: patch }], key, key))} />;
+      }
       // the notetaker's own writes (a recording's progress and results) are not a person's edits: Ctrl+Z leaves them alone
       case 'notetaker': return <Notetaker attrs={attrs} write={readOnly ? undefined : (patch, key) => {
         void store.edit(id, () => [{ type: 'attributes', blockId, attributes: patch as Block['attrs'] }], key ? `${blockId}:${key}` : undefined);
@@ -1095,14 +1108,16 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   }
 
   const quota = sync?.quota && quotaLabels[sync.quota.kind];
-  const status = readOnlyUntil !== undefined ? readOnlyUntil
+  const status = host?.blocked ? t('workspacePages.pages.saveFailed')
+    : host?.offline && (pending || sync?.dirty) ? t('workspacePages.pages.saveOnReconnect')
+    : readOnlyUntil !== undefined ? readOnlyUntil
     : sync?.status === 'quota-exceeded' ? (quota ? t('workspacePages.editor.namedQuotaExceeded', { quota }) : t('workspacePages.editor.quotaExceeded'))
     : pending || sync?.dirty ? t('workspacePages.actions.pending') : t('workspacePages.editor.saved');
   const LinkPicker = options.DatabaseLinkPicker;
   return <PageRightPaneFrame row={row}><div className={trash ? 'wp-editor in-trash' : 'wp-editor'}>
     {!row && <header className="wp-top">
       {listOpener}
-      <nav className="wp-crumbs" aria-label={t('workspacePages.pages.breadcrumb')}>
+      <nav className={store.client.pageHost ? 'wp-crumbs wp-host-crumbs' : 'wp-crumbs'} aria-label={t('workspacePages.pages.breadcrumb')}>
         {compactCrumbs.map((crumb, index) => <Fragment key={crumb.id || 'home'}>
           {index > 0 && <span className="wp-crumb-sep" aria-hidden="true">/</span>}
           {crumb.id === 'more'
@@ -1111,12 +1126,13 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
               ? <span className="wp-crumb" aria-current="page">{crumb.icon}{crumb.label}</span>
               : crumb.id
                 ? <Button type="button" className="wp-crumb" onClick={() => open([crumb.id])}>{crumb.icon}{crumb.label}</Button>
-                : <span className="wp-crumb wp-crumb-home">{crumb.icon}{crumb.label}</span>}
+                : <span className="wp-crumb wp-crumb-home">{crumb.icon}{store.client.pageHost ? <span>{crumb.label}
+                  {host?.offline && <small className="wp-offline">{t('workspacePages.pages.offline')}</small>}</span> : crumb.label}</span>}
         </Fragment>)}
       </nav>
       <BackToChat />
       {onShare && <Button type="button" className="btn" onClick={onShare}>{t('workspacePages.sharing.title')}</Button>}
-      {(onDelete || onShare) && <Button type="button" className="wp-icon-button" aria-haspopup="menu" aria-expanded={Boolean(pageMenu)}
+      {(onDelete || onShare || frozen) && <Button type="button" className="wp-icon-button" aria-haspopup="menu" aria-expanded={Boolean(pageMenu)}
         aria-label={t('workspacePages.pages.pageActions')}
         onClick={event => setPageMenu({ anchor: below(event.currentTarget), opener: event.currentTarget })}><Icon name="more" /></Button>}
       {canComment && <Button ref={commentsButton} type="button" className="wp-icon-button" aria-label={t('workspacePages.comments.title')} aria-expanded={panel} aria-pressed={panel}
@@ -1128,7 +1144,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       onDelete={onDelete && (() => onDelete(id))} />}
 
     {!row && storage && <StorageBanner client={storage.client} openStorage={storage.open} />}
-    {trash && <TrashBanner store={store} deletion={trash} open={open} notify={options.notify} />}
+    {trash && !frozen && <TrashBanner store={store} deletion={trash} open={open} notify={options.notify} />}
     {withoutContract && <div className="wp-contract-blocked">
       <h2>{t('workspacePages.move.noContractTitle')}</h2>
       <div className="wp-contract-actions">
@@ -1140,8 +1156,8 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         {!row && <>
           <PageTitleField readOnly={readOnly} inputRef={pageTitle}
             label={doc.kind === 'database' ? t('workspacePages.database.name') : t('workspacePages.editor.pageTitle')}
-            placeholder={pageName({ ...doc, title: '' })} value={doc.title}
-            onCommit={next => store.rename(id, next)}
+            placeholder={pageName({ ...doc, title: '' })} value={pendingTitle ?? doc.title}
+            onDraft={text => store.draftTitle(id, text)} onCommit={next => store.rename(id, next)}
             onEnter={() => {
               if (editor.current && doc.blocks.length) {
                 const field = elements(editor.current, element => element.isContentEditable || element.classList.contains('wp-page-link')).next().value;
@@ -1149,18 +1165,18 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
               }
               else addBlock(paragraph());
             }} />
-          {readOnly ? <div className="wp-meta">{t('app.frame.readOnlyPage')}<PeerAvatars peers={peers} /></div> :
+          {readOnly && !frozen ? <div className="wp-meta">{t('app.frame.readOnlyPage')}<PeerAvatars peers={peers} /></div> :
             <div className="wp-meta"><span className="wp-avatar" aria-hidden="true">{[...author].slice(0, 2).join('')}</span>
               <span>{author}</span><span aria-hidden="true">·</span><span role="status">{status}</span><PeerAvatars peers={peers} /></div>}
         </>}
-        {error && <p role="alert" className="wp-error">{error} {canRetry && <Button type="button" onClick={() => store.retry(id)}>{t('workspacePages.actions.retry')}</Button>}</p>}
+        {error && <p role="alert" className="wp-error">{error} {canRetry && !frozen && <Button type="button" onClick={() => store.retry(id)}>{t('workspacePages.actions.retry')}</Button>}</p>}
         <div ref={editor} className="wp-blocks" aria-label={t('workspacePages.editor.pageBody')} onKeyDown={bodyKey}
           onBlur={event => { if (event.target === menu?.field?.element) setMenu(undefined); }}>
           {doc.blocks.map(block => {
             const blockId = block.attrs?.blockId;
             if (!blockId || stale.has(blockId)) return null;
             const threads = comments.filter(thread => !thread.threadId && !thread.resolvedAt && thread.blockId === blockId);
-            return <Fragment key={blockId}>{!readOnly && insertGap(blockId)}
+            return <Fragment key={blockId}>{keepSpacing ? <div className="wp-block-gap" /> : !readOnly && insertGap(blockId)}
               <div ref={node => { if (node) blockNodes.current.set(blockId, node); else blockNodes.current.delete(blockId); }}
                 className="wp-block" data-wp-block={blockId} data-grabbed={source === blockId || undefined}
                 onDragOver={readOnly ? undefined : event => dragOver(event, dropBefore(blockId, event))}
@@ -1204,13 +1220,14 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
             <Button type="button" className="wp-icon-button wp-end-add" aria-label={t('workspacePages.editor.addBlock')}
               onClick={event => openMenu(event.currentTarget)}><Icon name="plus" /></Button>
           </>}
+          {keepSpacing && <><div className="wp-block-gap" /><div className="wp-icon-button" /></>}
           <PeerCarets root={editor} peers={peers} version={doc.blocks} />
         </div>
-        <Input hidden ref={upload} type="file" onChange={event => {
+        <Input hidden disabled={frozen} ref={upload} type="file" onChange={event => {
           const file = event.target.files?.[0];
           const place = uploadTarget.current;
           event.target.value = '';
-          if (!file || !place) return;
+          if (frozen || !file || !place) return;
           const attachmentId = newId();
           setSendingAttachment(true);
           setFullAttachment(undefined);
@@ -1249,6 +1266,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         post={readOnly ? undefined : body => store.postComment(id, author, body, {}).then(() => undefined)}
         resolve={readOnly ? undefined : (threadId, resolved) => { void store.resolveComment(id, threadId, resolved); }} />
     </RightPanePortal>}
+    {!frozen && <>
     {menu && menu.trigger !== '[[' && menu.trigger !== 'page' && !(menu.trigger === '@' && pages.length > 0) && <BlockMenu key={menu.field ? menu.trigger + (menu.query ?? '') : 'insert'} id={menuId}
       anchor={menu.anchor} query={menu.query ?? ''} choose={choose} close={closeMenu} allowed={capabilities.blocks}
       hidden={[...(structureAllowed(capabilities) ? [] : ['childPage', 'databaseView']), ...(menu.field ? [] : ['pageLink'])]}
@@ -1342,6 +1360,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         {!pages.some(page => page.kind === 'database') && <p>{t('workspacePages.editor.noDatabases')}</p>}
       </>}
     </Popover>}
+    </>}
   </div></PageRightPaneFrame>;
 }
 

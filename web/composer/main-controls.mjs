@@ -73,9 +73,14 @@ export function createMainControls(ports) {
   }
   /** メインのホストのエージェントの一覧（ほかのホストでまだ読めていなければ空） */
   const backendsOn = (host) => (host ? ports.hostAgents.listOn(host) ?? [] : ports.backends);
+  // 手元の口は設定画面と共有している。ほかのホストでは読める登録だけを使う。
+  const choicesOn = host => host ? ports.hostAccounts?.of(host) : ports;
+  let selectionHost = '';
   const capsOn = (host, id) => (host ? ports.hostAgents.capsOn(host, id) : ports.capsOf(id));
   const prefsOn = (host) => (host ? ports.hostAgents.prefsOn(host) : ports.prefs);
   const prefsOfBackend = (prefs, bid) => (prefs.backends ? prefs.backends[bid] : prefs) ?? {};
+  // 最近の作業場所は、そのホストの会話から（ほかのホストは web/rows/other-rows.mjs の hostRows の行。手元のパスを混ぜない）
+  const recentOn = (hostId) => ports.cwdOptions(ports.hostAgents?.isRemote(hostId) ? ports.hostRows?.rows(hostId) ?? [] : undefined);
 
   /**
    * 開いている会話の行。手元の一覧に無いほかのホストの会話は、開いている 1 つだけをそのホストから読んだ行
@@ -86,7 +91,7 @@ export function createMainControls(ports) {
     if (host) return ports.openRemote?.rowOf(ports.current, host) ?? undefined;
     // 手元の会話・新しい会話の欄に移ったら、持っていた行を捨てる（ホストを空で渡す）。開き直したら読み直す
     ports.openRemote?.rowOf(ports.current, '');
-    return ports.sessions.find(s => s.id === ports.current);
+    return ports.conversationRows.find(ports.current, '') ?? undefined;
   }
 
   function composerSelection() {
@@ -116,9 +121,9 @@ export function createMainControls(ports) {
    * アカウントの候補。選んでいたものが消えていれば、その旨の行を残す（黙って別のものに見せない）。
    * 使えるアカウントの行には、その週の使用量を添える（quota はそのエージェントの使用量。web/header-usage.mjs の weekUsage）
    */
-  function accountOptions(quota) {
+  function accountOptions(source, quota) {
     const { backend, account, model } = composerSelection();
-    return ports.accountOptionsOf(backend, account, quota, model || ports.models['']?.resolvesTo);
+    return source.accountOptionsOf(backend, account, quota, model || ports.models['']?.resolvesTo);
   }
 
   const connWarnings = { account: "", endpoint: "" };
@@ -135,11 +140,11 @@ export function createMainControls(ports) {
 
   /** 入力欄のアカウントの出し分け。登録が無く、選んでもいない会話には、モデルの面にアカウントの節を出さない */
   async function syncAccount(s, bid, { value = composerSelection().account, visible = true, current = () => true } = {}) {
-    // アカウントの登録は手元のものなので、ほかのホストの会話には出さない（そのホストの既定のログインで動く）
-    const supported = !composerHost() && Boolean(ports.capsOf(bid).accounts);
-    const list = supported && visible && !ports.runtime?.conversationOnly ? await ports.loadAccounts(bid) : [];
+    const host = composerHost(), source = choicesOn(host);
+    const supported = Boolean(source && capsOn(host, bid).accounts);
+    const list = supported && visible && !ports.runtime?.conversationOnly ? await source.loadAccounts(bid) : [];
     if (!current()) return;
-    ports.accountShown = visible && supported && (list.length > 0 || Boolean(value));
+    ports.accountShown = visible && supported && (!host || source.hasAccounts(bid)) && (list.length > 0 || Boolean(value));
     const chosen = list.find((a) => a.id === value);
     const warning = !ports.accountShown || !value ? "" : !chosen ? t("chat.endpoint.deletedWarning")
       : !chosen.ready ? t("chat.account.noTokenWarning", { name: chosen.name }) : "";
@@ -149,12 +154,13 @@ export function createMainControls(ports) {
 
   /** 入力欄の接続先の出し分け。選べないエージェントでは節を出さない。消えた・確認に失敗した接続先は入力欄の上に一文 */
   async function syncEndpoint(s, bid, { value: selected = ports.endpointOf(s), visible = Boolean(s), current = () => true } = {}) {
-    // 互換の接続先も手元の登録なので、ほかのホストの会話には出さない
-    const supported = !composerHost() && Boolean(ports.capsOf(bid).compatEndpoints);
-    const list = supported && !ports.runtime?.conversationOnly ? await ports.compatEndpoints.load().catch(() => []) : [];
+    const host = composerHost(), source = choicesOn(host);
+    const supported = Boolean(source && capsOn(host, bid).compatEndpoints);
+    const list = supported && !ports.runtime?.conversationOnly ? await source.compatEndpoints.load().catch(() => []) : [];
     if (!current()) return;
-    const value = supported ? selected : '';
-    ports.endpointShown = visible && supported;
+    const available = supported && (!host || source.hasEndpoints());
+    const value = available ? selected : '';
+    ports.endpointShown = visible && available;
     const chosen = list.find((e) => e.id === value);
     const warning = !value ? "" : !chosen ? t("chat.endpoint.deletedWarning")
       : chosen.ready === false ? t("chat.endpoint.failedWarning", { name: chosen.name }) : "";
@@ -165,7 +171,8 @@ export function createMainControls(ports) {
   /** 入力欄のモデルの面に渡す接続先の値と口（web/composer-controls.mjs の endpointSection / compatModelSection） */
   function endpointView(bid) {
     if (!ports.endpointShown) return null;
-    return ports.endpointViewOf(bid, ports.endpoint);
+    const host = composerHost();
+    return selectionHost === host ? choicesOn(host)?.endpointViewOf(bid, ports.endpoint) ?? null : null;
   }
 
   /**
@@ -176,7 +183,7 @@ export function createMainControls(ports) {
     if (host) return ports.hostAgents.cliOutdatedOn(host, bid) ? { host: place.mainHostName, open: null } : null;
     const source = ports.cliSelection?.(bid);
     if (!source?.status?.newerVersion) return null;
-    return { host: source.hostName, open: () => { void ports.settingsConnection.openSettings('setup', [bid, 'update']); } };
+    return { host: source.hostName, open: () => { void ports.settingsConnection.openSettings('connections', ['agents', bid, 'update']); } };
   }
 
   function vocabCwd(s, choice = null) {
@@ -241,7 +248,7 @@ export function createMainControls(ports) {
   }
 
   async function syncTopbar({ list = true } = {}) {
-    const listed = ports.sessions.find((x) => x.id === ports.current);
+    const listed = ports.conversationRows.current();
     ports.setRemoteOrigin(listed?.delegation?.remote, ports.modes?.[listed?.mode]?.label);
     if (listed?.title && listed.title !== "(no title)") ports.rememberTitle(listed.id, listed.title);
     const id = ports.current;
@@ -259,10 +266,18 @@ export function createMainControls(ports) {
     ports.paintContextStrip();
     ports.syncTitleControls();
 
+    if (selectionHost !== hostId) {
+      selectionHost = hostId;
+      ports.accountShown = ports.endpointShown = false;
+      ports.endpoint = ports.account = '';
+      paintConnWarning('account', '');
+      paintConnWarning('endpoint', '');
+      ports.headerUsage?.show({ hidden: true });
+      ports.sessionStore.invalidateHeader?.();
+    }
     // 復元 ID で履歴を開く間は、別のエージェントの候補を先に取りに行かない。
     if (id && !listed && !ports.listLoaded.sessions) return;
     // ほかのホストのエージェントの一覧が読めるまでは、手元のエージェントの候補を取りに行かない（読めたら host-agents が描き直す）。
-    // 使用量の札は手元の PC の枠しか出せないので、ほかのホストでは隠す（web/header-usage.mjs の hidden）
     if (hostId && !bid) { ports.headerUsage?.show({ hidden: true }); controls?.paint(); return; }
     const prefs = prefsOfBackend(prefsOn(hostId), bid);
     const cwd = hostId ? workingDirectory : chosen?.cwd ?? (s ? s.nextSettings?.cwd ?? s.cwd ?? ports.runtime.homeDir ?? ''
@@ -286,7 +301,11 @@ export function createMainControls(ports) {
     const sessionId = ports.current;
     const showUsage = next => {
       const agent = bid || (!hostId && ports.plusHost?.status?.freshCloud ? PLEIAD_AGENT : '');
-      if (!ports.plusHost || agent !== PLEIAD_AGENT) return ports.headerUsage.show(next);
+      if (!ports.plusHost || agent !== PLEIAD_AGENT) {
+        if (!hostId) return ports.headerUsage.show(next);
+        const scope = choicesOn(hostId);
+        return ports.headerUsage.show(scope ? { ...next, scope } : { hidden: true });
+      }
       if (!tenant || !ports.plusHost.status.canReadCredits) return ports.headerUsage.show({ hidden: true });
       ports.headerUsage.show({ backend: agent, credits: {
         key: JSON.stringify([tenant.id, hostId, sessionId]),
@@ -299,8 +318,7 @@ export function createMainControls(ports) {
         },
       } });
     };
-    showUsage(hostId ? { hidden: true }
-      : { backend: bid, account: selectedEndpoint ? '' : selectedAccount, endpoint: selectedEndpoint, model: selectedModel });
+    showUsage({ backend: bid, account: selectedEndpoint ? '' : selectedAccount, endpoint: selectedEndpoint, model: selectedModel });
 
     ports.cwd = cwd;
     controls.paint();
@@ -309,7 +327,7 @@ export function createMainControls(ports) {
     // 語彙はエージェントごとに違う。切り替えたら取り直す。互いに待たない問い合わせ（語彙・接続先・アカウント）は一緒に出す
     const wanted = vocabKey({ backend: bid, account: selectedAccount, endpoint: selectedEndpoint, cwd: workingDirectory, hostId });
     const vocabRequest = ports.loadVocab(bid, selectedEndpoint ? '' : selectedAccount, workingDirectory, hostId);
-    const endpointRequest = syncEndpoint(s, bid, { value: selectedEndpoint, visible: Boolean(s), current });
+    const endpointRequest = syncEndpoint(s, bid, { value: selectedEndpoint, visible: Boolean(s || hostId), current });
     const accountRequest = syncAccount(s, bid, { value: selectedAccount, visible: true, current });
     endpointRequest.catch(() => {}); accountRequest.catch(() => {});
     const { modes, models } = await vocabRequest;
@@ -337,8 +355,7 @@ export function createMainControls(ports) {
     if (!current()) return;
     controls.paint();
     // 確定したモデルで使用量の札をもう一度絞り直す（先の呼び出し時点ではモデルが未確定のことがある）
-    showUsage(hostId ? { hidden: true }
-      : { backend: bid, account: selectedEndpoint ? '' : selectedAccount, endpoint: selectedEndpoint, model: (ports.switched?.sessionId === ports.current ? ports.switched.model : '') || ports.model, models: ports.models });
+    showUsage({ backend: bid, account: selectedEndpoint ? '' : selectedAccount, endpoint: selectedEndpoint, model: (ports.switched?.sessionId === ports.current ? ports.switched.model : '') || ports.model, models: ports.models });
     ports.paintSettingsNotice();
     if (list) ports.renderSessions();
   }
@@ -384,10 +401,10 @@ export function createMainControls(ports) {
   /** 送ろうとして止めた会話（その会話にいる間は、前の会話の案内を出し続ける） */
   let attemptedFor = null;
 
-  /** 「この PC をつなぐ」: 設定のこの PC のワークスペースの一覧を開き、その組織のチェックに焦点を当てる */
+  /** 「この PC をつなぐ」: 設定 › リモート接続 › 組織と共有のワークスペースの一覧を開き、その組織のチェックに焦点を当てる */
   function connectThisPc() {
     const id = gate.value?.id;
-    void ports.settingsConnection.openSettings('remote', id ? ['workspaces', id] : []);
+    void ports.settingsConnection.openSettings('remote', id ? ['share', 'workspaces', id] : ['share']);
   }
 
   /** 入力欄の上の案内（.conn-note）。新しい会話で使えるホストが無い・前の会話の PC がつないでいない（送ろうとしたとき） */
@@ -437,6 +454,7 @@ export function createMainControls(ports) {
     return true;
   }
 
+  const startingClouds = new Set();
   /** 最後に描いたメインのホスト（手元は ''。place の repaint が選び直しを見分ける） */
   let paintedHost = '';
   /** 入力欄に最後に渡した「手元 1 台だけか」の判定（true/false/null） */
@@ -466,7 +484,7 @@ export function createMainControls(ports) {
     // 最初の実行まではメインのホストを選べ、会話ができたら固定する（その会話のホストは変えられない）。
     // 会話がどのホストにあっても固定する（別のホストの会話は手元の一覧に無いので、ルーターが知っている会話も数える）
     mainFixed: () => Boolean(ports.creatingSession) || Boolean(ports.current) && !savedDraft()
-      && (ports.sessions.some(s => s.id === ports.current) || ports.sessionHost?.(ports.current) != null),
+      && (ports.conversationRows.find(ports.current, '') || ports.sessionHost?.(ports.current) != null),
     // 既にある会話のメインは、その会話を持つホストから毎回求める（別のホストの会話を開いても手元へ戻らない）
     sessionHost: (id) => ports.sessionHost?.(id) ?? null,
     remoteHosts: () => ports.remoteHosts,
@@ -477,6 +495,7 @@ export function createMainControls(ports) {
     onDraftMainChange: (hostId, path) => {
       // メインを選び直したら、同じエージェントが両方にあっても前のホストの設定を引き継がない。
       if (!ports.plusHost) {
+        ports.selectBlankHost?.(hostId);
         ports.draft.cwdHost = hostId;
         ports.draft.cwd = path;
         ports.draft.changes = [];
@@ -490,7 +509,7 @@ export function createMainControls(ports) {
         resetHostSettings();
       }
     },
-    recent: () => ports.cwdOptions(),
+    recent: (hostId) => recentOn(hostId),
     sessionId: () => ports.current ?? '',
     getDraftChildHosts: () => ports.draft?.childHosts ?? [],
     setDraftChildHosts: (hosts) => { if (ports.draft) ports.draft.childHosts = hosts; },
@@ -516,6 +535,7 @@ export function createMainControls(ports) {
       get: () => {
         const choice = composerSelection();
         const host = choice.hostId;
+        const source = choicesOn(host);
         // ほかのホストでは、そのホストの一覧に無いエージェント（手元で選んだもの）を出さない
         const bid = host ? choice.backend : ports.shownBackend ?? ports.activeBackendId();
         const backends = backendsOn(host);
@@ -529,20 +549,33 @@ export function createMainControls(ports) {
         // 一覧の cwd は末尾の名前だけ。チップの表示に限り、ファイルの探索やフォルダー選択には渡さない。
         if (waitingForFolder) placeView.defaultFolder = ports.otherRows?.find(host, ports.current)?.cwd;
         paintedSingleLocal = placeView.singleLocal;
-        // 止まっているクラウドは、エージェント・モデル・モードの一覧を答えない（読み取りは止まった側の応答だけ）。読み込み中のままにせず、
-        // 起こす方法を出す。ready になれば hostAgents が読み直し（web/client-wire/hosts.mjs）、普段の欄に戻る
-        const hostConn = host ? connections.hostConnection(host) : null;
-        const cloudStopped = !modelsReady && hostConn?.state === 'cloud-stopped' && hostConn.cloud === true;
+        // ブラウザー版で自分のクラウドを選ぶと choice.hostId は空になる。起動先は選択中のホストで決める。
+        const mainId = place.mainHostId;
+        const hostConn = mainId ? connections.hostConnection(mainId) : null;
+        const cloudStopped = hostConn?.state === 'cloud-stopped' && hostConn.cloud === true;
         return {
-          ...(cloudStopped ? { cloudStopped: true } : {}),
-          cwd: ports.cwd, recent: placeView.mainHostId === placeView.localHostId ? ports.cwdOptions() : [],
+          // 写しにモデルがあれば普段の欄を使う。未取得・空のときだけ停止中の案内に切り替える。
+          ...(cloudStopped && (!modelsReady || !Object.keys(ports.models).length) ? { cloudStopped: true } : {}),
+          // 起動中も接続の状態が cloud-stopped のままのことがある。
+          ...(cloudStopped && !startingClouds.has(mainId) ? { async startCloud() {
+            if (place.mainHostId !== mainId || hostConn.state !== 'cloud-stopped' || startingClouds.has(mainId)) return;
+            startingClouds.add(mainId);
+            try {
+              controls.paint();
+              if (await hostConn.wake('notice').catch(() => false) === false) ports.notify?.(t('app.noReply'));
+            } finally {
+              startingClouds.delete(mainId);
+              controls.paint();
+            }
+          } } : {}),
+          cwd: ports.cwd, recent: recentOn(placeView.mainHostId),
           // ホストの口を持つ欄（チップは「ホスト名 / フォルダー名」、ポップの先頭にホストの一覧）
           place: placeView,
           backends, backend: bid,
-          // エージェントの行の右端の週の使用量（取れないものは出さない）。使用量とアカウントは手元のものなので、ほかのホストでは出さない
-          backendUsage: (id) => (host ? null : weekUsage(ports.usageSource.get(id)?.quota, "")),
+          // エージェントの行の右端の週の使用量（取れないものは出さない）
+          backendUsage: (id) => weekUsage(source?.usageSource.get(id)?.quota, ""),
           // 一覧のほかのエージェントがアカウントを登録しているか（登録していれば棒はアカウントの行だけ。今のエージェントは accounts で決まる）
-          backendHasAccounts: (id) => !host && ports.accountList(id).length > 0,
+          backendHasAccounts: (id) => Boolean(source && source.accountList(id).length > 0),
           // 過去の会話で使ったエージェントが無ければ、候補が 1 つでも切り替えられる
           backendSwitchable: backends.some(b => b.id !== bid),
           autoPick: choice.autoPick,
@@ -564,7 +597,7 @@ export function createMainControls(ports) {
             measured: ports.current ? ports.contextWindow?.windowTokens : null, known: endpointView(bid)?.row?.options?.contextTokens ?? null, loading: !modelsReady && !cloudStopped,
             value: choice.draft && Object.hasOwn(choice.draft, "contextLimit") ? choice.draft.contextLimit : choice.session?.contextLimit,
           }),
-          accounts: ports.accountShown ? accountOptions(ports.usageSource.get(bid)?.quota) : null, account: ports.account,
+          accounts: source && selectionHost === host && ports.accountShown ? accountOptions(source, source.usageSource.get(bid)?.quota) : null, account: selectionHost === host ? ports.account : "",
           endpoint: endpointView(bid),
           modes: modelsReady ? ports.modes : {}, modesPending: !modelsReady && !cloudStopped, mode: ports.mode,
           // 普通のチャットは bot を選ばない（bot の仕事は bot の面の DM から）。エージェントの名前と「使用量」の口だけ
@@ -572,11 +605,11 @@ export function createMainControls(ports) {
             // ほかのホストにしか無いエージェントは、手元の名前の一覧に無い（そのホストの一覧の名前を使う）
             sent: true, backendLabel: host ? (id) => backends.find((b) => b.id === id)?.label ?? ports.labelOf(id) : ports.labelOf,
             // エージェントの一覧の下の「使用量」（使用量の画面を開く）
-            openUsage: () => { void ports.settingsConnection.openSettings('setup', ['usage']); },
+            openUsage: () => { void ports.settingsConnection.openSettings('connections', ['usage'], { hostId: host }); },
           },
           git: waitingForFolder ? null : ports.repository.git,
           worktree: waitingForFolder ? null : ports.repository.worktree,
-          worktreePending: Boolean(ports.sessions.find(s => s.id === ports.current)?.worktreePending),
+          worktreePending: Boolean(ports.conversationRows.current()?.worktreePending),
           // 別の会話が同じリポジトリに書き込み中なら { who }。チップと面に知らせる
           worktreeBusy: ports.worktreeBusyPlan(),
           // 書き込み中の確認の状態（'checking' / 'failed' / 'confirmed'）。確認中・失敗を「書き込みなし」の顔で出さない
@@ -615,7 +648,7 @@ export function createMainControls(ports) {
           ports.endpoint = endpoint; ports.account = account;
           if (moved) { ports.model = ""; ports.effort = ""; }
           controls.paint();
-          ports.chooseSettings(ports.capsOf(ports.shownBackend ?? ports.activeBackendId()).compatEndpoints ? { endpoint, account } : { account });
+          ports.chooseSettings(capsOn(composerHost(), ports.shownBackend ?? ports.activeBackendId()).compatEndpoints ? { endpoint, account } : { account });
           warmEfforts(moved ? { endpoint, account, model: "" } : { account });
         },
         effort: (effort) => { ports.effort = effort; controls.paint(); ports.chooseSettings({ effort, rememberEffort: true }); },
@@ -645,13 +678,14 @@ export function createMainControls(ports) {
           if (capsOn(hostId, backend).cliSelection && !ports.runtime?.conversationOnly) {
             if (hostId) ports.hostAgents.readCli(hostId, backend); else void ports.cliSelection?.(backend)?.refresh();
           }
-          // 使用量・アカウントの登録は手元のもの（ほかのホストでは出さないので取りに行かない）
-          if (hostId) return;
-          ports.usageSource.load(backend).catch(() => {});
+          const source = choicesOn(hostId);
+          if (!source) return;
+          const backends = backendsOn(hostId);
+          source.usageSource.load(backend).catch(() => {});
           // エージェントの一覧で、ほかのエージェントの棒を出すかを決めるのに、そのアカウントの登録も要る（取ってあれば何もしない）
-          const registered = () => ports.backends.map((b) => ports.accountList(b.id).length > 0).join();
+          const registered = () => backends.map((b) => source.accountList(b.id).length > 0).join();
           const before = registered();
-          Promise.all(ports.backends.filter((b) => b.id !== backend && ports.capsOf(b.id).accounts).map((b) => ports.loadAccounts(b.id)))
+          Promise.all(backends.filter((b) => b.id !== backend && capsOn(hostId, b.id).accounts).map((b) => source.loadAccounts(b.id)))
             .then(() => { if (registered() !== before && controls.panels.model.open) controls.paint(); }).catch(() => {});
         },
       },
@@ -661,6 +695,7 @@ export function createMainControls(ports) {
     const slashSkills = ports.chatComposer.useSlash({
       cwd: () => ports.cwd.trim() || (ports.current && composerHost() ? "" : ports.draft.cwd || ""),
       backend: () => selectedBackend() || "",
+      host: () => place.mainHostId,
       canCompact: () => ports.canCompactHere(),
       compactNote: () => t('compaction.agentManaged', { agent: ports.labelOf(selectedBackend()) }),
       load: ports.conversationRequests.slashSkills,
@@ -672,6 +707,7 @@ export function createMainControls(ports) {
   return {
     chooseModel, retryWithModel, pendingChoice, composerSelection, selectedBackend, vocabCwd, adoptEfforts, syncTopbar, mountControls,
     mainHostId: () => place.mainHostId,
+    hostNameOf: (hostId) => place.hostName(hostId),
     // 直接の接続先の一覧は running で届き、それだけでは入力欄を描き直さない。「手元 1 台だけか」の判定が変わったときだけ描き直す
     hostsChanged: () => { if (place.singleLocal() !== paintedSingleLocal) controls?.paint(); },
     placeHold,

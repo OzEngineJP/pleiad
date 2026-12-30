@@ -1,4 +1,4 @@
-import { remoteBridge } from './shell-bridge.mjs';
+import { desktopBridge, remoteBridge } from './shell-bridge.mjs';
 import { conversationMenuTitle, createSideToolOperations, createThreadPresentation, mountConversation } from './generated/react.mjs';
 import { createConversationView } from './conversation-view.mjs';
 import { t, onLanguageChange } from './i18n.mjs';
@@ -312,7 +312,7 @@ export function createReadonlyHistory(dependencies) {
     activeBackendId, backFromWorktree, capsOf, historyBodies, historyRow, itemAccount, labelOf, openOnHost,
     startWorktree, state, userMsg, worktreeLineMode, wrap,
   } = dependencies;
-  function historyPresent(event, deferred, sessionId, projection = historyBodies) {
+  function historyPresent(event, deferred, sessionId, projection = historyBodies, hostId) {
     switch (event?.kind) {
       case 'git':
       case 'chromeHandover':
@@ -321,8 +321,8 @@ export function createReadonlyHistory(dependencies) {
         return projection.timeline(event, deferred);
       case 'chromeClosed':
         return projection.timeline(event, deferred, {
-          agent: labelOf(state.sessions.find(s => s.id === sessionId)?.backend ?? activeBackendId()),
-          screenshotUrl: closedChromeShot(event.path, sessionId),
+          agent: labelOf(dependencies.conversationRows.find(sessionId, hostId)?.backend ?? activeBackendId()),
+          hostId, screenshotUrl: closedChromeShot(event.path, sessionId),
         });
       case 'settingsChange': {
         const change = event.settingsChange ?? {};
@@ -348,7 +348,7 @@ export function createReadonlyHistory(dependencies) {
    * 署名の同じ行をそのまま残し、足した・変わった行だけを作って差し込む（長い子を読み直すたびに全部を作り直さない）。
    * 変わった行で開いていた所（ツールの詳細など）は、外す前に控えて新しい行へ戻す。into のときは into を返す
    */
-  function readonlyThread(messages, { presents = [], backend, prompt = null, live = false, item, instructions = [], sessionId = null, hostOffline = null, omitted = null, base = 0, reuse = false, into = null, splits = null, missingContent = false } = {}) {
+  function readonlyThread(messages, { hostId, presents = [], backend, prompt = null, live = false, item, instructions = [], sessionId = null, hostOffline = null, omitted = null, base = 0, reuse = false, into = null, splits = null, missingContent = false } = {}) {
     // 指示の行はツール呼び出しのまとまりを作る前に差し込む（まとまりの途中の受付位置にも置けるように）
     // 行を残す筋の発言の鍵は、会話の通し番号（まとめた発言は最初の発言の番号）。上へ巻いて手前を足しても同じ発言の鍵が変わらない。
     // splits（通し番号）は、そこから新しいまとまりにする位置。手前を足す前の窓の先頭を渡すと、前からある行のまとまりと鍵が変わらない
@@ -368,7 +368,7 @@ export function createReadonlyHistory(dependencies) {
     const add = (node) => { if (rows) rows.push(node); else th.append(node); return node; };
     const kept = into ? keptRows(into) : null;
     const refs = presents.map(p => p.reference);
-    const ctx = reuse || into ? `${backend}|${JSON.stringify(itemAccount(item) ?? '')}|${sessionId}|${hash53(JSON.stringify(refs))}` : null;
+    const ctx = reuse || into ? `${hostId}|${backend}|${JSON.stringify(itemAccount(item) ?? '')}|${sessionId}|${hash53(JSON.stringify(refs))}` : null;
     // 行の署名: 中身と描き方を変えるもの（続きの見出し・最初の発言か）と、直前の行の中身（prevSig。続いた中断を 1 行にする判定が直前の行を見る）
     let prevSig = '';
     const sigOf = (kind, body, after = prevSig) => ctx === null ? null : hash53(`${ctx}|${kind}|${body}|${after}`);
@@ -380,11 +380,11 @@ export function createReadonlyHistory(dependencies) {
       return add(node);
     };
     const remember = (node, sig, role = null) => { if (sig !== null) rowMeta.set(node, { sig, role }); return node; };
-    // ホストの子の長い会話は末尾だけ運ぶ。省いた分は先頭に 1 行（デスクトップ版は「ホストで開く」で全文へ）
+    // ホストの子の長い会話は末尾だけ運ぶ。省いた分は先頭に 1 行（子の会話を開くと全文へ）
     if (omitted) {
       const note = el('div', 'work-head omitted', t('dialog.work.hostOmitted', { count: omitted.count }));
       if (!remoteBridge(window) && omitted.item?.remoteSessionId) {
-        const open = el('button', 'btn btn-quiet', t('dialog.work.openOnHost'));
+        const open = el('button', 'btn btn-quiet', desktopBridge(window) ? t('timeline.delegate.openChild') : t('dialog.work.openOnHost'));
         open.type = 'button';
         open.onclick = () => openOnHost(omitted.item);
         note.append(open);
@@ -445,7 +445,7 @@ export function createReadonlyHistory(dependencies) {
       // （古い保存分の kind: 'git' は buildItems が既に省く）
       if (it.kind === 'present' && (it.p.kind === 'git' || it.p.kind === 'worktree')) continue;
       if (it.kind === 'present') {
-        last = put(historyPresent(savedEvent(it.p), true, sessionId), `p:${it.pi}`);
+        last = put(historyPresent(savedEvent(it.p), true, sessionId, historyBodies, hostId), `p:${it.pi}`);
         if (ctx !== null) prevSig = `p${messageSig(it.p)}`;
         continue;
       }
@@ -461,7 +461,7 @@ export function createReadonlyHistory(dependencies) {
       const sig = sigOf('m', body);
       const same = again(sig, keyOf(it.mi));
       if (same) { last = same; prevRole = rowMeta.get(same).role; prevSig = body; continue; }
-      const { node, role } = historyRow(it.m, { cont, refs, prev: last, readonly: true, backend, account: itemAccount(item), sessionId,
+      const { node, role } = historyRow(it.m, { hostId, cont, refs, prev: last, readonly: true, backend, account: itemAccount(item), sessionId,
         user: (m) => (first ? requestNode : m.sentByHuman ? youNode : m.sentByHandoff ? handoffNode : m.sentByResume ? resumeNode : followUp)(m.text, m.at) });
       prevRole = role;
       if (node) { last = remember(put(node, keyOf(it.mi)), sig, role); prevSig = body; }

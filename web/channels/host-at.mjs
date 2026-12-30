@@ -13,6 +13,7 @@ export function hostAt(host, hostId) {
   const viewed = () => hostId() === (host.viewHostId?.() ?? null);
   return Object.assign(at, {
     viewHostId: hostId,
+    ...(host.scheduleEnvironment ? { scheduleEnvironment: zone => host.scheduleEnvironment(zone, hostId()) } : {}),
     invoke: (op, args, options) => (viewed() ? host.invoke(op, args, options) : host.invokeOn(hostId(), op, args, {}, options)),
     ...(host.activityForHost ? { activityForHost: (id = hostId()) => host.activityForHost(id) } : {}),
     ...(host.openThread ? { openThread: (channelId, threadId, opts) => (viewed() ? host.openThread(channelId, threadId, ...(opts ? [opts] : [])) : host.openThread(channelId, threadId, { hostId: hostId(), ...opts })) } : {}),

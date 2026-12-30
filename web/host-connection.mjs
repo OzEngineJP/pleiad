@@ -31,7 +31,7 @@ const TABLES = Object.freeze({
   },
   device: {
     connecting: 'connecting', reconnecting: 'connecting',
-    paused: 'offline', offline: 'offline',
+    paused: 'offline', offline: 'offline', 'host-offline': 'offline',
     revoked: 'no-access', reapprove: 'no-access', removed: 'no-access',
     update: 'update-required',
     connected: HOST_READY, ready: HOST_READY,
@@ -143,15 +143,22 @@ async function localHttp(path, { method = 'GET', headers = {}, body = null, sign
  */
 export function createHostConnections({ localHostId = '', local, plus = null, desktop = null, onOpen = null, isCloudHost = null, stoppedRead = null, fetch: send = globalThis.fetch } = {}) {
   const entries = new Map();
+  const observers = new Set();
+  const notify = (id, connection) => { for (const listener of observers) listener(id, connection); };
   // Plus のブラウザーでは、この画面の口（local）は土台のクラウドのホストそのもの。土台の実 ID も手元の別名にして 1 つの口にまとめる
   const screenIsBase = Boolean(plus && local === plus);
   const localIdNow = () => (typeof localHostId === 'function' ? localHostId() : localHostId) || '';
   const isLocal = (hostId) => {
     const own = localIdNow();
     if (own !== '' && hostId === own) return true;
-    return screenIsBase && Boolean(hostId) && hostId === plus.status?.host?.id;
+    return screenIsBase && Boolean(hostId) && isBaseHost(hostId);
   };
-  const isBaseHost = (hostId) => Boolean(plus && plus.status?.host?.id === hostId);
+  const isBaseHost = (hostId) => {
+    const base = plus?.status?.host;
+    // PC の接続から先に一覧が届くことがある。自分のクラウドを peer として記憶しない。
+    return base ? base.id === hostId
+      : Boolean(plus?.hosts?.some(h => h.id === hostId && h.kind === 'cloud' && h.mine !== false));
+  };
   const isCloudRow = (hostId) => Boolean(plus && !isBaseHost(hostId) && plus.hosts?.some?.((h) => h.id === hostId && h.kind === 'cloud'));
 
   // 初回の起動前だけ、まだ実 ID のない Plus の画面自身の接続で状態を読み、起動を待つ。
@@ -246,7 +253,7 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
       else {
         const applyDesktopState = (raw) => {
           protocolVersion = peer.ready?.protocolVersion ?? protocolVersion;
-          set(raw === HOST_READY || HOST_STATES.includes(raw) ? raw : classifyHostState('device', raw));
+          set(raw === HOST_READY || HOST_STATES.includes(raw) ? raw : classifyHostState('device', raw), { force: raw === 'offline' });
           if (state === HOST_READY && !capabilities && peer) loadCapabilities(rawRequest);
         };
         if (peer.state) applyDesktopState(peer.state);
@@ -273,8 +280,8 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
       get capabilities() { return capabilities; },
       /** state が approval-required で、PC の許可を待っている間の確認コード（まだ頼んでいない・コードが無ければ null） */
       get approvalCode() { return state === 'approval-required' ? approvalCode : null; },
-      /** state が no-access のときの元の理由（デスクトップの端末の線だけ。'reapprove' など）。無ければ null */
-      get reason() { return kind === 'desktop' && state === 'no-access' ? peer?.reason ?? null : null; },
+      /** state が no-access / offline のときの元の理由（デスクトップの端末の線だけ。'reapprove' など）。無ければ null */
+      get reason() { return kind === 'desktop' && (state === 'no-access' || state === 'offline') ? peer?.reason ?? null : null; },
       /** クラウドを起こせなかった理由（Plus の reason）。分からなければ null */
       get wakeReason() {
         return (kind === 'peer' ? peerReason : kind === 'desktop' ? peer?.wakeReason : isBaseLink() ? plus?.status?.reason : null) ?? null;
@@ -326,6 +333,8 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
       },
       /** 通話の声の口（デスクトップのプロキシ越しの口だけ持つ。無ければ undefined で、声は開かない） */
       get createVoiceLink() { return kind === 'desktop' ? peer?.createVoiceLink : undefined; },
+      get openChatVoiceSocket() { return state === HOST_READY ? source()?.openChatVoiceSocket : undefined; },
+      get chatVoiceSignal() { return source()?.chatVoiceSignal; },
       subscribe(listener) {
         const link = source();
         if (!link?.subscribe) return () => {};
@@ -343,7 +352,13 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
         if (kind === 'desktop') return peer.wake?.(cause);
         if (kind === 'peer') return peer.wake?.() ?? false;
         if (!isBaseLink()) return false;
-        return plus.wakeCloud();
+        return plus.wakeCloud(cause);
+      },
+      /** 自分の端末を外した。通信の切断を待って自動でつなぎ直さない。 */
+      removed() {
+        if (kind !== 'desktop' && kind !== 'peer') return;
+        peer?.close?.();
+        set('no-access');
       },
       /** つなぎ直す（承認のあとや error の再試行） */
       retry() { return kind === 'peer' || kind === 'desktop' ? peer?.retry?.() : isBaseLink() ? plus.retry() : undefined; },
@@ -368,6 +383,12 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
       const fresh = isFreshCloud(hostId);
       const key = fresh ? hostId : hostIdOf(hostId, 'hostConnection');
       let entry = entries.get(key);
+      // hello より前に別のホストとして開いた口を、画面自身の接続に使い続けない。
+      if (entry && entry.kind !== 'own' && isLocal(key)) {
+        entries.delete(key);
+        entry.close();
+        entry = null;
+      }
       if (!entry) {
         entries.set(key, entry = build(key));
         if (fresh) {
@@ -376,7 +397,10 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
             entries.delete(key);
             entry.close();
           });
-        } else onOpen?.(key, entry);
+        } else {
+          notify(key, entry);
+          onOpen?.(key, entry);
+        }
       }
       return entry;
     },
@@ -384,9 +408,14 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
     hostStateIfOpen(hostId) {
       return entries.get(hostId)?.state;
     },
-    /** すでに張ってある口の no-access の元の理由（'reapprove' など。無ければ undefined） */
+    /** すでに張ってある口の no-access / offline の元の理由（'reapprove' など。無ければ undefined） */
     hostReasonIfOpen(hostId) {
       return entries.get(hostId)?.reason ?? undefined;
+    },
+    /** 一覧だけでは PC のどちら側が切れたか分からない。ブラウザーとクラウドは従来の表示。 */
+    offlineReasonOf(hostId) {
+      if (desktop && !plus && !isCloudHost?.(hostId)) return entries.get(hostId)?.reason ?? 'unknown';
+      return undefined;
     },
     /** すでに張ってある口の能力（未取得なら null） */
     capabilitiesOf(hostId) {
@@ -395,9 +424,12 @@ export function createHostConnections({ localHostId = '', local, plus = null, de
     /** 開いているすべての口 */
     openHosts() { return [...entries.keys()].filter(isHostId); },
     /** 口を閉じる（状態の覚えは呼び出し側が持つ） */
+    onConnection(listener) { observers.add(listener); return () => observers.delete(listener); },
     closeHost(hostId) {
-      entries.get(hostId)?.close();
+      const entry = entries.get(hostId);
       entries.delete(hostId);
+      notify(hostId, null);
+      entry?.close();
     },
     closeAll() { for (const entry of entries.values()) entry.close(); entries.clear(); },
   };

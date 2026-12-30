@@ -13,7 +13,7 @@
 //        - 写しが無い・子が断った → 旧い鍵束の項目を直接読む（鍵束の確認が 1 回出る）
 //        - それも断られた → .bak を残して、秘密は入れ直し（ログインし直し）にする。ファイルは触らない
 //        - 子が時間切れ・書き直しに失敗 → 印を付けず次の起動でやり直す（MAX_ATTEMPTS 回まで。越えたら入れ直しにして終える）
-//   d. 表（暗号文 → 平文）を作り、包んだ safeStorage（表 → 新しい鍵の順で答える）を返す。main は口とリモートの窓へこれを渡す
+//   d. 表（暗号文 → 平文）を作り、包んだ safeStorage（表 → 新しい鍵の順で答える）を返す。main は秘密情報の口と接続の管理にこれを渡す
 //   e. ファイルごとに <file>.lock を取り（core/secret-store.mjs の withFileLock と同じ決まり）、読み直して、表にある項目だけを新しい鍵で暗号化し直し、
 //      sealedBy: Pleiad を付けて tmp + rename（0600）で書く。書く前に元のファイルを 1 回だけ <file>.legacy-key.bak（0600）へ写す
 //   f. 全部済んだら印を書き、表を捨て、legacy-app を消す（入口を閉じる）。旧い鍵束の項目 "agent-host Safe Storage" は消さない
@@ -47,7 +47,7 @@ const DATA_SECRET_FILES = [
   'mcp-secrets.json', 'agent-account-secrets.json', 'compat-endpoint-secrets.json', 'voice-secrets.json', 'api-key-secrets.json',
   'secret-values.json', 'plus-secrets.json', 'webhook-secrets.json', 'claude-account-secrets.json', nodePath.join('remote', 'secrets.json'),
 ];
-/** userData の中の秘密のファイル（リモートの端末の資格情報。desktop/remote-windows.cjs） */
+/** userData の中の秘密のファイル（リモートの端末の資格情報。desktop/remote-hosts.cjs） */
 const USER_DATA_SECRET_FILES = [nodePath.join('remote-hosts', 'secrets.json')];
 const PERMISSION_PANES = [
   'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',

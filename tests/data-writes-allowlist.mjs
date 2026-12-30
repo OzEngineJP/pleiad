@@ -35,6 +35,8 @@ export const DATA_WRITES = [
     { name: 'skills/<名前>/SKILL.md（アカウントの層）/ skills-host/<名前>/SKILL.md（この PC の層）', limit: 'MAX_SKILLS=100 個・1 つ MAX_BODY=64KB（保存のとき検査）', reason: 'Pleiad が持つ Skill の手順書。1 つ 1 ファイルで、保存のたびにその 1 つだけ書く（削除は、その Skill のフォルダーだけを消す）' },
   ] },
   { file: 'core/schema-migration.mjs', sites: 4, targets: [
+    { name: 'plus-workspace.json（保存中は同じ場所の .<uuid>.tmp）', limit: '固定（{ version, uid, tenantId, kind } の 1 件。数百バイト。秘密ではない id と種類だけ）', reason: 'デスクトップの「ページ」で選んでいる Plus のワークスペース（tenant）の覚え。次の起動でも同じ所を開くためのもので、選びを変えたときと、種類（個人・組織）を覚え直したときだけ一時ファイルに書いてから置き換える。選びを消すときはファイルごと消す' },
+    { name: 'workspace-last.json（保存中は同じ場所の .<uuid>.tmp）', limit: '入っているワークスペース 1 つにつき 1 行（ワークスペースの id と会話の id）。ワークスペースの数は Plus の所属の数で、通常は数個', reason: 'ワークスペースごとに、デスクトップの主の枠で最後に開いた会話の覚え。開く会話が変わったときと、覚えている会話を消したときだけ書く' },
     { name: 'data-schema.json', limit: '固定（{ schema: N }）', reason: '形式番号。移行の最後に 1 回だけ書く' },
     { name: 'backup-schema<元の番号>-<日時>/（pleiad.db・data-schema.json と、移行で変えるファイルの写し）', limit: '1 回の更新で上がる全段で 1 つの控え。移行開始時の大きさで固定し、既にあるファイルは書き換えない。最新の 1 つを残して、移行の無い起動の後に消す', reason: '形式の移行（6→7→8→10→11）の復旧用の写し。DB は VACUUM INTO で写し、続く段は不足分だけ足す' },
   ] },
@@ -262,6 +264,9 @@ export const DATA_WRITES = [
     { name: 'secrets.json', limit: '秘密情報と変数の台帳。MAX_ITEMS=500 件（秘密の値は持たない。値は secret-values.json）。最後の入力（lastUse）は項目ごとに 1 つを上書き', reason: '設定の台帳。名前・種類・使い道・メモ・変数の値だけ。固定の小ささ' },
     { name: 'secrets-account.json', limit: 'アカウントの層の台帳。MAX_ITEMS=500 件（秘密の値は持たない。値は secret-values.json の account:<id>）と持ち主の uid 1 つ', reason: '設定の台帳。この PC の層と同じ形で、同期で受けた項目もここに書く。固定の小ささ' },
   ] },
+  { file: 'core/settings-last.mjs', sites: 1, targets: [
+    { name: 'settings-last.json', limit: 'SETTINGS_LAST_MAX=200 件・全体 1 MiB・1 件 256 KiB（超えた古いものから捨てる）', reason: '起きている時にしか組めない設定の値の、画面が最後に読んだ答え。止まっているときに時刻を付けて返す。上限の決まった大きさで、中身が同じなら書き直しは 1 分に 1 回まで' },
+  ] },
   { file: 'core/compat-endpoints.mjs', sites: 3, targets: [
     { name: 'compat-endpoints.json', limit: '互換の接続先。ユーザーが数個作る', reason: '設定の台帳' },
     { name: 'run/claude-compat-<uuid>.json', limit: 'ターンごとに 1 つ。dispose で消す', reason: 'ターン中だけの一時ファイル' },
@@ -302,10 +307,6 @@ export const DATA_WRITES = [
   ] },
   { file: 'core/plus/config.mjs', sites: 1, targets: [
     { name: 'plus-config.json', limit: '固定（/v1/auth/config の応答の写し。秘密を含まない）', reason: 'Pleiad Plus の設定の写し。api に届かないときに使う。読めたときだけ書き直す' },
-  ] },
-  { file: 'core/plus/workspace-selection.mjs', sites: 2, targets: [
-    { name: 'plus-workspace.json（保存中は同じ場所の .<pid>.tmp）', limit: '固定（{ version, uid, tenantId, kind } の 1 件。数百バイト。秘密ではない id と種類だけ）', reason: 'デスクトップの「ページ」で選んでいる Plus のワークスペース（tenant）の覚え。次の起動でも同じ所を開くためのもので、選びを変えたときと、種類（個人・組織）を覚え直したときだけ一時ファイルに書いてから置き換える。選びを消すときはファイルごと消す' },
-    { name: 'workspace-last.json（保存中は同じ場所の .<pid>.tmp）', limit: '入っているワークスペース 1 つにつき 1 行（ワークスペースの id と会話の id）。ワークスペースの数は Plus の所属の数で、通常は数個', reason: 'ワークスペースごとに、デスクトップの主の枠で最後に開いた会話の覚え。開く会話が変わったときと、覚えている会話を消したときだけ書く' },
   ] },
   { file: 'core/plus/sync/engine.mjs', sites: 1, targets: [
     { name: 'plus/sync-state.json', limit: '同期する項目 1 つにつき 1 行（itemId・rev・sha256・mtime）。項目は Pleiad の skill のファイルと、アカウントの範囲の既定でない設定で、合計はサーバーの返す limitBytes に従う。消した項目の行も残る', reason: '同期の手元の覚え。1 回の同期の終わりに書く。中身・鍵は入れない' },

@@ -250,18 +250,18 @@ export default async function (t) {
       t.ok("--also lint だけなら、desktop-main・snapshot の suite は足さない（lint の suite か、元の shard の suite だけ）",
         lintOnly.code === 0 && lintNames.every((n) => lintOnly.doc.suites.some((x) => x.name === n))
           && lintOnly.doc.suites.every((y) => plain[0].doc.suites.some((x) => x.name === y.name) || lintNames.includes(y.name)));
-      for (const group of ["ui", "pr"]) {
-        const covered = ["react-ui-lint", "react-stage1-sync"];
-        if (group === "pr") covered.push("wait-text-lint", "data-writes");
-        const result = await list(["--shard", "1/3", "--covered-by", group]);
-        t.ok(`--covered-by ${group} は分割後に別手順の試験だけを外す`,
+      {
+        const covered = ["react-ui-lint", "react-stage1-sync", "wait-text-lint", "data-writes"];
+        const result = await list(["--shard", "1/3", "--covered-by", "pr"]);
+        t.ok("--covered-by pr は分割後に別手順の試験だけを外す",
           result.code === 0 && same(result.doc.suites.map(s => s.name), parts[0].filter(n => !covered.includes(n))));
-        const full = await list(["--shard", "1/1", "--covered-by", group]);
-        t.ok(`--covered-by ${group} は全件でも過不足なく外す`,
+        const full = await list(["--shard", "1/1", "--covered-by", "pr"]);
+        t.ok("--covered-by pr は全件でも過不足なく外す",
           full.code === 0 && covered.every(n => names.includes(n)) && same(full.doc.suites.map(s => s.name).sort(), names.filter(n => !covered.includes(n)).sort()));
       }
-      t.ok("--covered-by は分割指定が必要で未知の値を断る",
-        throws(() => parseArgs(["--covered-by", "ui"])) instanceof ArgError
+      t.ok("--covered-by は分割指定が必要で、pr 以外の値を断る",
+        throws(() => parseArgs(["--covered-by", "pr"])) instanceof ArgError
+        && throws(() => parseArgs(["--shard", "1/2", "--covered-by", "ui"])) instanceof ArgError
         && throws(() => parseArgs(["--shard", "1/2", "--covered-by", "other"])) instanceof ArgError);
       const unknownAlso = await spawnNode([RUN, "--list", "--also", "no-such-trait"], { AGENT_HOST_DATA: undefined, PLEIAD_DATA: undefined });
       t.ok("--also に知らない性質を渡すと 2", unknownAlso.code === 2, String(unknownAlso.code));
@@ -361,6 +361,26 @@ export default async function (t) {
       const ds = Object.fromEntries(DT.suites.map((s) => [s.name, s.status]));
       t.ok("--jobs 1 でも、例外・default が関数でない・name の不一致は失敗になり、残りは走る", d.code === 1 && ds["fx-pass-a"] === "pass" && ds["fx-throw"] === "error" && ds["fx-nodefault"] === "error" && Object.values(ds).includes("fail"), JSON.stringify(ds));
       t.ok("--jobs 1 でも cause の 1 行が、その場の出力と末尾の失敗の一覧の両方に出る・timings の error は 1 行目のまま", d.stdout.split("原因(cause): FX_CAUSE_CODE FX-CAUSE-MESSAGE").length - 1 === 2 && DT.suites.find((s) => s.name === "fx-throw").error === "Error: FX-THROW-BOOM", JSON.stringify(DT.suites.find((s) => s.name === "fx-throw")));
+    }
+
+    // ---- React の画面と言語の受け手の後始末（残した suite だけを落とし、次の suite を巻き込まない）--------------------------------------
+    {
+      const direct = [];
+      for (const dir of ["tests/unit", "tests/lib"]) {
+        for (const item of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
+          const file = `${dir}/${item.name}`;
+          if (!item.isFile() || !file.endsWith(".mjs") || file === "tests/lib/react-views.mjs") continue;
+          if (/from\s+['"]react-dom\/client['"]/.test(fs.readFileSync(path.join(ROOT, file), "utf8"))) direct.push(file);
+        }
+      }
+      t.ok("試験は createRoot を react-dom/client から直接 import しない（tests/lib/react-views.mjs を使う）", direct.length === 0, direct.join("\n"));
+      const r = await fixtureRun(["./fx-react-leak.mjs", "./fx-react-after.mjs"], ["--jobs", "1", "--retry-failed", "1", "--timings", path.join(tmp, "react-leak.json")]);
+      const R = read(path.join(tmp, "react-leak.json"));
+      const st = Object.fromEntries(R.suites.map((s) => [s.name, s.status]));
+      t.ok("React の root・言語の受け手を残した suite だけが落ち、落ちた所に root の作成位置と受け手の件数が出る",
+        r.code === 1 && st["fx-react-leak"] === "fail" && R.suites[0].retried === null && r.stdout.includes("React root") && r.stdout.includes("fx-react-leak.mjs") && r.stdout.includes("言語の受け手が 1 件"),
+        `${r.code} ${JSON.stringify(st)} ${r.stdout.slice(-700)}`);
+      t.ok("次の無関係な suite は、残った画面や受け手に巻き込まれずに通る", st["fx-react-after"] === "pass", JSON.stringify(st));
     }
 
     // ---- 回収の判定（合成データ。pid の使い回し・止める直前の再確認・読めないときの扱い）-----------------------------------------------

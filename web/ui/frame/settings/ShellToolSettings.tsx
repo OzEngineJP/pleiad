@@ -1,6 +1,10 @@
+import { usePermissionConfirmation } from '../SettingsHost';
 import { useEffect, useState } from 'react';
 import { SettingRow } from '../../patterns/SettingRow';
+import { useSettingChanges } from '../../patterns/SettingSave';
+import { SettingSection } from '../../patterns/SettingSection';
 import type { Translate } from '../types';
+import './operation-access.css';
 
 type Agent = { id: string; label: string; shellDefault?: string; capabilities?: { nativeShellOff?: boolean } };
 type Choices = Record<string, string>;
@@ -12,10 +16,12 @@ export interface ShellToolSource {
 }
 
 /**
- * 設定 › エージェント › 接続先 › シェルの実行方法。この PC だけの設定なので、範囲の帯は使わず（常にこの PC の層を読み書きする）、
- * エージェントのシェルを切って pleiad_shell だけを使うかを、切れるエージェントごとに選ぶ
+ * 設定 › 操作の権限 › シェル。この PC だけの設定なので、範囲の切り替えは使わず（常にこの PC の層を読み書きする）、
+ * エージェントのシェルを切って Pleiad のシェルだけを使うかを、切れるエージェントごとに選ぶ
  */
 export function ShellToolSettings({ source, t }: { source: ShellToolSource; t: Translate }) {
+  const { confirm, dialog } = usePermissionConfirmation();
+  const changes = useSettingChanges();
   const [stored, setStored] = useState<Choices>();
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState('');
@@ -31,7 +37,7 @@ export function ShellToolSettings({ source, t }: { source: ShellToolSource; t: T
       if (alive) setStored(value && typeof value === 'object' ? value as Choices : {});
     }, () => {});
     return () => { alive = false; };
-  }, [source, revision]);
+  }, [source, revision, changes.revision]);
 
   if (!agents.length) return null;
   async function choose(agent: Agent, pleiadOnly: boolean) {
@@ -40,21 +46,19 @@ export function ShellToolSettings({ source, t }: { source: ShellToolSource; t: T
       await source.invoke('settings.set', { key: 'shellTool', scope: 'host', value: { [agent.id]: pleiadOnly ? 'ply' : 'native' } });
       setRevision(value => value + 1);
     } catch (failure) {
+      if ((failure as { settingFailed?: boolean }).settingFailed) return;
       setError(t('settings.shell.saveFailed', { error: String((failure as Error)?.message ?? failure) }));
     }
   }
-  return <section className="shell-tool-settings" aria-labelledby="shellToolTitle">
-    <h4 id="shellToolTitle" className="auto-compaction-sub">{t('settings.shell.title')}</h4>
-    <p className="mp-note">{t('settings.shell.hostNote')}</p>
+  return <SettingSection item="shellTool" title={t('settings.shell.title')} help={t('settings.shell.help')}>
+    {dialog}
     {agents.map(agent => {
       const own = stored?.[agent.id];
       const pleiadOnly = (own ?? agent.shellDefault ?? 'native') === 'ply';
-      return <SettingRow key={agent.id} label={t('settings.shell.plyOnly', { agent: agent.label })}
-        description={t('settings.shell.description')}
-        source={own ? { kind: 'local', scopeName: t('pattern.scope.host') } : { kind: 'default' }}
+      return <SettingRow item="shellTool" saveKey={'shellTool.' + agent.id} unlisted key={agent.id} label={agent.label}
         toggle={{ checked: pleiadOnly, name: t('settings.shell.plyOnly', { agent: agent.label }), disabled: !stored,
-          onChange: () => void choose(agent, !pleiadOnly) }} />;
+          onChange: next => confirm(!next, () => void choose(agent, next)) }} />;
     })}
-    <p className="mp-note rm-strong" role="status" aria-live="polite">{error}</p>
-  </section>;
+    {error && <p className="oa-error" role="status">{error}</p>}
+  </SettingSection>;
 }

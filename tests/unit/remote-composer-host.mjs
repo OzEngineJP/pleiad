@@ -10,8 +10,15 @@ import { createSessionStore } from '../../web/session-store.mjs';
 import { createHostAgents, fitChoiceToHost, fitChangesToHost, newConversationCwd, pickHostBackend } from '../../web/host-agents.mjs';
 import { createClientRuntime } from '../../web/client-runtime.mjs';
 import { createSessionSettings } from '../../web/ui/data/session-settings.mjs';
+import { createHostRouter } from '../../web/host-router.mjs';
+import { createHostConnections } from '../../web/host-connection.mjs';
+import { createStoppedCloudAccess } from '../../web/stopped-cloud-read.mjs';
+import { stoppedSettingKey } from '../../web/stopped-settings-key.mjs';
+import { STOPPED_CLOUD_AGENTS } from '../../web/stopped-agents.generated.mjs';
+import { createHostAccounts } from '../../web/host-accounts.mjs';
 import { endpointOf } from '../../web/agent-connections.mjs';
 import { setOwnHostSource } from '../../web/host-ref.mjs';
+import { portRows } from '../lib/conversation-rows.mjs';
 
 export const name = 'remote-composer-host';
 export const title = '別の PC から使うホストの入力欄: エージェント・モデル・既定・フォルダーを、手元ではなく会話のホストから取る';
@@ -22,6 +29,41 @@ const settle = async () => { for (let i = 0; i < 8; i++) await tick(); };
 export default async function (t) {
   setOwnHostSource(() => 'hostownzzzzzzzzzzzzl56od73');
   t.after?.(() => setOwnHostSource(null));
+  {
+    const local = {}, id = 'hostbzzzzzzzzzzzzzzq4kuqxt', reads = [];
+    const connection = {
+      state: 'ready', kind: 'peer', cloud: true, ready: { browserAccess: 'conversation' },
+      async command(name, args) {
+        if (name === 'invoke' || name === 'compatEndpoints') t.ok(name + ' は B の接続に hostId を含めず届く', !Object.hasOwn(args, 'hostId'));
+        reads.push(name);
+        if (name === 'compatEndpoints') return { endpoints: [{ id: 'e', name: 'B', agent: 'fake' }] };
+        if (name === 'providerUsage') return { quota: { windows: [{ usedPercent: 76 }] } };
+        throw new Error('unsupported');
+      },
+    };
+    const hosts = createHostAccounts({ local, hostConnections: { hostStateIfOpen: () => connection.state, hostConnection: hostId => hostId === id ? connection : null },
+      agents: () => ({ capsOn: () => ({ accounts: 'agent', compatEndpoints: true }) }),
+      onChange() {}, repaint() {} });
+    t.ok('手元は同じ控え。会話だけの権限では登録も使用量も読まない',
+      hosts.of('hostownzzzzzzzzzzzzl56od73') === local && !hosts.of(id) && !reads.length);
+    connection.ready.browserAccess = 'remote';
+    const b = hosts.of(id);
+    await b.loadAccounts('fake');
+    t.ok('未対応の一覧を空の登録として扱わない', !b.hasAccounts('fake'));
+    await b.compatEndpoints.load();
+    await hosts.of(id).compatEndpoints.load();
+    t.ok('互換の一覧を共有し、使用量はまだ読まない', b.endpointLabel('e') === 'B' && reads.join() === 'invoke,compatEndpoints');
+    b.activate(true);
+    await b.usageSource.load('fake');
+    b.activate(false);
+    hosts.changed(id, { type: 'usageChanged' });
+    connection.state = 'cloud-stopped';
+    await hosts.of(id).compatEndpoints.load();
+    t.ok('停止中は起こさず、最後に読めた登録と使用量を出す',
+      hosts.of(id).endpointLabel('e') === 'B' && b.usageSource.get('fake').quota.windows[0].usedPercent === 76 && reads.length === 3);
+    hosts.forget(id);
+    t.ok('控えがない停止中のホストでは出さない', !hosts.of(id));
+  }
   // ---- 一覧の鍵と問い合わせ: ほかのホストはホストを足して分ける。手元は今までと同じ形 ----
   {
     const local = vocabKey({ backend: 'codex', account: '', cwd: '/w' });
@@ -324,7 +366,7 @@ async function openRemoteRow(t) {
 
 /**
  * ほかのホストの開いている会話の入力欄: そのホストの既定ではなく、その会話のエージェント・モデル・エフォート・モード（予約があれば次のターン）を出す。
- * 読むのは開いている会話の分だけ。使用量の札は手元の PC のものしか出せないので隠す。手元の会話は今までどおり
+ * 読むのは開いている会話の分だけ。使用量を読めないホストでは札を隠す。手元の会話は今までどおり
  */
 async function openRemoteConversation(t) {
   const globals = { document: globalThis.document, window: globalThis.window };
@@ -360,6 +402,7 @@ async function openRemoteConversation(t) {
     });
     const localRow = { id: 'local-1', backend: 'claude', model: 'opus-local', mode: 'default', cwd: 'C:/work', nextSettings: null };
     const ports = {
+      get conversationRows() { return portRows(ports); },
       sessions: [localRow], current: null, backendId: 'claude', listLoaded: { sessions: true },
       backends: [{ id: 'claude', label: 'Claude' }, { id: 'gemini', label: 'Gemini' }],
       prefs: { backends: { claude: { model: 'opus-local' } } },
@@ -411,7 +454,7 @@ async function openRemoteConversation(t) {
       sessionReads.length === 1 && sessionReads[0].op === 'sessions.get' && sessionReads[0].args.sessionId === 'remote-1' && sessionReads[0].hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt',
       JSON.stringify(sessionReads));
     t.ok('送るときは、そのホストに保存済みの設定で送る印（remote）を付ける', choice.remote === true);
-    t.ok('使用量の札は手元の PC のものしか出せないので隠す', usage.length > 0 && usage.every(u => u.hidden === true), JSON.stringify(usage));
+    t.ok('使用量を読めないホストでは札を隠す', usage.length > 0 && usage.every(u => u.hidden === true), JSON.stringify(usage));
 
     // 予約の知らせ（そのホストから届いた nextSettings）を重ねると、次のターンの値を出す
     openRemote.patch('remote-1', { nextSettings: { backend: 'codex', model: 'gpt-host' } });
@@ -466,7 +509,10 @@ async function mainControlsOnRemoteHost(t) {
     const { createMainControls } = await import('../../web/composer/main-controls.mjs');
     const vocabReads = [], effortReads = [];
     const hostRequests = [];
-    const hostAgents = createHostAgents({ request: async (command, args) => {
+    let stoppedRouter;
+    // 停止状態が分かる場合でも、画面内の写しを読む経路を止めないことを確かめる。
+    const hostAgents = createHostAgents({ hostStateIfOpen: id => hostConnections.hostStateIfOpen(id), request: async (command, args) => {
+      if (stoppedRouter) return stoppedRouter.requestHost(command, args);
       hostRequests.push({ command, args });
       if (command === 'backends') return [{ id: 'codex', label: 'Codex (host-b)', capabilities: {} }];
       if (command === 'prefs') return { backend: 'codex', backends: { codex: { model: 'gpt-host' } } };
@@ -474,16 +520,22 @@ async function mainControlsOnRemoteHost(t) {
     } });
     // host-b の状態は試験の最後で止まっているクラウドに変える
     let hostBState = 'ready';
+    const wakes = [];
     const ready = (id, homeDir) => ({ hostId: id, get state() { return id === 'hostbzzzzzzzzzzzzzzq4kuqxt' ? hostBState : 'ready'; }, cloud: id === 'hostbzzzzzzzzzzzzzzq4kuqxt' && hostBState !== 'ready',
-      generation: 1, ready: { homeDir }, capabilities: {}, onState() {} });
+      generation: 1, ready: { homeDir }, capabilities: {}, onState() {}, async wake() { wakes.push(id); } });
     const hostConnections = {
       hasTransport: () => true, hostStateIfOpen: () => 'ready',
       hostConnection: (id) => (id === 'hostbzzzzzzzzzzzzzzq4kuqxt' ? ready('hostbzzzzzzzzzzzzzzq4kuqxt', '/home/b') : ready('hostownzzzzzzzzzzzzl56od73', 'C:/home')),
     };
-    const effortCmd = async (command, args) => { effortReads.push(args); return { '': {} }; };
+    const effortCmd = async (command, args) => {
+      if (stoppedRouter) return stoppedRouter.requestHost(command, args).catch(() => ({}));
+      effortReads.push(args);
+      return { '': {} };
+    };
     const effortsLoader = createEffortsLoader({ cmd: effortCmd });
     let paints = 0, mounted = null;
     const ports = {
+      get conversationRows() { return portRows(ports); },
       sessions: [], current: null, backendId: 'claude', listLoaded: { sessions: true },
       backends: [{ id: 'claude', label: 'Claude' }, { id: 'gemini', label: 'Gemini' }],
       prefs: { backends: { claude: { model: 'opus-local' } } },
@@ -525,7 +577,7 @@ async function mainControlsOnRemoteHost(t) {
     const view = mounted.get();
     t.ok('エージェントの一覧は、そのホストの一覧（手元にだけあるエージェントを出さない）',
       view.backends.map(b => b.id).join() === 'codex' && view.backend === 'codex' && view.destination.backendLabel('codex') === 'Codex (host-b)', JSON.stringify(view.backends));
-    t.ok('使用量・アカウントは手元のものなので、ほかのホストでは出さない', view.backendUsage('codex') === null && view.backendHasAccounts('codex') === false);
+    t.ok('登録を読めないホストでは手元の使用量・アカウントを出さない', view.backendUsage('codex') === null && view.backendHasAccounts('codex') === false);
 
     vocabReads.length = 0; effortReads.length = 0;
     await controls.syncTopbar({ list: false });
@@ -551,20 +603,106 @@ async function mainControlsOnRemoteHost(t) {
     t.ok('手元に戻した後は、ほかのホストへ問い合わせを増やさない（一覧は読み終えている）',
       hostRequests.filter(r => r.command === 'backends').length === 1);
 
-    // 止まっているクラウド（一覧を読めない）: 読み込み中の印にせず、止まっていることを出す。ready になれば普段の欄に戻る
-    hostAgents.forget('hostbzzzzzzzzzzzzzzq4kuqxt');
+    // 停止中の読みは実際のルーターと写しを通し、外へ出た要求だけを数える。
     hostBState = 'cloud-stopped';
     ports.draft.changes = [];
+    const requests = [];
+    const cloud = 'hostbzzzzzzzzzzzzzzq4kuqxt';
+    const plus = {
+      status: { state: hostBState, host: { id: cloud, kind: 'cloud' } },
+      async wakeCloud() { requests.push('wake'); return false; },
+      openConnection() { requests.push('open'); },
+      connect() { requests.push('connect'); },
+      async request(name) { requests.push(name); },
+    };
+    // 設定の保存値を写しから読むのはブラウザー版だけ（web/client-wire/hosts.mjs の savedSettings）。先に PC 版で確かめる
+    let savedSettings = false;
+    const stoppedRead = createStoppedCloudAccess({ savedSettings: () => savedSettings, read: async (hostId, kind) => {
+      requests.push(savedSettings ? `${kind}:${hostId}` : kind);
+      return { state: 'ready', entries: { [stoppedSettingKey('agents.models', { backend: STOPPED_CLOUD_AGENTS[0].id })]: { result: { saved: { label: 'Saved model' } } } } };
+    } });
+    const stopped = createHostConnections({ plus, local: plus, stoppedRead });
+    const previous = { ...hostConnections };
+    hostConnections.hostConnection = id => id === 'hostownzzzzzzzzzzzzl56od73' ? previous.hostConnection(id) : stopped.hostConnection(id);
+    hostConnections.hostStateIfOpen = stopped.hostStateIfOpen;
+    stoppedRouter = createHostRouter({ hostConnections, localHostId: 'hostownzzzzzzzzzzzzl56od73', localRequestHost: plus.request });
+    ports.hostAccounts = createHostAccounts({
+      hostConnections: { ...hostConnections, hostConnection: id => { requests.push('open'); return stopped.hostConnection(id); } },
+      agents: () => hostAgents, local: {},
+    });
+    const loadVocab = ports.loadVocab;
+    ports.loadVocab = async (backend, account, cwd, hostId) => {
+      const read = name => stoppedRouter.requestHost(name, { backend, hostId }).catch(() => ({}));
+      return { models: await read('models'), modes: await read('modes') };
+    };
+    // 前の一覧が残る場合、実 ID がまだ無い場合、一覧が無い場合。
     controls.presetDraftHost('hostbzzzzzzzzzzzzzzq4kuqxt');
+    await controls.syncTopbar({ list: false });
+    mounted.get();
+    hostAgents.forget('hostbzzzzzzzzzzzzzzq4kuqxt');
+    plus.status = { state: hostBState, freshCloud: true, host: { id: 'cloud:new', kind: 'cloud' } };
+    controls.presetDraftHost('cloud:new');
+    await controls.syncTopbar({ list: false });
+    mounted.get();
+    await settle();
+    plus.status = { state: hostBState, host: { id: cloud, kind: 'cloud' } };
+    controls.presetDraftHost(cloud);
+    await controls.syncTopbar({ list: false });
     const stoppedBefore = mounted.get();
+    t.ok('停止中・作成前の表示で起動・接続・外への読み取りをしない', !requests.length && !wakes.length, JSON.stringify(requests));
+    await stoppedBefore.startCloud?.();
+    t.ok('発言を送らずに選択中のクラウドだけを起こせる', requests.join() === 'wake' && !wakes.length, JSON.stringify(requests));
     t.ok('止まっているクラウドでは、一覧が未取得でもモデル・エフォート・モードを読み込み中にしない',
       stoppedBefore.cloudStopped === true && stoppedBefore.modelsPending === false && stoppedBefore.effortsPending === false && stoppedBefore.modesPending === false,
       JSON.stringify({ cloudStopped: stoppedBefore.cloudStopped, m: stoppedBefore.modelsPending, e: stoppedBefore.effortsPending, d: stoppedBefore.modesPending }));
+    await settle();
+    await controls.syncTopbar({ list: false });
+    const agent = STOPPED_CLOUD_AGENTS[0], shown = mounted.get();
+    t.ok('前の一覧がなくても停止中のクラウドのエージェント名を写しから出す',
+      shown.backend === agent.id && shown.destination.backendLabel(agent.id) === agent.label, JSON.stringify(shown.backends.map(b => b.label)));
+    ports.models = { cached: { label: 'Cached' } };
+    const cached = mounted.get();
+    t.ok('停止中でもモデルがあれば通常の欄と起動操作を一緒に出す',
+      cached.models.cached && !cached.cloudStopped && typeof cached.startCloud === 'function');
+    t.ok('写しの再表示では追加の要求を出さない', requests.join() === 'wake' && !wakes.length, JSON.stringify(requests));
+    // ブラウザー版の自分のクラウドは、モデルの取得先としては手元と同じ扱いになる。
+    ports.hostAgents = { ...hostAgents, isRemote: () => false };
+    t.ok('自分のクラウドも選択中のホストから起動できる', typeof mounted.get().startCloud === 'function');
+    ports.hostAgents = hostAgents;
+    const starting = cached.startCloud();
+    t.ok('起動中に欄を開き直しても押し直せない', !mounted.get().startCloud);
+    await Promise.all([starting, cached.startCloud()]);
+    t.ok('同じ欄の起動操作を続けて呼んでも起動は一度だけ', requests.join() === 'wake,wake');
+    t.ok('起動に失敗したらもう一度起動できる', typeof mounted.get().startCloud === 'function');
+    savedSettings = true;
+    requests.length = 0;
+    hostAgents.forget(cloud);
+    plus.status = { state: hostBState, freshCloud: true, host: { id: 'cloud:new', kind: 'cloud' } };
+    controls.presetDraftHost('cloud:new');
+    await controls.syncTopbar({ list: false });
+    mounted.get();
+    await settle();
+    t.ok('ブラウザー版でも、作成前のクラウドの保存値は読みに行かない', !requests.length && !wakes.length, JSON.stringify(requests));
+    plus.status = { state: hostBState, host: { id: cloud, kind: 'cloud' } };
+    controls.presetDraftHost(cloud);
+    for (let i = 0; i < 3; i++) {
+      await controls.syncTopbar({ list: false });
+      mounted.get();
+      await settle();
+    }
+    t.ok('ブラウザー版は、止まっているクラウドのモデルを写しから出す', mounted.get().models.saved?.label === 'Saved model', JSON.stringify(mounted.get().models));
+    t.ok('写しのモデルが出ている間も、普段の欄から起動できる', !mounted.get().cloudStopped && typeof mounted.get().startCloud === 'function');
+    t.ok('写しはそのクラウドの 1 回だけ読み、起動も接続もしない', requests.join() === `settings:${cloud}` && !wakes.length, JSON.stringify(requests));
+    Object.assign(hostConnections, previous);
+    stoppedRouter = null;
+    ports.loadVocab = loadVocab;
+    delete ports.hostAccounts;
     hostBState = 'ready';
     hostAgents.forget('hostbzzzzzzzzzzzzzzq4kuqxt');
     await controls.syncTopbar({ list: false });
     await settle();
     const readyAgain = mounted.get();
+    t.ok('起動後は起動操作を出さない', !readyAgain.startCloud);
     t.ok('ready になったら止まっている印を外し、そのホストのエージェントの一覧に戻る',
       readyAgain.cloudStopped === undefined && readyAgain.backends.map(b => b.id).join() === 'codex', JSON.stringify({ c: readyAgain.cloudStopped, b: readyAgain.backends }));
   } finally {

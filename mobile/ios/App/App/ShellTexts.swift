@@ -44,8 +44,8 @@ enum ShellTexts {
              "この版の Pleiad では公式の中継を使えません。Pleiad を更新してください。")
     }
     static var pagePlusRemoved: String {
-        pick("On that PC, select \"Register this PC again\" under Settings › Pleiad Plus to connect again.",
-             "その PC の 設定 › Pleiad Plus で「この PC を登録し直す」を押すと、またつなげます。")
+        pick("On that PC, select \"Register this PC again\" under Settings › Profile to connect again.",
+             "その PC の 設定 › プロフィールで「この PC を登録し直す」を押すと、またつなげます。")
     }
     static var pageHostOffline: String {
         pick("Make sure Pleiad is running on the host. This page opens automatically once connected.",

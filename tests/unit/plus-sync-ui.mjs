@@ -1,6 +1,6 @@
 // 設定 › Pleiad Plus の「同期」: 状態ごとの行とボタン・書式。
 import { createElement } from 'react';
-import { createRoot } from 'react-dom/client';
+import { createRoot } from '../lib/react-views.mjs';
 import { flushSync } from 'react-dom';
 import { makeEnv } from '../lib/window-env.mjs';
 import { loadReactView } from '../lib/load-react-view.mjs';
@@ -22,7 +22,7 @@ function byFk(nodes, fk) {
 }
 const buttonTexts = nodes => {
   const out = [];
-  const walk = n => { if (n.tagName === 'BUTTON' && !n.getAttribute?.('aria-checked')) out.push(n.textContent); for (const c of n.children ?? []) walk(c); };
+  const walk = n => { if (n.tagName === 'BUTTON' && !String(n.className).includes('help-tip') && !n.getAttribute?.('aria-checked')) out.push(n.textContent); for (const c of n.children ?? []) walk(c); };
   for (const n of nodes) walk(n);
   return out;
 };
@@ -51,8 +51,7 @@ export default async function (t) {
     });
   } finally {
     root.unmount();
-    await new Promise(resolve => setImmediate(resolve));
-    env.restore();
+    await env.restore();
   }
 }
 
@@ -61,14 +60,13 @@ function assertions(t, renderSync) {
   const deps = { onToggle: v => calls.push(['toggle', v]), onNow: () => calls.push(['now']) };
   const render = (sync, extra = {}) => renderSync({ enabled: true, sync, ...deps, ...extra });
 
-  // 見出し・スイッチ・「同期するもの」はいつも出る
   let nodes = render(BASE);
-  t.ok('見出し「同期」とスイッチ（既定は入）と「同期するもの」', text(nodes).includes('同期') && switchOf(nodes)?.getAttribute('aria-checked') === 'true' && text(nodes).includes('同期するもの'));
-  t.ok('スイッチの名前は「設定と Pleiad の skill を同期する」', text(nodes).includes('設定と Pleiad の skill を同期する'), text(nodes));
+  t.ok('設定の同期とスイッチ（既定は入）', text(nodes).includes('設定の同期') && switchOf(nodes)?.getAttribute('aria-checked') === 'true');
+  t.ok('スイッチの名前は「設定と Skill を同期する」', switchOf(nodes)?.getAttribute('aria-label') === '設定と Skill を同期する', text(nodes));
   byFk(nodes, 'syncToggle').click();
   t.ok('スイッチは onToggle(false) を呼ぶ', calls.at(-1)[0] === 'toggle' && calls.at(-1)[1] === false);
-  t.ok('「同期するもの」の中身はアカウント全体の設定と Pleiad の skill の 2 項目だけ（~/.claude・~/.agents・指示ファイルは出さない）',
-    text(nodes).includes('設定（アカウント全体の値。この PC・フォルダーだけの値は除く）') && text(nodes).includes('Pleiad の skill')
+  t.ok('説明はアカウントの設定と Skill の範囲を示す',
+    text(nodes).includes('アカウントの設定と Pleiad の Skill') && text(nodes).includes('この PC やフォルダーだけで変えた値は送りません')
       && !text(nodes).includes('~/.claude/skills') && !text(nodes).includes('~/.agents/skills') && !text(nodes).includes('指示ファイル')
       && !text(nodes).includes('同期しない') && !text(nodes).includes('暗号化してから送ります'), text(nodes));
   t.ok('状態の行は aria-live=polite の中', liveOf(nodes) !== null);
@@ -90,7 +88,13 @@ function assertions(t, renderSync) {
   const waiting = (wait, extra) => render({ ...BASE, state: 'waiting_key', wait }, extra);
   const nowScene = new Date(2026, 9, 21, 15);
   const startsAt = new Date(2026, 9, 22, 9, 5).toISOString();
-  const line = ns => ns.find(n => n.className.includes('sync-row'))?.children[0].children[1];
+  const line = ns => {
+    for (const n of ns) {
+      if (String(n.className).includes('sync-st')) return n;
+      const child = line(n.children ?? []);
+      if (child) return child;
+    }
+  };
   nodes = waiting({ kind: 'preparing' }, { now: nowScene });
   t.ok('準備中: スイッチの行に状態を表示し、操作を求めない', line(nodes)?.getAttribute('role') === 'status'
     && line(nodes)?.textContent.includes('準備しています') && buttonTexts(nodes).length === 0);
@@ -131,18 +135,18 @@ function assertions(t, renderSync) {
   t.ok('quota: 上限・使用量（MB 小数 1 桁）・送られない', quotaTx.includes('同期の容量の上限に達しました') && quotaTx.includes('5.7 MB / 7.0 MB') && quotaTx.includes('新しく変えたものは送られません'), quotaTx);
   t.ok('quota: ボタンは出さない（「同期をリセット」も「今すぐ同期」も無い）', buttonTexts(nodes).length === 0, buttonTexts(nodes).join());
 
-  // error: 誤りの code ごとの一言と「今すぐ同期」
+  // error: 誤りの code ごとの一言と「もう一度」
   for (const [error, want] of [['network', 'サーバーにつながりません'], ['rate_limited', '自動でやり直します'], ['conflict', 'もう一度お試しください']]) {
     nodes = render({ ...BASE, state: 'error', error });
     t.ok(`error(${error}): 「同期できませんでした」と「${want}」`, text(nodes).includes('同期できませんでした') && text(nodes).includes(want), text(nodes));
-    t.ok(`error(${error}): ボタンは「今すぐ同期」だけ`, buttonTexts(nodes).join() === '今すぐ同期');
+    t.ok(`error(${error}): ボタンは「もう一度」だけ`, buttonTexts(nodes).join() === 'もう一度');
   }
 
   // Plus が止まっている（api の 503 unavailable）: 誤りではなく待ち。「同期できませんでした」「サーバーにつながりません」は出さない
   nodes = render({ ...BASE, state: 'error', error: 'unavailable' });
   const pausedTx = text(nodes);
   t.ok('error(unavailable): 「Pleiad Plus が一時的に止まっています（再開を待っています）」と自動で再開する旨', pausedTx.includes('Pleiad Plus が一時的に止まっています（再開を待っています）') && pausedTx.includes('再開したら自動で同期します') && !pausedTx.includes('同期できませんでした') && !pausedTx.includes('サーバーにつながりません'), pausedTx);
-  t.ok('error(unavailable): 「今すぐ同期」だけ', buttonTexts(nodes).join() === '今すぐ同期', buttonTexts(nodes).join());
+  t.ok('error(unavailable): 「もう一度」だけ', buttonTexts(nodes).join() === 'もう一度', buttonTexts(nodes).join());
 
   // stopped: アカウントの停止（403 account_disabled・not_plus）。誤りではないので「同期できませんでした」は出さず、自動で戻ることを書く
   for (const [error, want] of [['account_disabled', 'このアカウントでは今は同期を使えません'], ['not_plus', 'Pleiad Plus に戻ると']]) {

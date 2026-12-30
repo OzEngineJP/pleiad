@@ -232,6 +232,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     activeBackendId: hooks.activeBackendId,
     subagentToolsOf: hooks.subagentToolsOf,
     isBoundaryTool: hooks.isBoundaryTool,
+    hostId: hooks.hostId,
     currentSession: here,
     isBusy,
     isLoadingSession,
@@ -659,7 +660,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
         endStream();
         const stick = atBottom();
         const card = renderToolCall(ev.name, ev.input, { id: ev.id, at: ev.at, startedAt: ev.startedAt,
-          projectTool: hooks.historyBodies, deferInput: true });
+          hostId: hooks.hostId, sessionId: here(), projectTool: hooks.historyBodies, deferInput: true });
         linkDelegateCard?.(card, ev.input);
         const boundary = hooks.isBoundaryTool(ev.name, hooks.subagentToolsOf(ev.backend ?? hooks.activeBackendId()));
         if (boundary) { closeBundle(); ensureTurnEl().append(card); }
@@ -1149,19 +1150,19 @@ export function createHistoryLocation(dependencies) {
 
 export function createHistoryEvents({
   state, paintContextStrip, settleSettingCards, sessionStore, onComputerState, acceptCompaction, acceptRebuild,
-  closedQuestions, trackSwitch, mainView,
+  closedQuestions, trackSwitch, mainView, conversationRows,
 }) {
   function receiveHistorySettings(ev) {
     // 設定の変更の承認が決着した（どの端末で答えても・取り下げても）。開いているカードを 1 行に畳む
     if (ev.type === 'settingApproval') { settleSettingCards(ev); return true; }
     if (ev.type === 'compactionSchedule') {
-      const row = state.sessions?.find(s => s.id === ev.sessionId);
+      const row = conversationRows.find(ev.sessionId);
       if (row) row.compactionAt = ev.at ?? null;
       if (ev.sessionId === state.current) { state.compactionAt = ev.at; paintContextStrip(); }
       return true;
     }
     if (ev.type === 'conversationAutoCompaction') {
-      const row = state.sessions.find(s => s.id === ev.sessionId);
+      const row = conversationRows.find(ev.sessionId);
       if (row) row.autoCompactionOff = ev.off;
       if (ev.sessionId === state.current) document.dispatchEvent(new Event('pleiad-context-usage'));
       return true;

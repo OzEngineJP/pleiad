@@ -54,7 +54,12 @@ export async function prepareElectron({ release = false } = {}) {
   const directory = path.dirname(packageFile);
   const archives = path.join(directory, 'verified-archives');
   await fs.mkdir(archives, { recursive: true });
-  const architectures = release && process.platform === 'win32' ? ['x64', 'arm64'] : [process.arch];
+  const architectures = new Set([process.arch]);
+  if (release && process.platform === 'win32') {
+    architectures.add('x64');
+    architectures.add('arm64');
+  }
+  if (release && process.platform === 'darwin' && process.env.PLY_MAC_ARCH === 'arm64') architectures.add('arm64');
   let nativeZip;
   for (const arch of architectures) {
     const filename = `electron-v${version}-${process.platform}-${arch}.zip`;

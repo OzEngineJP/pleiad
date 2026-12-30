@@ -9,6 +9,7 @@ import '../lib/source-read-guard.cjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { QUESTION, SHOTS, UI_JA, check, sleep, startCallFromMenu, startVoiceBrowser, until } from '../lib/voice-browser.mjs';
+import { openSettingsPage } from '../lib/settings-page.mjs';
 import { shortcutAria, shortcutLabel } from '../../web/keyboard.mjs';
 
 // 音声入力の文字を整える呼び出しの返り。空は使わない応答なので元の文字のまま（整える場面だけ替える）
@@ -16,15 +17,11 @@ let polished = '';
 const voice = await startVoiceBrowser({ chat: (body) => (typeof polished === 'function' ? polished(body) : polished) });
 const { wavThree, threeUtterances, setStt, resetTranscript, api, launch, shot, newPage } = voice;
 
-/** 設定 › 一般 › 通話を開く */
+/** 設定 › 音声を開く */
 async function openVoiceSettings(page) {
   await page.locator('#settings').click();
   await page.locator('#settingsView').waitFor({ state: 'visible' });
-  const tab = page.locator('#settingsNav [aria-controls="voicePanel"]');
-  const category = tab.locator('xpath=ancestor::div[contains(@class,"settings-category")]').locator('button.settings-category-button').first();
-  if (await category.count() && await category.getAttribute('aria-expanded') === 'false') await category.click();
-  await tab.click();
-  await page.locator('#voicePanel').waitFor({ state: 'visible' });
+  await openSettingsPage(page, 'voice');
 }
 
 await voice.run(async () => {
@@ -491,5 +488,51 @@ await voice.run(async () => {
     held = [];
     await scenarioBrowser.close();
     resetTranscript();
+  }
+
+  // 会話を作る要求だけを録音開始まで保留し、作成後の空の履歴の確認を待つ。
+  {
+    const { page, context } = await newPage();
+    const field = page.locator('#prompt');
+    const mic = page.locator('#composer .dic');
+    const recording = page.locator('#composer .dic-rec[aria-pressed=true]');
+    await field.fill('echo:移動先');
+    await field.press('Control+Enter');
+    await page.locator('#thread .m.ai').first().waitFor({ timeout: 10000 });
+    const other = await page.locator('.row.sel[data-session]').getAttribute('data-session');
+    await page.evaluate(() => {
+      const send = WebSocket.prototype.send;
+      WebSocket.prototype.send = function (data) {
+        if (typeof data === 'string' && data.startsWith('{')) {
+          const message = JSON.parse(data);
+          if (message.command === 'newSession') {
+            window.releaseCreation = () => send.call(this, data);
+            return;
+          }
+          if (message.command === 'watchSession' && message.args.checkEmpty) {
+            window.createdChat = message.args.sessionId;
+            WebSocket.prototype.send = send;
+          }
+        }
+        return send.call(this, data);
+      };
+    });
+    await page.locator('#newSession').click();
+    await page.waitForFunction(() => window.releaseCreation !== undefined, null, { timeout: 5000 });
+    await mic.click();
+    await recording.waitFor({ timeout: 10000 });
+    await page.evaluate(() => window.releaseCreation());
+    await page.waitForFunction(() => window.createdChat, null, { timeout: 10000 });
+    check(await recording.isVisible(), '同じ下書きに会話の ID が付いても録音を続ける');
+    await page.waitForFunction(() => CSS.highlights.has('dictation'), null, { timeout: 10000 });
+    await recording.click();
+    await mic.waitFor({ timeout: 10000 });
+    check(await field.evaluate(n => n.value) === QUESTION, '作成した会話の入力欄に話した文が残る');
+    await mic.click();
+    await recording.waitFor({ timeout: 10000 });
+    await page.locator(`.row[data-session="${other}"]`).click();
+    await mic.waitFor({ timeout: 10000 });
+    check(!await recording.isVisible() && !await field.evaluate(n => n.value), '別の会話に移ると録音を終え、移動先には書かない');
+    await context.close();
   }
 });

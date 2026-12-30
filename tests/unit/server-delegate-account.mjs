@@ -88,7 +88,7 @@ export default async function (t) {
     t.ok('ログインの無いアカウントは account_no_token で断る', String(noToken.error ?? '').includes('account_no_token'), noToken.error);
     const expired = await call(parent, 'pleiad_delegate', { kind: 'mechanical', backend: 'claude', account: EXPIRED, task: 'hello' });
     t.ok('ログイン切れの印の付いたアカウントは account_login_expired で断り、設定のどこからログインし直せるかを書く',
-      String(expired.error ?? '').includes('account_login_expired') && /設定 › エージェント設定|Settings › Agent settings/.test(expired.error ?? ''), expired.error);
+      String(expired.error ?? '').includes('account_login_expired') && /設定 › 接続先|Settings › Connections/.test(expired.error ?? ''), expired.error);
     // bot の接続先にもログイン切れのアカウントは選べない（登録済みでも使えない）
     await c.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
     const checkBot = await c.cmd('invoke', { op: 'bots.create', args: { name: 'ExpiredCheck', backend: 'claude' } });

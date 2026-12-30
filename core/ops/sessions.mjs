@@ -9,7 +9,10 @@ import { isInternalConversationMeta } from '../channels/types.mjs';
 import { isAutomatedOrigin } from '../external-origin.mjs';
 import { defineOp, OpError } from './registry.mjs';
 import { CHILD_HOSTS_MAX, normalizeChildHosts } from '../remote/agent-protocol.mjs';
+import { beforeCut } from '../../web/before-cut.mjs';
+import { maskExcerpt } from './host.mjs';
 import { slimRow } from '../session-list-delta.mjs';
+import { windowRows } from '../session-list-window.mjs';
 
 const D = (id, key) => `agent:ops.sessions.${id}.${key}`;
 
@@ -104,9 +107,9 @@ function slicePage(picked, limit, after) {
 }
 
 /** 脇の一覧。選択中の行とその親はページの位置に含めない。 */
-export function sidebarPage(rows, { size, cursor, keep, recentOnly = false }) {
+export function sidebarPage(rows, { size, cursor, keep, recentOnly = false, listed: withBots = false }) {
   const byId = new Map(rows.map(r => [r.id, r]));
-  const listed = rows.filter(r => !r.bot && (!r.delegation || r.delegation.remote || !byId.has(r.delegation.parentSessionId)));
+  const listed = rows.filter(r => (withBots || !r.bot) && (!r.delegation || r.delegation.remote || !byId.has(r.delegation.parentSessionId)));
   const after = cursor ? decodeCursor(cursor) : null;
   if (cursor && !after) throw new OpError('INVALID', 'cursor');
   listed.sort(order);
@@ -118,6 +121,13 @@ export function sidebarPage(rows, { size, cursor, keep, recentOnly = false }) {
     ? { page: recent ? [recent] : [], next: null }
     : slicePage(listed, start < 0 ? listed.length : start + size, null);
   const selected = new Set(page);
+  // listed の一覧は bot の題も検索する。開いている家族はページの件数に含めない。
+  if (withBots) {
+    // ほかのホストの画面の中断の帯は件数が要るので、更新で中断した会話はページの外でも返す（帯は委譲の子を数えない）
+    for (const r of listed) if (r.interrupted?.reason === 'update' && !r.delegation) selected.add(r);
+    const shown = windowRows(rows, { page: selected, keep });
+    return { rows: shown, next, loaded: page.length, unread: 0 };
+  }
   for (const id of Array.isArray(keep) ? keep.slice(0, 20) : []) {
     let row = byId.get(id);
     const seen = new Set();
@@ -136,7 +146,7 @@ export function sidebarPage(rows, { size, cursor, keep, recentOnly = false }) {
  * messageId の前後の発言を返す。messageId を省けば末尾（最後の発言を中心にする）。
  * 1 件は maxChars 字まで、合計は READ_TOTAL_MAX 字まで。超えた分は切り、truncated・hasMoreAfter で知らせる。
  */
-export function readWindow(messages, { messageId, before = READ_SIDE_DEFAULT, after = READ_SIDE_DEFAULT, maxChars = READ_CHARS_DEFAULT } = {}) {
+export function readWindow(messages, { messageId, before = READ_SIDE_DEFAULT, after = READ_SIDE_DEFAULT, maxChars = READ_CHARS_DEFAULT, masker = null } = {}) {
   const list = messages.filter((m) => m && typeof m === 'object' && (m.role === 'user' || m.role === 'assistant'));
   if (!list.length) return { total: 0, from: 0, to: 0, messages: [], hasMoreBefore: false, hasMoreAfter: false };
   const anchor = messageId === undefined ? list.length - 1 : list.findIndex((m) => m.uuid === messageId);
@@ -148,7 +158,8 @@ export function readWindow(messages, { messageId, before = READ_SIDE_DEFAULT, af
   for (let i = lo; i <= hi; i++) {
     if (budget <= 0) { stoppedAt = i; break; }
     const m = list[i];
-    const full = String(m.text ?? '');
+    // 返す本文は、1 件の字数と合計の字数で切る前に伏せる（値の途中で切れた前半・後半を残さない）
+    const full = masker ? masker.json(String(m.text ?? '')) : beforeCut(String(m.text ?? ''));
     const text = full.slice(0, Math.min(maxChars, budget));
     budget -= text.length;
     const tools = Array.isArray(m.toolCalls) ? m.toolCalls.map((c) => c?.name).filter(Boolean) : [];
@@ -230,7 +241,7 @@ const searchOps = [
     // サーバーが ctx.app.searchSessions（core/session-search.mjs の search）を渡す。壊れた入力（語が多すぎる・cursor）は INVALID にする
     handler: async (ctx, args) => {
       try {
-        return await ctx.app.searchSessions(args);
+        return await ctx.app.searchSessions(args, { maskValues: ctx.secretMask?.values });
       } catch (e) {
         if (e instanceof TypeError || e instanceof RangeError) throw new OpError('INVALID', e.message);
         throw e;
@@ -266,7 +277,7 @@ const searchOps = [
     output: z.object({ roots: z.array(z.object({ sessionId: z.string(), title: z.string(), lastModified: z.number(), createdAt: z.union([z.string(), z.number()]).nullable(),
       first: z.object({ uuid: z.string(), at: z.string().nullable(), text: z.string() }).nullable(), count: z.number().int().nullable() })), nextBefore: z.number().nullable() }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['sessions', 'roots'] } },
-    handler: (ctx, args) => ctx.app.sessionRoots(args),
+    handler: (ctx, args) => ctx.app.sessionRoots(args, ctx.secretMask),
   }),
 ];
 
@@ -292,9 +303,14 @@ async function sessionFound(ctx, { sessionId: id, includeInternal }) {
   if (!found) throw missing(ctx, id);
   return found;
 }
-function getRow({ row, children, history }) {
+function getRow({ row, children, history }, ctx) {
+  // 設定の変更履歴には JSON の先頭と省略記号だけが保存されることがある。
+  const setting = item => typeof item?.value === 'string' && item.value.endsWith('…')
+    ? { ...item, value: maskExcerpt(ctx, item.value, true, '…') } : item;
+  const change = c => c.field === 'setting' && ctx?.secretMask
+    ? changeRow({ ...c, from: setting(c.from), to: setting(c.to) }) : changeRow(c);
   return { ...listRowOf(row), mode: row.mode ?? null, model: row.model || null, effort: row.effort || null, children,
-    changes: (history ?? []).slice(-GET_CHANGES).reverse().map(changeRow) };
+    changes: (history ?? []).slice(-GET_CHANGES).reverse().map(change) };
 }
 
 const listItem = z.object({ id: z.string(), title: z.string(), backend: z.string(), status: z.string().nullable(), cwd: z.string().nullable(),
@@ -342,7 +358,7 @@ export const sessionOps = [
     output: listItem.extend({ mode: z.string().nullable(), model: z.string().nullable(), effort: z.string().nullable(), children: z.array(z.string()),
       changes: z.array(z.object({ at: z.string(), by: z.string(), via: z.string().optional(), bySession: z.string().optional(), field: z.string(), from: z.unknown(), to: z.unknown(), reason: z.string().nullable() })) }),
     surfaces: { ui: true, mcp: 'direct', cli: { path: ['sessions', 'get'], positional: ['sessionId'] } },
-    handler: async (ctx, args) => getRow(await sessionFound(ctx, args)),
+    handler: async (ctx, args) => getRow(await sessionFound(ctx, args), ctx),
     // 画面（人）には、一覧の行と同じ全部の欄（次のターンの予約 nextSettings・自動選択 autoPick・接続先など）も添える。
     // ほかのホストの会話は手元の一覧に無いので、開いている会話の入力欄はこの 1 行だけをそのホストから読む
     uiHandler: async (ctx, args) => {
@@ -372,8 +388,9 @@ export const sessionOps = [
     handler: async (ctx, { sessionId: id, includeInternal, ...window }) => {
       const messages = await ctx.sessions.read(id, { includeInternal: Boolean(includeInternal) });
       if (messages === null) throw missing(ctx, id);
-      try { return { sessionId: id, ...readWindow(messages, window) }; }
-      catch (e) { if (e instanceof OpError && e.code === 'MESSAGE_NOT_FOUND') throw new OpError('MESSAGE_NOT_FOUND', agentT(ctx.locale, 'ops.errors.MESSAGE_NOT_FOUND', { id: window.messageId })); throw e; }
+      try {
+        return { sessionId: id, ...readWindow(messages, { ...window, masker: ctx.secretMask }) };
+      } catch (e) { if (e instanceof OpError && e.code === 'MESSAGE_NOT_FOUND') throw new OpError('MESSAGE_NOT_FOUND', agentT(ctx.locale, 'ops.errors.MESSAGE_NOT_FOUND', { id: window.messageId })); throw e; }
     },
   }),
 

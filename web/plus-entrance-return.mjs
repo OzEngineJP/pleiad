@@ -29,11 +29,12 @@ export function appReturn(value, { settings = true } = {}) {
   const query = url.searchParams;
   const isEntry = entryRoutePath.test(url.pathname);
   const isSettings = settingsPath.test(url.pathname);
-  const permitted = isEntry ? ['theme'] : isSettings ? ['tenant', 'theme', 'return', 'navigation'] : ['tenant', 'workspace', 'page', 'view'];
+  const permitted = isEntry ? ['theme'] : isSettings ? ['tenant', 'theme', 'return', 'navigation', 'tab'] : ['tenant', 'workspace', 'page', 'view'];
   for (const [key, item] of query) {
     if (!permitted.includes(key) || query.getAll(key).length !== 1) return null;
     if (['tenant', 'workspace'].includes(key) && !tenantIdPattern.test(item)) return null;
     if (key === 'theme' && !['light', 'dark'].includes(item)) return null;
+    if (key === 'tab' && !/^[a-z]{1,16}$/.test(item)) return null;
     if (key === 'navigation' && !navigationId.test(item)) return null;
     if (['page', 'view'].includes(key) && !locator.test(item)) return null;
     if (key === 'return' && !appReturn(item, { settings: false })) return null;
@@ -50,10 +51,17 @@ export function settingsTarget(url) {
   return { section: match[1], tenantId: tenantId.toLowerCase() };
 }
 
+function withoutTab(path) {
+  const url = new URL(path, 'https://app.invalid');
+  url.searchParams.delete('tab');
+  return url.pathname + url.search;
+}
+
 /**
  * 入口に着いた URL から、ログインのあとの戻り先と、招待のリンクの組織を決める。
  * 戻り先は、設定・設定の入口（アカウント・運営者）・ワークスペース・ページの指定があるときだけその URL、無ければ / 。
  * 招待のリンク（?tenant=<組織>）は、設定の URL・設定の入口とページの指定があるときは使わない。
+ * tab（設定の中のタブ。開くのは枠）を知らない Plus は、付いた URL を断る。plainPath・plainReturnTo は、断られたときに使う、tab を外したもの。
  * 設定の入口（entryRoute）は、組織・請求のように権限を Plus に問い合わせる相手がいない（settingsRoute は false）。
  * 運営者でない人は、枠が項目を持たないので開かれず、いつもの最初の画面になる。
  * @param {{ pathname: string, search: string }} location
@@ -63,8 +71,11 @@ export function entryContext(location) {
   const settingsRoute = settingsPath.test(location.pathname);
   const entryRoute = entryRoutePath.test(location.pathname);
   const entryPath = location.pathname + location.search;
-  const returnTo = settingsRoute || entryRoute || query.has('workspace') || query.has('page') ? appReturn(entryPath) ?? '/' : '/';
+  const plainPath = settingsRoute && query.has('tab') ? withoutTab(entryPath) : entryPath;
+  const permitted = settingsRoute || entryRoute || query.has('workspace') || query.has('page');
+  const plainReturnTo = permitted ? appReturn(plainPath) ?? '/' : '/';
+  const returnTo = permitted ? appReturn(entryPath) ?? plainReturnTo : '/';
   const tenant = settingsRoute || entryRoute || query.has('page') ? null : query.get('tenant');
   const joinTenant = tenant && tenantIdPattern.test(tenant) ? tenant.toLowerCase() : null;
-  return { settingsRoute, entryRoute, entryPath, returnTo, joinTenant, settingsTenant: settingsTarget(new URL(entryPath, 'https://app.invalid'))?.tenantId ?? null };
+  return { settingsRoute, entryRoute, entryPath, plainPath, returnTo, plainReturnTo, joinTenant, settingsTenant: settingsTarget(new URL(entryPath, 'https://app.invalid'))?.tenantId ?? null };
 }

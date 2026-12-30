@@ -30,13 +30,15 @@ export function createConnectionController({
    * ［既定にする］。互換の接続先は既定の接続先を書く。アカウント・CLI のログイン（''）は既定のアカウントを書き、既定の接続先を公式に戻す
    * （サーバーの compatEndpointDefault が 1 回で両方を書く）
    */
-  async function setConnDefault(bid, target) {
+  /** save は送る口。停止中のクラウドで保存できなかったとき（settingFailed）は、その口の行が理由を出すので、ここでは知らせずに投げ直す */
+  async function setConnDefault(bid, target, save = settingsOperations.defaultEndpoint) {
     const { compatEndpoints } = readPanels();
     // 失敗は設定の「いまのエラー行」へ。設定が開いていなければ（行が画面に無ければ）通知で出す
     const errorLine = setupErrorLine?.();
     if (errorLine) errorLine.textContent = '';
-    try { await settingsOperations.defaultEndpoint(bid, target); }
+    try { await save(bid, target); }
     catch (error) {
+      if (error.settingFailed && save !== settingsOperations.defaultEndpoint) throw error;
       const text = t('conn.defaultFailed', { error: error.message });
       if (errorLine?.isConnected) errorLine.textContent = text;
       else notify(text);
@@ -190,25 +192,25 @@ export function createConnectionController({
   }
 
   /** カードの［接続先］。開いていれば畳み、畳んでいればそのエージェントの一覧を開く */
-  function toggleAgentConn(b) {
+  function toggleAgentConn(b, focus = undefined) {
     const { claudeAccounts, agentAccounts, compatEndpoints } = readPanels();
-    if (openConnAgent === b.id) { closeAgentConns(); return; }
+    if (openConnAgent === b.id && !focus) { closeAgentConns(); return; }
     const st = state.auth.get(b.id) ?? {};
     const accounts = b.capabilities?.accounts && st.installed !== false;
     const endpoints = b.capabilities?.compatEndpoints && st.installed !== false;
     openConnAgent = b.id; connAddOpen = '';
     // 面の store が開くと設定の脇のメニューへフォーカスが移ることがある。［接続先］を押した人は、そこに残す
-    if (accounts) (b.capabilities.accounts === 'token' ? claudeAccounts.open() : agentAccounts.open(b.id));
+    if (accounts) (b.capabilities.accounts === 'token' ? claudeAccounts.open({ focus }) : agentAccounts.open(b.id, { focus }));
     if (endpoints) compatEndpoints.open(b.id);
     focusAfter(b.id, '.connect');
     renderAuth();
   }
 
   /** 設定のそのエージェントの一覧を（外から）開く。開いていなければ開いて返す */
-  function revealAgentConns(bid) {
+  function revealAgentConns(bid, focus = undefined) {
     const b = state.backends.find(agent => agent.id === bid);
     if (!b) return;
-    if (openConnAgent !== bid) toggleAgentConn(b);
+    if (openConnAgent !== bid || focus) toggleAgentConn(b, focus);
   }
 
   return {

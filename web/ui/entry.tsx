@@ -28,7 +28,7 @@ import { commentsGet, commentsRemoveSent, commentsSnapshot, commentsWatch } from
 import { inkClearSent, inkEntries, inkMetaSnapshot, inkSnapshot, type InkMetaSnapshot, type InkSnapshot } from './preview/ink';
 import { requestShot, type ShotAsk } from './preview/shot';
 import { mountWaitsBar } from './composer/WaitsBar';
-import { createChannelPosts as mountPosts } from './channels/ChannelPosts';
+import { createChannelPosts as mountPosts, LoadError } from './channels/ChannelPosts';
 import { mountSendingRow } from './channels/SendingRow';
 import { contentsHost, plainHost, createComposerNotices as mountComposerNotices, createThreadComposer as mountThreadComposer } from './channels/ChannelComposer';
 import { getSelfPerson, personSrc, PersonFaceView, subscribeSelfPerson, type PersonFaceProps } from './parts/PersonFace';
@@ -70,7 +70,7 @@ import { presentResendBand } from './history/ResendBand';
 import { presentMermaid } from './history/MermaidDiagram';
 import { registerFoldControls } from './history/FoldControls';
 import { registerCodeCopy } from './history/CodeCopy';
-import { registerMessageRefs } from './history/MessageRefs';
+import { presentPagePreview, registerMessageRefs } from './history/MessageRefs';
 import { presentLatestButton } from './conversation-support/LatestButton';
 import { RailTip } from './conversation-support/RailTip';
 import { TocRows, type TocRow } from './conversation-support/TocRows';
@@ -132,7 +132,7 @@ import { FileTreeRow, type FileTreeRowProps } from './side-tools/FileTreeRow';
 import { createSidebarViewport as configureSidebarViewport } from './SidebarViewport';
 import { AppFrame, type AppFrameProps } from './frame/AppFrame';
 import { provideNavHistory, type NavHistoryStore } from './frame/nav-history-hub';
-import { desktopSettingsEntries, type DesktopSettingsSources } from './frame/desktopSettings';
+import { desktopSettingsEntries, watchSettingTabs, type DesktopSettingsSources } from './frame/desktopSettings';
 import type { FrameArea, FrameState, SettingsEntry, Translate } from './frame/types';
 import { createCheckingHost, mountPlusEntrance as mountEntrance, PlusEntrance } from './frame/PlusEntrance';
 import { plusSettingsEntries, type PlusSettingsContract, type PlusSettingsHandlers } from './frame/PlusSettingsEntry';
@@ -257,6 +257,12 @@ export { createOpenWaits } from './data/open-waits.mjs';
 export { createConversationSupportOperations } from './data/conversation-support.mjs';
 
 export type MountRoot = typeof createRoot;
+export function loadErrorRow(props: Parameters<typeof LoadError>[0]) {
+  const host = contentsHost();
+  flushSync(() => createRoot(host).render(<LoadError {...props} />));
+  return host;
+}
+
 export const createChannelPosts = mountPosts.bind(null, createRoot);
 export const showSendingRow = mountSendingRow.bind(null, createRoot);
 export const createComposerNotices = mountComposerNotices.bind(null, createRoot);
@@ -786,7 +792,7 @@ export const mountMermaid = mountDetached(presentMermaid);
 // A fresh root every time: the page unmounts when it closes, and an unmounted root cannot be used again
 export const mountTodoPage = mountDetached(presentTodoPage);
 export const installCodeCopy = () => registerCodeCopy(createRoot);
-export const installMessageRefs = () => registerMessageRefs(createRoot);
+export const installMessageRefs = () => registerMessageRefs(createRoot, mountDetached(presentPagePreview));
 export const installFoldControls = () => registerFoldControls(createRoot);
 export const mountOpenDelegate = mountAt((root, props: ComponentProps<typeof OpenDelegate>) => {
   flushSync(() => root.render(<OpenDelegate {...props} />));
@@ -933,12 +939,12 @@ export function registerDesktopSettings(sources: DesktopSettingsSources) {
     ...(plus.source.avatar && { avatar: plus.source.avatar }),
   } : undefined;
   if (store && actions) store.setState(({ frame }) => ({ frame: { ...frame, accountActions: actions } }));
-  // 共有の項目は、読んだ中身（PC か、組織のクラウドか）で出す・出さないが決まる。中身が変わったら左の列を描き直す
-  const stopSharing = store && sources.sharing?.subscribe(() =>
+  // 読んだ中身で出す・出さないが決まるタブがある。変わったら左の列とタブを描き直す
+  const stopTabs = store && watchSettingTabs(sources, () =>
     store.setState(({ frame }) => ({ frame: { ...frame, settings: [...frame.settings] } })));
   // 登録したものだけを戻す（あとから別の登録が差し替えていれば、それは残す）
   return () => {
-    if (stopSharing) stopSharing();
+    if (stopTabs) stopTabs();
     store?.setState(({ frame }) => ({
       frame: {
         ...frame,
@@ -958,7 +964,7 @@ function plusEntrance(store: Store) {
   return {
     billing: () => {
       const sections = frame().plusSections;
-      if (sections) void sections('billing', 'personal').catch(() => openExternalLink(sectionUrls.billing));
+      if (sections) void sections('payment', 'personal').catch(() => openExternalLink(sectionUrls.billing));
       else openExternalLink(sectionUrls.billing);
     },
   };
@@ -990,7 +996,11 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
       return { ...(live ? { live } : {}), ...(liveDatabases ? { liveDatabases } : {}) };
     });
     return transport;
-  }, location?: import('./workspace-pages/pages-store').PageLocation) {
+  }, location?: import('./workspace-pages/pages-store').PageLocation,
+  remotePages?: {
+    directory: NonNullable<import('./workspace-pages').PagesAreaOptions['pageHosts']>;
+    transport: (target: import('./workspace-pages').PageHostTarget) => WorkspaceTransport & { fetch: typeof fetch };
+  }) {
   // transport は 1 つだけ作る（client は (store, transport) ごとに 1 つ。帯とページで client を分けない）。読み込みに失敗したら次の呼び出しでやり直す
   let transport: Promise<WorkspaceTransport> | undefined;
   let client: Promise<WorkspaceClient> | undefined;
@@ -1002,6 +1012,24 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
     });
     return client;
   };
+  const hostClients = new WeakMap<import('./workspace-pages').PageHostTarget, Promise<WorkspaceClient>>();
+  function loadHostClient(target: import('./workspace-pages').PageHostTarget) {
+    let loaded = hostClients.get(target);
+    if (!loaded) {
+      loaded = Promise.resolve().then(async () => {
+        const transport = remotePages!.transport(target);
+        if (target.place.kind === 'plus') {
+          const { hostLiveDatabases, hostLivePages, hostEventSource } = await import('./data/workspace-live-host.mjs');
+          const events = { EventSource: hostEventSource(transport.fetch) };
+          Object.assign(transport, { live: hostLivePages(transport, events), liveDatabases: hostLiveDatabases(events) });
+        }
+        // The remote host serves the selected PC's personal store even when its own window is in a team.
+        return createWorkspaceClient(store, transport, { getSnapshot: () => target.place.id, subscribe: () => () => {} });
+      }).catch(error => { hostClients.delete(target); throw error; });
+      hostClients.set(target, loaded);
+    }
+    return loaded;
+  }
   loadWorkspaceClient = loadClient;
   pageLocation = location;
   const openStorage = createStorageOpener(store, notify);
@@ -1017,16 +1045,34 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
     // notify: 削除のあとの「元に戻す」の知らせ（client.mjs と同じ、画面の下の知らせ）
     // storage: 保存容量の帯（80/95/100%）と、添付が容量で断られたときの「ストレージを管理」
     // openPolicy: ページの共有ダイアログから、管理者がワークスペースの共有ポリシーを変えに行く先（ダイアログでは変えない）
-    return pages.createPagesArea({ client, translate, notify, storage: { client, open: openStorage }, openPolicy, location, plusEntrance: plusEntrance(store), ...database });
+    return pages.createPagesArea({ client, translate, notify, storage: { client, open: openStorage }, openPolicy, location, plusEntrance: plusEntrance(store),
+      ...(remotePages && { loadHostClient, pageHosts: remotePages.directory }), ...database });
   });
   let area: ReturnType<typeof loadArea> | undefined;
   const load = () => area ??= loadArea();
   const List = lazy(() => load().then(area => ({ default: area.List })));
   const Body = lazy(() => load().then(area => ({ default: area.Body })));
+  const directory = remotePages?.directory;
+  // Resume pending writes even if the window reopens in a conversation.
+  function recover() {
+    if (!directory) return;
+    for (const { id } of directory.getState().items) {
+      const target = directory.getTarget(id);
+      if (!target?.recovery || target.status !== 'ready') continue;
+      target.recovery = false;
+      void load().then(area => area.recover(target)).catch(() => { target.recovery = true; });
+    }
+  }
+  const stopRecovery = directory?.subscribe(recover);
+  recover();
+  const Title = lazy(() => import('./workspace-pages/PagesHostTitle').then(module => ({ default: module.PagesHostTitle })));
   // requiresPlus: false: ログインしていなくても、この PC のページを開ける（Plus のブラウザー版は入口の画面が覆うので変わらない）
   const remove = registerAppArea(pagesArea(translate, {
     providesHeader: true, requiresPlus: false,
     List: props => <Suspense><List {...props} /></Suspense>,
+    ListTitle: directory && (props => <Suspense fallback={<h2 id="sideAreaTitle">{props.label}</h2>}>
+      <Title {...props} directory={directory} />
+    </Suspense>),
     Body: props => <Suspense fallback={<PageLoading />}>
       <Body {...props} />
     </Suspense>,
@@ -1034,7 +1080,7 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
   // ブラウザー版は Plus を直接読む。デスクトップ版は、ホストが Plus へ中継する（core/plus/workspace-pages.mjs）。
   // どちらもこの画面からページへ届くので、左の列に出してよい（ログインしていないときは枠が閉じる）
   store.setState(({ frame }) => ({ frame: { ...frame, pagesReady: true } }));
-  return remove;
+  return () => { stopRecovery?.(); remove(); };
 }
 
 /**

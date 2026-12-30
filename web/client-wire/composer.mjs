@@ -20,11 +20,16 @@ export function wireComposer() {
   // ほかのホストで開いている会話の行（入力欄のエージェント・モデルなど）。開いている 1 つだけをそのホストから読む
   app.openRemote = createOpenRemoteSession({
     request: (command, args) => app.requestHost(command, args),
-    changed: (id) => { if (app.sessionAccess.currentId() === id) app.syncTopbar?.().catch(() => {}); },
+    changed: (id) => {
+      if (app.sessionAccess.currentId() !== id) return;
+      app.syncTopbar?.().catch(() => {});
+      app.syncRunState?.();   // 閲覧用・対応を終えた会話の入力欄は、行が読めてから閉じる
+    },
   });
   // 第2組の配線。後で初期化・更新される値は、操作が呼ばれた時点で読む。
   app.composerPorts = {
     get $() { return app.$; },
+    get hostAccounts() { return app.hostAccounts; },
     get accountList() { return app.accountList; },
     get accountOptionsOf() { return app.accountOptionsOf; },
     get activeBackendId() { return app.activeBackendId; },
@@ -49,6 +54,7 @@ export function wireComposer() {
     get capsOf() { return app.capsOf; },
     get captureSendSettings() { return app.captureSendSettings; },
     get channelActions() { return app.channelActions; },
+    remoteSchedules: id => app.hostActivity.forHost(id).sendEntries,
     get channelsUi() { return app.channelsUi; },
     get acceptChatMessage() { return app.chatDelivery.acceptChatMessage; },
     get chatAttach() { return app.chatAttach; },
@@ -95,8 +101,12 @@ export function wireComposer() {
     get requestHost() { return app.requestHost; },
     get hostAgents() { return app.hostAgents; },
     get openRemote() { return app.openRemote; },
+    get conversationRows() { return app.conversationRows; },
+    get currentCapsOf() { return app.currentCapsOf; },
+    get hostRows() { return app.hostRows; },
     get otherRows() { return app.otherRows; },
     get mainHostId() { return app.mainHostId; },
+    get hostNameOf() { return app.hostNameOf; },
     get placeHold() { return app.placeHold; },
     ownHostId: () => app.ownHostId?.() ?? '',
     noteSessionHost: (id, hostId) => app.noteSessionHost?.(id, hostId),
@@ -106,6 +116,7 @@ export function wireComposer() {
     get draftRevision() { return app.draftRevision; }, set draftRevision(value) { app.draftRevision = value; },
     get draftView() { return app.draftView; },
     get drafts() { return app.drafts; },
+    selectBlankHost: hostId => app.mainConversationDrafts?.selectBlankHost(hostId),
     get dropBlankDraft() { return app.dropBlankDraft; },
     get dropSuggestion() { return app.dropSuggestion; },
     get editBranch() { return app.editBranch; },
@@ -289,7 +300,7 @@ export function wireComposer() {
   ({ copyShellToComposer: app.copyShellToComposer, changeShellSkip: app.changeShellSkip, runShellFromComposer: app.runShellFromComposer } = app.chatShell);
   connectSummaryPicker(app.composerPorts);
   app.mainControls = createMainControls(app.composerPorts);
-  ({ chooseModel: app.chooseModel, retryWithModel: app.retryWithModel, pendingChoice: app.pendingChoice, composerSelection: app.composerSelection, selectedBackend: app.selectedBackend, vocabCwd: app.vocabCwd, adoptEfforts: app.adoptEfforts, syncTopbar: app.syncTopbar, mainHostId: app.mainHostId, placeHold: app.placeHold, defaultHost: app.defaultHost, blockedHost: app.blockedHost, presetDraftHost: app.presetDraftHost, deferDraft: app.deferDraft, deferDraftSettled: app.deferDraftSettled, warmHosts: app.warmHosts, applyNewChildHosts: app.applyNewChildHosts, settleChildHosts: app.settleChildHosts } = app.mainControls);
+  ({ chooseModel: app.chooseModel, retryWithModel: app.retryWithModel, pendingChoice: app.pendingChoice, composerSelection: app.composerSelection, selectedBackend: app.selectedBackend, vocabCwd: app.vocabCwd, adoptEfforts: app.adoptEfforts, syncTopbar: app.syncTopbar, mainHostId: app.mainHostId, hostNameOf: app.hostNameOf, placeHold: app.placeHold, defaultHost: app.defaultHost, blockedHost: app.blockedHost, presetDraftHost: app.presetDraftHost, deferDraft: app.deferDraft, deferDraftSettled: app.deferDraftSettled, warmHosts: app.warmHosts, applyNewChildHosts: app.applyNewChildHosts, settleChildHosts: app.settleChildHosts } = app.mainControls);
   app.chatAttachments = createChatAttachments(app.composerPorts);
   ({ applyCwd: app.applyCwd, syncAttachButton: app.syncAttachButton, attachHostFiles: app.attachHostFiles, uploadsHere: app.uploadsHere, adoptUploads: app.adoptUploads, uploadBlockReason: app.uploadBlockReason, orderedAttachments: app.orderedAttachments, renderAttached: app.renderAttached, flashAttachEntry: app.flashAttachEntry, adoptAttachment: app.adoptAttachment, fitPrompt: app.fitPrompt, wireDropZone: app.wireDropZone, useGitText: app.useGitText } = app.chatAttachments);
   ({ submittingMessages: app.submittingMessages } = app.chatOutbox.initSubmissions());

@@ -2,18 +2,21 @@
 // 選べるのは web/workspace-hosts.mjs の threadHosts（組織では共有ホストだけ）。止まっている PC は「オフライン」と出て選べない（web/workspace-hosts.mjs の pickerHosts）。
 import { t } from '../i18n.mjs';
 import { isOtherHost, isOwnHost } from '../host-ref.mjs';
-import { channelHosts, threadHosts, workspaceScope } from '../workspace-hosts.mjs';
+import { channelHosts, threadHosts, workspaceScope, hostStatusText } from '../workspace-hosts.mjs';
 
 /** 選べるホスト。一覧の行が止まっていると知っている PC は、接続の一覧がまだ古くても選べない（止まっているクラウドは送る時に起こす） */
 export function withStopped(host, hosts) {
   const rows = host.otherRows?.();
-  const status = t('composer.place.status.offline');
-  return hosts.map((row) => (row.available !== false && rows?.offline(row.id) && !host.hostConnections?.hostConnection(row.id)?.cloud
-    ? { ...row, available: false, state: 'offline', status, tip: status } : row));
+  return hosts.map(row => {
+    if (row.available === false || !rows?.offline(row.id) || host.hostConnections?.hostConnection(row.id)?.cloud) return row;
+    const status = hostStatusText('offline', { reason: host.hostConnections?.offlineReasonOf?.(row.id) });
+    return { ...row, available: false, state: 'offline', status, tip: status };
+  });
 }
 
 /** 止まっていて送れない理由。止まっているクラウドは送る時に起こすので null */
-const blockedBy = (row) => (row.available !== false ? null : row.state === 'offline' ? t('ui:chat.sys.hostOffline', { host: row.name }) : row.status);
+const offline = (host, row) => hostStatusText('offline', { host: row.name, reason: host.hostConnections?.offlineReasonOf?.(row.id) });
+const blockedBy = (host, row) => (row.available !== false ? null : row.state === 'offline' ? offline(host, row) : row.status);
 
 export function unshared(host, hostId) {
   const scope = workspaceScope(host.workspace?.());
@@ -44,7 +47,7 @@ export function channelSchedules(host, channelId, threadId = null) {
     for (const row of withStopped(host, channelHosts(host, 'place'))) {
       const plan = plans.get(row.id);
       if (!plan || !isOtherHost(row.id)) continue;
-      add(row.id, plan.posts, plan.offline ? t('ui:chat.sys.hostOffline', { host: row.name }) : blockedBy(row));
+      add(row.id, plan.posts, plan.offline ? offline(host, row) : blockedBy(host, row));
     }
   }
   return rows.sort((a, b) => a.at - b.at);
@@ -55,7 +58,7 @@ export function hostBlocked(host, hostId) {
   const removed = unshared(host, hostId);
   if (removed) return removed;
   const row = isOtherHost(hostId) ? withStopped(host, channelHosts(host, 'place')).find((h) => h.id === hostId) : null;
-  return row ? blockedBy(row) : null;
+  return row ? blockedBy(host, row) : null;
 }
 
 /** 組織に始められるホストが 1 つも無い理由。組織のホストの一覧をまだ読めていない間（id が無い）は null */
@@ -103,7 +106,7 @@ export function startHostOf(host, channel, { at, chosen, usual = null }) {
   const none = reason?.title ?? (dead && !scope?.id ? t('channels:feed.composer.noStartHost') : null);
   let blocked = none;
   if (!blocked && removed) blocked = t('session.menu.carryUnshared');
-  if (!blocked) blocked = row ? blockedBy(row) : hosts.find(h => h.tip)?.tip ?? t('channels:bot.hostUnavailable');
+  if (!blocked) blocked = row ? blockedBy(host, row) : hosts.find(h => h.tip)?.tip ?? t('channels:bot.hostUnavailable');
   let notice;
   if (scope?.id && blocked) {
     const canShare = host.openSharing && !host.plusBrowser?.() && !scope.pcNotAllowed && (!scope.localAccepts || scope.localNeedsFolder);
@@ -114,7 +117,7 @@ export function startHostOf(host, channel, { at, chosen, usual = null }) {
   } else if (blocked) {
     // 個人: 送れない理由を投稿欄にも出す。ほかに送れるホストがあれば、替えると送れることを添える。1 台も無いときは、選んでいるホストの状態を添える
     const other = hosts.some(h => h.available !== false && h.id !== row?.id);
-    const own = row ? blockedBy(row) : null;
+    const own = row ? blockedBy(host, row) : null;
     notice = { title: blocked, text: other ? t('channels:feed.composer.switchHost') : own !== blocked ? own ?? undefined : undefined };
   }
   if (removed) return { hosts, id: chosen, name: t('channels:feed.composer.chooseHost'), blocked, none, notice };

@@ -11,6 +11,8 @@ export const SERVED_UI_MODULES = [
   'ui/side-tools/panel-host.mjs',
   'ui/data/frame-presentation.mjs',
   'ui/data/client-settings.mjs',
+  'ui/data/settings-hosts.mjs',
+  'ui/data/settings-connections.mjs',
   'ui/data-location/status.mjs',
   // conversation-panels.mjs が出し隠しの口として import する（配らないと 404 で画面が半分しか出ない）
   'ui/shown-state.mjs',
@@ -24,6 +26,7 @@ export const SERVED_UI_MODULES = [
   'ui/data/connections/compat-endpoints-store.mjs',
   'ui/data/connections/connection-controller.mjs',
   'ui/data/connections/store-kit.mjs',
+  'ui/data/connections/away-login.mjs',
 ];
 
 /**

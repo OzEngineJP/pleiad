@@ -118,7 +118,7 @@ export default async function (t) {
     && triggerText({ kind: 'interval', minutes: 30, window: { from: '09:00', to: '19:00' } }, tt).includes('text.window') && triggerText({ kind: 'cron', expr: '0 9 * * *' }, tt).includes('expr=0 9 * * *')
     && triggerText({ kind: 'event', on: 'failed', scope: 'all' }, tt) === 'text.event.failed' && triggerText({ kind: 'webhook', hookId: 'h' }, tt) === 'text.webhook');
 
-  // ---- 一覧の写し（store）: 読めなくても黙って空・出来事で更新・購読の後始末
+  // ---- 一覧の写し（store）: 読めなければ失敗・出来事で更新・購読の後始末
   const calls = [];
   let fail = true;
   const host = { invoke: async (op, args) => { calls.push(op); if (fail) throw new Error('unknown op'); return { routines: [{ id: 'r_1', name: 'a', botId: 'b_owl', channelId: 'c_1', nextAt: 5 }, { id: 'r_2', name: 'b', botId: 'b_lynx', channelId: 'c_1' }] }; } };
@@ -128,7 +128,7 @@ export default async function (t) {
   let notified = 0;
   const off = store.subscribe(() => { notified += 1; });
   await new Promise((r) => setTimeout(r, 40));
-  t.ok('routines.list が使えない（R1 より前）ときは空のまま、読めた扱い・落ちない', store.list().length === 0 && store.loaded && calls[0] === 'routines.list' && notified === 1);
+  t.ok('routines.list も写しも読めないときは失敗を一度だけ伝える', store.list().length === 0 && store.failed && !store.loaded && calls[0] === 'routines.list' && notified === 1);
   t.ok('読めない間は待ちを置いて決まった回数だけ読み直し、そのあとは呼び続けない', calls.length === 3, `${calls.length} 回`);
   fail = false;
   store.onEvent({ type: 'channelPost' });
@@ -145,6 +145,26 @@ export default async function (t) {
   store.drop('r_2');
   t.ok('removed・put・drop', store.list().length === 1 && store.get('r_1').name === 'a2' && store.get('r_1').nextAt === 5);
   off();
+
+  fail = true;
+  store.put({ id: 'r_1', last: { state: 'working' } });
+  await store.refresh();
+  t.ok('一覧の一時的な失敗では表示も所属の判定も保つ', store.get('r_1')?.name === 'a2' && store.loaded && !store.failed && store.hasCurrentList);
+  await store.invalidate();
+  t.ok('再接続後は前の行を表示しても所属の判定は待つ', store.list().length === 1 && !store.failed && !store.hasCurrentList);
+  host.items = { list: () => [
+    { id: 'r_1', hostId: store.hostId, name: 'updated', createdAt: 0, trigger: { kind: 'interval', minutes: 60 } },
+    { id: 'r_2', hostId: store.hostId, createdAt: 0, trigger: { kind: 'daily', at: '08:00' } },
+  ] };
+  clock = Date.UTC(2026, 0, 10);
+  await store.refresh();
+  t.ok('写しの定義に同じ行の最後の実行だけを残す', store.get('r_1')?.name === 'updated'
+    && store.get('r_1')?.last?.state === 'working' && !store.get('r_2')?.last);
+  t.ok('停止中のホスト自身が動かす定間隔・毎日の次回は今から数える',
+    store.list().length === 2 && store.list().every(r => r.runsHere && r.nextAt > clock));
+  await store.invalidate({ reset: true });
+  t.ok('ワークスペースを変えたら前の行も所属も捨てる', !store.list().length && !store.loaded && !store.hasCurrentList);
+  delete host.items;
 
   const timerCalls = [];
   const timerStore = createRoutineStore({ invoke: async (op) => { timerCalls.push(op); throw new Error('unknown op'); } }, { backoff: [5] });

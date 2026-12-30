@@ -61,8 +61,8 @@ export default async function(t) {
   t.ok('finished setup, 0 usable → shown every launch', gateKind({ status: status({ setupComplete: true, seen: true }), report: zero }) === 'none');
   t.ok('finished setup, 0 usable, no version marker is consulted (same answer on the next launch)', gateKind({ status: status({ setupComplete: true, seen: true, notifiedVersion: '1' }), report: zero }) === 'none');
   t.ok('finished setup, one usable → not shown', gateKind({ status: status({ setupComplete: true }), report: fine }) === null);
-  t.ok('remote window / phone: never gated (first run)', gateKind({ status: status(), report: zero, remote: true }) === null);
-  t.ok('remote window / phone: never gated (0 usable)', gateKind({ status: status({ setupComplete: true }), report: zero, remote: true }) === null);
+  t.ok('mobile app: never gated (first run)', gateKind({ status: status(), report: zero, remote: true }) === null);
+  t.ok('mobile app: never gated (0 usable)', gateKind({ status: status({ setupComplete: true }), report: zero, remote: true }) === null);
   t.ok('no agents configured → not shown', gateKind({ status: { agents: [] }, report: report([], {}) }) === null);
   const unsure = report([claude, agy], { claude: none.claude, antigravity: { installed: true, supported: true, unconfirmed: true } });
   t.ok('unconfirmed → not shown', gateKind({ status: status({ setupComplete: true }), report: unsure }) === null);

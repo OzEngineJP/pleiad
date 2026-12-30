@@ -97,21 +97,26 @@ export default async function (t) {
     t.ok('test.yml の npm test の脚は、落ちた suite だけを 1 回流し直す（--retry-failed 1）', testSteps.some(r => /^node tests\/run\.mjs.*--retry-failed 1/.test(r)), testSteps.join(' | '));
     t.ok('test.yml の npm test の脚は、自分の shard だけを走らせる（--shard matrix.shard/matrix.shards）', testSteps.some(r => /^node tests\/run\.mjs .*--shard \$\{\{ matrix\.shard \}\}\/\$\{\{ matrix\.shards \}\}/.test(r)), testSteps.join(' | '));
     const linux = testYml.jobs.test.steps.find(step => step.if === "runner.os == 'Linux'")?.run ?? '';
-    t.ok('Linux は各版で全試験を2組に分け、Node.js 24 の後半だけ日本時間で流す',
-      groups.has('ubuntu-latest / node 22.16') && groups.has('ubuntu-latest / node 24')
+    const linux24 = groups.get('ubuntu-latest / node 24') ?? [];
+    const timingUpload = testYml.jobs.test.steps.find(step => step.name === 'Upload test timings')?.with?.path ?? '';
+    t.ok('Linux は Node.js 24 の 2 台で全試験を 4 組に分け、偶数の 2 組だけ日本時間で流す',
+      !groups.has('ubuntu-latest / node 22.16') && linux24.length === 2
+      && linux24.every(m => m.shards === 2)
       && linux.includes('parallel_shards ${{ matrix.shard }} ${{ matrix.shards }} 2')
       && linux.includes('--retry-failed 1 --shard "$1/$2"')
-      && linux.includes(`'\${{ matrix.node }}' == 24 && "$1" == 2 ]]; then export TZ=Asia/Tokyo`));
+      && linux.includes('if (( $1 % 2 == 0 )); then export TZ=Asia/Tokyo; fi')
+      && !linux.includes('--covered-by')
+      && timingUpload === 'temporary/test-timings*.json', JSON.stringify({ linux24, timingUpload }));
     const lintBase = testYml.env.PLEIAD_TEST_UI_LINT_BASE;
     t.ok('PR の lint はマージ結果の第 1 親と比べ、before は push だけで使う',
       !lintBase.includes('pull_request.base.sha') && lintBase.includes("github.event_name == 'push' && github.event.before")
       && lintBase.endsWith("|| 'HEAD^1' }}"), lintBase);
     const prSteps = testYml.jobs['test-pr'].steps.map(step => step.run).filter(Boolean);
     const web = JSON.parse(await fs.readFile(path.join(ROOT, 'package.json'), 'utf8')).scripts['test:web'];
-    t.ok('PR と Linux の Node.js 22 だけが、比較元を渡した画面検査に 2 本を任せる',
+    t.ok('画面検査の 2 本は ui が流し、PR は別手順の分だけを --covered-by pr で外す',
       web.includes('node tests/run.mjs react-ui-lint react-stage1-sync')
       && ui.steps.some(s => s.run === 'npm run test:web' && s.env?.PLEIAD_TEST_UI_LINT_BASE)
-      && linux.includes(" --shard \"$1/$2\" ${{ matrix.node == '22.16' && '--covered-by ui' || '' }}")
+      && !linux.includes('--covered-by')
       && !testSteps.some(r => r.startsWith('node tests/run.mjs') && r.includes('--covered-by'))
       && prSteps.some(r => r.includes('--shard 1/6') && r.includes('--covered-by pr'))
       && ['wait-text-lint', 'data-writes'].every(n => prSteps.includes('node tests/run.mjs --jobs 1 ' + n)));
@@ -157,7 +162,7 @@ export default async function (t) {
       && !('secrets' in integration) && integration.if === "needs.source.outputs.mode != 'auto'"
       && Object.values(rel.jobs).filter(job => job.uses === integration.uses).length === 1);
     t.ok('配布ジョブに過去の試験結果を使う経路や部分試験の代替経路がない',
-      Object.keys(rel.jobs).sort().join() === 'integration,mac,plan,plus-app-release,publish,rearm,retry,site-rebuild,source,windows');
+      Object.keys(rel.jobs).sort().join() === 'arm64,integration,mac,plan,plus-app-release,preview-smoke,publish,rearm,retry,site-rebuild,source,windows');
     t.ok('新しい先行版は main から、許可リストの人か Evaluation release gate の自動の起動（github-actions[bot]・タグなし・sha 付きの dispatch）だけ。タグのときは持ち主も許可',
       planJob.if === "(github.event_name == 'push' || github.ref == 'refs/heads/main') && (contains(fromJSON(vars.PLEIAD_RELEASE_ACTORS || '[]'), github.actor) || (github.actor == github.repository_owner && (github.event_name == 'push' || inputs.tag != '')) || (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && inputs.tag == '' && inputs.sha != ''))");
     t.ok('出荷変更がなければ全統合試験と全ビルドを飛ばす',
@@ -165,8 +170,8 @@ export default async function (t) {
       && [windows, mac].every(job => job.needs === 'source')
       && mac.if === "vars.PLEIAD_MAC_RELEASE == 'on'");
     t.ok('公開には全統合試験の成功と対象 commit の一致（タグ等は integration、先行版は source が確かめた merge queue の結果）、各ビルドの成功が必要',
-      publishJob.needs.join() === 'source,integration,windows,mac'
-      && publishJob.if === "${{ !cancelled() && needs.source.result == 'success' && ((needs.integration.result == 'success' && needs.integration.outputs.verified_sha == needs.source.outputs.sha) || (needs.source.outputs.mode == 'auto' && needs.integration.result == 'skipped' && needs.source.outputs.verified_sha == needs.source.outputs.sha)) && needs.windows.result == 'success' && (needs.mac.result == 'success' || needs.mac.result == 'skipped') }}");
+      publishJob.needs.join() === 'source,integration,windows,mac,arm64'
+      && publishJob.if === "${{ !cancelled() && needs.source.result == 'success' && ((needs.integration.result == 'success' && needs.integration.outputs.verified_sha == needs.source.outputs.sha) || (needs.source.outputs.mode == 'auto' && needs.integration.result == 'skipped' && needs.source.outputs.verified_sha == needs.source.outputs.sha)) && needs.windows.result == 'success' && (needs.mac.result == 'skipped' || (needs.mac.result == 'success' && (contains(needs.source.outputs.tag, '-') || (needs.arm64.result == 'success' && needs.arm64.outputs.verified_sha == needs.source.outputs.sha)))) }}");
     t.ok('公開後だけ通知する', siteRebuild.if === SITE_REBUILD_IF && plusRelease.if === PLUS_RELEASE_IF);
     t.ok('Plus への通知は publish（と source のタグ）だけを待ち、権限を何も持たず、checkout せず、使う秘密は PLUS_ACTIONS_TOKEN だけ（publish と同じ release の環境）', JSON.stringify(plusRelease?.needs) === JSON.stringify(['publish', 'source']) && JSON.stringify(plusRelease.permissions) === '{}' && !plusRelease.steps.some(s => String(s.uses ?? '').startsWith('actions/checkout'))
       && JSON.stringify(JSON.stringify(plusRelease).match(/secrets\.\w+/g)) === JSON.stringify(['secrets.PLUS_ACTIONS_TOKEN']) && plusRelease.environment === publishJob.environment, JSON.stringify(plusRelease));
@@ -216,15 +221,29 @@ export default async function (t) {
     const builds = steps.map((s, i) => /publish-evaluation\.ps1 -Tag \$env:RELEASE_TAG -BuildOnly/.test(s.run ?? '') ? i : -1).filter(i => i >= 0);
     t.ok('windows のジョブは署名あり・無署名のどちらでも、公開せずにビルドだけをする', builds.length === 2 && !steps.some(s => /publish-evaluation\.ps1/.test(s.run ?? '') && !/-BuildOnly/.test(s.run)));
     t.ok('windows のジョブは全部のテストを回さず、release の環境の短い検査だけを毎回ビルドの前に回す', !steps.some(s => /tests\/run\.mjs --jobs 2 --retry-failed 1/.test(s.run ?? '')) && smoke >= 0 && steps[smoke].if == null && /require\('koffi'\)/.test(steps[smoke].run) && builds.every(i => smoke < i));
-    const MAC_RUNS_ON = "${{ matrix.arch == 'x64' && 'macos-15-intel' || 'macos-15' }}";
-    t.ok('x64 は Intel、arm64 は Apple Silicon で試験とビルドを行う',
-      mac['runs-on'] === MAC_RUNS_ON && !mac.steps.some(s => s.name === 'Ensure Rosetta 2')
+    const arm = parse(await fs.readFile(path.join(ROOT, '.github/workflows/arm64-smoke.yml'), 'utf8'));
+    const native = arm.jobs.smoke;
+    t.ok('正式版だけ実機を待ち、先行版は同じ検査を独立して起動する',
+      rel.jobs.arm64.uses === './.github/workflows/arm64-smoke.yml'
+      && rel.jobs.arm64.if === "needs.mac.result == 'success' && !contains(needs.source.outputs.tag, '-')"
+      && rel.jobs['preview-smoke'].if === "needs.mac.result == 'success' && contains(needs.source.outputs.tag, '-')"
+      && rel.jobs['preview-smoke'].steps[0].run.includes('gh workflow run arm64-smoke.yml')
+      && arm.jobs.report.if === 'always()' && arm.jobs.report['runs-on'] === 'ubuntu-latest');
+    t.ok('macos-26 は署名せず同じ commit の配布物で環境・キーチェーン・画面を検査する',
+      native['runs-on'] === 'macos-26' && !native.environment && !JSON.stringify(native).includes('secrets.')
+      && native.steps.some(s => s.with?.name === 'mac-arm64' && s.with['run-id'] === '${{ inputs.release_id }}')
+      && native.steps.some(s => s.run?.includes('cat source-commit.txt') && s.run.includes('ditto -x -k'))
+      && native.steps.some(s => s.run?.includes('node tests/run.mjs --jobs 2'))
+      && native.steps.some(s => s.run === 'npm run test:safe-storage' && s.env.SMOKE_EXPECT_ENCRYPTED === '1')
+      && native.steps.at(-2).run === 'node scripts/release-ui-smoke.mjs' && native.steps.at(-1).id === 'verified');
+    t.ok('両 CPU とも Intel と Xcode 16.4 で組む',
+      mac['runs-on'] === 'macos-15-intel' && mac.steps.some(s => s.run?.includes('Xcode_16.4.app'))
       && !mac.steps.some(s => String(s.uses ?? '').startsWith('actions/setup-node') && s.with?.architecture != null));
     t.ok('Swift の生成物を別の実行から持ち込まず beforePack のビルドと検証を維持する',
       !mac.steps.some(s => s.name === 'Cache Swift helper') && !/PLY_COMPUTER_HELPER_PREBUILT/.test(JSON.stringify(mac)));
     const packagedSmoke = mac.steps.find(s => s.name === 'Packaged UI startup smoke');
     t.ok('Packaged UI startup smoke は 5 分で、タグ側の scripts/release-ui-smoke.mjs をそのまま使う',
-      packagedSmoke?.['timeout-minutes'] === 5 && packagedSmoke.run === 'node scripts/release-ui-smoke.mjs', JSON.stringify(packagedSmoke));
+      packagedSmoke?.['timeout-minutes'] === 5 && packagedSmoke.if === "matrix.arch == 'x64'" && packagedSmoke.run === 'node scripts/release-ui-smoke.mjs', JSON.stringify(packagedSmoke));
     t.ok('publish の準備は、履歴だけ全部（blob は checkout する commit の分だけ）取り、npm ci をせず yaml だけを入れる（setup-node の npm キャッシュも使わない）',
       publishJob.steps.some(s => String(s.uses ?? '').startsWith('actions/checkout') && s.with?.['fetch-depth'] === 0 && s.with?.filter === 'blob:none')
       && !publishJob.steps.some(s => /npm ci/.test(s.run ?? '') || s.with?.cache === 'npm')
@@ -234,6 +253,10 @@ export default async function (t) {
     const storage = mac.steps.findIndex(s => s.run === 'npm run test:safe-storage');
     const key = mac.steps.findIndex(s => s.name === 'Prepare notarization key');
     const probe = mac.steps[envTest];
+    const swap = mac.steps.findIndex(s => s.run === 'bash release-prep/scripts/prepare-mac-arm64.sh');
+    t.ok('arm64 用の差し替えは Intel の試験後・公証鍵の前に行い、同梱ファイルを検査する',
+      storage < swap && swap < key && mac.steps[swap].if === "matrix.arch == 'arm64'"
+      && mac.steps.some(s => s.run?.includes('release-prep/scripts/verify-mac-arm64.py')));
     t.ok('mac は画面を作り、環境と Keychain の検査に通ってから公証鍵を用意する',
       web >= 0 && web < envTest && envTest < storage && storage < key
       && key < mac.steps.findIndex(s => s.name === 'Build, sign and notarize')
@@ -292,7 +315,11 @@ export default async function (t) {
     t.ok('source のジョブは α のタグのときだけ release-alpha-guard.mjs を、source の commit と origin/main で回す', alphaGuard?.if === "startsWith(env.RELEASE_TAG, 'alpha-')" && /--tag "\$RELEASE_TAG" --sha "\$SOURCE_SHA" --repo "\$GITHUB_REPOSITORY" --base origin\/main/.test(alphaGuard.run) && alphaGuard.env?.GITHUB_TOKEN === '${{ github.token }}' && alphaGuard.env?.SOURCE_SHA === '${{ steps.resolve.outputs.sha }}', JSON.stringify(alphaGuard));
     // α（docs/desktop-releases.md）: v のタグは今までどおり main にある commit だけ。alpha-v のタグは main からの手動実行だけで、
     // origin の integ/* にある commit、かつ α を知るソース（desktop/release-channel.cjs がタグと package.json の版を照らす）だけ
-    t.ok('どの「Validate release source」も、v のタグは main にあるか（merge-base --is-ancestor HEAD origin/main）を確かめる', pinnedJobs.every(job => /'\^v\\d\+.*\(-beta\\\.\\d\+\)\?\$'|\^v\[0-9\]\+.*\(-beta\\\.\[0-9\]\+\)\?\$/.test(validateRun(job)) && /merge-base --is-ancestor HEAD origin\/main/.test(validateRun(job))), JSON.stringify(pinnedJobs.map(validateRun)));
+    const cut = parse(await fs.readFile(path.join(ROOT, '.github/workflows/release-cut.yml'), 'utf8')).jobs.cut;
+    t.ok('切り出しと既存タグを含む β 公開は排他し、各段階でブランチを照合する',
+      cut.concurrency.group === 'desktop-publish-beta' && cut.concurrency['cancel-in-progress'] === false
+      && publishJob.concurrency.group.includes("contains(needs.source.outputs.tag, '-beta.')")
+      && resolveRun.includes('release-branch.mjs check') && pinnedJobs.every(job => validateRun(job).includes('release-branch.mjs check')));
     t.ok('どの「Validate release source」も、alpha-v のタグは手動実行（workflow_dispatch）・origin の integ/* にある commit・release-channel.cjs の照合を求め、ほかの形は止める', pinnedJobs.every(job => {
       const text = validateRun(job);
       return /\^alpha-v(\\d|\[0-9\])\+.*-alpha\\\.(\\d|\[0-9\])\+\$/.test(text) && /workflow_dispatch/.test(text) && /branch -r --contains HEAD/.test(text) && /origin\/integ\//.test(text) && /node desktop\/release-channel\.cjs/.test(text) && /Expected release tag/.test(text);
@@ -322,7 +349,8 @@ export default async function (t) {
     const stampSteps = Object.entries(rel.jobs).filter(([, job]) => (job.steps ?? []).some(st => /release-version\.mjs stamp/.test(st.run ?? ''))).map(([id]) => id).sort();
     t.ok('版を書くのは各ビルド・検査・公開でタグと版を検証する前', stampSteps.join() === 'mac,publish,windows'
       && stampSteps.every(id => { const names = rel.jobs[id].steps.map(st => st.name); return names.indexOf('Stamp beta version') >= 0 && names.indexOf('Stamp beta version') < names.indexOf('Validate release source') && rel.jobs[id].steps[names.indexOf('Stamp beta version')].if === "env.RELEASE_MODE == 'auto'"; }), JSON.stringify(stampSteps));
-    t.ok('どのジョブの RELEASE_TAG も plan が決めた値（source の outputs）で、inputs.tag・github.ref_name・inputs.sha を直接読むのは plan だけ', Object.entries(rel.jobs).every(([id, job]) => id === 'plan' || !/inputs\.sha/.test(JSON.stringify(job))) &&Object.entries(rel.jobs).every(([id, job]) => id === 'plan' || !/inputs\.tag|github\.ref_name/.test(JSON.stringify(job))) && Object.entries(rel.jobs).filter(([id]) => !['plan', 'source', 'integration', 'plus-app-release', 'site-rebuild', 'retry', 'rearm'].includes(id)).every(([, job]) => job.env?.RELEASE_TAG === '${{ needs.source.outputs.tag }}'));
+    t.ok('どのジョブの RELEASE_TAG も plan が決めた値（source の outputs）で、inputs.tag・github.ref_name・inputs.sha を直接読むのは plan だけ', Object.entries(rel.jobs).every(([id, job]) => id === 'plan' || !/inputs\.sha/.test(JSON.stringify(job))) &&Object.entries(rel.jobs).every(([id, job]) => id === 'plan' || !/inputs\.tag|github\.ref_name/.test(JSON.stringify(job))) && Object.entries(rel.jobs).filter(([id]) => !['plan', 'source', 'integration', 'plus-app-release', 'site-rebuild', 'retry', 'rearm'].includes(id)).every(([id, job]) =>
+        (id === 'arm64' ? job.with.tag : id === 'preview-smoke' ? job.steps[0].env.RELEASE_TAG : job.env?.RELEASE_TAG) === '${{ needs.source.outputs.tag }}'));
     const guardIdx = publishJob.steps.findIndex(st => st.id === 'guard');
     const publishIdx = publishJob.steps.findIndex(st => st.name === 'Verify and publish');
     t.ok('publish は、先行版（auto）だけ公開の直前に publish-guard を回し、公開済みの先行版が同じか新しければ公開しない（後続の通知も出さない）', guardIdx >= 0 && guardIdx < publishIdx && publishJob.steps[guardIdx].if === "env.RELEASE_MODE == 'auto'" && /release-version\.mjs publish-guard --tag "\$RELEASE_TAG" --sha "\$SOURCE_SHA" --repo "\$GITHUB_REPOSITORY"/.test(publishJob.steps[guardIdx].run) && publishJob.steps[publishIdx].if === "steps.guard.outputs.skip != 'true'" && /published/.test(JSON.stringify(publishJob.outputs)), JSON.stringify([publishJob.steps[guardIdx], publishJob.outputs]));
@@ -393,7 +421,7 @@ export default async function (t) {
       release.jobs.plan.if.startsWith("(github.event_name == 'push' || github.ref == 'refs/heads/main') && (contains(fromJSON(vars.PLEIAD_RELEASE_ACTORS || '[]'), github.actor)")
       && release.jobs.plan.if.endsWith("|| (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && inputs.tag == '' && inputs.sha != ''))"));
     const rearm = release.jobs.rearm;
-    const mainJobs = Object.keys(release.jobs).filter(id => id !== 'retry' && id !== 'rearm');
+    const mainJobs = Object.keys(release.jobs).filter(id => !['retry', 'rearm', 'arm64', 'preview-smoke'].includes(id));
     const rearmStep = rearm?.steps?.find(s => typeof s.run === 'string' && s.run.includes('evaluation-release-gate.yml'));
     t.ok('Evaluation release の最後の rearm job が、bot の自動先行版が失敗・取り消し無く終わったときに after_run 付きで gate を起こし直す',
       rearm

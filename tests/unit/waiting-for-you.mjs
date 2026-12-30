@@ -34,6 +34,14 @@ const settleTick = () => new Promise((resolve) => setImmediate(resolve));
 const inboxForOpsLike = (inbox, uid) => inboxForRecipient({ ...inbox, dismiss: async () => true }, uid);
 
 export default async function (t) {
+  try {
+    await run(t);
+  } finally {
+    configureMessageRefs({ linkHost: () => null });
+  }
+}
+
+async function run(t) {
   setOwnHostSource(() => OWN);
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'waiting-for-you-'));
   const inbox = createNotifications({ dataDir: dir });

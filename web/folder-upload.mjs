@@ -1,10 +1,10 @@
 // 手元のフォルダーをホストへ送る（docs/specs/remote-relay.md、issue #15）。
 //
-// リモートの窓（window.plyRemote があり、shell が mobile ではない）だけで使う。手元のファイルを渡すのは添付と同じ種類の操作なので、
+// 別ホストへ送る。手元のファイルを渡すのは添付と同じ種類の操作なので、
 // 入口は添付（クリップ）のボタン: 押すと小さなメニュー「ファイルを添付… / フォルダーを送る…」（web/attach-menu.mjs）。
 // 「フォルダーを送る…」は同じ面の中で送る流れ（renderUpload）に替わる。「送ったフォルダーを作業フォルダーにする」（既定で入）。
 // フォルダーをドロップしたときの問い（添付する / 作業フォルダーとして送る）の「送る」も同じ流れを開く。
-// 作業フォルダーの面（入力欄のチップ）はホストのフォルダーだけを扱う。ローカルの窓・ブラウザー版のクリップは今までどおりファイルを選ぶだけ。
+// 作業フォルダーの面（入力欄のチップ）はホストのフォルダーだけを扱う。
 //
 // 手元のフォルダーの読み方: <input type="file" webkitdirectory> と、ドロップの DataTransferItem.webkitGetAsEntry()。
 // どちらもブラウザー（Electron の描画側）の機能で、手元の OS のダイアログを出して File を返すだけなので、
@@ -16,7 +16,6 @@
 // （512 KiB を base64。応答が背圧になる）→ uploadFinish。切れたら止め、つながり直したら uploadStart をもう一度呼んで
 // 受け取り済みの位置から続ける（トンネルはストリームを持ち越さないので、再開はこの層で行う）。
 // 終わったら、入にしていれば送り先をその会話の作業フォルダーにする（client.mjs の onDone。未送信の会話はその場で、送信済みは次のターンから）。
-import { remoteBridge } from './shell-bridge.mjs';
 import { t, fmt } from './i18n.mjs';
 import { el, svgEl, dialogCloseButton } from './dom.mjs';
 import { createCombo } from './combo.mjs';
@@ -30,11 +29,6 @@ export const IN_FLIGHT = 4;
 // これを超えたら送る前に一文で知らせる（送ることは止めない）
 export const WARN_FILES = 20_000;
 export const WARN_BYTES = 2 * 1024 ** 3;
-
-/** フォルダーを送れる窓か（デスクトップ版のリモートの窓だけ。モバイル・ローカルの窓・ブラウザー版は出さない） */
-export function canSendFolders(remote = remoteBridge(globalThis.window)) {
-  return Boolean(remote && typeof remote === 'object' && typeof remote.hostId === 'string' && remote.hostId && remote.shell !== 'mobile');
-}
 
 /** 除外の 1 つを正規表現に。名前（* と ? が使える）はどの階層の要素にも当たる。/ を含めば先頭からのパス */
 export function excludeMatcher(pattern) {
@@ -123,14 +117,18 @@ export const readChunk = (blob) => new Promise((res, rej) => {
  * 送る作業の状態を持つ。画面（renderLocal）は phase を見て描く。
  *   phase: empty（未選択）| ready（送る前。plan が送り先の下見）| sending | paused（接続が切れた）| done | error
  * @param {object} o
- * @param {(command:string, args?:object) => Promise<any>} o.cmd
+ * @param {(command:string, args?:object) => Promise<any>} [o.cmd]
+ * @param {() => object|null} [o.target] 下見から完了まで使う会話とホストの操作
+ * @param {object} [o.operations]
  * @param {() => boolean} o.connected 今サーバーにつながっているか
  * @param {() => string|null} o.session 今の会話（送り終えたときに作業フォルダーにする相手）
  * @param {(dest:string, sessionId:string|null, o:{ makeCwd:boolean }) => Promise<'now'|'next'|'other'>} o.onDone
  *   makeCwd が偽なら作業フォルダーは変えない（'other' を返す）
  * @param {() => void} [o.onChange]
  */
-export function createFolderUpload({ cmd, operations = createAttachmentOperations(cmd), connected, session, onDone, onChange = () => {} }) {
+export function createFolderUpload({ cmd, operations = createAttachmentOperations(cmd), target, connected, session, onDone, onChange = () => {} }) {
+  let selected;
+  const current = () => !selected || selected.current();
   const s = {
     phase: 'empty', name: '', entries: [], excludes: [...DEFAULT_EXCLUDES], summary: null,
     dest: '', plan: null, planError: '', checking: false,
@@ -170,6 +168,12 @@ export function createFolderUpload({ cmd, operations = createAttachmentOperation
 
   /** 送るフォルダーを決める。makeCwd を渡せば「作業フォルダーにする」もそれにする（ドロップの「作業フォルダーとして送る」は true） */
   function choose({ name, entries }, { makeCwd } = {}) {
+    if (target) {
+      const next = target();
+      if (!next) return;
+      selected = next;
+      operations = next.operations;
+    }
     gen++;
     if (typeof makeCwd === 'boolean') s.makeCwd = makeCwd;
     Object.assign(s, { phase: 'ready', name, entries, dest: '', defaultDest: '', plan: null, error: '', result: null, uploadId: null, overwrite: false });
@@ -198,7 +202,7 @@ export function createFolderUpload({ cmd, operations = createAttachmentOperation
   }
 
   async function send({ overwrite = false } = {}) {
-    if (!s.summary?.files || s.phase === 'sending') return;
+    if (!current() || !s.summary?.files || s.phase === 'sending') return;
     const my = ++gen;
     s.files = s.summary.included.map((e) => ({ path: e.path, size: e.file.size, mtime: e.file.lastModified, file: e.file }));
     s.received = s.files.map(() => 0);
@@ -211,15 +215,15 @@ export function createFolderUpload({ cmd, operations = createAttachmentOperation
   }
 
   /** uploadStart（続きの位置を取り直す）→ 断片 → uploadFinish。切れたら paused で止まる */
-  async function run(my) {
+  async function run(my, channel = operations) {
     try {
-      const r = await operations.startFolder({
+      const r = await channel.startFolder({
         name: s.name, dest: s.plan?.dest || s.dest || undefined, overwrite: s.overwrite,
         files: s.files.map(({ path, size, mtime }) => ({ path, size, mtime })),
       });
       if (my !== gen) {
         // 応答を待つ間に中断された。置き場にできた途中のものを捨てる
-        if (cancelled === my && r.uploadId) await operations.cancelFolder(r.uploadId).catch(() => {});
+        if (cancelled === my && r.uploadId) await channel.cancelFolder(r.uploadId).catch(() => {});
         return;
       }
       if (r.needsConfirm) {
@@ -246,7 +250,7 @@ export function createFolderUpload({ cmd, operations = createAttachmentOperation
             if (my !== gen) return;
             s.current = f.path;
             // 1 つ失敗したら、ほかの投げ手も次を取らない（切れたなら続きは uploadStart からやり直す）
-            const res = await operations.writeFolder({ uploadId: s.uploadId, file: i, offset: off, data }).catch((e) => { stop = true; throw e; });
+            const res = await channel.writeFolder({ uploadId: s.uploadId, file: i, offset: off, data }).catch((e) => { stop = true; throw e; });
             if (my !== gen) return;
             s.received[i] = res.received;
             changed();
@@ -254,7 +258,7 @@ export function createFolderUpload({ cmd, operations = createAttachmentOperation
         }));
         if (my !== gen) return;
       }
-      const done = await operations.finishFolder(s.uploadId);
+      const done = await channel.finishFolder(s.uploadId);
       if (my !== gen) return;
       if (done.needsConfirm) { s.plan = done; s.dest = done.dest; s.phase = 'ready'; return changed(); }
       const applied = await onDone(done.dest, s.sessionId, { makeCwd: s.makeCwd }).catch(() => 'other');
@@ -274,7 +278,7 @@ export function createFolderUpload({ cmd, operations = createAttachmentOperation
 
   /** つながり直した（client.mjs が ready で呼ぶ）。止まっていれば続きから */
   function online() {
-    if (s.phase !== 'paused') return;
+    if (s.phase !== 'paused' || !connected()) return;
     s.phase = 'sending';
     changed();
     run(++gen);
@@ -293,6 +297,7 @@ export function createFolderUpload({ cmd, operations = createAttachmentOperation
   }
 
   function reset() {
+    selected = undefined;
     gen++;
     checkSeq++;
     Object.assign(s, { phase: 'empty', name: '', entries: [], summary: null, dest: '', plan: null, planError: '', error: '', result: null, uploadId: null, files: [], received: [], makeCwd: true });
@@ -301,7 +306,8 @@ export function createFolderUpload({ cmd, operations = createAttachmentOperation
   }
 
   return {
-    state: s, progress, choose, setExcludes, setDest, setMakeCwd, send, online, cancel, reset,
+    state: s, progress, choose, setExcludes, setDest, setMakeCwd, send, online, cancel, reset, current, target,
+    get destination() { return selected; },
     get busy() { return s.phase === 'sending' || s.phase === 'paused'; },
   };
 }
@@ -317,6 +323,7 @@ export function glyph(...paths) {
 
 /** 手元の OS のフォルダーのダイアログを出す（押した操作の中で呼ぶ）。選んだら up.choose */
 export function pickFolder(up, opts) {
+  const before = up.target?.();
   const input = document.createElement('input');
   input.type = 'file';
   input.webkitdirectory = true;
@@ -325,7 +332,7 @@ export function pickFolder(up, opts) {
   input.onchange = () => {
     const picked = entriesFromFileList(input.files);
     input.remove();
-    if (picked.entries.length) up.choose(picked, opts);
+    if (picked.entries.length && (!up.target || before?.current())) up.choose(picked, opts);
   };
   input.addEventListener('cancel', () => input.remove());
   // 面を描き直しても選んだ結果を受け取れるよう、面の外に置く

@@ -1,5 +1,6 @@
 // settings.*: 設定の一覧（defineSetting）と、そこから作る操作（list・get・schema・set）。
 // 設定を 1 つ足しても MCP のツールと CLI のサブコマンドは増えない。ここに 1 件書けば settings.list / get / schema / set に出る。
+// どの画面・どのホストで出すかは各設定の shows（必須。書き方は web/shows-rule.mjs）。足したら node scripts/generate-setting-shows.mjs で写しを作る。
 // 値は ctx から読む（サーバーが渡す。prefs.json と、自分のモジュールの持つ値）。秘密は持たない（返す前の伏せ字は registry が最後の網で掛ける）。
 //
 // 同期（Plus の同期）: sync: false の設定はほかの PC へ運ばない。パス・機械に固有の値・アカウント・
@@ -34,7 +35,9 @@ import { DEFAULT_PC_SETTINGS, normalizePcSettings } from '../notify/policy.mjs';
 import { ACCOUNT, DEFAULT, FIELD_KEYS, FOLDER, FOLDER_LIMIT, HOST, PER_BACKEND_KEYS, SCOPES, SCOPE_TABLE, allowedScopes, defaultScope, fieldSources, foldersAsRepoDefaults, layersOf, scoped, sourceOf, viewAt, withoutScopedValue } from '../settings-scope.mjs';
 import { routingVersion } from '../routing-history.mjs';
 import { AGENTS } from '../backends/agents.mjs';
+import { ANYWHERE, DESKTOP_PC, PC_HOST } from '../../web/shows-rule.mjs';
 import { defineOp, defineSetting, OpError, stableStringify } from './registry.mjs';
+import { clipText } from './host.mjs';
 import { maxRisk } from './policy.mjs';
 
 const prefs = async (ctx) => (await ctx.prefs?.()) ?? {};
@@ -76,7 +79,7 @@ const plainPref = (key, check, { nullable = false } = {}) => ({
 
 const knownValue = (key) => async (ctx, value, { backend }) => {
   if (backend !== undefined && !ctx.host.hasBackend(backend)) throw invalid(ctx, `backend: ${backend}`, t('agents.unknown'));
-  if (!(await ctx.host.knows(key, value, backend))) throw invalid(ctx, `${key}: ${String(value).slice(0, 80)}`);
+  if (!(await ctx.host.knows(key, value, backend))) throw invalid(ctx, `${key}: ${clipText(ctx, String(value), 80).text}`);
   return value;
 };
 
@@ -106,7 +109,8 @@ const confirmExamples = [{ before: true, after: false, risk: 'guarded' }, { befo
  */
 const cliPathSetting = (id, cli) => {
   const key = cli.prefKey;
-  return defineSetting({ key, sync: false, summary: S(key), risk: 'guarded',
+  // クラウドのホストに入っているエージェントは実行ファイルを選ばない
+  return defineSetting({ key, shows: PC_HOST, sync: false, summary: S(key), risk: 'guarded',
     schema: z.string().nullable(), default: null, read: fromPrefs(key),
     normalize: async (ctx, value) => {
       if (value === null) return { after: null };
@@ -121,29 +125,29 @@ const cliPathSetting = (id, cli) => {
 };
 
 export const settings = [
-  defineSetting({ key: 'locale', summary: S('locale'), risk: 'write', riskReason: `Display language. ${WRITE_ABOUT}`, prefKeys: ['locale'],
+  defineSetting({ key: 'locale', shows: ANYWHERE, summary: S('locale'), risk: 'write', riskReason: `Display language. ${WRITE_ABOUT}`, prefKeys: ['locale'],
     schema: z.enum(['auto', 'ja', 'en']), default: 'auto', read: fromPrefs('locale'),
     ...plainPref('locale', (ctx, v) => { if (!LOCALE_SETTINGS.includes(v)) throw invalid(ctx, `locale: ${v}`, t('errors.unknownLocale', { value: v })); return v; }) }),
-  defineSetting({ key: 'backend', summary: S('backend'), risk: 'write', riskReason: `The default agent for new conversations. ${PICK_ABOUT}`,
+  defineSetting({ key: 'backend', shows: ANYWHERE, summary: S('backend'), risk: 'write', riskReason: `The default agent for new conversations. ${PICK_ABOUT}`,
     schema: z.string(), default: '', read: fromPrefs('backend'),
-    ...plainPref('backend', (ctx, v) => { if (typeof v !== 'string' || !ctx.host.hasBackend(v)) throw invalid(ctx, `backend: ${String(v).slice(0, 40)}`, t('agents.unknown')); return v; }) }),
+    ...plainPref('backend', (ctx, v) => { if (typeof v !== 'string' || !ctx.host.hasBackend(v)) throw invalid(ctx, `backend: ${clipText(ctx, String(v), 40).text}`, t('agents.unknown')); return v; }) }),
   // 範囲の層から外す（settings.reset）のは、モジュールが持つ状態と順を崩すので断る（botEnabled・memoryAutoLearn・plyInstructions の reset: false）
-  defineSetting({ key: 'botEnabled', summary: S('botEnabled'), risk: 'human-only', sync: false, reset: false,
+  defineSetting({ key: 'botEnabled', shows: ANYWHERE, summary: S('botEnabled'), risk: 'human-only', sync: false, reset: false,
     prefKeys: ['botEnablement'], schema: z.boolean(), default: false,
     read: async (ctx) => (await ctx.botEnablement?.load())?.enabled,
     write: (ctx, value) => ctx.botEnablement.set(value, (saved) => ctx.writes.pref('botEnablement', saved)),
   }),
   // 旧全体設定の 4 件（memoryLearn*・memoryAutoLearn）は bot ごとの設定へ写すために 1 回だけ読む。画面の保存は通すが、agent の操作（一覧・取得・設定）には出さない（agentHidden）
-  defineSetting({ key: 'memoryLearnBackend', agentHidden: true, summary: S('memoryLearnBackend'), risk: 'write', riskReason: PICK_ABOUT,
+  defineSetting({ key: 'memoryLearnBackend', shows: ANYWHERE, agentHidden: true, summary: S('memoryLearnBackend'), risk: 'write', riskReason: PICK_ABOUT,
     schema: z.string(), default: '', read: fromPrefs('memoryLearnBackend'),
-    ...plainPref('memoryLearnBackend', (ctx, v) => { if (v !== '' && !ctx.host.hasBackend(v)) throw invalid(ctx, `memoryLearnBackend: ${String(v).slice(0, 40)}`); return v; }) }),
-  defineSetting({ key: 'memoryLearnAt', agentHidden: true, summary: S('memoryLearnAt'), risk: 'write', riskReason: WRITE_ABOUT,
+    ...plainPref('memoryLearnBackend', (ctx, v) => { if (v !== '' && !ctx.host.hasBackend(v)) throw invalid(ctx, `memoryLearnBackend: ${clipText(ctx, String(v), 40).text}`); return v; }) }),
+  defineSetting({ key: 'memoryLearnAt', shows: ANYWHERE, agentHidden: true, summary: S('memoryLearnAt'), risk: 'write', riskReason: WRITE_ABOUT,
     schema: z.string(), default: '02:00', read: fromPrefs('memoryLearnAt'),
     ...plainPref('memoryLearnAt', (ctx, v) => { if (typeof v !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) throw invalid(ctx, 'memoryLearnAt: HH:MM'); return v; }) }),
-  defineSetting({ key: 'memoryLearnPaused', agentHidden: true, summary: S('memoryLearnPaused'), risk: 'write', riskReason: WRITE_ABOUT,
+  defineSetting({ key: 'memoryLearnPaused', shows: ANYWHERE, agentHidden: true, summary: S('memoryLearnPaused'), risk: 'write', riskReason: WRITE_ABOUT,
     schema: z.boolean(), default: false, read: fromPrefs('memoryLearnPaused'),
     ...plainPref('memoryLearnPaused', (ctx, v) => { if (typeof v !== 'boolean') throw invalid(ctx, 'memoryLearnPaused: boolean'); return v; }) }),
-  defineSetting({ key: 'memoryAutoLearn', agentHidden: true, summary: S('memoryAutoLearn'), risk: 'write', riskReason: `The switch for automatic memory organization and conversation summaries. Default off; existing users migrate to off once. ${WRITE_ABOUT}`,
+  defineSetting({ key: 'memoryAutoLearn', shows: ANYWHERE, agentHidden: true, summary: S('memoryAutoLearn'), risk: 'write', riskReason: `The switch for automatic memory organization and conversation summaries. Default off; existing users migrate to off once. ${WRITE_ABOUT}`,
     prefKeys: ['memoryAutoLearn', 'memoryLearnFrom', 'memoryLearnPaused'], schema: z.boolean(), default: false, reset: false,
     read: async (ctx) => { const p = await prefs(ctx); return p.memoryAutoLearn === true && p.memoryLearnPaused !== true; },
     normalize: async (ctx, value, extra) => {
@@ -167,35 +171,35 @@ export const settings = [
         await ctx.writes.pref('memoryAutoLearn', false);
       }
     } }),
-  defineSetting({ key: 'model', summary: S('model'), risk: 'write', riskReason: `The default model for new conversations. ${PICK_ABOUT}`,
+  defineSetting({ key: 'model', shows: ANYWHERE, summary: S('model'), risk: 'write', riskReason: `The default model for new conversations. ${PICK_ABOUT}`,
     schema: z.string(), default: '', read: fromPrefs('model'), ...plainPref('model', knownValue('model')) }),
-  defineSetting({ key: 'effort', summary: S('effort'), risk: 'write', riskReason: `The default thinking depth for new conversations. ${PICK_ABOUT}`,
+  defineSetting({ key: 'effort', shows: ANYWHERE, summary: S('effort'), risk: 'write', riskReason: `The default thinking depth for new conversations. ${PICK_ABOUT}`,
     schema: z.string(), default: '', read: fromPrefs('effort'),
-    ...plainPref('effort', (ctx, v) => { if (typeof v !== 'string' || !/^[a-z]{0,20}$/.test(v)) throw invalid(ctx, `effort: ${String(v).slice(0, 40)}`); return v; }) }),
+    ...plainPref('effort', (ctx, v) => { if (typeof v !== 'string' || !/^[a-z]{0,20}$/.test(v)) throw invalid(ctx, `effort: ${clipText(ctx, String(v), 40).text}`); return v; }) }),
   // エージェントのシェルのツール。エージェントごとに native（エージェントのもの）か ply（Pleiad の pleiad_shell だけ）。渡した分を重ねる。
   // null で全部を既定（エージェントの記述の shellDefault）に戻す。pleiad_shell も会話の承認モードで聞くので、どちらへ替えても関所は緩まない
-  defineSetting({ key: 'shellTool', summary: S('shellTool'), risk: 'write', riskReason: `Which shell tool each agent uses: its own, or Pleiad's pleiad_shell, which asks for approval under the same approval modes. ${PICK_ABOUT}`,
+  defineSetting({ key: 'shellTool', shows: ANYWHERE, summary: S('shellTool'), risk: 'write', riskReason: `Which shell tool each agent uses: its own, or Pleiad's pleiad_shell, which asks for approval under the same approval modes. ${PICK_ABOUT}`,
     prefKeys: ['shellTool'], schema: z.record(z.string(), z.preprocess(acceptOwnerValueS1, z.enum(['native', 'ply']))), default: {}, read: async (ctx) => (await prefs(ctx)).shellTool ?? {},
     normalize: async (ctx, v) => {
       if (v === null) return { after: null };
       const rows = v && typeof v === 'object' && !Array.isArray(v) ? Object.entries(v) : null;
-      if (!rows || rows.some(([id, choice]) => !/^[a-z][a-z0-9-]{0,30}$/.test(id) || !['native', 'ply', 'pleiad'].includes(choice))) throw invalid(ctx, `shellTool: ${JSON.stringify(v)?.slice(0, 80)}`);
+      if (!rows || rows.some(([id, choice]) => !/^[a-z][a-z0-9-]{0,30}$/.test(id) || !['native', 'ply', 'pleiad'].includes(choice))) throw invalid(ctx, `shellTool: ${clipText(ctx, JSON.stringify(v), 80).text}`);
       const normalized = Object.fromEntries(rows.map(([id, choice]) => [id, acceptOwnerValueS1(choice)]));
       return { after: { ...((await prefs(ctx)).shellTool ?? {}), ...normalized } };
     },
     write: (ctx, v) => ctx.writes.pref('shellTool', v) }),
   // 入力欄（設定 › 入力）。どちらも既定はオン
-  defineSetting({ key: 'composer.historyRecall', summary: S('composer.historyRecall'), risk: 'write', riskReason: `Whether Up in the message box recalls sent messages. ${WRITE_ABOUT}`,
+  defineSetting({ key: 'composer.historyRecall', shows: ANYWHERE, summary: S('composer.historyRecall'), risk: 'write', riskReason: `Whether Up in the message box recalls sent messages. ${WRITE_ABOUT}`,
     prefKeys: ['composerHistoryRecall'], schema: z.boolean(), default: true, read: fromPrefs('composerHistoryRecall'),
     normalize: (ctx, v) => { if (typeof v !== 'boolean') throw invalid(ctx, 'composer.historyRecall: boolean'); return { after: v }; },
     write: (ctx, v) => ctx.writes.pref('composerHistoryRecall', v) }),
-  defineSetting({ key: 'composer.suggestions', summary: S('composer.suggestions'), risk: 'write',
+  defineSetting({ key: 'composer.suggestions', shows: ANYWHERE, summary: S('composer.suggestions'), risk: 'write',
     riskReason: `Whether a predicted next message is shown in the empty message box. Only agents that can produce it honor this (capability promptSuggestions: 'native' in-turn, or covered via suggestNext — the latter spends a little usage). ${WRITE_ABOUT}`,
     prefKeys: ['composerSuggestions'], schema: z.boolean(), default: true, read: fromPrefs('composerSuggestions'),
     normalize: (ctx, v) => { if (typeof v !== 'boolean') throw invalid(ctx, 'composer.suggestions: boolean'); return { after: v }; },
     write: (ctx, v) => ctx.writes.pref('composerSuggestions', v) }),
   // この PC に出す通知の種類（設定 › 通知 › この PC。アカウントの範囲）。渡した項目だけを重ねる。前の版は notify.json の pc（core/notify/settings.mjs）
-  defineSetting({ key: 'notify.events', sync: false, summary: S('notify.events'), risk: 'write', riskReason: `Which events (done, reply needed, failed) show a desktop notification. ${WRITE_ABOUT}`,
+  defineSetting({ key: 'notify.events', shows: ANYWHERE, sync: false, summary: S('notify.events'), risk: 'write', riskReason: `Which events (done, reply needed, failed) show a desktop notification. ${WRITE_ABOUT}`,
     prefKeys: ['notifyEvents'], schema: z.object({ done: z.boolean(), reply: z.boolean(), failed: z.boolean() }),
     writeSchema: z.object({ done: z.boolean(), reply: z.boolean(), failed: z.boolean() }).partial().strict(), default: DEFAULT_PC_SETTINGS,
     read: async (ctx) => { const v = (await prefs(ctx)).notifyEvents; return v && typeof v === 'object' ? normalizePcSettings(v) : undefined; },
@@ -203,12 +207,12 @@ export const settings = [
     write: (ctx, v) => ctx.writes.pref('notifyEvents', v) }),
   // Pleiad Plus の画面の記憶。ログイン時に両方へ仮想のキー plus を選んだ案内を閉じた印（plus.autoNoticeSeen）と、
   // 入口を出す印（plus.entrance。リンク pleiad://plus/enable が立てる。visibility: optin の間だけ効く）
-  defineSetting({ key: 'plus', sync: false, summary: S('plus'), risk: 'write', riskReason: `Dismissed notices and the opt-in mark for Pleiad Plus. ${WRITE_ABOUT}`,
+  defineSetting({ key: 'plus', shows: ANYWHERE, sync: false, summary: S('plus'), risk: 'write', riskReason: `Dismissed notices and the opt-in mark for Pleiad Plus. ${WRITE_ABOUT}`,
     prefKeys: ['plus'], schema: loose, default: {}, read: async (ctx) => (await prefs(ctx)).plus ?? {},
     normalize: (ctx, v) => { if (v === null) return { after: null }; if (!v || typeof v !== 'object' || Array.isArray(v) || Object.keys(v).some(k => !['autoNoticeSeen', 'entrance'].includes(k) || typeof v[k] !== 'boolean')) throw invalid(ctx, 'plus: {autoNoticeSeen:boolean,entrance:boolean}'); return { after: v }; },
     write: (ctx, v) => ctx.writes.pref('plus', v) }),
   // 一覧の行を送り始める門。画面に案内が出た行き先だけが入る内部の記録。書き込みは足す方向にだけまとめ、共有ホストのメンバーは書けない
-  defineSetting({ key: 'rowsNoticeShown', agentHidden: true, sync: false, summary: S('rowsNoticeShown'), risk: 'write', riskReason: `Only records that the privacy notice for row syncing was shown; it does not expose conversation contents. ${WRITE_ABOUT}`,
+  defineSetting({ key: 'rowsNoticeShown', shows: ANYWHERE, agentHidden: true, sync: false, summary: S('rowsNoticeShown'), risk: 'write', riskReason: `Only records that the privacy notice for row syncing was shown; it does not expose conversation contents. ${WRITE_ABOUT}`,
     schema: z.array(z.string().min(1).max(200)), default: [], read: fromPrefs('rowsNoticeShown'),
     normalize: (ctx, v) => {
       if (!Array.isArray(v) || v.some(x => typeof x !== 'string' || !x || x.length > 200)) throw invalid(ctx, 'rowsNoticeShown: string[]');
@@ -216,12 +220,12 @@ export const settings = [
     },
     write: (ctx, v, { before }) => ctx.writes.pref('rowsNoticeShown', [...new Set([...(before ?? []), ...v])]) }),
   // 承認モードは人間だけが変える。agent には出さない
-  defineSetting({ key: 'mode', sync: false, summary: S('mode'), risk: 'human-only', schema: z.string(), default: '', read: fromPrefs('mode'), ...plainPref('mode', knownValue('mode')) }),
+  defineSetting({ key: 'mode', shows: ANYWHERE, sync: false, summary: S('mode'), risk: 'human-only', schema: z.string(), default: '', read: fromPrefs('mode'), ...plainPref('mode', knownValue('mode')) }),
   // 既定のアカウントを替えると、新しい会話が別の契約・課金で動く。アカウントは human-only
-  defineSetting({ key: 'claudeAccount', sync: false, summary: S('claudeAccount'), risk: 'human-only', schema: z.string().nullable(), default: null, read: fromPrefs('claudeAccount'),
-    ...plainPref('claudeAccount', async (ctx, v) => { if (!(await ctx.host.accountIds()).includes(v)) throw invalid(ctx, `claudeAccount: ${String(v).slice(0, 40)}`); return v; }, { nullable: true }) }),
+  defineSetting({ key: 'claudeAccount', shows: PC_HOST, sync: false, summary: S('claudeAccount'), risk: 'human-only', schema: z.string().nullable(), default: null, read: fromPrefs('claudeAccount'),
+    ...plainPref('claudeAccount', async (ctx, v) => { if (!(await ctx.host.accountIds()).includes(v)) throw invalid(ctx, `claudeAccount: ${clipText(ctx, String(v), 40).text}`); return v; }, { nullable: true }) }),
   // 読むのは既定のエージェントの行（backends[backend].account）なので、出どころもその行で見る（perBackend）
-  defineSetting({ key: 'account', sync: false, perBackend: true, summary: S('account'), risk: 'human-only', schema: z.string().nullable(), default: null,
+  defineSetting({ key: 'account', shows: PC_HOST, sync: false, perBackend: true, summary: S('account'), risk: 'human-only', schema: z.string().nullable(), default: null,
     read: async (ctx) => { const p = await prefs(ctx); return p.backends?.[p.backend]?.account ?? null; },
     ...plainPref('account', async (ctx, v, { backend }) => {
       if (!backend || !ctx.host.hasBackend(backend) || !(await ctx.host.accountIds(backend)).includes(v)) throw invalid(ctx, 'account');
@@ -229,14 +233,14 @@ export const settings = [
     }, { nullable: true }) }),
   // フォルダーの範囲の値（人が選んだもの）を、前の形（フォルダー → { backend, mode, model, effort, account, endpoint, worktree }）で読むだけ。
   // 書くのは settings.set の scope: folder。範囲の移行の前は、前の版が送信のたびに覚えた prefs の repoDefaults
-  defineSetting({ key: 'repoDefaults', sync: false, summary: S('repoDefaults'), risk: 'read', prefKeys: ['repoDefaults'],
+  defineSetting({ key: 'repoDefaults', shows: ANYWHERE, sync: false, summary: S('repoDefaults'), risk: 'read', prefKeys: ['repoDefaults'],
     schema: z.record(z.string(), z.unknown()), default: {},
     read: async (ctx) => { const p = await prefs(ctx); return scoped(p) ? foldersAsRepoDefaults(p) : p.repoDefaults; } }),
   // そのフォルダーの新しい会話を worktree で始めるか（フォルダーの範囲だけ。folderChoice の worktree）
-  defineSetting({ key: 'worktree', sync: false, summary: S('worktree'), risk: 'write', riskReason: `Whether new conversations in a folder start in a git worktree. ${PICK_ABOUT}`,
+  defineSetting({ key: 'worktree', shows: ANYWHERE, sync: false, summary: S('worktree'), risk: 'write', riskReason: `Whether new conversations in a folder start in a git worktree. ${PICK_ABOUT}`,
     schema: z.boolean().nullable(), default: false, read: fromPrefs('worktree'),
     ...plainPref('worktree', (ctx, v) => { if (typeof v !== 'boolean') throw invalid(ctx, 'worktree: boolean'); return v; }, { nullable: true }) }),
-  defineSetting({ key: 'compaction.auto', summary: S('compaction.auto'), risk: 'write', riskReason: `Auto compaction on or off, overall and per agent. The numbers (threshold, headroom, delay) are fixed and an old value in the input is accepted and ignored. ${WRITE_ABOUT}`, prefKeys: ['autoCompaction'],
+  defineSetting({ key: 'compaction.auto', shows: ANYWHERE, summary: S('compaction.auto'), risk: 'write', riskReason: `Auto compaction on or off, overall and per agent. The numbers (threshold, headroom, delay) are fixed and an old value in the input is accepted and ignored. ${WRITE_ABOUT}`, prefKeys: ['autoCompaction'],
     schema: compaction, writeSchema: compactionPatch, default: DEFAULT_COMPACTION_SETTINGS, read: (ctx) => ctx.compactionSettings?.(),
     normalize: (ctx, input, { before }) => {
       try {
@@ -245,29 +249,29 @@ export const settings = [
     },
     write: (ctx, value, { input } = {}) => ctx.writes.compaction(value, input) }),
   // 試験的な機能「会話の区切りで、記録から組み立て直す」。次の区切りから効く。入れても関所（承認モード・許可）には触れない
-  defineSetting({ key: 'contextRebuild', summary: S('contextRebuild'), risk: 'write', riskReason: `At conversation boundaries, passes a handoff rebuilt from Pleiad's records instead of asking the agent for a summary. ${WRITE_ABOUT}`,
+  defineSetting({ key: 'contextRebuild', shows: ANYWHERE, summary: S('contextRebuild'), risk: 'write', riskReason: `At conversation boundaries, passes a handoff rebuilt from Pleiad's records instead of asking the agent for a summary. ${WRITE_ABOUT}`,
     prefKeys: ['contextRebuild'], schema: z.boolean(), default: false, read: fromPrefs('contextRebuild'),
     normalize: (ctx, v) => { if (typeof v !== 'boolean') throw invalid(ctx, 'contextRebuild: boolean'); return { after: v }; },
     write: (ctx, v) => ctx.writes.contextRebuild(v) }),
   // 確認を切る向き（オン → オフ）は関所を緩めるので guarded（広げる向きだけ確認する）
-  defineSetting({ key: 'confirmAgentSites', sync: false, summary: S('confirmAgentSites'), risk: 'write', riskReason: `Turning the confirmation on only narrows the gate; turning it off is raised to guarded by riskOf`,
+  defineSetting({ key: 'confirmAgentSites', shows: ANYWHERE, sync: false, summary: S('confirmAgentSites'), risk: 'write', riskReason: `Turning the confirmation on only narrows the gate; turning it off is raised to guarded by riskOf`,
     riskOf: confirmRiskOf, riskExamples: confirmExamples, schema: z.boolean(), default: false, read: fromPrefs('confirmAgentSites'),
     normalize: (ctx, v) => { if (!validBrowserPref('confirmAgentSites', v)) throw invalid(ctx, 'confirmAgentSites: boolean'); return { after: v }; },
     write: (ctx, v) => ctx.writes.browserPref('confirmAgentSites', v) }),
-  defineSetting({ key: 'confirmExternalLoads', sync: false, summary: S('confirmExternalLoads'), risk: 'write', riskReason: `Turning the confirmation on only narrows the gate; turning it off is raised to guarded by riskOf`,
+  defineSetting({ key: 'confirmExternalLoads', shows: ANYWHERE, sync: false, summary: S('confirmExternalLoads'), risk: 'write', riskReason: `Turning the confirmation on only narrows the gate; turning it off is raised to guarded by riskOf`,
     riskOf: confirmRiskOf, riskExamples: confirmExamples, schema: z.boolean(), default: false, read: fromPrefs('confirmExternalLoads'),
     normalize: (ctx, v) => { if (!validBrowserPref('confirmExternalLoads', v)) throw invalid(ctx, 'confirmExternalLoads: boolean'); return { after: v }; },
     write: (ctx, v) => ctx.writes.browserPref('confirmExternalLoads', v) }),
-  ...['agentSitePermissions', 'externalSitePermissions'].map((key) => defineSetting({ key, sync: false, summary: S(key), risk: 'write', riskReason: NARROW_ABOUT,
+  ...['agentSitePermissions', 'externalSitePermissions'].map((key) => defineSetting({ key, shows: ANYWHERE, sync: false, summary: S(key), risk: 'write', riskReason: NARROW_ABOUT,
     riskOf: sitesRiskOf,
     riskExamples: [{ before: [], after: [siteExample], risk: 'guarded' }, { before: [siteExample], after: [], risk: 'write' }, { before: [siteExample], after: [askSiteExample], risk: 'write' },
       { before: [askSiteExample], after: [], risk: 'guarded' }],
     schema: z.array(site), default: [], read: fromPrefs(key),
-    normalize: (ctx, v) => { if (!validBrowserPref(key, v)) throw invalid(ctx, `${key}: ${JSON.stringify(v)?.slice(0, 80)}`); return { after: v }; },
+    normalize: (ctx, v) => { if (!validBrowserPref(key, v)) throw invalid(ctx, `${key}: ${clipText(ctx, JSON.stringify(v), 80).text}`); return { after: v }; },
     write: (ctx, v) => ctx.writes.browserPref(key, v) })),
   // 設定 › ブラウザーの操作（docs/specs/host.md）。権限と許可したサイトは、上の確認のスイッチ・2 つの一覧から作る（web/operation-access.mjs）。
   // 使用しないは会話にブラウザーを渡さず、AI のブラウザーの道具も断る
-  defineSetting({ key: 'browserAccess', sync: false, summary: S('browserAccess'), risk: 'write',
+  defineSetting({ key: 'browserAccess', shows: ANYWHERE, sync: false, summary: S('browserAccess'), risk: 'write',
     riskReason: 'Whether agents may use the browser: always, ask (confirm sites not allowed yet) or off (no browser for conversations). Narrowing is write; loosening it is raised to guarded by riskOf',
     riskOf: (before, after) => (loosensAccess(before, after) ? 'guarded' : 'write'),
     riskExamples: [{ before: 'ask', after: 'always', risk: 'guarded' }, { before: 'off', after: 'ask', risk: 'guarded' }, { before: 'always', after: 'off', risk: 'write' }, { before: 'always', after: 'ask', risk: 'write' }],
@@ -275,7 +279,7 @@ export const settings = [
     read: async (ctx) => browserAccessOf(await prefs(ctx)),
     normalize: (ctx, v) => { if (!ACCESS_LEVELS.includes(v)) throw invalid(ctx, `browserAccess: ${ACCESS_LEVELS.join(' | ')}`); return { after: v }; },
     write: async (ctx, v) => { for (const [key, value] of browserAccessWrites(v)) await ctx.writes.browserPref(key, value); } }),
-  defineSetting({ key: 'browserSites', sync: false, summary: S('browserSites'), risk: 'write', riskReason: NARROW_ABOUT,
+  defineSetting({ key: 'browserSites', shows: ANYWHERE, sync: false, summary: S('browserSites'), risk: 'write', riskReason: NARROW_ABOUT,
     riskOf: (before, after) => (sitesLoosen(before, after) ? 'guarded' : 'write'),
     riskExamples: [{ before: [], after: [{ origin: 'https://a.example', mode: 'always' }], risk: 'guarded' },
       { before: [{ origin: 'https://a.example', mode: 'ask' }], after: [{ origin: 'https://a.example', mode: 'always' }], risk: 'guarded' },
@@ -293,19 +297,19 @@ export const settings = [
     write: async (ctx, steps) => { for (const [key, value] of steps) await ctx.writes.browserPref(key, value); } }),
   // Chrome・Edge のプロフィールのメモと、新しい会話のプロフィール（docs/specs/web.md）。
   // どちらも選ぶ・書き添えるだけで、サイトの許可には触らない（許可の鍵はプロフィールごと）
-  defineSetting({ key: 'chromeProfileNotes', sync: false, summary: S('chromeProfileNotes'), risk: 'write', riskReason: `Notes shown next to the Chrome profiles. ${WRITE_ABOUT}`,
+  defineSetting({ key: 'chromeProfileNotes', shows: PC_HOST, sync: false, summary: S('chromeProfileNotes'), risk: 'write', riskReason: `Notes shown next to the Chrome profiles. ${WRITE_ABOUT}`,
     schema: z.array(z.object({ browser: z.string(), dir: z.string(), note: z.string() })), default: [], read: fromPrefs('chromeProfileNotes'),
-    ...plainPref('chromeProfileNotes', (ctx, v) => { if (!validProfileNotes(v)) throw invalid(ctx, `chromeProfileNotes: ${JSON.stringify(v)?.slice(0, 80)}`); return v; }) }),
+    ...plainPref('chromeProfileNotes', (ctx, v) => { if (!validProfileNotes(v)) throw invalid(ctx, `chromeProfileNotes: ${clipText(ctx, JSON.stringify(v), 80).text}`); return v; }) }),
   // 使ってよいプロフィールの外は選べない（足すのは chromeProfiles を人が広げる。ここで足すと AI が write で関所を緩められる）
-  defineSetting({ key: 'chromeNewProfile', sync: false, summary: S('chromeNewProfile'), risk: 'write', riskReason: `The Chrome profile new conversations start with, among the profiles allowed in chromeProfiles. ${PICK_ABOUT}`,
+  defineSetting({ key: 'chromeNewProfile', shows: PC_HOST, sync: false, summary: S('chromeNewProfile'), risk: 'write', riskReason: `The Chrome profile new conversations start with, among the profiles allowed in chromeProfiles. ${PICK_ABOUT}`,
     schema: z.object({ browser: z.string(), dir: z.string() }).nullable(), default: null, read: fromPrefs('chromeNewProfile'),
     ...plainPref('chromeNewProfile', async (ctx, v) => {
-      if (!validProfileRef(v)) throw invalid(ctx, `chromeNewProfile: ${JSON.stringify(v)?.slice(0, 80)}`);
-      if (chromeProfilesError((await prefs(ctx)).chromeProfiles ?? null, v)) throw invalid(ctx, `chromeNewProfile: ${JSON.stringify(v).slice(0, 80)} is not in chromeProfiles`);
+      if (!validProfileRef(v)) throw invalid(ctx, `chromeNewProfile: ${clipText(ctx, JSON.stringify(v), 80).text}`);
+      if (chromeProfilesError((await prefs(ctx)).chromeProfiles ?? null, v)) throw invalid(ctx, `chromeNewProfile: ${clipText(ctx, JSON.stringify(v), 80).text} is not in chromeProfiles`);
       return v;
     }, { nullable: true }) }),
   // 使ってよいプロフィール（null は全部）。新しい会話のプロフィールは必ず含み、空にはできない。足す・全部に戻す向きは関所を緩めるので guarded
-  defineSetting({ key: 'chromeProfiles', sync: false, summary: S('chromeProfiles'), risk: 'write', riskReason: NARROW_ABOUT,
+  defineSetting({ key: 'chromeProfiles', shows: PC_HOST, sync: false, summary: S('chromeProfiles'), risk: 'write', riskReason: NARROW_ABOUT,
     riskOf: (before, after) => (profilesLoosen(before, after) ? 'guarded' : 'write'),
     riskExamples: [{ before: [{ browser: 'chrome', dir: 'Default' }], after: null, risk: 'guarded' },
       { before: [{ browser: 'chrome', dir: 'Default' }], after: [{ browser: 'chrome', dir: 'Default' }, { browser: 'chrome', dir: 'Profile 1' }], risk: 'guarded' },
@@ -316,7 +320,7 @@ export const settings = [
       if (error) throw invalid(ctx, error);
       return v;
     }, { nullable: true }) }),
-  defineSetting({ key: 'chromeIdleCloseMinutes', summary: S('chromeIdleCloseMinutes'), risk: 'write', riskReason: `How long an idle conversation Chrome window stays open before closing automatically (0 disables automatic closing). ${WRITE_ABOUT}`,
+  defineSetting({ key: 'chromeIdleCloseMinutes', shows: PC_HOST, summary: S('chromeIdleCloseMinutes'), risk: 'write', riskReason: `How long an idle conversation Chrome window stays open before closing automatically (0 disables automatic closing). ${WRITE_ABOUT}`,
     schema: z.number().int().nullable(), default: DEFAULT_CHROME_IDLE_CLOSE_MINUTES, read: fromPrefs('chromeIdleCloseMinutes'),
     ...plainPref('chromeIdleCloseMinutes', (ctx, v) => {
       if (!(Number.isInteger(v) && (v === 0 || (v >= MIN_CHROME_IDLE_CLOSE_MINUTES && v <= MAX_CHROME_IDLE_CLOSE_MINUTES)))) {
@@ -328,13 +332,13 @@ export const settings = [
   // 実行ファイルの選択（設定 › エージェント設定）。実行ファイルを選べるエージェント（記述の cli.pickNewest）の分だけ作る
   ...Object.entries(AGENTS).filter(([, a]) => a.cli?.pickNewest && a.cli?.prefKey).map(([id, a]) => cliPathSetting(id, a.cli)),
   // 同じボット・ルーティンの会話どうしで Chrome の窓を引き継ぐ範囲と、窓を裏で開くか（core/chrome/window-reuse.mjs）
-  defineSetting({ key: 'chromeWindowReuse', summary: S('chromeWindowReuse'), risk: 'write', riskReason: `Which bot and routine conversations take over the previous conversation's Chrome window instead of opening a new one. ${WRITE_ABOUT}`,
+  defineSetting({ key: 'chromeWindowReuse', shows: PC_HOST, summary: S('chromeWindowReuse'), risk: 'write', riskReason: `Which bot and routine conversations take over the previous conversation's Chrome window instead of opening a new one. ${WRITE_ABOUT}`,
     schema: z.enum(CHROME_WINDOW_REUSE).nullable(), default: DEFAULT_CHROME_WINDOW_REUSE, read: fromPrefs('chromeWindowReuse'),
     ...plainPref('chromeWindowReuse', (ctx, v) => {
       if (!CHROME_WINDOW_REUSE.includes(v)) throw invalid(ctx, `chromeWindowReuse: ${CHROME_WINDOW_REUSE.join(' | ')}`);
       return v;
     }, { nullable: true }) }),
-  defineSetting({ key: 'chromeWindowBackground', summary: S('chromeWindowBackground'), risk: 'write', riskReason: `Whether a newly opened conversation Chrome window gives the foreground back to the app that was in front. ${WRITE_ABOUT}`,
+  defineSetting({ key: 'chromeWindowBackground', shows: PC_HOST, summary: S('chromeWindowBackground'), risk: 'write', riskReason: `Whether a newly opened conversation Chrome window gives the foreground back to the app that was in front. ${WRITE_ABOUT}`,
     schema: z.boolean().nullable(), default: DEFAULT_CHROME_WINDOW_BACKGROUND, read: fromPrefs('chromeWindowBackground'),
     ...plainPref('chromeWindowBackground', (ctx, v) => {
       if (typeof v !== 'boolean') throw invalid(ctx, 'chromeWindowBackground: boolean');
@@ -342,7 +346,7 @@ export const settings = [
     }, { nullable: true }) }),
   // 有効にする・全アプリの許可・常に許可を足す向きは関所を緩めるので guarded。
   // access（always・ask・off。設定 › コンピューターの操作）は enabled と allowAllApps から作る値で、渡すとその 2 つを書く（web/operation-access.mjs）
-  defineSetting({ key: 'computerUse', sync: false, summary: S('computerUse'), risk: 'write', riskReason: NARROW_ABOUT,
+  defineSetting({ key: 'computerUse', shows: PC_HOST, sync: false, summary: S('computerUse'), risk: 'write', riskReason: NARROW_ABOUT,
     riskOf: (before, after) => ((after?.enabled === true && before?.enabled !== true) || (after?.allowAllApps === true && before?.allowAllApps !== true)
       || loosensAccess(computerAccessOf(before), computerAccessOf(after))
       || (after?.alwaysAllowed?.length ?? 0) > (before?.alwaysAllowed?.length ?? 0) ? 'guarded' : 'write'),
@@ -359,7 +363,7 @@ export const settings = [
     normalize: async (ctx, v) => {
       if (v === null) return { after: withComputerAccess(computerUsePrefs({})), arg: null };   // 既定に戻す
       const current = computerUsePrefs(await prefs(ctx));
-      const bad = () => invalid(ctx, `computerUse: ${JSON.stringify(v)?.slice(0, 80)}`);
+      const bad = () => invalid(ctx, `computerUse: ${clipText(ctx, JSON.stringify(v), 80).text}`);
       let input = v;
       if (v && typeof v === 'object' && !Array.isArray(v) && v.access !== undefined) {
         const { access, ...rest } = v;
@@ -380,7 +384,7 @@ export const settings = [
     } }),
   // 通話モード（設定 › 通話。docs/specs/web.md）。渡した項目だけを重ねる。
   // 1 回・1 日の上限、話の区切り、割り込み、待っている間の声、マイクの処理は製品の中で決めた値。設定としては残さない
-  defineSetting({ key: 'voice', sync: false, summary: S('voice'), risk: 'write', riskReason: `Models, voice and language for the call mode. ${PICK_ABOUT}`,
+  defineSetting({ key: 'voice', shows: ANYWHERE, sync: false, summary: S('voice'), risk: 'write', riskReason: `Models, voice and language for the call mode. ${PICK_ABOUT}`,
     riskExamples: [
       { before: { ...VOICE_DEFAULTS }, after: { ...VOICE_DEFAULTS, ttsModel: LOCAL_QWEN, ttsVoice: 'vivian' }, risk: 'write' },
     ],
@@ -412,7 +416,7 @@ export const settings = [
     } }),
   // OS にサインインしたら Pleiad を起動する（設定 › アップデートの「サインイン時に起動」）。持ち主は OS なので prefs には持たず、読むのも書くのも main（desktop/login-item.cjs）。
   // 常駐の入口を増やす設定なので guarded（束縛なしの agent は断られ、会話の承認モードで聞く）。使えない構成（開発起動・Store 版・Linux・main が居ない起動）でのオンは断る
-  defineSetting({ key: 'launchAtLogin', sync: false, summary: S('launchAtLogin'), risk: 'guarded', prefKeys: [],
+  defineSetting({ key: 'launchAtLogin', shows: DESKTOP_PC, sync: false, summary: S('launchAtLogin'), risk: 'guarded', prefKeys: [],
     schema: z.boolean(), default: false, read: async (ctx) => (await ctx.host?.loginItem?.get())?.enabled === true,
     normalize: async (ctx, value) => {
       if (typeof value !== 'boolean') throw invalid(ctx, 'launchAtLogin: boolean');
@@ -429,7 +433,7 @@ export const settings = [
       catch (e) { throw invalid(ctx, `launchAtLogin: ${e?.code ?? 'failed'}`, t('loginItem.failed', { reason: e?.code ?? 'failed' })); }
     } }),
   // 渡した項目だけを重ねる。null の項目は既定に戻す。自動選択に使うキーは human-only の別の口で、ここには出ない
-  defineSetting({ key: 'delegationRouting', sync: false, summary: S('delegationRouting'), risk: 'guarded', prefKeys: ['delegationRouting'],
+  defineSetting({ key: 'delegationRouting', shows: ANYWHERE, sync: false, summary: S('delegationRouting'), risk: 'guarded', prefKeys: ['delegationRouting'],
     schema: loose, writeSchema: z.record(z.string(), z.unknown()), default: ROUTING_DEFAULTS, read: (ctx) => ctx.routingSettings?.(),
     normalize: async (ctx, patch) => {
       // 前の版の項目（種類ごとの判定・Qwen/Cerebras への切り替え・クリエイティブの段 tv）は、読むときに今の形へ直して重ねる（core/server.mjs の applyRoutingSettings と同じ）
@@ -448,7 +452,7 @@ export const settings = [
     // version: 画面が読んだ版（readAt が返す）。今の層の版と違えば保存せず STALE_SETTINGS で断る（core/server.mjs の applyRoutingSettings）
     write: (ctx, arg, { version } = {}) => ctx.writes.routing(arg.patch, undefined, { actor: ctx.actor, version }) }),
   // action は save / toggle / delete / reset / order（core/pleiad-instructions.mjs の changePleiadInstructions）。読むのは項目の一覧
-  defineSetting({ key: 'plyInstructions', sync: false, reset: false, summary: S('plyInstructions'), risk: 'guarded', schema: loose, writeSchema: z.object({ action: z.enum(['save', 'toggle', 'delete', 'reset', 'order']) }).passthrough(),
+  defineSetting({ key: 'plyInstructions', shows: ANYWHERE, sync: false, reset: false, summary: S('plyInstructions'), risk: 'guarded', schema: loose, writeSchema: z.object({ action: z.enum(['save', 'toggle', 'delete', 'reset', 'order']) }).passthrough(),
     default: [], read: (ctx) => ctx.plyInstructions?.(),
     normalize: (ctx, action) => {
       try { return { after: ctx.host.changePlyInstructions(action) }; }
@@ -457,7 +461,7 @@ export const settings = [
     write: (ctx, next) => ctx.writes.plyInstructions(next) }),
   // context の既定値（設定 › コンテキストの「既定」）。prefs.json ではなく context-settings.json に持つ。読むのは全体の形、書くのは 1 か所の差分:
   //   { kind, value }  その種類の担当と探索元（null で既定に戻す）  /  { kind?, roots }  追加で探すフォルダー（null で空）
-  defineSetting({ key: 'context.default', sync: false, summary: S('context.default'), risk: 'guarded', prefKeys: [], schema: loose,
+  defineSetting({ key: 'context.default', shows: ANYWHERE, sync: false, summary: S('context.default'), risk: 'guarded', prefKeys: [], schema: loose,
     writeSchema: z.object({ kind: z.enum(CONTEXT_KINDS).optional(), value: z.unknown().optional(), roots: z.array(z.string().max(4096)).max(50).nullable().optional() }).strict(),
     default: null, read: (ctx) => ctx.contextDefaults?.(),
     normalize: async (ctx, patch, { before }) => {
@@ -680,7 +684,7 @@ async function prepareReset(ctx, { key, backend, scope, folder, item }) {
 
 export const settingOps = [
   defineOp({
-    whenStopped: 'unavailable',
+    whenStopped: 'read',
     paging: { fixed: 'Settings declared by the application' },
     id: 'settings.list',
     summary: 'agent:ops.settings.list.summary',
@@ -706,7 +710,7 @@ export const settingOps = [
   }),
 
   defineOp({
-    whenStopped: 'unavailable',
+    whenStopped: 'read',
     paging: { fixed: 'One setting and its choices' },
     id: 'settings.get',
     summary: 'agent:ops.settings.get.summary',
@@ -724,7 +728,7 @@ export const settingOps = [
   }),
 
   defineOp({
-    whenStopped: 'unavailable',
+    whenStopped: 'read',
     paging: { fixed: 'Schema of the built-in settings registry' },
     id: 'settings.schema',
     summary: 'agent:ops.settings.schema.summary',

@@ -2,7 +2,7 @@ import { desktopBridge, remoteBridge } from './shell-bridge.mjs';
 import { isComposingKey } from './keyboard.mjs';
 import { t } from './i18n.mjs';
 import { usableReport, gateKind } from './agent-usable.mjs';
-import { settingsPages as pages } from './frame-settings.mjs';
+import { DEFAULT_SETTINGS_PAGE } from './frame-settings.mjs';
 import { createSettingsOperations } from './settings-operations.mjs';
 import { openDialog, reducedMotion } from './motion.mjs';
 
@@ -30,30 +30,17 @@ export function setupOnboarding({ request, getAuth, kit, capabilities, loadEndpo
   const isOpen = () => document.body.classList.contains('settings');
   // 読み上げに伝えたエージェントごとの状態（変わったときだけ #onboardingLive に書く）
   const spoken = new Map();
-  // 別のページへ移ったら本文を先頭に戻す（前のページの位置のまま途中から始まらないように）。同じページを押し直したときは動かさない
-  let shown = null;
-  function page(active = 'setup') {
-    if (locked || !pages.some(([name]) => name === active)) return false;
-    for (const [name, button] of pages) {
-      $(button).setAttribute('aria-pressed', String(name === active));
-      // ページの名前は選んだメニューのボタンが持つ（本文の上に重複する見出しは置かない）
-      if (name === active) $('settingsView').setAttribute('aria-labelledby', button);
-    }
-    if (active !== shown) { shown = active; const content = document.querySelector('.settings-content'); if (content) content.scrollTop = 0; }
-    if (isOpen()) onView?.(active);
-    return true;
-  }
   // 設定は画面全体。脇の一覧がメニューに、会話がページに入れ替わる。
   // 会話は伏せずにページで覆う（style.css「設定の画面」）ので、キーボードと読み上げが覆った会話へ届かないよう inert にする
   // main の直下だけを見る（文書全体を探すと長い会話ではそれだけで重い）。要素は作り直さないので一度拾えば足りる
   let coveredNodes;
   const covered = () => coveredNodes ??= [...(document.querySelector('body > main')?.children ?? [])].filter(n => n.matches('.top, #logFrame, .composer'));
-  function open(active = 'setup') {
-    if (welcome.open || !page(active)) return false;
+  /** 設定を開く。target は 'ページ/タブ/残り'。前のページの名前でもよい（読み替え・焦点・左の列の印は画面枠が受け持つ） */
+  function open(target = DEFAULT_SETTINGS_PAGE) {
+    if (locked || welcome.open) return false;
     document.body.classList.add('settings');
     for (const node of covered()) node.inert = true;
-    $('settingsNav').querySelector('[aria-pressed=true]')?.focus();
-    onView?.(active);
+    onView?.(target);
     return true;
   }
   function close() {
@@ -191,7 +178,7 @@ export function setupOnboarding({ request, getAuth, kit, capabilities, loadEndpo
     // ほかの口が .close() してそのまま設定を開く（openSettings）のは通す。何も開かず閉じたなら出し直す
     if (gate && !leaving) setTimeout(() => { if (gate && !welcome.open && !isOpen() && !leaving) showGate(); }, 0);
   });
-  $('onboardingGear').onclick = () => { welcome.close(); open('setup'); };
+  $('onboardingGear').onclick = () => { welcome.close(); open(); };
   $('backToChat').onclick = () => close();
   // Esc でも会話へ戻る。重なった dialog と、combo・メニューが既に受け取った Esc は横取りしない
   document.addEventListener('keydown', event => {
@@ -237,7 +224,7 @@ export function setupOnboarding({ request, getAuth, kit, capabilities, loadEndpo
   const browse = folderBrowser?.({ listFolders, box: browseBox, err: cwdError, onChoose: useCwd, closed: () => !welcome.open });
   $('onboardingCwdChoose').onclick = async () => {
     cwdError.textContent = '';
-    // デスクトップ版は OS のダイアログ。ブラウザー版（リモートの窓も）は簡易ブラウザーを案内の中に開く。開いていれば閉じる
+    // デスクトップ版は OS のダイアログ。ブラウザー版は簡易ブラウザーを案内の中に開く。開いていれば閉じる
     if (desktopBridge(globalThis.window)?.chooseFolder) {
       const picked = await desktopBridge(window).chooseFolder().catch(() => null);
       const path = typeof picked === 'string' ? picked : picked?.path ?? picked?.[0];
@@ -249,6 +236,5 @@ export function setupOnboarding({ request, getAuth, kit, capabilities, loadEndpo
   };
   welcome.addEventListener('close', () => { browseBox.hidden = true; browseBox.replaceChildren(); cwdError.textContent = ''; });
 
-  page();
   return { open, close, isOpen, lock, refresh, paint, gated: () => gate, agents: agentsOf };
 }

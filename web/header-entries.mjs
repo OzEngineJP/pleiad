@@ -45,7 +45,7 @@ export function setupBrowserEntry({ button, chrome = () => null, windows = null,
   /** いまの会話の角の印（requested / paused / working / ''）。Chrome のタブの印も同じものを読む */
   function currentMark() {
     const id = activeId();
-    if (!id || !chromeAvailable()) return '';
+    if (!id || !chromeAvailable(id)) return '';
     return browserEntryMark({ requested: Boolean(waiting(id)),
       // 人が触っているタブは一時停止と同じ印。会話に 1 枚でもあれば出す（どのタブを見ているかは聞かない）
       paused: getChromeState(id) === 'paused' || Boolean(humanHeld(id)),
