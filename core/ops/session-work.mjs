@@ -183,6 +183,7 @@ export const sessionWorkOps = [
     output: z.object({ parents: z.array(z.object({ sessionId: z.string(), total: z.number(), children: z.array(z.object({
       agentId: z.string(), origin: z.string().nullable(), description: z.string().nullable(),
       status: z.string().nullable(), startedAt: z.unknown(), endedAt: z.unknown(),
+      accountKind: z.enum(['named', 'cli', 'unknown']).optional(), accountLabel: z.string().nullable().optional(),
     })) })) }),
     surfaces: { ui: true, mcp: false, cli: false },
     // 読むのは、親 CHILD_LIST_PAGE 件 × 子 CHILD_ROWS_PER_PARENT 件の行の見出し・状態・origin まで（本文は読まない）。
@@ -190,8 +191,9 @@ export const sessionWorkOps = [
     handler: async (ctx, { sessionIds, offsets }) => ({
       parents: await Promise.all([...new Set(sessionIds)].map(async id => {
         const { total, children } = await ctx.sessionWork.subagentPage(id, CHILD_ROWS_PER_PARENT, offsets?.[id] ?? 0);
-        return { sessionId: id, total, children: children.map(({ agentId, origin, description, status, startedAt, endedAt }) => ({
-          agentId, origin: origin ?? null, description: description ?? null, status: status ?? null, startedAt: startedAt ?? null, endedAt: endedAt ?? null })) };
+        return { sessionId: id, total, children: children.map(({ agentId, origin, description, status, startedAt, endedAt, accountKind, accountLabel }) => ({
+          agentId, origin: origin ?? null, description: description ?? null, status: status ?? null, startedAt: startedAt ?? null, endedAt: endedAt ?? null,
+          ...(accountKind ? { accountKind } : {}), ...(accountLabel ? { accountLabel } : {}) })) };
       })),
     }),
   }),

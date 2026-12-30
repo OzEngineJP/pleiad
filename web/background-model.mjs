@@ -1,5 +1,6 @@
 import { brandedAgents } from './agent-brands.mjs';
 import { hostRowStale, hostTreeRows } from './host-view.mjs';
+import { inheritTaskAccount } from './task-account.mjs';
 /** The persisted title may be absent on tasks created before title was added. */
 export function backgroundTitle(task) {
   return [...(task.title?.trim() || String(task.task ?? '').split(/\r?\n/).find(line => line.trim())?.trim().replace(/\s+/g, ' ') || task.taskId || '')].slice(0, 40).join('');
@@ -269,11 +270,14 @@ export function workItems({ roots, tasks, subagents = [], past = [], commands = 
   const nativeKeys = new Set();
   function native(agent, extra = {}) {
     const live = subagentLive(agent);
+    const agentAccount = agent.accountKind
+      ? { accountKind: agent.accountKind, ...(agent.accountLabel ? { accountLabel: agent.accountLabel } : {}) }
+      : {};
     return {
       key: `a:${agent.sessionId}:${agent.id}`, group: 'agent', source: 'native',
       title: agent.description || agent.saying || agent.id, backend: agent.backend ?? backend,
       model: agent.model ?? null, status: agent.status, live, startedAt: agent.startedAt, endedAt: agent.endedAt,
-      messages: agent.messages, origin: agent.origin, parentId: agent.sessionId, agentId: agent.id, ...extra,
+      messages: agent.messages, origin: agent.origin, parentId: agent.sessionId, agentId: agent.id, ...extra, ...agentAccount,
     };
   }
   for (const root of roots) {
@@ -304,7 +308,11 @@ export function workItems({ roots, tasks, subagents = [], past = [], commands = 
         const cached = childSubagents?.rows(task.sessionId, subagents) ?? [];
         const archived = nativeChildren(task.sessionId, cached, past.filter(agent => agent.sessionId === task.sessionId));
         for (const agent of nativeChildren(task.sessionId, subagents, archived)) {
-          const child = native(agent, { depth: depth + 1, rootLive, parentSessionId: task.sessionId, ...childNativeEntry(agent, live) });
+          const child = native(agent, {
+            depth: depth + 1, rootLive, parentSessionId: task.sessionId,
+            ...(task.stub ? {} : inheritTaskAccount(task)),
+            ...childNativeEntry(agent, live),
+          });
           if (nativeKeys.has(child.key)) continue;
           nativeKeys.add(child.key);
           items.push(child);

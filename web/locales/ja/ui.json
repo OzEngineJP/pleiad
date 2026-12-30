@@ -3432,6 +3432,7 @@
       "closeListTitle": "一覧を閉じる（{{key}}）",
       "groupRunning": "動いている",
       "groupEnded": "終わった",
+      "unknownAccount": "不明なアカウント",
       "showMore": "さらに {{count}} 件を表示",
       "delegated": "· 委譲 {{count}}",
       "instructionsWaiting_other": "追加指示 {{count}} 件待機中",

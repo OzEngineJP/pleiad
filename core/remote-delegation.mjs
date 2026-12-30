@@ -10,6 +10,7 @@
 import { modePosition } from './modes.mjs';
 import { REMOTE_TASK_FIELDS } from './remote/agent-protocol.mjs';
 import { instructionView } from '../web/task-instructions.mjs';
+import { cleanAccountLabel, readRemoteTaskAccount } from '../web/task-account.mjs';
 
 export const RESULT_PAGE_MAX = 20;   // 完了した結果の続きを読むページ数の上限（16,000 字 × 20）
 
@@ -247,15 +248,28 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
     const final = FINAL.has(ev.rawStatus ?? ev.status);
     const telemetry = ev.telemetry?.version === 1 && Number.isFinite(ev.telemetry.lastActivityAt)
       ? ev.telemetry : null;
+    // ホスト側で解決したアカウント・接続先の名前。ホストのアカウント id はこの PC に写さず（account: null のまま）、
+    // 名前だけを伏せて上限長で受ける。便りがアカウントについて何も言わないとき（名前の一覧を読み終える前のホスト・古いホスト）は
+    // 写さない（前に届いた名前を「不明」で上書きしない。何も届いていなければ読む側で unknown になる）
+    const remoteAccount = readRemoteTaskAccount(ev);
+    const toldAccount = ev.accountKind != null || remoteAccount.accountKind !== 'unknown';
     const patch = {
       status: ev.rawStatus ?? ev.status, hostWaiting: ev.status === 'waiting',
-      routing: ev.routing ? { mode: 'host', kind: ev.routing.kind ?? null, decidedBy: 'host', target: { backend: ev.routing.backend ?? null, model: ev.routing.model ?? null, account: null },
+      ...(toldAccount ? { accountKind: remoteAccount.accountKind, accountLabel: remoteAccount.accountLabel } : {}),
+      routing: ev.routing ? { mode: 'host', kind: ev.routing.kind ?? null, decidedBy: 'host',
+        target: { backend: ev.routing.backend ?? null, model: ev.routing.model ?? null, account: null,
+          ...(toldAccount ? { accountKind: remoteAccount.accountKind } : {}),
+          ...(remoteAccount.accountLabel ? { accountLabel: remoteAccount.accountLabel } : {}) },
         ...(Array.isArray(ev.routing.limitSwitches) ? { limitSwitches: ev.routing.limitSwitches.filter(target =>
-          typeof target?.backend === 'string' && typeof target?.model === 'string').map(({ backend, model, account, accountLabel, reason }) => ({
-            backend: backend.slice(0, 40), model: model.slice(0, 200),
-            ...(typeof account === 'string' && account ? { account: account.slice(0, 64) } : {}),
-            ...(typeof accountLabel === 'string' && accountLabel ? { accountLabel: accountLabel.slice(0, 60) } : {}),
-            ...(reason === 'login_expired' ? { reason } : {}) })) } : {}) } : undefined,
+          typeof target?.backend === 'string' && typeof target?.model === 'string').map(({ backend, model, account, accountLabel, reason }) => {
+            const label = cleanAccountLabel(accountLabel);
+            return {
+              backend: backend.slice(0, 40), model: model.slice(0, 200),
+              ...(typeof account === 'string' && account ? { account: account.slice(0, 64) } : {}),
+              ...(label ? { accountLabel: label } : {}),
+              ...(reason === 'login_expired' ? { reason } : {}),
+            };
+          }) } : {}) } : undefined,
       ...(final ? { result: ev.result ?? '', resultLength: ev.resultLength ?? 0, hostUpdatedAt: ev.updatedAt } : {}),
       ...(!telemetry && !final ? { hostTelemetry: null, hostBackground: null, hostLockWaiting: null,
         lastActivityAt: null, lastOutputAt: null, activeCommands: null } : {}),
@@ -804,6 +818,13 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
     if (host.view !== true) return { state: 'unsupported' };
     try {
       const r = await bridge.view(hostId, taskId, cursor);
+      const cleanSummaryAccount = row => {
+        if (!row || typeof row !== 'object') return row;
+        const { accountKind, accountLabel } = readRemoteTaskAccount(row);
+        return { ...row, accountKind, ...(accountLabel ? { accountLabel } : { accountLabel: null }) };
+      };
+      if (r?.task) r.task = cleanSummaryAccount(r.task);
+      if (Array.isArray(r?.descendants)) r.descendants = r.descendants.map(cleanSummaryAccount);
       for (const d of r?.descendants ?? []) {
         if (typeof d?.taskId !== 'string') continue;
         known.delete(d.taskId); known.set(d.taskId, hostId);

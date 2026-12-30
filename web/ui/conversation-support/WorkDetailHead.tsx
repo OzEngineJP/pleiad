@@ -1,9 +1,10 @@
 import { useLayoutEffect, useRef } from 'react';
 import { Button } from '../components/Button';
+import { ModelLabel, type ModelParts } from './WorkList';
 
 export type WorkDetailHeadProps = {
   title: string; request: string; command: boolean; mark: Node | null;
-  model: { label: string; logo: Node } | null; host: Node | null;
+  model: { label: string; parts?: ModelParts; logo: Node } | null; host: Node | null;
   status: string; waiting: boolean; elapsed: string;
   backLabel: string; back: () => void; entries: HTMLElement[];
   remote: { label: string; open: () => void } | null;
@@ -34,7 +35,7 @@ export function WorkDetailHead({ title, request, command, mark, model, host, sta
     <div className="bg-dt">
       <h3 className="bg-dt-title" title={request}><Nodes nodes={[mark]} /><span className={command ? 'mono' : undefined}>{title}</span></h3>
       <div className="bg-dt-meta">
-        {model && <span className="bg-model"><Nodes nodes={[model.logo]} /><span>{model.label}</span></span>}
+        {model && <span className="bg-model"><Nodes nodes={[model.logo]} />{model.parts ? <ModelLabel parts={model.parts} /> : <span>{model.label}</span>}</span>}
         <Nodes nodes={[host]} />
         {status && <span className={waiting ? 'bg-waiting' : undefined}>{status}</span>}
         {elapsed && <span className="bg-elapsed">{elapsed}</span>}
