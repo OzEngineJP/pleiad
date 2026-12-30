@@ -39,7 +39,7 @@ export async function thumbnailOf(file) {
 
 /**
  * @param {object} o
- * @param {{ cmd: Function, whenOnline?: Function, openImage?: Function, filePreview?: object, draftHost?: () => string|null, draftWorkspace?: () => string }} o.host
+ * @param {{ cmd: Function, whenOnline?: Function, openImage?: Function, filePreview?: object, draftHost?: () => string|null, draftWorkspace?: () => string|null|undefined, prepareDraftHost?: Function }} o.host
  *   draftHost は持ち主（会話）がまだ無い下書きの添付を置くホスト（新しい会話を作るホスト）
  * @param {() => string|null} o.owner いまの下書きの持ち主。送っている間に別の持ち主へ移っても、届いたものは元の持ち主へ入れる
  * @param {() => string|null} [o.bucket] 置き場の分け先（チャンネルの id）。省けば持ち主（会話の id）を置き場の分け先にする
@@ -75,7 +75,17 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
     if (bucket) return { owner: id, bucket: bucket(), hostId: host.mediaHost?.() ?? null };
     return id ? { owner: id } : { owner: id, hostId: host.draftHost?.() ?? null, workspace: host.draftWorkspace?.() };
   }
-  const sameDraft = u => u.workspace === undefined || (u.workspace === host.draftWorkspace() && u.hostId === (host.draftHost?.() ?? null));
+  function sameDraft(u) {
+    if (!('workspace' in u) || !host.draftWorkspace) return true;
+    const workspace = host.draftWorkspace();
+    // 起動直後は所属が読めた時点で決める。個人は null。
+    if (u.workspace === undefined) {
+      if (workspace === undefined) return true;
+      u.workspace = workspace;
+    }
+    // 作業場所を替えても同じ欄の札は残る。別の新規欄を開いて札が消えたらホストで分ける。
+    return u.workspace === workspace && (editor?.hasAttachment(`i:${u.id}`) || u.hostId === (host.draftHost?.() ?? null));
+  }
   const here = u => u.owner === (owner() ?? null) && sameDraft(u);
 
   let button = null, fileInput = null;
@@ -230,6 +240,16 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
     render();
     const { file } = u;
     try {
+      const ready = !bucket && !u.owner && host.prepareDraftHost?.(u.hostId, u.workspace);
+      if (ready) {
+        const hostId = await ready;
+        // 同じクラウドを選んだ順番待ちのファイルも実 ID へ送る。
+        const before = u.hostId;
+        for (const next of uploads.values()) {
+          if (next.hostId === before && next.workspace === u.workspace) next.hostId = hostId;
+        }
+        if (u.cancelled) return false;
+      }
       const isImage = /^image\//.test(file.type);
       const [r, thumb] = await Promise.all([
         upload({ operations: host.operations, file, sessionId: bucketOf(u), hostId: hostOf(u), cancelled: () => u.cancelled,
@@ -272,7 +292,7 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
       onChange();
     } else {
       // 送っている間に別の持ち主へ移った。持ち主の下書きへ積む（位置は持たない: 文末に付く）。保存できたら札を消す
-      const blank = sameDraft(u) ? undefined : { workspace: u.workspace, hostId: u.hostId };
+      const blank = sameDraft(u) ? undefined : { workspace: u.workspace ?? '', hostId: u.hostId };
       await adopt(u.owner, item, blank);
       uploads.delete(u.id);
       render();

@@ -10,8 +10,39 @@ import { inputPrefs } from './input-prefs.mjs';
 import { ATTACHMENT_LINE } from '../timeline.mjs';
 import { createSuggestion } from './suggestion.mjs';
 import { setShownOnChange } from '../ui/shown-state.mjs';
-import { hostOrOwn } from '../host-ref.mjs';
+import { hostOrOwn, isOwnHost, noHost } from '../host-ref.mjs';
+import { settleForSend } from '../host-router.mjs';
+import { failureOf } from '../host-connection.mjs';
 import { workspaceClaim } from '../current-workspace.mjs';
+
+// 会話がまだ無い間も、初回送信と同じクラウドを起こして実 ID で添付を送る。
+export function draftAttachmentHost(ports) {
+  const fresh = (status, id) => status?.freshCloud && id === status.host?.id;
+  return {
+    draftWorkspace: () => workspaceClaim(ports.plusHost).workspaceId,
+    draftHost() {
+      const request = ports.draft?.creationRequest;
+      const id = request ? request.hostId : ports.mainHostId?.();
+      return fresh(ports.plusHost?.status, id) ? id : hostOrOwn(id);
+    },
+    prepareDraftHost(id, workspace) {
+      const status = ports.plusHost?.status;
+      if (!fresh(status, id)) return null;
+      // 仮 ID は別のワークスペースでも同じ。順番待ちの間に替わったら起こさない。
+      if (workspace !== undefined && workspace !== this.draftWorkspace()) throw noHost('first cloud');
+      const connection = ports.hostConnections.hostConnection(id);
+      return wake(connection, status);
+    },
+  };
+  async function wake(connection, status) {
+    await settleForSend(connection, { cause: 'first-send' });
+    if (connection.state !== 'ready') throw failureOf(connection.hostId, connection.state);
+    const current = ports.plusHost.status;
+    if (current.tenant?.id !== status.tenant?.id || current.accountId !== status.accountId ||
+        !isOwnHost(current.host?.id)) throw noHost('first cloud');
+    return current.host.id;
+  }
+}
 
 export function createMainComposer(ports) {
   let chatComposer, chatAttach, composerEditor, composerWait, chatEdit, chatRecall, chatSuggestion;
@@ -142,12 +173,7 @@ export function createMainComposer(ports) {
       attach: {
         host: { operations: ports.conversationRequests.attachments, whenOnline: (err) => ports.whenOnline(err), openImage: (src, name, path) => ports.openLightbox(src, name, path),
           filePreview: { open: (...a) => ports.filePreview.open(...a) },
-          // 新しい会話の下書きの添付は、会話を作るホストへ置く（chat-delivery.mjs の作るホストと同じ選び方）
-          draftWorkspace: () => workspaceClaim(ports.plusHost).workspaceId ?? '',
-          draftHost: () => {
-            const request = ports.draft?.creationRequest;
-            return hostOrOwn(request ? request.hostId : ports.mainHostId?.());
-          } },
+          ...draftAttachmentHost(ports) },
         owner: () => ports.current ?? null,
         store: { get: () => ports.attached, set: (items) => { ports.attached = items; } },
         accepts: () => composerWait.accepts(),

@@ -21,12 +21,12 @@ import { createSessionLoads } from '../../web/session-stream.mjs';
 import { createOpenGate } from '../../web/child-route.mjs';
 import { createComposerWait } from '../../web/composer-wait.mjs';
 import { createComposerAttachments } from '../../web/composer/attachments.mjs';
-import { createMainComposer } from '../../web/composer/main-composer.mjs';
+import { createMainComposer, draftAttachmentHost } from '../../web/composer/main-composer.mjs';
 import { createChatDelivery } from '../../web/composer/chat-delivery.mjs';
 import { createChatOutbox } from '../../web/outbox.mjs';
 import { blankKey } from '../../web/window-drafts.mjs';
 import { PERSONAL } from '../../web/workspace-key.mjs';
-import { watchCurrentWorkspace, workspaceClaim } from '../../web/current-workspace.mjs';
+import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
 import { createChatAttachments } from '../../web/composer/chat-attachments.mjs';
 import { createMainControls } from '../../web/composer/main-controls.mjs';
 import { retainPlan } from '../../web/history-sync.mjs';
@@ -255,7 +255,11 @@ export default withReactHistory(async function (t) {
     setTimer: (fn) => { const h = { fn }; timers.push(h); return h; }, clearTimer: (h) => { timers = timers.filter(x => x !== h); } });
   // 添付（web/composer/attachments.mjs）は client.mjs と同じ引数で作る。断片の送り手は手で終わらせる
   context.chatAttach = createComposerAttachments({
-    host: { cmd, draftHost: () => context.mainHostId?.() ?? 'hostbzzzzzzzzzzzzzzq4kuqxt', draftWorkspace: () => workspaceClaim(context.plusHost).workspaceId ?? '' },
+    host: { cmd, ...draftAttachmentHost({
+      get plusHost() { return context.plusHost; },
+      get hostConnections() { return context.hostConnections; },
+      mainHostId: () => context.mainHostId?.() ?? 'hostbzzzzzzzzzzzzzzq4kuqxt',
+    }) },
     owner: () => state.current ?? null, store: { get: () => state.attached, set: (items) => { state.attached = items; } },
     accepts: () => context.composerWait.accepts(), say: noop, onChange: () => { context.saveDraft().catch(() => {}); }, changeOnAtoms: false,
     onRender: () => context.syncRunState(), adopt: (...args) => context.adoptAttachment(...args),
@@ -1536,9 +1540,30 @@ export default withReactHistory(async function (t) {
     const firstHost = context.mainHostId(), secondHost = 'hostbzzzzzzzzzzzzzzq4kuqxt';
     const bookKey = 'pleiad-blank-drafts-v1';
     const attach = () => context.attachFiles([{ name: 'file.txt', size: 1, type: 'text/plain' }]);
+    const chips = new Set();
+    context.composerEditor = editor({
+      insertAttachment: ({ pid }) => { chips.add(pid); return 'inserted'; },
+      hasAttachment: key => chips.has(key.slice(2)), updatePending: noop,
+      resolvePending: pid => chips.delete(pid),
+      restoreDraft: text => { prompt.value = text; chips.clear(); }, placeAtEnd: noop,
+    });
+    context.chatAttach.bind(context.composerEditor, prompt);
+    context.renderAttached = () => context.chatAttach.placeTail();
+    const moving = attach();
+    context.mainHostId = () => secondHost;
+    t.ok('同じ欄で送り先だけ替えたら札がある間は送信を待つ', chips.size === 1 && Boolean(context.uploadBlockReason()));
+    uploading.at(-1).res({ path: 'moving.txt', kind: 'file' });
+    await moving;
+    t.ok('送り先を替えた欄に届いた添付が入る', !chips.size && state.attached[0]?.path === 'moving.txt' && !context.uploadBlockReason());
+    state.attached = [];
+    context.saveDraftSoon();
+    context.mainHostId = () => firstHost;
+    await blank(null);
     const file = attach();
     context.mainHostId = () => secondHost;
-    t.ok('同じワークスペースでも別ホストの添付は送信を止めない', !context.uploadBlockReason());
+    context.selectBlankHost(secondHost);
+    context.loadDraft();
+    t.ok('同じワークスペースで別ホストの新規欄を開いたら前の添付は送信を止めない', !chips.size && !context.uploadBlockReason());
     await blank('team');
     // 別ホストで書いた本文がすでに預けてある場合。
     const book = JSON.parse(storage.get(bookKey));
@@ -1557,14 +1582,61 @@ export default withReactHistory(async function (t) {
     context.selectBlankHost(firstHost);
     t.ok('添付を置いたホストに戻ると添付だけを使える', !prompt.value && state.attached[0]?.path === 'file.txt');
 
-    const chips = new Set();
-    context.composerEditor = editor({
-      insertAttachment: ({ pid }) => { chips.add(pid); return 'inserted'; },
-      hasAttachment: key => chips.has(key.slice(2)), updatePending: noop,
-      restoreDraft: text => { prompt.value = text; chips.clear(); }, placeAtEnd: noop,
-    });
-    context.chatAttach.bind(context.composerEditor, prompt);
-    context.renderAttached = () => context.chatAttach.placeTail();
+    state.attached = [];
+    context.saveDraftSoon();
+    await blank('team');
+    context.plusHost = { status: {} };
+    const starting = attach();
+    context.plusHost.status.tenant = { id: 'team' };
+    const waitingForFile = Boolean(context.uploadBlockReason());
+    uploading.at(-1).res({ path: 'starting.txt', kind: 'file' });
+    await starting;
+    t.ok('起動時に所属が未定の添付は組織が読めても今の欄で待って受け取る',
+      waitingForFile && !chips.size && state.attached[0]?.path === 'starting.txt');
+    state.attached = [];
+    context.saveDraftSoon();
+
+    const status = { tenant: { id: 'team' }, freshCloud: true, host: { id: 'cloud:new' } };
+    context.plusHost.status = status;
+    context.mainHostId = () => context.plusHost.status.host.id;
+    const pair = () => context.attachFiles(['first.txt', 'next.txt'].map(name => ({ name, size: 1, type: 'text/plain' })));
+    let finishWake, wakes = 0;
+    const waking = { state: 'cloud-stopped', cloud: true, wake: () => new Promise(resolve => { finishWake = resolve; }) };
+    context.hostConnections = { hostConnection: () => { wakes++; return waking; } };
+    const beforeWake = uploading.length;
+    const leaving = pair();
+    context.plusHost.status = { ...status, tenant: { id: 'mine', own: true } };
+    await blank(null);
+    waking.state = 'ready';
+    finishWake();
+    await settle();
+    await leaving;
+    t.ok('クラウド起動中に切り替えた先の仮 ID に順番待ちを送らない', wakes === 1 && uploading.length === beforeWake && !context.uploadBlockReason());
+    context.uploads.clear();
+    context.plusHost.status = status;
+    await blank('team');
+    const cloud = { state: 'cloud-stopped', cloud: true, async wake() {
+      status.host = { id: firstHost };
+      status.freshCloud = false;
+      cloud.state = 'ready';
+    } };
+    context.hostConnections = { hostConnection: () => cloud };
+    const files = pair();
+    await settle();
+    t.ok('初回クラウドの実 ID が決まっても両方の札が送信を止める',
+      uploading.at(-1).o.hostId === firstHost && chips.size === 2 && context.uploadsHere().length === 2 && Boolean(context.uploadBlockReason()));
+    uploading.at(-1).res({ path: 'first.txt', kind: 'file' });
+    await settle();
+    t.ok('初回クラウドの順番待ちも実 ID へ送る', uploading.at(-1).o.hostId === firstHost && state.attached[0]?.path === 'first.txt');
+    context.adoptUploads('cloud-session');
+    state.current = 'cloud-session';
+    t.ok('初回クラウドで作った会話に残りの札を引き継ぐ', context.uploadsHere()[0]?.owner === state.current && Boolean(context.uploadBlockReason()));
+    uploading.at(-1).res({ path: 'next.txt', kind: 'file' });
+    await files;
+    t.ok('クラウドの会話に両方届くまで待つ', !chips.size && !context.uploadBlockReason() && state.attached.map(a => a.path).join() === 'first.txt,next.txt');
+    context.plusHost = null;
+    context.mainHostId = () => firstHost;
+    await blank(null);
     const failing = attach();
     const pid = context.uploadsHere()[0].id;
     await blank('team');
