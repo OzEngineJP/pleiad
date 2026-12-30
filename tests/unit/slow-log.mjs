@@ -67,7 +67,9 @@ export default async function (t) {
   // 2. ファイル追記・自己記録除外・サイズ切り詰め・イベントループ遅延
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-slow-log-'));
   try {
+    const printed = [];
     const logger = createSlowLog({
+      log: line => printed.push(line),
       dataDir: tmpDir,
       thresholds: { clientMs: 50, serverMs: 50, loopMs: 30, loopWindowMs: 40, submitMs: 50 },
       maxBytes: 1024,
@@ -90,6 +92,17 @@ export default async function (t) {
     t.ok('右パネルの計測番号を検査し、待ちと処理を分ける', rows.length === 3 &&
       rows[1].command === 'panel.0123456789abcdef.file.wait' && rows[1].ms === 10 &&
       rows[2].command === 'panel.0123456789abcdef.file.run');
+
+    const first = { kind: 'submit-wait', outcome: 'error', ms: 12.2, sessionId: 'hidden', errorCode: 'noReply',
+      at: '2026-01-01T00:00:00.000Z', wait: { hasNewSession: true, newSessionMs: 11.8 } };
+    logger.recordClientBatch([first, { ...first, errorCode: 'private/path', wait: { hasNewSession: true, newSessionMs: -1 } },
+      { ...first, kind: 'client-rtt' }, { ...first, outcome: 'sent' }, { ...first, wait: { hasNewSession: false } }]);
+    await logger.flush();
+    t.ok('失敗した初回送信だけ、検査済みの時刻・時間・コードを標準出力へ出す', printed.length === 2
+      && printed[0] === '  [submit-wait] ' + JSON.stringify({ at: first.at, totalMs: 12, newSessionMs: 12, errorCode: 'noReply' })
+      && printed[1] === '  [submit-wait] ' + JSON.stringify({ at: first.at, totalMs: 12 }), JSON.stringify(printed));
+    const logged = fs.readFileSync(logger.logPath, 'utf8');
+    t.ok('記録ファイルにも初回送信の作成時間とコードが残る', logged.includes('"newSessionMs":12') && logged.includes('"errorCode":"noReply"') && !logged.includes('private/path'));
 
     // 上限超過で新しい半分に詰める
     const batch = [];
@@ -236,6 +249,14 @@ export default async function (t) {
     t.ok('再接続後の flush でまとめて送る（submit-wait 2 件）',
       reconnected.length === 2 && reconnected[0].kind === 'submit-wait' && reconnected[1].kind === 'submit-wait' && reconnected[1].sessionId === 's-sw' && slowClient.queueSize === 0,
       JSON.stringify(reconnected));
+
+    const quick = { ms: 1, wait: { hasNewSession: true, newSessionMs: 1 }, outcome: 'error', errorCode: 'disconnected' };
+    sentBatches.length = 0;
+    slowClient.recordSubmitWait(quick);
+    slowClient.recordSubmitWait({ ...quick, outcome: 'sent' });
+    slowClient.recordSubmitWait({ ...quick, wait: { hasNewSession: false } });
+    await slowClient.flush();
+    t.ok('短い待ちでも初回送信の失敗だけはコードを送る', sentBatches.flat().length === 1 && sentBatches.flat()[0].errorCode === 'disconnected');
 
     // 記録送信の失敗は投げず画面を止めない
     failSend = true;

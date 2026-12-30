@@ -13,7 +13,7 @@ import { hostOrOwn, hostOrOwnOrNull, isOwnHost, noHost, ownHostIdOrNull } from '
 import { currentWorkspaceId, currentWorkspaceReady, workspaceClaim } from '../current-workspace.mjs';
 import { isOwnPersonal, PERSONAL, recordWorkspace } from '../workspace-key.mjs';
 import { settleForSend } from '../host-router.mjs';
-import { failureOf } from '../host-connection.mjs';
+import { failureOf, HOST_STATES } from '../host-connection.mjs';
 
 export function createChatDelivery(ports) {
   let delivery, outboxes, receipts, saveReceipts, refreshOutbox, settleReceipt, cancelReceipt, receiptFor, sendingIds, unsentLocal, conversationWrites, chatSender;
@@ -354,7 +354,7 @@ export function createChatDelivery(ports) {
     const acceptStart = performance.now();
     let sessionId = target;
     let createdSession;
-    const resolveSession = async () => {
+    const createSession = async () => {
       // 初回は起動すると初めて実 ID が届く。仮の宛先で会話や再送用の要求を作らない。
       if (fresh && creationHost) {
         await settleForSend(creationHost, { cause: 'first-send' });
@@ -388,16 +388,19 @@ export function createChatDelivery(ports) {
         const row = ports.conversationRows.find(id) ?? createdSession;
         captured.settings.worktreePending = Boolean(row?.worktreePending && row.cwd === captured.settings.cwd);
       }
-      waitInfo.newSessionMs = Math.round(performance.now() - acceptStart);
       // 会話を作ると画面が開き直る（吹き出しが消える）。受け取りが会話の id を持った後に、吹き出しを置き直す
       setTimeout(ports.paintOutbox, 0);
       return id;
     };
     const waitInfo = { phase: 'send', hasNewSession: !target, hadWorktree: Boolean(settings?.worktreePending) };
+    const resolveSession = () => createSession().finally(() => {
+      waitInfo.newSessionMs = Math.round(performance.now() - acceptStart);
+    });
     ports.submittingMessages.add(target);
     if (captured) unsentLocal.delete(captured.messageId);
     ports.syncRunState();
     let outcome = 'error';
+    let errorCode;
     try {
       if (captured) {
         const key = captured.workspaceId ? delivery.firstKey(captured) : target;
@@ -432,6 +435,10 @@ export function createChatDelivery(ports) {
       if (ports.current === sessionId) ports.$('settingsError').textContent = '';
       outcome = 'sent';
     } catch (e) {
+      if (waitInfo.hasNewSession) {
+        errorCode = e.code || (e.noReply ? 'noReply' : e.disconnected ? 'disconnected'
+          : HOST_STATES.includes(e.state) ? e.state : 'error');
+      }
       const here = ports.current === target || sessionId && ports.current === sessionId;
       if (captured) {
         // 受け取りが残っているなら、吹き出しの下に出す（応答が無かった・線が切れた = 結果不明、それ以外 = 送れなかった）。
@@ -447,7 +454,7 @@ export function createChatDelivery(ports) {
       }
     } finally {
       waitInfo.sendMs = Math.round(performance.now() - acceptStart) - (waitInfo.newSessionMs ?? 0);
-      ports.slowClient.recordSubmitWait({ sessionId: sessionId ?? undefined, ms: performance.now() - acceptStart, outcome, wait: waitInfo });
+      ports.slowClient.recordSubmitWait({ sessionId: sessionId ?? undefined, ms: performance.now() - acceptStart, outcome, errorCode, wait: waitInfo });
       ports.submittingMessages.delete(target);
       if (cold && ports.plusHost) ports.renderSessions();
       ports.paintOutbox();

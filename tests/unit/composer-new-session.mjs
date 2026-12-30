@@ -93,7 +93,7 @@ export default withReactHistory(async function (t) {
     const i = waiting.findIndex(w => w.command === command);
     if (i < 0) throw new Error(`${command} が呼ばれていない`);
     const [w] = waiting.splice(i, 1);
-    if (fail) w.rej(new Error(value));
+    if (fail) w.rej(value instanceof Error ? value : new Error(value));
     else if (command === 'newSession') w.res({ ...value, session: {
       id: value.sessionId, cwd: w.args.cwd, backend: w.args.backend ?? 'fake', mode: w.args.mode ?? 'default',
       unsent: true, ...value.session,
@@ -1311,11 +1311,52 @@ export default withReactHistory(async function (t) {
       let painted;
       outbox.paintReceiptRow({
         messageRow: noop, ensureMessageRow: (_, text) => ({ dataset: {}, text }),
-        paintUnsentRow: (row, kind, { act }) => { painted = { text: row.text, act }; },
+        paintUnsentRow: (row, kind, { act, error }) => { painted = { text: row.text, act, kind, error }; },
       }, id, () => context.submit({ retry: true }));
       return painted;
     };
+    for (const [reason, flags, kind, code] of [
+      ['時間切れ', { noReply: true }, 'unknown', 'noReply'],
+      ['切断', { disconnected: true }, 'unknown', 'disconnected'],
+      ['作成を拒否', { code: 'WORKSPACE_MISMATCH' }, 'failed', 'WORKSPACE_MISMATCH'],
+      ['クラウドが起動できません', { state: 'cloud-stopped' }, 'failed', 'cloud-stopped'],
+    ]) {
+      reload();
+      await blank(null);
+      type('private prompt');
+      const sending = context.submit();
+      await new Promise(resolve => setTimeout(resolve, 5));
+      const shared = context.creatingSession;
+      await reply('newSession', Object.assign(new Error(reason), flags), true);
+      await sending;
+      const bubble = paint(null);
+      const entry = slowWaits.at(-1);
+      t.ok('作成失敗の吹き出しに結果と元の理由が届く ' + reason, bubble?.kind === kind && bubble.error === reason);
+      t.ok('最初の送信の記録に作成時間とコードだけを渡す ' + reason, entry.outcome === 'error' && entry.wait.hasNewSession
+        && entry.wait.newSessionMs > 0 && entry.errorCode === code && !JSON.stringify(entry).includes(reason)
+        && !JSON.stringify(entry).includes('private prompt'), JSON.stringify(entry));
+      t.ok('作成を待つ別の呼び出しには例外を渡さない ' + reason, shared && !(await shared));
+      await bubble.act.cancel();
+    }
     reload();
+    await blank(null);
+    const originalHost = context.mainHostId;
+    const host = { id: 'hostlocalzzzzzzzzzzuqtvcue' };
+    context.mainHostId = () => host.id;
+    context.plusHost = { status: { freshCloud: true, tenant: { id: 'mine', own: true }, host } };
+    context.hostConnections = { hostConnection: () => ({ hostId: host.id, cloud: true, state: 'cloud-stopped',
+      wake: async () => { await new Promise(resolve => setTimeout(resolve, 5)); return false; } }) };
+    type('wake');
+    await context.submit();
+    const stopped = paint(null);
+    const wakeWait = slowWaits.at(-1);
+    t.ok('作成前にクラウドが起きなければ吹き出しに失敗を示し、起動待ちも作成時間に含める',
+      stopped?.kind === 'failed' && stopped.error === 'cloud-stopped' && wakeWait.errorCode === 'cloud-stopped'
+      && wakeWait.wait.newSessionMs > 0 && !calls.some(c => c.command === 'newSession'), JSON.stringify(wakeWait));
+    await stopped?.act.cancel();
+    context.mainHostId = originalHost;
+    context.plusHost = null;
+    delete context.hostConnections;
     await blank(null);
     const requestId = await fail('first A');
     await blank('team');

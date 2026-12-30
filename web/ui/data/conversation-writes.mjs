@@ -351,6 +351,7 @@ export function createMainConversationSelection(ports) {
       renderSessions();
       return null;
     }
+    let creationError;
     ports.creatingSession = (async () => {
       try {
         const result = await conversationWrites.create(creationRequest);
@@ -395,6 +396,7 @@ export function createMainConversationSelection(ports) {
         await childHostsSaved;
         return result.sessionId;
       } catch (e) {
+        creationError = e;
         renderSessions();
         // 理由を案内の窓か空の会話の一覧が見せているときだけ、失敗の札を出さない（0 件でも、一覧が出ない場面 = 「たぶん」だけ・会話が開いている・リモートでは、札が唯一の知らせ）
         if (ports.noAgent?.visible() || ports.onboarding.gated()) return null;
@@ -403,7 +405,10 @@ export function createMainConversationSelection(ports) {
       }
       finally { ports.creatingSession = null; }
     })();
-    return ports.creatingSession;
+    // 作成を始めた送信だけに元の理由を返す。通話などが待つ creatingSession は失敗時も解決する。
+    const id = await ports.creatingSession;
+    if (firstSend && creationError) throw creationError;
+    return id;
   }
 
   /**

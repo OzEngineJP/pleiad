@@ -40,6 +40,13 @@ const base = { agentLang: 'ja', attachedKey, attachmentLine, inDoc: new Set(), o
 
 export default async function (t) {
   {
+    const { sender, calls } = setup();
+    const failure = Object.assign(new Error('lost'), { disconnected: true });
+    const error = await sender.sendCaptured('first', { workspaceId: 'team', messageId: 'first' },
+      async () => { throw failure; }).catch(e => e);
+    t.ok('会話の作成で切断されたら元の例外をそのまま返し、本文を送らない', error === failure && !calls.length);
+  }
+  {
     const calls = [];
     let here = 'team';
     const sender = createSender({
