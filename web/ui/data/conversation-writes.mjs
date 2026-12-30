@@ -263,12 +263,7 @@ export function createMainConversationSelection(ports) {
     if (!keepDrawer) ports.setDrawer(false);   // keepDrawer: 起動で自動で作るとき（利用者が開いた脇のパネルを閉じない）
     ports.bootHold = null; uiStore.setState({ historyWait: null });
     const source = state.current;
-    // 起動で新しい会話の欄を開くとき、端末に残した下書き（キー ''）を空欄で上書きしない。欄に字も添付も無ければ先に戻す
-    // （再起動の後に戻す道はここだけ。web/conversation-startup.mjs の openFallback が startNew を呼ぶ）
-    if (!source && !$('prompt').value && !state.attached.length) {
-      const blank = ports.drafts.get('');
-      if (blank?.text || blank?.attached?.length) ports.loadDraft();
-    }
+    if (lazy && claim.workspaceId !== undefined) ports.switchBlankDraft?.(claim.workspaceId);
     ports.saveDraft().catch(() => {});
     // 入力欄の作業ディレクトリと、それがどのホストのフォルダーか（chat-attachments の applyCwd が添える。元の会話が手元にあれば手元）
     const composerCwd = keepInput ? '' : state.cwd;
@@ -339,7 +334,12 @@ export function createMainConversationSelection(ports) {
       ports.fitPrompt();
     }
     if (source) ports.drafts.selectBlank?.(null);
-    if (!keepInput && ports.drafts.selectBlank?.(creationHost)) ports.loadDraft();
+    if (!keepInput) {
+      const switched = ports.drafts.selectBlank?.(creationHost);
+      // 起動直後も、前の会話から新規チャットに戻るときも、宛先を決めてから復元する。
+      const blank = ports.drafts.get('');
+      if (switched || (!source || lazy) && !$('prompt').value && !state.attached.length && (blank?.text || blank?.attached?.length)) ports.loadDraft();
+    }
     ports.saveDraft().catch(() => {});
     clearThread();
     ports.syncTopbar({ list: false });
