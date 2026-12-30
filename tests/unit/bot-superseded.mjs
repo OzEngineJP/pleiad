@@ -13,7 +13,7 @@ import { readAgentTasks } from '../lib/data-store.mjs';
 import { sleep } from '../lib/ws-client.mjs';
 
 export const name = 'bot-superseded';
-export const title = '置き換えられた会話: 鎖と輪・supersededBy の永続・動いている会話は置き換えない・sessions.send と完了の知らせの転送・古い会話のターンは投稿も参照先の書き換えもしない・明示の channels.post は置き換えられたスレッドへ断る・起動の付け直しも投稿しない・memory.write の層の断り';
+export const title = '置き換えられた会話: 鎖と輪・supersededBy の永続・動いている会話は置き換えない・sessions.send と完了の知らせの転送と子タスクの持ち主・古い会話のターンは投稿も参照先の書き換えもしない・明示の channels.post は置き換えられたスレッドへ断る・起動の付け直しも投稿しない・memory.write の層の断り';
 
 const ASK = { scope: 'workspace', autonomy: 'ask', label: 'ask' };
 const until = async (fn, { ms = 20_000, label = '' } = {}) => {
@@ -425,12 +425,18 @@ export default async function (t) {
       let seq = 0;
       const seen = { ready: [], steerable: [], deliver: [] };
       let canSteer = false;
-      const owners = { old: 'cur' };
+      const ownerSidecars = {
+        // once → curOnce は 1 回、old → mid → cur は 2 回の作り直し。cycA ↔ cycB は輪、missing の先は読めない
+        once: { supersededBy: 'curOnce' }, curOnce: {},
+        old: { supersededBy: 'mid' }, mid: { supersededBy: 'cur' }, cur: {},
+        cycA: { supersededBy: 'cycB' }, cycB: { supersededBy: 'cycA' },
+        missing: { supersededBy: 'gone' },
+      };
       const manager = await createAgentTasks({
         dataDir: dir, log: () => {}, silenceMinutes: 0, commandMinutes: 0,
         prepare: async (_owner, a) => ({ sessionId: `child-${++seq}`, backend: a.backend }),
         execute: async (_task, prompt) => ({ outcome: 'ok', text: `result:${prompt}` }),
-        ownerOf: async (id) => { if (id === 'throws') throw new Error('unreadable'); return owners[id] ?? id; },
+        ownerOf: async (id) => { if (id === 'throws') throw new Error('unreadable'); return currentSessionOf(id, async (x) => ownerSidecars[x] ?? null); },
         ready: async (r) => { seen.ready.push(r.parentSessionId); return !canSteer; },
         steerable: async (r) => { seen.steerable.push(r.parentSessionId); return canSteer; },
         deliver: async (rows) => { seen.deliver.push(rows.map((x) => x.parentSessionId)); return 'ok'; },
@@ -441,10 +447,39 @@ export default async function (t) {
         const a = await delegate('old', 'one');
         await until(() => sentNotice(a.taskId), { label: '置き換えられた依頼元の子の通知が届く' });
         t.ok('完了の知らせは、置き換えられた依頼元の会話ではなく今の会話あてで配る（ready も今の会話で聞く）', seen.deliver.length === 1 && seen.deliver[0].join() === 'cur' && seen.ready.every((id) => id === 'cur'), JSON.stringify(seen));
-        t.ok('記録の parentSessionId は書き換えない（子の持ち主・pleiad_task_list の対象は元のまま）', manager.get(a.taskId).parentSessionId === 'old'
-          && (await manager.call('old', 'pleiad_task_list', {})).tasks.some((x) => x.taskId === a.taskId) && (await manager.call('cur', 'pleiad_task_list', {})).tasks.length === 0);
         await until(() => { try { return readAgentTasks(dir)[a.taskId]?.notification === 'sent'; } catch { return false; } }, { label: '送信済みが保存される' });
         t.ok('保存された記録も元の依頼元のまま', readAgentTasks(dir)[a.taskId].parentSessionId === 'old');
+        const listed = async (owner) => (await manager.call(owner, 'pleiad_task_list', {})).tasks.some((x) => x.taskId === a.taskId);
+        t.ok('記録の parentSessionId は書き換えず、一覧は置き換え前と今の会話の両方に出る', manager.get(a.taskId).parentSessionId === 'old'
+          && await listed('old') && await listed('cur'));
+        t.ok('一覧は鎖の途中・関係ない会話には出さない', !await listed('mid') && !await listed('other'));
+        const succeeds = async (owner, name, args) => manager.call(owner, name, args).then(() => true, (e) => e.message);
+        const operations = [
+          ['pleiad_task_status', { taskId: a.taskId }],
+          ['pleiad_task_wait', { taskId: a.taskId, seconds: 1 }],
+          ['pleiad_task_send', { taskId: a.taskId, message: '続きを頼む' }],
+          ['pleiad_task_cancel', { taskId: a.taskId }],
+        ];
+        const curOps = [];
+        for (const [name, args] of operations) curOps.push(await succeeds('cur', name, args));
+        t.ok('今の会話から、状態・待ち・追加指示・中止が通る（完了の知らせの案内どおり）', curOps.every((x) => x === true), JSON.stringify(curOps));
+        const oldOps = [];
+        for (const [name, args] of operations.slice(0, 2)) oldOps.push(await succeeds('old', name, args));
+        t.ok('置き換え前の会話からも、これまでどおり状態と待ちは通る', oldOps.every((x) => x === true), JSON.stringify(oldOps));
+        const deniedOps = [];
+        for (const owner of ['mid', 'other']) deniedOps.push(await succeeds(owner, 'pleiad_task_status', { taskId: a.taskId }));
+        t.ok('鎖の途中の会話と関係ない会話は断る', deniedOps.every((x) => x !== true), JSON.stringify(deniedOps));
+        // 1 回の作り直しでも同じ。輪・読めない先では元の会話だけを持ち主にする
+        const once = await delegate('once', 'once');
+        await until(() => sentNotice(once.taskId), { label: '1 回の作り直しの子の通知' });
+        t.ok('1 回の作り直しでも今の会話から状態を読める', await succeeds('curOnce', 'pleiad_task_status', { taskId: once.taskId }) === true);
+        const cyc = await delegate('cycA', 'cycle');
+        const lost = await delegate('missing', 'missing');
+        await until(() => sentNotice(cyc.taskId) && sentNotice(lost.taskId), { label: '輪と読めない先の子の通知' });
+        t.ok('輪では元の会話だけが持ち主（輪の相手は断る）', await succeeds('cycA', 'pleiad_task_status', { taskId: cyc.taskId }) === true
+          && await succeeds('cycB', 'pleiad_task_status', { taskId: cyc.taskId }) !== true);
+        t.ok('引き継ぎ先が読めなければ元の会話だけが持ち主（先と見せかけた id は断る）', await succeeds('missing', 'pleiad_task_status', { taskId: lost.taskId }) === true
+          && await succeeds('gone', 'pleiad_task_status', { taskId: lost.taskId }) !== true);
 
         // 走っているターンへ渡す道（steerable）も今の会話で聞く
         canSteer = true; seen.steerable.length = 0; seen.deliver.length = 0;

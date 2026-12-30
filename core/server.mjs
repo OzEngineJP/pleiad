@@ -2405,7 +2405,7 @@ async function callAgentOp(owner, name, args, { locale } = {}) {
 /** pleiad_task_send の contextLimit（子の自動圧縮の線）を確かめる。自分が委譲した子だけ。線を受け取れないエージェントの子は断る */
 async function taskLinePlan(owner, args, lng) {
   const task = agentTasks.get(String(args.taskId ?? ''));
-  if (!task || task.parentSessionId !== owner) throw new Error(agentT(lng, 'tasks.notOwned'));
+  if (!task || !await agentTasks.owns(owner, task.taskId)) throw new Error(agentT(lng, 'tasks.notOwned'));
   if (task.status === 'cancelling') throw new Error(agentT(lng, 'tasks.stopping'));
   if (!validContextLimit(args.contextLimit)) throw new Error(agentT(lng, 'tasks.contextLimitInvalid', { min: CONTEXT_LIMIT_MIN, max: CONTEXT_LIMIT_MAX }));
   if (childStarting(task.sessionId)) throw new Error(agentT(lng, 'tasks.childStarting'));
@@ -2594,7 +2594,7 @@ const childStarting = sessionId => forking.has(sessionId) || (switching.has(sess
  */
 async function taskSettingsPlan(owner, args, lng, turn) {
   const task = agentTasks.get(String(args.taskId ?? ''));
-  if (!task || task.parentSessionId !== owner) throw new Error(agentT(lng, 'tasks.notOwned'));
+  if (!task || !await agentTasks.owns(owner, task.taskId)) throw new Error(agentT(lng, 'tasks.notOwned'));
   if (task.status === 'cancelling') throw new Error(agentT(lng, 'tasks.stopping'));
   for (const k of TASK_SETTINGS) {
     if (args[k] !== undefined && (typeof args[k] !== 'string' || (['backend', 'account'].includes(k) && !args[k]) || args[k].length > 200)) throw new Error(agentT(lng, 'tasks.textLength', { name: k, max: 200 }));
@@ -2869,7 +2869,7 @@ async function remoteAgentInvoke({ device, requester, op, args, signal, valid = 
   // 子の会話の一覧は共通部分へ狭めるだけで広げない。終わった子を起こし直す send は、このホストが今の一覧に無ければ断る（走っている間の send・status・wait・cancel は通す）
   if (Array.isArray(requester.childHosts)) {
     const task = agentTasks.get(String(args.taskId ?? ''));
-    if (task && task.parentSessionId === owner) {
+    if (task && await agentTasks.owns(owner, task.taskId)) {
       if (task.sessionId) await narrowRemoteChildHosts(task.sessionId, requester.childHosts);
       if (op === 'send' && !REMOTE_ACTIVE.has(task.status)) {
         const own = remote.hostInfo()?.hostId ?? null;
@@ -10291,6 +10291,7 @@ function rememberSettingsRead(op, args, result) {
 /** 委譲のタスクの操作（ctx.delegation。core/ops/delegation.mjs）。所で狭めるのは関所（core/ops/workspace-scope.mjs） */
 function opsDelegation() {
   return { list: (owner) => withWorktreeLive(agentTasks?.list(owner) ?? []), get: (taskId, offset) => agentTasks?.get(taskId, offset) ?? null,
+    owns: (owner, taskId) => agentTasks?.owns(owner, taskId) ?? false,
     call: (owner, name, args, locale) => callAgentOp(owner, name, args, { locale }),
     instructions: (taskId) => agentTasks.instructions(taskId),
     // 委譲ごとの選択と結果（delegation.stats。core/delegation-stats.mjs）。使用量は子の会話 id で引く（ホストの子は手元に無い）

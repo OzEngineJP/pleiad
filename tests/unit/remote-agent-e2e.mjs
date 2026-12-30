@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import { createRelay } from '../../relay/server.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
+import { readSessions } from '../lib/data-store.mjs';
 import { createRemoteDevice } from '../../core/remote/device.mjs';
 import { viewCursor } from '../../core/remote/agent-view.mjs';
 
@@ -61,7 +62,7 @@ export default async function (t) {
     await hostCmd('setRemoteSettings', { enabled: false });
 
     // ---- 端末のローカルのサーバーを main の身代わり付きで起こす
-    term = await startServer({ env: { PLEIAD_BACKENDS: 'fake', FAKE_REMOTE_DEVICE_DIR: devDir }, dataDir: termDir, entry: path.join(ROOT, 'tests', 'lib', 'remote-agent-parent-port.mjs'), timeoutMs: 60_000 });
+    term = await startServer({ env: { PLEIAD_BACKENDS: 'fake', FAKE_REMOTE_DEVICE_DIR: devDir, FAKE_REWIND: 'reject' }, dataDir: termDir, entry: path.join(ROOT, 'tests', 'lib', 'remote-agent-parent-port.mjs'), timeoutMs: 60_000 });
     ct = await open({ port: term.port, token: term.token });
     const termCmd = (command, args = {}) => within(ct.cmd(command, args), 15_000, `端末の ${command}`);
     // 完了通知で始まった依頼元のターンが走っている間は、同じ会話に次のターンを始められない（切り替え中）。空くまで待ってやり直す
@@ -184,6 +185,43 @@ export default async function (t) {
     await until(async () => (await tRows()).find(r => r.taskId === slowId)?.status === 'cancelled', 10_000, '写しも cancelled');
     const other = toolResult(await tool(null, 'pleiad_task_status', { taskId }));
     t.ok('別の会話の AI は、ホストのタスクを見られない（所有の判定）', other.isError === true);
+
+    // ---- 置き換えられた bot の会話: 依頼元を作り直しても、今の会話からホストの子を操作できる。
+    // ホストの台帳の親は委譲時の会話のままなので、send・cancel が通れば端末は元の会話 id でホストへ送っている
+    await termCmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
+    const owl = await termCmd('invoke', { op: 'bots.create', args: { name: 'RemoteOwl', icon: '🦉', backend: 'fake' } });
+    const remoteChannel = await termCmd('invoke', { op: 'channels.create', args: { name: 'remote-dev', members: [owl.id] } });
+    const botPost = await termCmd('invoke', { op: 'channels.post', args: { channelId: remoteChannel.id, text: 'スレッドの根' } });
+    const botMarker = await termCmd('invoke', { op: 'channels.post', args: { channelId: remoteChannel.id, threadId: botPost.id, text: 'echo:marker' } });
+    const botReply = await termCmd('invoke', { op: 'channels.post', args: { channelId: remoteChannel.id, threadId: botPost.id, text: '@RemoteOwl echo:initial' } });
+    const botRead = () => termCmd('invoke', { op: 'channels.read', args: { channelId: remoteChannel.id, threadId: botPost.id, limit: 100 } });
+    await until(async () => (await botRead()).posts.some(p => p.text === 'initial' && p.state === 'done'), 20_000, 'bot の最初の返事');
+    const oldBot = (await botRead()).threads[0]?.sessions?.[owl.id];
+    t.ok('前提: bot のスレッドの会話がある', Boolean(oldBot) && oldBot !== sid, JSON.stringify([oldBot, sid]));
+    await termCmd('invoke', { op: 'sessions.setChildHosts', args: { sessionId: oldBot, hosts: [hostId] } });
+    const botDelegate = toolResult(await tool(oldBot, 'pleiad_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'slow', title: '置き換えの子' }));
+    t.ok('bot の会話からホストへ子を委譲できる', !botDelegate.isError && /^pleiad-task-/.test(botDelegate.json?.taskId ?? ''), botDelegate.text.slice(0, 240));
+    const botMirror = await until(async () => (await tRows()).find(r => r.host && r.taskId === botDelegate.json?.taskId && r.status === 'running'), 30_000, 'bot が委譲したホストの子');
+    t.ok('委譲の親は bot の今の会話', botMirror.parentSessionId === oldBot, JSON.stringify([oldBot, botMirror.parentSessionId]));
+    await termCmd('invoke', { op: 'channels.resend', args: { channelId: remoteChannel.id, postId: botMarker.id, text: '@RemoteOwl echo:replacement', clientId: 'remote-superseded-1' } });
+    const currentBot = await until(async () => readSessions(termDir)[oldBot]?.bot?.supersededBy ?? null, 20_000, 'bot の会話の置き換え');
+    await until(async () => (await botRead()).posts.some(p => p.text === 'replacement' && p.state === 'done'), 20_000, '置き換えた会話の返事');
+    t.ok('送り直しで bot の会話が置き換わり、supersededBy が残る', Boolean(currentBot) && currentBot !== oldBot, JSON.stringify([oldBot, currentBot]));
+
+    const botList = toolResult(await tool(currentBot, 'pleiad_task_list', {}));
+    t.ok('今の bot の会話の一覧に、前の会話が委譲したホストの子が載る', !botList.isError && botList.json?.tasks?.some(r => r.taskId === botMirror.taskId), botList.text.slice(0, 200));
+    const botStatus = toolResult(await tool(currentBot, 'pleiad_task_status', { taskId: botMirror.taskId }));
+    const botWait = toolResult(await tool(currentBot, 'pleiad_task_wait', { taskId: botMirror.taskId, seconds: 1 }));
+    t.ok('今の bot の会話から、ホストの子の状態と待ちが通る', !botStatus.isError && !botWait.isError && botStatus.json?.taskId === botMirror.taskId, JSON.stringify([botStatus.text.slice(0, 120), botWait.text.slice(0, 120)]));
+    const oldStatus = toolResult(await tool(oldBot, 'pleiad_task_status', { taskId: botMirror.taskId }));
+    t.ok('置き換え前の会話からも、これまでどおり状態を読める', !oldStatus.isError, oldStatus.text.slice(0, 200));
+    const botSend = toolResult(await tool(currentBot, 'pleiad_task_send', { taskId: botMirror.taskId, message: 'echo:BOT_REMOTE_ADDED' }));
+    t.ok('今の bot の会話からホストの子へ追加指示を送れる（ホストには委譲時の会話 id で送る）', !botSend.isError, botSend.text.slice(0, 200));
+    const botCancel = toolResult(await tool(currentBot, 'pleiad_task_cancel', { taskId: botMirror.taskId }));
+    await until(async () => (await hRows()).find(r => r.taskId === botMirror.taskId)?.status === 'cancelled', 15_000, 'bot の子がホストで止まる').catch(() => {});
+    t.ok('今の bot の会話からホストの子を止められる', !botCancel.isError && (await hRows()).find(r => r.taskId === botMirror.taskId)?.status === 'cancelled', botCancel.text.slice(0, 200));
+    const botOther = toolResult(await tool(null, 'pleiad_task_status', { taskId: botMirror.taskId }));
+    t.ok('置き換え関係にない会話は、bot のホストの子を読めない', botOther.isError === true);
 
     // ---- 承認の中継: 端末の会話に出て、そこで答えられる
     const askStart = toolResult(await tool(sid, 'pleiad_delegate', { host: 'desk-test', kind: 'mechanical', backend: 'fake', task: 'ask' }));

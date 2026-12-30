@@ -672,7 +672,7 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
     const t = tasks();
     const offset = name === 'pleiad_task_status' ? args.offset ?? 0 : 0;
     const row = t.get(String(args.taskId ?? ''), offset);
-    if (!row?.host || row.parentSessionId !== owner) throw new DelegationError(agentT(lng, 'tasks.notOwned'), 'NOT_OWNED');
+    if (!row?.host || !await t.owns(owner, row.taskId)) throw new DelegationError(agentT(lng, 'tasks.notOwned'), 'NOT_OWNED');
     const host = hostById(row.host.hostId);
     const hostName = host?.name ?? row.host.name;
     const op = { pleiad_task_status: 'status', pleiad_task_wait: 'wait', pleiad_task_send: 'send', pleiad_task_cancel: 'cancel' }[name];
@@ -701,9 +701,11 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
       throw new DelegationError(agentT(lng, 'delegation.remote.hostOffline', { host: hostName }), 'HOST_OFFLINE');
     }
     // 止めるは一覧を広げも狭めもしない。一覧を読めなくても止められるよう、一覧を載せずに送る（暴走した子を止める道を残す）。それ以外は読めなければ断る
-    const requester = op === 'cancel'
+    const baseRequester = op === 'cancel'
       ? await requesterOf(owner, turn, lng, await childHostsOf(owner).catch(() => null))
       : await requesterOf(owner, turn, lng, undefined, hostName);
+    // ホストの台帳の親は委譲した時の会話のまま。依頼元が置き換わっていても、古いホストの持ち主の判定が通るよう記録の親の id で送る
+    const requester = { ...baseRequester, sessionId: row.parentSessionId };
     const wire = {};
     for (const k of ['taskId', 'seconds', 'message']) if (args[k] !== undefined) wire[k] = args[k];
     // 同じ ID の依頼をホストが知らない（ホストの台帳が消えた）などの失敗はそのまま返す
