@@ -56,6 +56,8 @@ type Props = {
   handle?: Ref<PreviewHandle>;
   /** 開いたときに選んでおく道具（会話の中のホバーのコメントの入口は 'comment'） */
   initialTool?: Tool;
+  /** 文書全体がこのプレビューか（別窓・右パネルの FilePage）。body にフォーカスがあるときもツールのキーを受ける */
+  page?: boolean;
 };
 
 type Drag =
@@ -122,7 +124,7 @@ export function usePhone() {
   return phone;
 }
 
-export function Preview({ file, where, scope, comments = true, initialTool, view: viewProp, onView, onPart, host, win, initial, onViewState, footer, handle }: Props) {
+export function Preview({ file, where, scope, comments = true, initialTool, view: viewProp, onView, onPart, host, win, initial, onViewState, footer, handle, page: wholePage = false }: Props) {
   /** 原文の無いもの（バイナリ）はソースの表示を持たない。大きい HTML は案内だけのソースを持つ */
   const views = file.partial ? [] : typeof file.text === 'string' || file.sourceLimited ? viewsOf(file.kind) : [];
   const [localView, setLocalView] = useState(views[0] ?? 'render');
@@ -901,10 +903,10 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
   keys.current = (event: KeyboardEvent) => {
     const node = root.current;
     const active = document.activeElement;
-    // プレビューの中にフォーカスがあるか。panel で body にフォーカスがあるとき（会話の側を押した後）は、
-    // 今までのツールのキーだけを受ける。スクロールのキーと Space は中にフォーカスがあるときだけ（会話の欄のスクロールを奪わない）
+    // プレビューの中にフォーカスがあるか。panel または文書全体がプレビューのページ（FilePage）で body にフォーカスがあるときは、
+    // ツールのキーを受ける（本体の画面に重ねる modal は会話の欄のキーを奪わない）。スクロールのキーと Space は中にフォーカスがあるときだけ
     const inside = Boolean(node && active && node.contains(active));
-    if (!node || !(inside || (where === 'panel' && (active instanceof HTMLBodyElement || !active)))) return;
+    if (!node || !(inside || ((where === 'panel' || wholePage) && (active instanceof HTMLBodyElement || !active)))) return;
     // シートは一覧のひとことを書いている間も Esc で閉じられる（× と同じ）
     if (event.key === 'Escape' && where === 'panel' && sheetOpen) { event.preventDefault(); escape(); return; }
     if (typing(event.target) || event.altKey) return;

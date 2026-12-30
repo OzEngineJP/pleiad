@@ -52,6 +52,7 @@ html.desktop.mac .pw-strip{padding-left:var(--mac-lights-w)}
 .pw-pane{position:relative;flex:1;min-height:0;background:var(--surface-paper)}
 .pw-pane iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:var(--surface-paper)}
 .pw-pane iframe[hidden]{display:none}
+.pw-pane .pw-backdrop{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;user-select:none}
 .pw-empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--ink-weak);font-size:var(--fs-s)}
 
 /* AI のブラウザーのタブ（kind: 'chrome'）。見出し（URL と、操作中の札）は右パネルと同じ並び。札の形は web/chrome-control.mjs の .b2-control */

@@ -43,8 +43,10 @@ export default async function previewWindowBridge({ browser, check }) {
         titleBar: rec('titleBar'), rendered: rec('rendered'), strip: rec('strip'), pane: rec('pane'), active: rec('active'),
         tabClosed: rec('tabClosed'), toPanel: rec('toPanel'), tabInfo: rec('tabInfo'), page: rec('page'), drag: rec('drag'),
         pin: rec('pin'), maximize: rec('maximize'), close: rec('close'), captured: rec('captured'), ready: rec('ready'), chrome: rec('chrome'),
+        overlay: rec('overlay'), backdropReady: rec('backdropReady'),
         onAddTab: on('addTab'), onRemoveTab: on('removeTab'), onActivate: on('activate'), onReorder: on('reorder'),
         onPage: on('page'), onPinned: on('pinned'), onMaximized: on('maximized'), onHot: on('hot'), onCapture: on('capture'), onChrome: on('chrome'),
+        onBackdrop: on('backdrop'), onTabTitle: on('tabTitle'),
       };
     });
     await page.goto(`${origin}/preview-window.html?token=${server.token}`);
@@ -184,6 +186,70 @@ export default async function previewWindowBridge({ browser, check }) {
     await page.locator('.pw-tools .pw-btn').last().click();
     await page.locator('[role="menu"] button').first().click();
     check('"move to right panel" hands the chrome tab back to main', await page.evaluate(() => globalThis.__calls.some(c => c[0] === 'toPanel' && c[1] === 'w')));
+
+    // ---- 別ホストの view タブ: メニューを出すと overlay(true) を送り、届いた capturePage の絵を敷いて backdropReady を返す ----
+    await page.evaluate(() => globalThis.__handlers.addTab({ tab: { id: 'v1', kind: 'view', url: 'http://127.0.0.1:41001/_pleiad/s/s1/file?path=note.md', title: 'note.md', sessionId: 's1' }, state: null, index: null, activate: true }));
+    const overlayBefore = await page.evaluate(() => globalThis.__calls.filter(c => c[0] === 'overlay').length);
+    await page.locator('.pw-tools .pw-btn').last().click();
+    await page.waitForFunction(n => globalThis.__calls.filter(c => c[0] === 'overlay').length > n, overlayBefore);
+    check('opening the window menu asks main for overlay(true)',
+      await page.evaluate(() => globalThis.__calls.filter(c => c[0] === 'overlay').at(-1)?.[1] === true));
+    const pngBytes = [...Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAIAAAACUFjqAAAAFklEQVR4nGP8z8Dwn4GBgYmBgYGBAQAqBAIB5f0z1wAAAABJRU5ErkJggg==', 'base64')];
+    await page.evaluate(bytes => globalThis.__handlers.backdrop({ seq: 42, tabId: 'v1', png: new Uint8Array(bytes) }), pngBytes);
+    await page.locator('.pw-backdrop').waitFor({ state: 'visible', timeout: 5000 });
+    await page.waitForFunction(() => globalThis.__calls.some(c => c[0] === 'backdropReady' && c[1] === 42), null, { timeout: 5000 });
+    check('a backdrop image from main is shown behind the menu and acknowledges with backdropReady(seq)',
+      await page.locator('.pw-backdrop').isVisible() && await page.locator('.pw-menu').isVisible());
+    // メニュー外を押すと閉じて overlay(false)、null で絵を外す
+    await page.mouse.click(10, 10);
+    await page.locator('.pw-menu').waitFor({ state: 'detached', timeout: 5000 });
+    check('closing the menu sends overlay(false)',
+      await page.evaluate(() => globalThis.__calls.filter(c => c[0] === 'overlay').at(-1)?.[1] === false));
+    await page.evaluate(() => globalThis.__handlers.backdrop(null));
+    check('clearing the backdrop removes the image', await page.locator('.pw-backdrop').count() === 0);
+    // view の遷移に伴う題の更新: A の watchTitle と同じ setTitle / pageTitle を通ってタブ名と main の tabInfo を更新する
+    const infoBefore = await page.evaluate(() => globalThis.__calls.filter(c => c[0] === 'tabInfo' && c[1].id === 'v1').length);
+    await page.evaluate(() => globalThis.__handlers.tabTitle({ id: 'v1', title: 'next.md · Pleiad' }));
+    await page.waitForFunction(() => document.querySelector('.pw-tab[data-id="v1"] .pw-label')?.textContent === 'next.md');
+    await page.evaluate(() => {
+      globalThis.__handlers.tabTitle({ id: 'v1', title: 'next.md · Pleiad' });
+      globalThis.__handlers.tabTitle({ id: 'v1', title: 'Pleiad' });
+    });
+    const infoAfter = await page.evaluate(n => globalThis.__calls.filter(c => c[0] === 'tabInfo' && c[1].id === 'v1').slice(n).map(c => c[1].title), infoBefore);
+    check('a remote view title update strips " · Pleiad", updates the tab label, and reports to main once',
+      await page.locator('.pw-tab[data-id="v1"]').getAttribute('title') === 'next.md' && JSON.stringify(infoAfter) === '["next.md"]', JSON.stringify(infoAfter));
+    await page.evaluate(() => globalThis.__handlers.tabTitle({ id: 'v1', title: 'a'.repeat(300) + ' · Pleiad' }));
+    check('an overly long remote view title is capped',
+      (await page.locator('.pw-tab[data-id="v1"] .pw-label').textContent())?.length === 200);
+
+    // ---- 別ホストの view で開いたファイルページ: 親の iframe が無くても where="modal" で道具の行にダウンロードがあり、押すと保存できる ----
+    {
+      const viewPage = await ctx.newPage();
+      viewPage.on('pageerror', e => errors.push(e.message));
+      await viewPage.addInitScript(() => {
+        globalThis.__winActions = [];
+        globalThis.pleiadPreviewView = true;
+        globalThis.pleiadPreviewWindow = action => globalThis.__winActions.push(action);
+      });
+      await viewPage.goto(`${origin}/_pleiad/s/s1/file?path=shot.png&token=${server.token}`);
+      await viewPage.locator('.pv-save').waitFor({ state: 'visible', timeout: 8000 });
+      check('a file page in a remote WebContentsView renders as modal and shows the download button in the toolbar',
+        await viewPage.locator('.pv').getAttribute('data-where') === 'modal' && await viewPage.locator('.pv-save').isVisible());
+      const [dl] = await Promise.all([
+        viewPage.waitForEvent('download', { timeout: 8000 }),
+        viewPage.locator('.pv-save').click(),
+      ]);
+      const dlPath = await dl.path();
+      const saved = dlPath ? await fs.readFile(dlPath) : null;
+      const orig = await fs.readFile(path.join(work, 'shot.png'));
+      check('clicking download in a remote WebContentsView saves the file with the right name and bytes',
+        dl.suggestedFilename() === 'shot.png' && Boolean(saved) && saved.equals(orig),
+        JSON.stringify({ name: dl.suggestedFilename(), len: saved?.length }));
+      await viewPage.locator('.pv-head .pv-id').dblclick();
+      check('double-clicking the preview header in a remote WebContentsView requests maximize',
+        await viewPage.evaluate(() => globalThis.__winActions.includes('max')));
+      await viewPage.close();
+    }
 
     // ---- 窓のタブのコメント: 主の画面で開いている会話のタブだけコメントでき、付けたコメントは主の入力欄の束へ届く ----
     const main = await ctx.newPage();

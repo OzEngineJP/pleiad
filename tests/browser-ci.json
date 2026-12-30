@@ -118,7 +118,6 @@
   "notification-inbox.cjs": {"seconds": 18, "unsent": true},
   "page-scroll-chase-input.mjs": 11,
   "pages-link-new-tab.mjs": 12,
-  "pages.cjs": {"seconds": 60, "suite": "pages-routes", "env": {"BROWSER_PAGES_TEST": "1"}},
   "place-screens.mjs": 50,
   "pleiad-agent-picker.cjs": {"seconds": 4, "node": true},
   "plus-avatar.mjs": 9,

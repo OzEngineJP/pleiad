@@ -13,10 +13,17 @@ const L = require('./preview-windows-logic.cjs');
 const PAGE = '/preview-window.html';
 const CAPTURE_TIMEOUT_MS = 700;
 const SHOW_FALLBACK_MS = 1500;
+// メニューを出す間の view の絵（capturePage）。この時間で絵が敷けなければ、絵なしで view を隠す（メニューを待たせない）
+const BACKDROP_MS = 300;
+// 閉じて view を戻した後、絵を外すまでの間（戻した view の 1 枚目が描かれるのを待つ）
+const BACKDROP_RELEASE_MS = 80;
 const MAX_TABS = 40;
 const MAIN = 'main';
 // view のページの頼みの上限（1 つの view から 10 秒にこれだけ）
 const VIEW_REQUESTS_MAX = 30, VIEW_REQUESTS_WINDOW_MS = 10_000;
+// 別ホストの view から受ける題の上限（' · Pleiad' の分を含めて少し余裕を持ち、窓の setTitle と tabInfo で 200 字に収める）
+const VIEW_TITLE_MAX = 220;
+const VIEW_URL_MAX = 4096;
 
 function createPreviewWindows(deps) {
   const { BrowserWindow, WebContentsView, screen, ipcMain, nativeTheme, trust, session, getMain, origin, external, icon,
@@ -107,7 +114,8 @@ function createPreviewWindows(deps) {
     }));
     win.removeMenu?.();
     const entry = { id, win, pinned: false, tabs: [], strip: null, pane: null, active: null, shown: false, tracker: L.createMoveTracker({ platform }),
-      views: new Map(), hot: null, poll: null, quietPoll: null, mergeHot: null, showTimer: null, overlay: false };
+      views: new Map(), hot: null, poll: null, quietPoll: null, mergeHot: null, showTimer: null, overlay: false,
+      overlaySeq: 0, cover: null, backdrop: false, backdropSeq: 0, backdropTimer: null };
     entries.set(id, entry);
     trust.register(win, { kind: 'preview', origin: origin(), windowId: id });
     const contents = win.webContents;
@@ -117,12 +125,12 @@ function createPreviewWindows(deps) {
     win.on('will-move', () => onMove(entry, 'will'));
     win.on('moved', () => onMove(entry, 'moved'));
     win.on('resize', () => layoutViews(entry));
-    // 最大化は OS の枠（キャプション）でも、中の画面の「最大化」でも変わる。どちらでも中へ知らせる
-    win.on('maximize', () => send(entry, 'pleiad:preview-maximized', true));
-    win.on('unmaximize', () => send(entry, 'pleiad:preview-maximized', false));
+    // 最大化は OS の枠（キャプション）でも、中の画面の「最大化」でも変わる。どちらでも窓と view の中へ知らせる
+    win.on('maximize', () => { send(entry, 'pleiad:preview-maximized', true); for (const v of entry.views.values()) sendViewWindow(entry, v, true); });
+    win.on('unmaximize', () => { send(entry, 'pleiad:preview-maximized', false); for (const v of entry.views.values()) sendViewWindow(entry, v, false); });
     win.on('closed', () => {
       stopMerge(entry);
-      cancel(entry.showTimer);
+      cancel(entry.showTimer); cancel(entry.backdropTimer); cancel(entry.cover?.timer);
       // AI のブラウザーのタブは会話に 1 つ。窓を閉じたら、開いた画面の右パネルへ戻す（閉じると見られなくなるので。アプリを終えるときは戻さない）
       // ファイル・HTML・可視化のタブは、窓を閉じたら右パネルへ戻さない（戻すのは ⋮「右パネルに入れる」と drag だけ）
       if (!closing) for (const tab of entry.tabs) if (tab.kind === 'chrome') returnChrome(tab);
@@ -207,6 +215,22 @@ function createPreviewWindows(deps) {
     view.webContents.on('will-navigate', (event, url) => { if (originOf(url) !== base) event.preventDefault(); });
     // サーバーの転送（302 など）でも行き先の外へは出さない（つなぎ先のホストが手元の origin へ転送しても読まない）
     view.webContents.on('will-redirect', (event, url) => { if (originOf(event?.url ?? url) !== base) event.preventDefault(); });
+    // 別ホストのファイルのページ（hostPage の view）は、窓の中で別ファイルへ移ったときにタブ名・URL を A の iframe と同じく追う
+    if (tab.hostPage && tab.sessionId) {
+      view.webContents.on('did-navigate', (_event, url) => {
+        const found = tabWithId(tab.id, t => t.kind === 'view');
+        const ctx = found?.tab.hostPage ? hostPages.context(found.tab.hostId) : null;
+        if (ctx && typeof url === 'string' && url.length <= VIEW_URL_MAX && originOf(url) === ctx.origin) found.tab.url = url;
+      });
+      view.webContents.on('page-title-updated', (_event, rawTitle) => {
+        const found = tabWithId(tab.id, t => t.kind === 'view');
+        if (!found?.tab.hostPage || !found.entry.ready) return;
+        const ctx = hostPages.context(found.tab.hostId);
+        if (!ctx || originOf(view.webContents.getURL?.() ?? '') !== ctx.origin) return;
+        const title = typeof rawTitle === 'string' ? rawTitle.slice(0, VIEW_TITLE_MAX) : '';
+        if (title) send(found.entry, 'pleiad:preview-tab-title', { id: found.tab.id, title });
+      });
+    }
     entry.views.set(tab.id, view);
     entry.win.contentView.addChildView(view);
     view.webContents.loadURL(tab.url).catch(() => {});
@@ -215,6 +239,72 @@ function createPreviewWindows(deps) {
   /** view の webContents（描画のプロセス）を閉じる。窓から外すだけでは残る */
   function closeView(view) {
     try { if (!view.webContents.isDestroyed?.()) view.webContents.close(); } catch { /* すでに無い */ }
+  }
+  /** view のページへ、今入っている窓の最大化状態を知らせる（iframe への pleiad:preview-window と同じ） */
+  function sendViewWindow(entry, view, max = Boolean(entry.win.isMaximized?.())) {
+    const contents = view?.webContents;
+    if (!alive(entry) || !contents || contents.isDestroyed?.()) return;
+    contents.send('pleiad:preview-view-window', { max });
+  }
+  function clearBackdrop(entry) {
+    cancel(entry.backdropTimer); entry.backdropTimer = null;
+    if (!entry.backdrop) return;
+    entry.backdrop = false;
+    send(entry, 'pleiad:preview-backdrop', null);
+  }
+  /**
+   * 窓の画面がメニュー（⋮・ファイルのメニュー）を出した・閉じた。view は窓の画面の上に重なるので、出している間は view を隠す。
+   * ただ隠すと中身が白くなるので、隠す直前の view の絵を窓の画面の同じ位置に敷かせ（'pleiad:preview-backdrop'）、敷けた合図（'pleiad:preview-backdrop-ready'）で隠す。
+   * 絵が取れない・遅いときは BACKDROP_MS で絵なしのまま隠す。閉じたら view を戻してから絵を外す
+   */
+  function setOverlay(entry, on) {
+    if (!alive(entry)) return;
+    if (!on) {
+      ++entry.overlaySeq;
+      if (entry.cover) { cancel(entry.cover.timer); entry.cover = null; }
+      entry.overlay = false;
+      layoutViews(entry);
+      if (entry.backdrop) {
+        const seq = entry.overlaySeq;
+        cancel(entry.backdropTimer);
+        entry.backdropTimer = later(() => {
+          entry.backdropTimer = null;
+          if (entry.overlaySeq !== seq || !alive(entry)) return;
+          entry.backdrop = false;
+          send(entry, 'pleiad:preview-backdrop', null);
+        }, BACKDROP_RELEASE_MS);
+      }
+      return;
+    }
+    if (entry.overlay || entry.cover) return;
+    cancel(entry.backdropTimer); entry.backdropTimer = null;
+    const seq = ++entry.overlaySeq, tabId = entry.active;
+    const view = tabId && entry.pane ? entry.views.get(tabId) : null;
+    const capture = view?.webContents && !view.webContents.isDestroyed?.() && typeof view.webContents.capturePage === 'function'
+      ? () => view.webContents.capturePage() : null;
+    const hide = () => {
+      if (entry.overlaySeq !== seq || !entry.cover) return;
+      cancel(entry.cover.timer); entry.cover = null;
+      if (entry.backdrop && entry.backdropSeq !== seq) clearBackdrop(entry);
+      entry.overlay = true;
+      layoutViews(entry);
+      if (entry.win.isFocused?.()) entry.win.webContents.focus?.();
+    };
+    if (!capture) {
+      if (entry.backdrop) clearBackdrop(entry);
+      entry.overlay = true; layoutViews(entry);
+      if (entry.win.isFocused?.()) entry.win.webContents.focus?.();
+      return;
+    }
+    entry.cover = { seq, hide, timer: later(hide, BACKDROP_MS) };
+    Promise.resolve().then(capture).then(image => {
+      if (entry.overlaySeq !== seq || !entry.cover || !alive(entry)) return;
+      if (!image || image.isEmpty?.()) { hide(); return; }
+      const png = image.toPNG();
+      if (!png?.length) { hide(); return; }
+      entry.backdrop = true; entry.backdropSeq = seq;
+      send(entry, 'pleiad:preview-backdrop', { seq, tabId, png });
+    }).catch(error => { log('preview backdrop: ' + (error?.message ?? error)); hide(); });
   }
   function layoutViews(entry) {
     if (!alive(entry)) return;
@@ -269,7 +359,7 @@ function createPreviewWindows(deps) {
     const full = { ...tab, id: tab.id ?? randomUUID() };
     entry.tabs.splice(index ?? entry.tabs.length, 0, full);
     if (full.kind === 'view') {
-      if (view) { entry.views.set(full.id, view); entry.win.contentView.addChildView(view); }
+      if (view) { entry.views.set(full.id, view); entry.win.contentView.addChildView(view); sendViewWindow(entry, view); }
       else viewTab(entry, full);
     }
     if (activate) entry.active = full.id;
@@ -566,6 +656,14 @@ function createPreviewWindows(deps) {
       send(entry, 'pleiad:preview-pinned', entry.pinned);
       send(entry, 'pleiad:preview-maximized', entry.win.isMaximized?.() === true);
       for (const tab of entry.tabs) send(entry, 'pleiad:preview-add-tab', { tab, state: null, index: null, activate: tab.id === entry.active });
+      // 窓の画面が立ち上がる前に view の題が決まっていた分を届ける（同じ題なら窓の setTitle が無視する）
+      for (const tab of entry.tabs) {
+        if (!tab.hostPage || !tab.sessionId) continue;
+        const view = entry.views.get(tab.id), ctx = hostPages.context(tab.hostId);
+        if (!view || !ctx || originOf(view.webContents.getURL?.() ?? '') !== ctx.origin) continue;
+        const raw = view.webContents.getTitle?.();
+        if (typeof raw === 'string' && raw) send(entry, 'pleiad:preview-tab-title', { id: tab.id, title: raw.slice(0, VIEW_TITLE_MAX) });
+      }
     });
     // 先に作った窓は、中身が描けても出さない（開くときに使う）
     ipcMain.on('pleiad:preview-rendered', event => { const entry = entryOf(event); if (entry && !entry.spare && entry.tabs.length) reveal(entry); });
@@ -669,6 +767,21 @@ function createPreviewWindows(deps) {
       const relayed = L.viewPageRequest(raw, { tabId: tab.id, url, pane: found.entry.pane });
       if (relayed) sendMain('pleiad:preview-page-request', { windowId: found.entry.id, ...relayed, hostId: tab.hostId });
     });
+    // 窓の view のファイルのページからの窓の状態照会・操作（iframe の pleiad:preview-window-hello / action と同じ）
+    ipcMain.on('pleiad:preview-view-window', (event, action) => {
+      const found = event?.sender ? viewOf(event.sender) : null;
+      const tab = found?.tab, entry = found?.entry;
+      if (!tab?.hostPage || !entry || !alive(entry) || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) return;
+      const ctx = hostPages.context(tab.hostId);
+      if (!ctx || originOf(event.senderFrame.url) !== ctx.origin) return;
+      if (action === 'hello') { sendViewWindow(entry, entry.views.get(tab.id)); return; }
+      if (action === 'max') { if (entry.win.isMaximized?.()) entry.win.unmaximize?.(); else entry.win.maximize?.(); return; }
+      if (action === 'toPanel') { void toPanel(entry, tab.id); return; }
+      if (action === 'close') {
+        removeTab(entry, tab.id);
+        if (!entry.tabs.length && !entry.spare) entry.win.close();
+      }
+    });
     // 主の画面から開いた別ホストのページと、主の画面の間のコメント類の写し合い（desktop/preview-view-preload.cjs・web/host-page-frame.mjs）。
     // 同じホストの view どうしは自分たちの BroadcastChannel で届くので、ホストごとに 1 つの view だけを通す（2 つ通すと知らせが回り続ける）
     const carriers = new Map();   // hostId -> 通している view の webContents
@@ -702,8 +815,12 @@ function createPreviewWindows(deps) {
     ipcMain.on('pleiad:preview-overlay', (event, on) => {
       const entry = entryOf(event);
       if (!entry) return;
-      entry.overlay = on === true;
-      layoutViews(entry);
+      setOverlay(entry, on === true);
+    });
+    // 窓の画面が view の絵を敷き終えた（敷いた絵の seq が今の覆いのものなら、view を隠す）
+    ipcMain.on('pleiad:preview-backdrop-ready', (event, seq) => {
+      const entry = entryOf(event);
+      if (entry?.cover && entry.cover.seq === seq) entry.cover.hide();
     });
     // AI のブラウザーのタブ。窓 → そのタブを開いた画面（映し始める・届いた印・入力・行き先・引き継ぐ・AI に戻す）。
     // 行き先の画面と会話の印は、窓の言い分でなく main が持つそのタブの記録（hostId・sessionId）
