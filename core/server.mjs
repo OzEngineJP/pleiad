@@ -63,6 +63,7 @@ import { pruneSchemaBackups } from './schema-migration.mjs';
 import { acquireDataLockWait, retryTransient, LOCK_WAIT_MS } from './data-lock.mjs';
 import { localeInfo, setLocale, t, i18n, LOCALE_SETTINGS, agentT, agentLocaleOf, currentLocale } from './i18n.mjs';
 import { buildCompletionNotice } from './task-notice-events.mjs';
+import { observeMcpResult } from './mcp-tool-loss.mjs';
 import http from "node:http";
 import { AsyncLocalStorage } from "node:async_hooks";
 import crypto from "node:crypto";
@@ -6638,7 +6639,10 @@ function makeEmit(turn) {
     if (event?.type === 'tool.result' && !Number.isFinite(event.at)) event = { ...event, at: Date.now() };
     // 実行中のツール。中断したとき「止めたもの」としてエージェントへ伝える（captureStops。結果は戻らない）
     if (event?.type === 'tool.start' && event.id) (turn.openTools ??= new Map()).set(event.id, { id: event.id, name: event.name, input: event.input });
-    if (event?.type === 'tool.result' && event.id) turn.openTools?.delete(event.id);
+    if (event?.type === 'tool.result' && event.id) {
+      observeMcpResult(turn.toolLoss ??= new Map(), turn.openTools?.get(event.id)?.name, event);
+      turn.openTools?.delete(event.id);
+    }
     if (event?.type) {
       agentTasks?.observe(turn.info.sessionId, event); sessionCommands?.observe(turn.info.sessionId, event);
       // 委譲の子が仕事を始めた印。再生でも立てる（起きた仕事の記録の再生は、起きたことの証拠）
@@ -6778,6 +6782,9 @@ function makeEmit(turn) {
     if (event?.type === "turnResult") {
       if (turn.compactTrigger) event = { ...event, compact: true };
       if (turn.stream.initialMessageId) event = { ...event, messageId: turn.stream.initialMessageId };
+      // 成功したターンの送信待ちや bot の後処理は変えず、画面には通信失敗の理由を添える。
+      if (event.outcome === 'ok' && turn.toolLoss?.size && !turn.ac.signal.aborted)
+        event = { ...event, toolLoss: t('turn.toolLoss', { calls: lostCalls(turn).join(', ') }) };
       turn.outcome = event.outcome;
       if (event.outcome === 'limited') {
         turn.limit = { resetsAt: Number.isFinite(event.resetsAt) ? event.resetsAt : null,
@@ -12146,23 +12153,31 @@ function trackChild(task, signal, execution) {
   return () => { signal.removeEventListener('abort', stopChild); if (taskExecutions.get(task.sessionId) === execution) taskExecutions.delete(task.sessionId); };
 }
 
+function childrenBusy(id) {
+  return agentTasks.list(id).some(r => ['queued', 'running', 'cancelling'].includes(r.status) || ['pending', 'delivering'].includes(r.notification));
+}
+
+function childBackgroundPending(id) {
+  return awaitedBackground(id) || shellBridge.running(id) || shellEndWaiting(id) || childrenBusy(id);
+}
+
+function lostCalls(turn) {
+  return [...turn.toolLoss.values()].flatMap(set => [...set]);
+}
+
 /**
  * 委譲の子の実行の後半（execute と、付け直したターンの adoptChild）: 子のターンが終わった（outcome）のを受けて、孫の完了・裏の作業を待ち、
  * 子の最後の返答と作業場所の状態から、依頼元へ届ける結果（agentTasks の run が書く形）を作る。renewed は、前半で作り直した作業場所
  */
 async function finishChild(task, signal, execution, outcome, renewed = null) {
-  // A child can itself delegate. Its result is final only after those results
-  // have been delivered and it has finished responding to them.
-  const childrenBusy = () => agentTasks.list(task.sessionId).some(r => ['queued', 'running', 'cancelling'].includes(r.status) || ['pending', 'delivering'].includes(r.notification));
   // ターンの外に残る端末（Codex）は待たない。終わっても main は再開せず、結果は変わらない（awaitedBackground）
   // 外から起きたターン（人の送信・Chrome を戻した続きなど）が合流している間・送信待ちが次のターンを始めようとしている間も待つ。
   // 待ち終えたら closeRun で回を締める（この後に来たターンは次の回として走り、もう 1 回知らせる）
   // pleiad_shell のジョブは start / 裏へ移った run のどちらでも待つ。終わりの知らせで子がもう一度動き、ジョブを止めるか結果を受け取って返答を終えるまで完了にしない
   const free = () => !sessionBusy(task.sessionId) && !agentTasks.joining(task.taskId) && !outbox.busySessions().includes(task.sessionId);
-  const shellBusy = () => shellBridge.running(task.sessionId) || shellEndWaiting(task.sessionId);
   // 返答を終えて裏の作業や孫だけを待っている間に追加の指示（pleiad_task_send）が積まれたら、裏の終わりを待たずに次のターンへ進む
   const hasQueued = () => !signal.aborted && (execution.outcome ?? outcome) === 'ok' && agentTasks.hasQueued(task.taskId);
-  const backgroundPending = () => awaitedBackground(task.sessionId) || shellBusy() || childrenBusy();
+  const backgroundPending = () => childBackgroundPending(task.sessionId);
   for (;;) {
     while (!signal.aborted && (!free() || (!hasQueued() && backgroundPending()))) await waitFree(task.sessionId, 250);
     if (signal.aborted) break;
@@ -12220,7 +12235,15 @@ async function finishChild(task, signal, execution, outcome, renewed = null) {
     authFailed = { ...authFailedRaw, name };
     errorText = agentT(lng, 'delegation.loginExpired', { name });
   }
-  return { outcome: signal.aborted ? 'aborted' : execution.outcome ?? outcome, text, error: withNote(errorText), rejections,
+  const loss = !signal.aborted && execution.toolLoss;
+  const toolLossStopsRun = loss && !hasQueued();
+  // 追加指示が積まれていると、この回の完了通知は出ない。指示を残したまま切断だけを知らせる。
+  if (loss && !toolLossStopsRun) await agentTasks.noteToolLoss(task.sessionId, loss.key, loss.calls, []);
+  if (toolLossStopsRun) {
+    const lng = await agentLocaleFor(task.parentSessionId);
+    errorText = [errorText, agentT(lng, 'delegation.toolLossError', { calls: loss.calls.join(', ') })].filter(Boolean).join('\n');
+  }
+  return { outcome: signal.aborted ? 'aborted' : toolLossStopsRun ? 'error' : execution.outcome ?? outcome, text, error: withNote(errorText), rejections,
     touched: modelRejected && execution.modelRejected.pristine ? false : Boolean(execution.touched),
     ...(modelRejected ? { modelRejected: true } : {}), ...(limit ? { limit } : {}), ...(limit && execution.backgroundStopped ? { backgroundStopped: true } : {}), ...(authFailed ? { authFailed } : {}), ...extra };
 }
@@ -15044,6 +15067,20 @@ async function loginExpiredInfoOf(authFailure, sessionId) {
 async function endTurn(turn, emit, { record = true } = {}) {
   if (turn.ended) return;
   turn.ended = true;
+  // ジョブの終了通知で同じ委譲の中に次のターンが始まることがある。切断はターンごとに確定する。
+  const execution = taskExecutions.get(turn.info.sessionId);
+  if (execution) {
+    execution.toolLoss = null;
+    if (turn.toolLoss?.size && !turn.ac.signal.aborted && ['ok', 'error'].includes(turn.outcome)) {
+      const sessionId = turn.info.sessionId;
+      const calls = lostCalls(turn);
+      // 待つものが無ければ finishChild の失敗通知にまとめ、同じターンで 2 通出さない。
+      if (childBackgroundPending(sessionId)) {
+        const jobs = shellBridge.jobs(sessionId).filter(job => job.running).map(job => job.jobId);
+        await agentTasks.noteToolLoss(sessionId, turn.presentKey, calls, jobs);
+      } else execution.toolLoss = { key: turn.presentKey, calls };
+    }
+  }
   const requeued = turn.outcome === "requeue";
   const completedAt = requeued ? null : Date.now();
   // 中断で終わった（バックエンドが aborted を返した。止めた後に失敗として終わったものも含む）なら、会話に中断として残す。
@@ -15428,8 +15465,7 @@ function childWaitsOnHandover(task) {
   if (awaitedBackground(id) || shellEndWaiting(id)) return false;
   const running = shellBridge.jobs(id).filter(job => job.running);
   if (!running.every(job => job.held)) return false;
-  const children = agentTasks.list(id).some(r => ['queued', 'running', 'cancelling'].includes(r.status) || ['pending', 'delivering'].includes(r.notification));
-  return running.length > 0 || children;
+  return running.length > 0 || childrenBusy(id);
 }
 
 /** 委譲の結果にする子の返答（agent-tasks.mjs の finalReply。Stop フックの続きの一言は飛ばす）。無ければ空文字 */

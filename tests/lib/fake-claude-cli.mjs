@@ -177,7 +177,7 @@ async function runTool(step) {
   out(m);
   record({ type: 'assistant', uuid: m.uuid, message: m.message });
   streamEvent({ type: 'message_delta', delta: { stop_reason: 'tool_use' } });
-  let content = step.result ?? 'ok', isError = false;
+  let content = step.result ?? 'ok', isError = Boolean(step.error);
   if (step.ask) {
     out({ type: 'system', subtype: 'session_state_changed', state: 'requires_action', session_id: sessionId, uuid: uuid() });
     const answer = await ask({ subtype: 'can_use_tool', tool_name: name, input, tool_use_id: id, permission_suggestions: [] }).catch(() => ({ behavior: 'deny', message: 'cancelled' }));

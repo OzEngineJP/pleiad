@@ -19,7 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
-import { readSessions, readUsage } from '../lib/data-store.mjs';
+import { readAgentTasks, readSessions, readUsage } from '../lib/data-store.mjs';
 import { createFakeGates } from '../lib/fake-gate.mjs';
 import { installFakeClaude } from '../lib/fake-claude.mjs';
 import { ensureHolder, connectHolder } from '../../core/holder/client.mjs';
@@ -293,7 +293,7 @@ export default async function (t) {
       await fs.writeFile(fixture, `import fs from 'node:fs';import readline from 'node:readline';fs.appendFileSync(${JSON.stringify(launches)},'launch\\n');if(fs.readFileSync(${JSON.stringify(launches)},'utf8').split('launch').length>2)await new Promise(r=>setTimeout(r,2000));let n=0;for await(const line of readline.createInterface({input:process.stdin})){const m=JSON.parse(line);if(m.id===undefined)continue;const result=m.method==='initialize'?{protocolVersion:'2025-06-18',capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}}:m.method==='tools/list'?{tools:[{name:'count',description:'count',inputSchema:{type:'object'}}]}:m.method==='tools/call'?{content:[{type:'text',text:'count='+(++n)}]}:{};process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');}`);
       await fs.writeFile(path.join(workCtx, '.mcp.json'), JSON.stringify({ mcpServers: { fixture: { command: process.execPath, args: [fixture] } } }));
       const launchCount = async () => (await fs.readFile(launches, 'utf8').catch(() => '')).split('\n').filter(Boolean).length;
-      const envH = { ...env, PLEIAD_HANDOVER: 'on', PLEIAD_BACKENDS: 'claude,fake' };
+      const envH = { ...env, FAKE_CLAUDE_TRACE: '1', PLEIAD_HANDOVER: 'on', PLEIAD_BACKENDS: 'claude,fake' };
       a = await startServer({ env: envH, dataDir, timeoutMs: 40_000 });
       m1 = await attachMain(dataDir, a);
       ca = await open({ port: a.port, token: a.token });
@@ -373,11 +373,17 @@ ${b.tail(40)}`);
       const children = {};
       const requestId = randomUUID();
       const targetVersion = m2.seen.messages.find(message => message.type === 'ready').appVersion;
-      for (const k of ['Q', 'R']) {
+      const jobGate = path.join(scratch, 'job-end').replace(/\\/g, '/');
+      const code = JSON.stringify("const f = require('node:fs'); const timer = setInterval(() => { if (f.existsSync(" + JSON.stringify(jobGate) + ")) clearInterval(timer); }, 50);");
+      const command = JSON.stringify(process.execPath.replace(/\\/g, '/')) + ' -e ' + code;
+      for (const k of ['Q', 'R', 'lost', 'job']) {
         const read = gate => ({ tool: 'Read', input: { file_path: k }, result: k, gate });
         const restart = { http: { server: 'pleiad_control', tool: 'call_op',
           arguments: { op: 'app.restart', args: { requestId, targetVersion } } } };
-        const task = script([...(k === 'Q' ? [read('ask-for-restart'), restart] : []), read(`lifecycle-${k}`), { text: `finished ${k}` }]);
+        const start = { http: { server: 'pleiad_shell', tool: 'start', arguments: { command } } };
+        const loss = { tool: 'mcp__pleiad_shell__output', error: true, result: 'ECONNREFUSED: Unable to connect' };
+        const task = script([...(k === 'Q' ? [read('ask-for-restart'), restart] : k === 'job' ? [start] : []),
+          read(`lifecycle-${k}`), ...(['lost', 'job'].includes(k) ? [loss] : []), { text: `finished ${k}` }]);
         const prompt = 'ply:' + JSON.stringify({ name: 'pleiad_delegate', arguments: { kind: 'mechanical', backend: 'claude', task, title: `Lifecycle ${k}` } });
         const parent = await cb.runTurn({ backend: 'fake', cwd: work, mode: 'bypass', prompt }, { ms: WAIT_MS });
         assert.equal(parent.outcome, 'ok', b.tail(20));
@@ -403,6 +409,11 @@ ${b.tail(40)}`);
       cb.close(); cb = null;
       await b.stop(); b = null;
       m2 = null;
+      // サーバー不在の間に 2 件とも結果を出し終える。新サーバーは保持役の記録だけから切断を知る。
+      const offset = (await fs.stat(cliLog)).size;
+      for (const k of ['lost', 'job']) await gates.open(`lifecycle-${k}`);
+      await until(async () => (await fs.readFile(cliLog)).subarray(offset).toString().split('> result/success').length >= 3,
+        WAIT_MS, '切断した子のターンが終了');
       a = await startServer({ env: { ...envH, PLEIAD_PORT: String(portA) }, dataDir, timeoutMs: 60_000 });
       m1 = await attachMain(dataDir, a);
       ca = await open({ port: a.port, token: a.token });
@@ -416,7 +427,31 @@ ${b.tail(40)}`);
         await until(async () => (await ca.cmd('agentTasks')).some(row => row.taskId === child.taskId && row.status === 'completed'),
           WAIT_MS, `completed delegated turn ${k}`);
       }
-      t.ok('デスクトップの再起動経路は、並行する委譲の子 2 件を通常停止後に復元し、未送信の下書きを残す', true);
+      const rowOf = k => readAgentTasks(dataDir)[children[k].taskId];
+      const notices = async k => (await ca.cmd('loadSession', { sessionId: children[k].parentSessionId })).messages
+        .filter(m => m.role === 'user' && m.text?.includes('pleiad_shell.output') && m.text.includes('続きを送れば再開'));
+      await until(() => rowOf('lost').notification === 'sent' && rowOf('job').lastNotice?.events?.some(e => e.kind === 'toolLoss'),
+        WAIT_MS, '切断の知らせを配達');
+      assert.equal(rowOf('lost').status, 'failed');
+      assert.equal(rowOf('job').status, 'running');
+      assert.equal((await notices('lost')).length, 1);
+      assert.match((await notices('job'))[0].text, /まだ走っているジョブ/);
+      // 依頼元からの続きはジョブを止めずに受け付ける。
+      // 通知の受理時点では依頼元はまだ返答中。空いてから追加の指示を送る。
+      await until(async () => !(await ca.cmd('running')).turns.some(turn => turn.sessionId === children.job.parentSessionId),
+        WAIT_MS, '依頼元が切断通知への返答を終える');
+      const follow = 'ply:' + JSON.stringify({ name: 'pleiad_task_send', arguments: { taskId: children.job.taskId, message: 'continue' } });
+      const from = ca.mark();
+      await ca.runTurn({ sessionId: children.job.parentSessionId, prompt: follow }, { ms: WAIT_MS });
+      await ca.waitFor(e => e.type === 'turnEnd' && e.sessionId === children.job.sessionId, { ms: WAIT_MS, from });
+      assert.equal(rowOf('job').status, 'running');
+      await fs.writeFile(jobGate, 'open');
+      await until(() => rowOf('job').notification === 'sent', WAIT_MS, 'ジョブ終了後の完了通知');
+      assert.equal(rowOf('job').status, 'completed');
+      assert.ok((await ca.cmd('loadSession', { sessionId: children.job.sessionId })).messages.some(m => m.text?.includes('Pleiad シェルのジョブの終わり')));
+      assert.equal((await notices('job')).length, 1);
+      t.ok('更新中の切断はジョブの有無にかかわらず 1 回届き、ジョブの終了でも子が再開する', true);
+      t.ok('デスクトップの再起動経路は、並行する委譲の子 4 件を通常停止後に復元し、未送信の下書きを残す', true);
       ca.close(); ca = null;
       m1.link.leave(); m1 = null;
       await a.stop(); a = null;

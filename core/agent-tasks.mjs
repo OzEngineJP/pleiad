@@ -45,10 +45,10 @@ const MAX_EVENTS = MAX_REJECTIONS;
 // 出来事に残す人の指示の本文・子の返答の長さ（core/redact.mjs で秘密の形を伏せてから切る）
 const EVENT_TEXT_MAX = 300;
 const clip = value => redactForPeer(String(value ?? ''), EVENT_TEXT_MAX) ?? '';
-// 届けていない出来事に、回の終わりがあるか（あれば依頼元へ知らせる。人の指示だけなら次の知らせに載せる）
-const runEvents = r => Boolean(r.events?.some(e => e.kind === 'run'));
-// 完了通知を送ってよいタスクの状態。止まった子と、届けていない回の終わりを持つ子（次の回が走っていても先に届ける）
-const deliverable = r => !ACTIVE.has(r.status) || runEvents(r);
+// 届けていない出来事に、すぐ知らせるものがあるか（回の終わり、Pleiad の道具の切断。人の指示だけなら次の知らせに載せる）
+const deliverableEvents = r => Boolean(r.events?.some(e => e.kind === 'run' || e.kind === 'toolLoss'));
+// 完了通知を送ってよいタスクの状態。止まった子と、届けていない回の終わり・道具の切断を持つ子（次の回が走っていても先に届ける）
+const deliverable = r => !ACTIVE.has(r.status) || deliverableEvents(r);
 // 自動の振り分けの子が仕事を始める前に断られたときの、任せ直しの上限（2 回の任せ直し = 合計 3 候補まで）
 const REROUTE_MAX = 2;
 // CLI/API がモデルを断った回は、断られた枠が断った理由付きで残るので、全部の候補を順に試せる上限を高くする
@@ -338,7 +338,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   };
   // 次の回が始まる・指示が積まれた: 届けていない回の終わりが残っていれば知らせを待たせ（pending）、無ければ none。
   // 送っている最中（delivering）は触らない（送り終えた時に delivered が決める）
-  const resetNotice = row => { if (row.notification !== 'delivering') row.notification = runEvents(row) ? 'pending' : 'none'; };
+  const resetNotice = row => { if (row.notification !== 'delivering') row.notification = deliverableEvents(row) ? 'pending' : 'none'; };
   // 完了通知が渡った（state: sent・unknown）。その通知に載せた出来事（sending）を外し、送り直し（renotify）のために控える。
   // 届けていない回の終わりがまだあれば次の知らせを待たせる。子が動いていれば（次の回）、その回の終わりでまた知らせる
   const delivered = (r, state) => {
@@ -355,7 +355,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
       if (ACTIVE.has(r.status)) { delete r.rejections; delete r.rejectionsDropped; }
       if (noticedDuring.has(r.taskId)) noticedDuring.set(r.taskId, state);
     }
-    if (runEvents(r)) { r.notification = 'pending'; delete r.noticeId; }
+    if (deliverableEvents(r)) { r.notification = 'pending'; delete r.noticeId; }
     else if (ACTIVE.has(r.status)) { r.notification = 'none'; delete r.noticeId; }
     else r.notification = state;
   };
@@ -575,7 +575,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   };
   // context は「別の候補でやり直す」で同じ依頼を渡し直すために持つだけ（長いので一覧・状態には載せない）
   const view = (r, offset = 0) => {
-    const { result = '', hostUpdatedAt: _hostUpdatedAt, queue, context, instructions, noticeId, heldQuit, rejections = [], silenceNotifiedAt, silenceNoticeRetryAt, silenceNoticeUndelivered, noticedCommands, noticedSilence, lastOutputAt, activeCommands = [], backgroundNotice, wake, stoppedBy, ownerStop, sending, lastNotice, compactStats, lastAutoCompactAt: _lastAutoCompactAt, lineStuckAt: _lineStuckAt, actor: _actor, deadlineAtMs: _deadlineAtMs, ...rest } = r;
+    const { result = '', hostUpdatedAt: _hostUpdatedAt, queue, context, instructions, noticeId, heldQuit, rejections = [], silenceNotifiedAt, silenceNoticeRetryAt, silenceNoticeUndelivered, noticedCommands, noticedSilence, lastOutputAt, activeCommands = [], backgroundNotice, wake, stoppedBy, ownerStop, sending, lastNotice, lastToolLoss: _lastToolLoss, compactStats, lastAutoCompactAt: _lastAutoCompactAt, lineStuckAt: _lineStuckAt, actor: _actor, deadlineAtMs: _deadlineAtMs, ...rest } = r;
     if (!r.host) pauseCommands(r, now(), waitingOf(r));
     // 子が返答を終えて裏の作業だけを待っている間は、待っているものと経過分数を見せる
     const bg = r.status === 'running' ? backgroundOf(r) : null;
@@ -849,7 +849,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
         if (wake && (!wake.started || result?.requeue)) {
           // 始まったのに取り直し（requeue）になった: 起こす前の状態へ戻す（送信待ちが次のターンでまた起こす）
           // 始まった後に通知が届いていれば（noticedDuring）、その状態のまま。起こす前の pending に戻すと、届け済みの完了をもう 1 通送ってしまう
-          if (wake.started) await record(r.taskId, row => { row.status = wake.before.status; const noticed = noticedDuring.get(r.taskId); if (row.notification !== 'delivering') row.notification = runEvents(row) ? 'pending' : noticed ? noticed : wake.before.notification === 'delivering' ? 'sent' : wake.before.notification; if (wake.before.stoppedBy) row.stoppedBy = wake.before.stoppedBy; }, 'run.externalRequeue');
+          if (wake.started) await record(r.taskId, row => { row.status = wake.before.status; const noticed = noticedDuring.get(r.taskId); if (row.notification !== 'delivering') row.notification = deliverableEvents(row) ? 'pending' : noticed ? noticed : wake.before.notification === 'delivering' ? 'sent' : wake.before.notification; if (wake.before.stoppedBy) row.stoppedBy = wake.before.stoppedBy; }, 'run.externalRequeue');
           unstarted = true; return;
         }
         // 上限とログイン切れは同じ会話で続ける。仕事前のエラーだけ従来どおり新しい会話で試す。
@@ -990,7 +990,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
         // 送っている最中（前の回の出来事）は、送り終えた時に delivered が決める
         else if (!ACTIVE.has(r.status)) await record(r.taskId, row => { if (row.notification === 'delivering') return; row.notification = row.status === 'cancelled' && !row.stoppedBy ? 'suppressed' : row.notification === 'read' ? 'read' : 'pending'; }, 'run.notice');
         // 止めた後に積まれた指示で次の回が待っている: 止めた回の終わりは先に届ける
-        else if (runEvents(r)) await record(r.taskId, resetNotice, 'run.event');
+        else if (deliverableEvents(r)) await record(r.taskId, resetNotice, 'run.event');
         if (!ACTIVE.has(r.status) && r.sessionId) { try { ended(r.sessionId); } catch (e) { report({ event: 'unexpected', operation: 'ended', taskId: r.taskId, code: e?.code ?? null }); } }
         // Busy sessions retry on the timer, never in a recursive write loop. 止めた後に積まれた指示はすぐ走らせる
         if (r.status !== 'queued' || controller.signal.aborted) kick();
@@ -1506,6 +1506,18 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
       // These observations are live state. A restart marks saved commands as
       // unknown, so saving the whole task file for each command adds no value.
     },
+    // 届けた後に保持役の記録を読み直しても、同じターンの切断は再送しない。
+    async noteToolLoss(sessionId, key, calls, jobs) {
+      const task = bySession.get(sessionId);
+      if (!task || !key) return;
+      await record(task.taskId, row => {
+        if (row.lastToolLoss === key || row.status !== 'running') return;
+        row.lastToolLoss = key;
+        pushEvent(row, { kind: 'toolLoss', calls, jobs });
+        if (row.notification !== 'delivering') { row.notification = 'pending'; delete row.noticeId; }
+      }, 'toolLoss.notice');
+      kick();
+    },
     activity(sessionId) {
       const r = bySession.get(sessionId);
       if (r?.status === 'running') { r.lastActivityAt = now(); r.silenceNotifiedAt = null; delete r.silenceNoticeUndelivered; }
@@ -1517,7 +1529,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
      * 出来事（events）を載せた通知は、配送 ID で最後に渡した通知（lastNotice）と照らし、その出来事を先頭へ戻して送り直す
      */
     async renotify(items) {
-      const back = r => r.lastNotice?.noticeId != null && !['read', 'suppressed'].includes(r.notification) && (r.lastNotice.events ?? []).some(e => e.kind === 'run')
+      const back = r => r.lastNotice?.noticeId != null && !['read', 'suppressed'].includes(r.notification) && deliverableEvents(r.lastNotice)
         && items.some(x => x.taskId === r.taskId && x.noticeId === r.lastNotice.noticeId);
       const rows = items.map(x => records[x.taskId] && [records[x.taskId], x.revision ?? 0]).filter(Boolean)
         .filter(([r, revision]) => back(r) || (r.notification === 'sent' && (r.revision ?? 0) === revision && !ACTIVE.has(r.status)));
@@ -2002,7 +2014,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
         const seconds = args.seconds ?? 30;
         if (!Number.isInteger(seconds) || seconds < 1 || seconds > 30) throw new Error(agentT(locale, 'tasks.secondsInvalid'));
         // 人間の承認待ちになったら待たずに戻る。待つ相手が人間に変わったことを依頼元へ早く伝える
-        const pending = () => ACTIVE.has(r.status) && !waitingOf(r);
+        const pending = () => ACTIVE.has(r.status) && !waitingOf(r) && !r.events?.some(e => e.kind === 'toolLoss');
         // 待っている間に終わったら、結果はこの戻り値で渡す。同じ結果の完了通知を走っているターンへ重ねないよう、待ちの間は通知を控える
         waited.set(r.taskId, (waited.get(r.taskId) ?? 0) + 1);
         try {
