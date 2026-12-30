@@ -59,7 +59,7 @@
     "archivedChannels": "アーカイブ済みのチャンネル",
     "settingsFailed": "チャンネルの設定を開けませんでした（{{error}}）",
     "archiveFailed": "チャンネルのアーカイブ状態を変更できませんでした（{{error}}）",
-    "tabs": { "channels": "Channels" },
+    "tabs": { "channels": "チャンネル" },
     "sections": { "channels": "チャンネル", "bots": "Bots", "routines": "ルーティン" },
     "newDirect": "DM を始める",
     "newChannel": "チャンネルを作る",

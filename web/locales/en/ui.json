@@ -78,9 +78,6 @@
         "pc": {
           "title": "Cloud",
           "switch": "Cloud: {{label}}"
-        },
-        "phone": {
-          "empty": "No phones are paired. Add one in Settings › Remote access."
         }
       },
       "plus": {

@@ -13,10 +13,10 @@ import { resolveClientLocale } from '../../i18n.mjs';
 /** @typedef {ReturnType<typeof computerUsePrefs>} ComputerPrefs */
 
 /**
- * 設定 › 通話の状態を待つ上限（ミリ秒）。中継越しで返事が来ないまま空のページにせず、
- * 読めなかったことと「再試行」を出す（web/ui/frame/settings/VoiceSettings.tsx）
+ * 設定の画面が状態の読み取りを待つ上限（ミリ秒）。中継越しで返事が来ないまま待ちの表示を残さず、
+ * 読めなかったこととやり直しを出す（web/ui/frame/settings の VoiceSettings.tsx・MemorySettings.tsx）
  */
-const VOICE_READ_TIMEOUT_MS = 15_000;
+const STATE_READ_TIMEOUT_MS = 15_000;
 
 /**
  * @param {{
@@ -40,6 +40,8 @@ export function createDeviceSettings({ transport, connection, initialLocale, ini
     capabilities: /** @type {Capabilities | null} */ (null),
     /** この PC で bot を使うか。読めるまで null */
     botEnabled: /** @type {boolean | null} */ (null),
+    /** botEnabled の読み取りに失敗した */
+    botReadFailed: false,
   }));
   let botVersion = 0;
   const snapshot = { subscribe: shared.subscribe, getSnapshot: shared.getState };
@@ -78,8 +80,10 @@ export function createDeviceSettings({ transport, connection, initialLocale, ini
   async function refreshBot() {
     if (!botEnablement) return;
     const at = ++botVersion;
-    const value = await botEnablement.read().catch(() => null);
-    if (at === botVersion && typeof value === 'boolean') shared.setState({ botEnabled: value });
+    shared.setState({ botReadFailed: false });
+    const value = await botEnablement.read({ timeoutMs: STATE_READ_TIMEOUT_MS }).catch(() => null);
+    if (at !== botVersion) return;
+    shared.setState(typeof value === 'boolean' ? { botEnabled: value } : { botReadFailed: true });
   }
   /** @param {Partial<Resident>} patch */
   async function saveResident(patch) {
@@ -169,7 +173,7 @@ export function createDeviceSettings({ transport, connection, initialLocale, ini
       onChange: listener => transport.subscribe(frame => {
         if (frame.kind === 'ready' || (frame.kind === 'event' && frame.event.type === 'settingsChanged' && frame.event.keys?.includes('voice'))) listener(frame.event);
       }),
-      read: () => invoke('voice.status', {}, { timeoutMs: VOICE_READ_TIMEOUT_MS }),
+      read: () => invoke('voice.status', {}, { timeoutMs: STATE_READ_TIMEOUT_MS }),
       /** @param {Record<string, string | number | boolean | null>} value */
       save: value => invoke('settings.set', { key: 'voice', value }),
     },

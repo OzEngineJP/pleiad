@@ -18,7 +18,7 @@ interface Props {
   onOpen: (path: readonly string[], field?: string) => void;
   /** 幅が狭い（左の列が引き出し） */
   narrow?: boolean;
-  /** 今開いているワークスペースの名前（まとまりの見出し。個人は「個人」） */
+  /** 今開いているワークスペースの名前（まとまりの見出し） */
   workspaceName?: string;
 }
 

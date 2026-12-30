@@ -79,6 +79,11 @@ export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-push-notify-')));
   const relay = createRelay({ enrollSecret: SECRET, trustProxy: false, logger: () => {} });
   const relayPort = (await relay.listen(0, '127.0.0.1')).port;
+  // 通知を受け取れない端末（PC・ブラウザー版・何の端末か分からず登録もしていないもの）が台帳に居る状態で始める
+  const seeded = ['desktop', 'browser', 'linux', 'ios'].map(platform => ({ id: `d-seeded-${platform}`, name: `seeded ${platform}`, platform, app: 'test',
+    publicKey: crypto.randomBytes(32).toString('base64url'), tokenHash: crypto.randomBytes(32).toString('hex'), createdAt: new Date().toISOString(), lastSeenAt: null }));
+  await fs.mkdir(path.join(scratch, 'data', 'remote'), { recursive: true });
+  await fs.writeFile(path.join(scratch, 'data', 'remote', 'devices.json'), JSON.stringify({ version: 1, devices: seeded }));
   const server = await startServer({
     env: { PLEIAD_BACKENDS: 'fake', PLEIAD_NOTIFY_MIN_TURN_MS: '0' },
     dataDir: path.join(scratch, 'data'), timeoutMs: 30_000,
@@ -123,9 +128,12 @@ export default async function (t) {
     t.ok('設定 › 通知のスマホの一覧に、端末名・通知の状態が出る（鍵は出ない）',
       st0.pc.done === true && st0.relayConnected === true && row0?.name === 'Pixel Test' && row0.notify.enabled === true && row0.notify.lastSentAt === null
       && !JSON.stringify(st0).includes(key.toString('base64url')));
+    const listed = st0.devices.map(d => d.name).sort();
+    t.ok('スマホの一覧は、スマホのアプリと通知を登録した端末だけ（PC・ブラウザー版・登録の無い分からない端末は並ばない）',
+      JSON.stringify(listed) === JSON.stringify(['Pixel Test', 'seeded ios']), JSON.stringify(listed));
     const secretsText = await fs.readFile(path.join(scratch, 'data', 'remote', 'secrets.json'), 'utf8').catch(() => '');
     const devicesText = await fs.readFile(path.join(scratch, 'data', 'remote', 'devices.json'), 'utf8');
-    t.ok('通知鍵は devices.json に平文で置かない（秘密の置き場へ）', !devicesText.includes(key.toString('base64url')) && JSON.parse(devicesText).devices[0].notify.settings.enabled === true && secretsText.length > 0);
+    t.ok('通知鍵は devices.json に平文で置かない（秘密の置き場へ）', !devicesText.includes(key.toString('base64url')) && JSON.parse(devicesText).devices.find((d) => d.id === creds.deviceId).notify.settings.enabled === true && secretsText.length > 0);
 
     // ---- 通知の線を張る
     phone = noticeLine({ relayPort, creds, key });
