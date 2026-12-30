@@ -9,6 +9,7 @@
 // 見た目（150ms 後の弧・待機文言）は tests/unit/composer-wait.mjs、送った発言の吹き出しは tests/unit/send-display.mjs、ブラウザーでは tests/browser/composer-loading.cjs。
 import { createClosedQuestions } from '../../web/history-closed-questions.mjs';
 import { createHostRouter } from '../../web/host-router.mjs';
+import { failureOf } from '../../web/host-connection.mjs';
 import { restoreConversationAtStartup } from '../../web/conversation-startup.mjs';
 import { createHostAgents } from '../../web/host-agents.mjs';
 import { createClientInterrupt } from '../../web/interrupt.mjs';
@@ -1341,7 +1342,9 @@ export default withReactHistory(async function (t) {
     reload();
     await blank(null);
     const originalHost = context.mainHostId;
+    const originalName = context.hostNameOf;
     const host = { id: 'hostlocalzzzzzzzzzzuqtvcue' };
+    context.hostNameOf = id => id === host.id ? 'テスト用クラウド' : '';
     context.mainHostId = () => host.id;
     context.plusHost = { status: { freshCloud: true, tenant: { id: 'mine', own: true }, host } };
     context.hostConnections = { hostConnection: () => ({ hostId: host.id, cloud: true, state: 'cloud-stopped',
@@ -1351,9 +1354,18 @@ export default withReactHistory(async function (t) {
     const stopped = paint(null);
     const wakeWait = slowWaits.at(-1);
     t.ok('作成前にクラウドが起きなければ吹き出しに失敗を示し、起動待ちも作成時間に含める',
-      stopped?.kind === 'failed' && stopped.error === 'cloud-stopped' && wakeWait.errorCode === 'cloud-stopped'
+      stopped?.kind === 'failed' && stopped.error === 'テスト用クラウド につなげませんでした（停止中）' && wakeWait.errorCode === 'cloud-stopped'
       && wakeWait.wait.newSessionMs > 0 && !calls.some(c => c.command === 'newSession'), JSON.stringify(wakeWait));
     await stopped?.act.cancel();
+    state.current = 's_cold';
+    holdSend = resolve => resolve(Promise.reject(failureOf(host.id, 'cloud-stopped', { code: 'CLOUD_STOPPED' })));
+    type('second');
+    await context.submit();
+    const second = paint('s_cold');
+    t.ok('既存の会話でもコードだけの接続失敗は初回と同じ文になる',
+      second?.kind === 'failed' && second.error === stopped.error, second?.error);
+    await second?.act.cancel();
+    context.hostNameOf = originalName;
     context.mainHostId = originalHost;
     context.plusHost = null;
     delete context.hostConnections;

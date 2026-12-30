@@ -8,7 +8,7 @@ import { commentMessage } from '../comment-text.mjs';
 import { annotatePictures, attachmentPlans, keepUnattachedInk } from '../chat-annotations.mjs';
 import { inkEntries, sentInks } from '../preview-ink.mjs';
 import { sendAttachment } from '../attach-upload.mjs';
-import { keepsSourceSession } from '../workspace-hosts.mjs';
+import { hostStatusText, keepsSourceSession } from '../workspace-hosts.mjs';
 import { hostOrOwn, hostOrOwnOrNull, isOwnHost, noHost, ownHostIdOrNull } from '../host-ref.mjs';
 import { currentWorkspaceId, currentWorkspaceReady, workspaceClaim } from '../current-workspace.mjs';
 import { isOwnPersonal, PERSONAL, recordWorkspace } from '../workspace-key.mjs';
@@ -19,6 +19,13 @@ export function createChatDelivery(ports) {
   let delivery, outboxes, receipts, saveReceipts, refreshOutbox, settleReceipt, cancelReceipt, receiptFor, sendingIds, unsentLocal, conversationWrites, chatSender;
 
   const sendFailures = new Map();
+  function sendFailureText(e) {
+    if (!HOST_STATES.includes(e.state) || (e.message !== e.state && e.message !== e.code)) return e.message;
+    const host = ports.hostNameOf?.(e.hostId) || (e.state === 'cloud-stopped' ? t('composer.place.cloud') : '');
+    const reason = hostStatusText(e.state, { reason: ports.hostConnections?.hostReasonIfOpen?.(e.hostId) });
+    return host ? t('composer.place.pending.failed', { host, reason }) : reason;
+  }
+
   function receiptDestination(id) {
     const status = ports.plusHost?.status;
     const tenant = status?.tenant;
@@ -444,8 +451,9 @@ export function createChatDelivery(ports) {
         // 受け取りが残っているなら、吹き出しの下に出す（応答が無かった・線が切れた = 結果不明、それ以外 = 送れなかった）。
         // 受け取りがもう無いのは、サーバーの送信待ちが引き取った（応答だけ失われた）とき。以後の姿はサーバーが決める
         if ([...receipts.values()].some((r) => r.messageId === captured.messageId)) {
-          unsentLocal.set(captured.messageId, { kind: e.noReply || e.disconnected ? 'unknown' : 'failed', error: e.message });
-          if (!here) ports.notify(`${t('chat.delivery.failed')} · ${e.message}`);
+          const error = sendFailureText(e);
+          unsentLocal.set(captured.messageId, { kind: e.noReply || e.disconnected ? 'unknown' : 'failed', error });
+          if (!here) ports.notify(`${t('chat.delivery.failed')} · ${error}`);
         }
       } else {
         const message = at ? t('schedule.scheduleFailed', { error: e.message }) : t('chat.send.failed', { error: e.message });
