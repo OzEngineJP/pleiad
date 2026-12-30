@@ -278,7 +278,7 @@ async function personalCloudChannelCreate(t) {
   }
 }
 
-// 中継越しの端末（今の版は newSession に workspaceId を渡さない）が作る会話は、デスクトップで選んでいる組織に入る
+// newSession に workspaceId を渡せばその先に、指定がなければデスクトップで選んでいる所に作る
 async function remoteNewSession(t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-org-host-new-'));
   await fs.writeFile(path.join(dir, 'plus-workspace.json'),

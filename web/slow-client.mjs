@@ -150,9 +150,10 @@ export function createSlowClient({
     return promise;
   }
 
-  function recordSubmitWait({ sessionId, ms, outcome = 'sent', wait } = {}) {
+  function recordSubmitWait({ sessionId, ms, outcome = 'sent', errorCode, wait } = {}) {
     applyTestOverrides();
-    if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < thresholds.submitMs) return false;
+    const firstFailure = outcome === 'error' && wait?.hasNewSession === true;
+    if (!Number.isFinite(ms) || ms < 0 || (!firstFailure && ms < thresholds.submitMs)) return false;
     enqueue({
       at: new Date(now()).toISOString(),
       kind: 'submit-wait',
@@ -161,6 +162,7 @@ export function createSlowClient({
       ms: Math.max(0, Math.round(ms)),
       ...(typeof sessionId === 'string' && sessionId ? { sessionId } : {}),
       outcome,
+      ...(typeof errorCode === 'string' && /^[a-zA-Z0-9_.:-]{1,64}$/.test(errorCode) ? { errorCode } : {}),
       ...(wait ? { wait } : {}),
     });
     scheduleFlush();

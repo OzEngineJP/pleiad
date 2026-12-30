@@ -242,6 +242,7 @@ export function createSlowLog({
   thresholds = readSlowThresholds(),
   maxBytes = DEFAULT_SLOW_LOG_MAX_BYTES,
   now = Date.now,
+  log = line => console.log(line),
 } = {}) {
   if (!dataDir) throw new Error('createSlowLog: dataDir is required');
   const logPath = path.join(dataDir, SLOW_LOG_FILENAME);
@@ -263,7 +264,11 @@ export function createSlowLog({
     const lines = [];
     for (const raw of entries.slice(0, MAX_BATCH_ENTRIES)) {
       const entry = sanitizeSlowEntry(raw, { defaultSource, now });
-      if (entry) lines.push(JSON.stringify(entry));
+      if (!entry) continue;
+      lines.push(JSON.stringify(entry));
+      if (entry.kind === 'submit-wait' && entry.outcome === 'error' && entry.wait?.hasNewSession) {
+        log(`  [submit-wait] ${JSON.stringify({ at: entry.at, totalMs: entry.ms, newSessionMs: entry.wait.newSessionMs, errorCode: entry.errorCode })}`);
+      }
     }
     if (lines.length === 0) return 0;
     const block = `${lines.join('\n')}\n`;
