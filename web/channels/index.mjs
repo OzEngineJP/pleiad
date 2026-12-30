@@ -110,15 +110,46 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     if (stored) return stored;
     // 定義だけで開いたページからも、下書きなどを未共有の PC に送らない。
     if (outside) throw new Error(t('session.menu.carryUnshared'));
-    if (op !== 'channels.get' || !host.items?.current()) return request(hostId, op, args, extra, options);
-    // 停止中の一覧にない定義は null、操作の口では CHANNEL_NOT_FOUND。通信失敗は隠さない。
+    if (!host.items || (op !== 'channels.get' && op !== 'bots.get')) return request(hostId, op, args, extra, options);
+    // ホストが答えれば保存先を待たない。停止中の一覧にない定義は null、操作の口では CHANNEL_NOT_FOUND・BOT_NOT_FOUND。
+    // 読めるホストとの通信失敗は隠さない。
+    const unknown = error => [error?.code, error?.message].some(code => code === 'CHANNEL_NOT_FOUND' || code === 'BOT_NOT_FOUND');
+    let answer, failure;
     try {
-      return await request(hostId, op, args, extra, options) ?? read(true);
+      answer = await request(hostId, op, args, extra, options);
+      if (answer) return answer;
     } catch (error) {
-      const fallback = (error?.code === 'CHANNEL_NOT_FOUND' || error?.message === 'CHANNEL_NOT_FOUND') && read(true);
-      if (fallback) return fallback;
-      throw error;
+      if (!unknown(error) && !hostUnreadable(hostRows, hostId)) throw error;
+      failure = error;
     }
+    // 保存先の一覧が届く前に決めない。届いた後は、聞く前と同じ読み方をもう一度当てる
+    await host.storedArrival();
+    const held = storedOperation(host.items, hostRows, hostId, op, args) ?? read(!failure || unknown(failure));
+    if (held) return held;
+    if (failure) throw failure;
+    return answer;
+  };
+  // 保存先の一覧が届くか、届かないと分かる（読めない・使う保存先が無い）まで待つ。印は脇の一覧の「読み込み中」と同じ pending と settled
+  host.storedArrival = async () => {
+    const items = host.items;
+    if (!items || items.current()) return;
+    // 調べ終える前は pending も null。調べて、終わりを待つ
+    if (!items.pending?.() && items.settled?.() === false) await items.sync();
+    const arriving = () => {
+      const pending = !signal.aborted && !items.current() && items.pending?.();
+      return Boolean(pending) && pending !== 'down';
+    };
+    if (!arriving()) return;
+    await new Promise(resolve => {
+      const check = () => {
+        if (arriving()) return;
+        off();
+        signal.removeEventListener('abort', check);
+        resolve();
+      };
+      const off = items.onChange(check);
+      signal.addEventListener('abort', check);
+    });
   };
   // bot の設定と記憶の自動読み込みは、通常の invoke と同じ第 4 引数に background を渡す。
   host.invoke = (op, args = {}, options, transport = options) => host.invokeOn(viewHostId, op, args, {}, transport);
@@ -433,6 +464,11 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
         const revision = ++displayRevision;
         await host.workspaceHostsSettled?.();
         if (revision !== displayRevision || signal.aborted) return false;
+        // 保存先の定義で開けるかは、一覧が届いてから決める（スレッドは保存先から読まないので待たない）
+        if (!view.threadId && unshared(view.hostId)) {
+          await host.storedArrival();
+          if (revision !== displayRevision || signal.aborted) return false;
+        }
         if (view.threadId ? blocked(view.hostId) : unshared(view.hostId)) {
           if (!sidebar.storedView(view)) {
             notify(t(view.threadId ? 'session.menu.carryUnshared' : 'channels:bot.hostUnavailable'));

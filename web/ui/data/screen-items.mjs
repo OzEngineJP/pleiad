@@ -78,6 +78,15 @@ export function createScreenItems({ places, status, hostId = () => null, account
     entry = null;
   }
 
+  let latest;   // 最後に始めた調べ
+  function start(retry) {
+    const run = generation + 1;
+    const running = sync(retry).catch(onError);
+    // 始めの知らせの中で次の調べが始まったら、そちらを最後のままにする（互いを待たない）
+    if (generation === run) latest = running;
+    return running;
+  }
+
   async function sync(retry = false) {
     if (closed) return;
     const run = ++generation, workspace = workspaceId(), user = account?.(), host = hostId();
@@ -88,7 +97,10 @@ export function createScreenItems({ places, status, hostId = () => null, account
     const current = !workspace && status ? await status().then(s => s.current).catch(() => null) : null;
     const known = last ?? readDisk().last;
     const found = await places(current?.id ?? known?.current?.id);
-    if (closed || generation !== run || workspace !== workspaceId() || account?.() !== user || host !== hostId()) return;
+    if (closed) return;
+    // 後から始めた調べがあれば任せる。待つ側は、そちらが終わるまで待つ
+    if (generation !== run) return latest;
+    if (workspace !== workspaceId() || account?.() !== user || host !== hostId()) return;
     const plus = found.find(p => p.via === 'plus');
     const identity = JSON.stringify([host, plus?.key ?? uid]);
     if (current) last = { identity, current: { id: current.id, kind: current.kind } };
@@ -156,17 +168,17 @@ export function createScreenItems({ places, status, hostId = () => null, account
 
   return {
     /** 保存先を調べ直す。起動と、ホスト・ログイン・ワークスペースが変わった時に呼ぶ */
-    sync: () => sync().catch(onError),
-    retry: () => sync(true).catch(onError),
+    sync: () => start(),
+    retry: () => start(true),
     accountChanged(next) {
       if (account || uid === next && next !== undefined) return;
       // サインインしていない人には、同じ値で何度も届く。人が替わらなければ、出ている物は残して調べ直すだけにする
-      if (uid === next) return sync().catch(onError);
+      if (uid === next) return start();
       uid = next;
       last = settled = null;
       drop();
       notify();
-      return sync().catch(onError);
+      return start();
     },
     workspaceId,
     pending,

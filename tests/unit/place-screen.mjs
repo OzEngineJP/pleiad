@@ -195,6 +195,38 @@ export default async function (t) {
       await other;
       t.ok('替わった人の保存先も決まる', early.settled());
     }
+    // 調べが追い越されても、先の調べを待つ側は後の調べの終わりまで待つ。知らせの中の呼び直しでも互いを待たない
+    for (const reentrant of [false, true]) {
+      const waiting = [];
+      let user = 'u1';
+      const raced = screen({ places: () => new Promise(resolve => waiting.push(resolve)), workspaceId: () => 'org', account: () => user });
+      let first, finished = false;
+      if (reentrant) {
+        first = raced.sync();
+        waiting[0]([]);
+        await first;
+        // 人が替わった調べは、始めに古い読み元を外して知らせる。その知らせの中でもう一度調べる
+        const filling = raced.sync();
+        waiting[1](await storedPlaces({ plusHost: browserPlus(server(await newStore())) }));
+        await filling;
+        const off = raced.onChange(() => { off(); void raced.sync(); });
+        user = 'u2';
+        waiting.length = 0;
+      }
+      const early = raced.sync().then(() => { finished = true; });
+      if (!reentrant) void raced.sync();
+      await until(() => waiting.length === 2);
+      const [older, newer] = reentrant ? [waiting[1], waiting[0]] : waiting;
+      older([]);
+      await new Promise(resolve => setImmediate(resolve));
+      const held = !finished && !raced.settled();
+      newer([]);
+      // early は待たない（互いを待つ不具合があると、ここで試験が止まる）
+      const done = await until(() => finished);
+      void early;
+      t.ok(reentrant ? '知らせの中で呼び直しても、調べの待ちは終わる' : '追い越された調べを待つ側は、後の調べの終わりまで戻らない',
+        done && raced.settled() && (reentrant || held), JSON.stringify({ held, finished }));
+    }
     {
       const api = server(await newStore());
       const empty = screen({ places: () => storedPlaces({ plusHost: browserPlus(api) }) });
