@@ -967,6 +967,44 @@ export default async function (t) {
           items.close();
         }
       }
+      // 止まっている組織のクラウドだけがある。保存先を読み終えて 0 件なら失敗にしない。保存先の失敗は隠さない。
+      for (const fail of [false, true]) {
+        const page = { epoch: 'test', seq: 0, items: [], removed: [] };
+        const place = { watch: () => () => {}, read: async () => {
+          if (fail) throw new Error('offline');
+          return page;
+        } };
+        const items = createScreenItems({ workspaceId: () => 'org', places: async () => [{ via: 'plus', key: 'test', place }] });
+        await items.sync();
+        const rows = [{ id: CLOUD, kind: 'cloud', name: 'Agent', status: 'stopped', workspaces: [{ tenantId: 'org' }] }];
+        let failure;
+        const host = { ...sidebarHost, items, remoteHosts: () => ({}),
+          workspace: () => workspaceHostsFromPlus({ workspaceId: 'org', hosts: rows, localId: OWN }),
+          defaultHost: () => CLOUD,
+          hostStateOf: id => id === CLOUD ? 'cloud-stopped' : 'ready',
+          invokeOn: async () => { throw new Error('stopped'); },
+          invokeBase: async () => { throw new Error('stopped'); },
+        };
+        const sidebar = createChannelsSidebar(host, () => ({ tab: 'channels', setDot() {} }), props => { failure = props; return new N('div'); });
+        try {
+          sidebar.openRoutines();
+          for (let i = 0; i < 20 && items.pending() === 'loading'; i++) await new Promise(resolve => setImmediate(resolve));
+          const store = getRoutineStore(host, CLOUD);
+          await store.refresh();
+          const shown = key => find(secRt, n => n.textContent === translate('channels:side.' + key));
+          if (fail) {
+            t.ok('止まっているクラウドで保存先も読めなければ失敗と再試行を出す', failure?.message === translate('ui:settings.plus.loadFailed')
+              && failure.retryLabel === translate('channels:feed.retry') && !shown('routinesEmpty') && store.failed,
+              JSON.stringify({ failure, pending: items.pending(), failed: store.failed }));
+          } else {
+            t.ok('止まっているクラウドだけの空の組織は失敗ではなく 0 件', Boolean(shown('routinesEmpty')) && !failure && !store.failed,
+              JSON.stringify({ failure, pending: items.pending(), failed: store.failed }));
+          }
+        } finally {
+          sidebar.dispose();
+          items.close();
+        }
+      }
       for (const own of [PRIVATE, CLOUD]) {
         const ownName = own === CLOUD ? 'cloud' : 'private';
         for (const shared of [false, true]) {

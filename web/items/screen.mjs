@@ -101,7 +101,8 @@ export function storedRead(items, hosts, hostId, op, args = {}, unavailable = fa
  * @returns {object[]|null} null は使う保存先が無い。空配列は保存先にルーティンが無い
  */
 export function storedRoutines(items, hostId, now = Date.now()) {
-  return items?.list('routine')?.map(routine => {
+  const routines = items?.list('routine') ?? (items?.unwrittenWorkspace?.() ? [] : null);
+  return routines?.map(routine => {
     const timed = isTimed(routine.trigger);
     return {
       ...routine,
