@@ -661,8 +661,15 @@ function BotPageInner({ host, mountPoints, bind }: {
 
     S.draft = null;
     setDraft(null);
+    // 停止中のクラウドの bot は保存先の定義だけが頼り。一覧が届く前に「起こしてください」と決めない
+    if (host.hostStateOf?.(S.hostId) === 'cloud-stopped') {
+      await host.storedArrival?.();
+      if (S.id !== id) return;
+    }
+    // 待つ間にクラウドが起きることがあるので、状態は待った後に読む
+    const stopped = host.hostStateOf?.(S.hostId) === 'cloud-stopped';
     const storedBot = host.items?.workspaceId?.() && storedDefinition(host.items, 'bot', id);
-    if (host.hostStateOf?.(S.hostId) === 'cloud-stopped' && !storedBot) {
+    if (stopped && !storedBot) {
       S.bot = null;
       S.gone = true;
       setBot(null);

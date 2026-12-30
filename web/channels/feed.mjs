@@ -442,8 +442,10 @@ export function createFeed(services) {
 
   function paintAll() {
     const rows = calls?.personal(S.hostId, conversationRoom(S.channel), shownPosts()) ?? shownPosts();
-    const empty = !rows.length && (S.channel?.kind === 'direct' ? t('channels:feed.directMessage', { name: S.channel.name }) : S.channel?.kind === 'dm'
-      ? t('channels:feed.emptyDm', { name: S.channel.name }) : t('channels:feed.emptyChannel'));
+    // 保存先の定義だけで開いた面は投稿を読めていないので、「まだ無い」とは言わない
+    const empty = !rows.length && (S.stored ? t('channels:feed.emptyStored') : S.channel?.kind === 'direct'
+      ? t('channels:feed.directMessage', { name: S.channel.name }) : S.channel?.kind === 'dm'
+        ? t('channels:feed.emptyDm', { name: S.channel.name }) : t('channels:feed.emptyChannel'));
     // 出すものが無く PC の許可が足りないときは、「投稿がありません」で許可の案内を消さない
     if (!rows.length && retryLoad?.approving?.()) return;
     posts.show({ posts: rows, dayLabel: dayText, empty,
@@ -518,7 +520,9 @@ export function createFeed(services) {
     try {
       const [channel] = await Promise.all([host.invoke('channels.get', { channelId: id }), loadBots()]);
       if (seq !== S.seq) return;
-      const stored = channel?.fromPlace || host.readsStored?.(S.hostId);
+      // ホストも保存先も知らないチャンネル
+      if (!channel) throw Object.assign(new Error('CHANNEL_NOT_FOUND'), { code: 'CHANNEL_NOT_FOUND' });
+      const stored = channel.fromPlace || host.readsStored?.(S.hostId);
       others.open(id, stored ? null : S.hostId);
       if (around) viewPref = { ...viewPref, view: 'posts' };
       // ボードを見ているなら投稿の本文は読まない。カードは目次（channels.threads）の要約から描き、投稿へ戻したときに読む
@@ -534,6 +538,7 @@ export function createFeed(services) {
       if (around && page?.posts?.length) await others.readTo(page.posts[0].at);
       if (seq !== S.seq) return;
       S.channel = channel;
+      S.stored = Boolean(stored);
       if (channel.kind === 'dm' && channel.botId && !S.bots.has(channel.botId)) S.bots.set(channel.botId, botFromDm(channel));
       if (page) takeFeed(page);
       else { S.posts = []; S.index = new Map(); S.summaries = {}; S.threads = {}; S.nextBefore = null; S.nextAfter = null; S.feedThrough = null; }
@@ -562,10 +567,14 @@ export function createFeed(services) {
     }
   }
   let retryLoad = null;   // 読めなかった時の読み直し。ホストがつながったら呼ぶ（hostReady）
+  /** 見つからない時の文。保存先を読めていなければ、無いとは言わない */
+  const missingText = () => (host.items?.pending?.() === 'down' || host.items?.settled?.() === false
+    ? t('ui:settings.plus.loadFailed') : t('channels:feed.composer.channelMissing'));
   function showLoadError(err, retry) {
     retryLoad = failedLoad({ host, state: S, error: err, pane: posts, read: retry,
       loading: { loading: t('channels:feed.loading') },
-      message: () => host.offlineText?.(err) ?? t('channels:feed.loadFailed', { error: err?.message ?? String(err) }) });
+      message: () => host.offlineText?.(err) ?? (err?.code === 'CHANNEL_NOT_FOUND' ? missingText()
+        : t('channels:feed.loadFailed', { error: err?.message ?? String(err) })) });
   }
   const olderMark = () => `${S.nextBefore}\n${others.mark()}`;
   /** 低い投稿ばかりだとスクロールできず前の投稿に届かないので、画面が埋まるまで続きを読む（読めなければ止める） */
