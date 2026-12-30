@@ -212,7 +212,9 @@ export function createConversationDrafts({ request, storage, randomId, changed, 
     // 新しいチャットには会話 ID が無い。空の ID とワークスペースを区切り、会話の鍵と区別する。
     selectBlank(hostId, workspace = currentWorkspaceId() ?? '') {
       const key = isHostId(hostId) ? blankKey(hostId, workspace) : '';
-      const next = key && hasInput(drafts.get(key)) && !hasInput(drafts.get('')) ? key : '';
+      const local = drafts.get('');
+      const otherHost = hasInput(local) && local.hostId && local.hostId !== hostId;
+      const next = key && (otherHost || hasInput(drafts.get(key)) && !hasInput(local)) ? key : '';
       if (blank === next) return false;
       blank = next;
       return true;
@@ -306,13 +308,15 @@ export function mountMainConversationDrafts(ports) {
   let draftTimer = null, draftSavedAt = 0;
   function saveDraftSoon() {
     ports.draftRevision = randomId();
+    // 最後の文字・添付を人が消したときは、画面を離れる前にその場で確定する。
+    if (!state.current && !$("prompt").value && !state.attached.length) return saveDraft({ edited: true }).catch(() => {});
     const wait = draftSavedAt + DRAFT_THROTTLE_MS - clock.now();
     if (wait <= 0) saveDraft().catch(() => {});
     else if (draftTimer === null) draftTimer = clock.setTimeout(() => saveDraft().catch(() => {}), wait);
   }
   /** 間引いて待っている保存があれば、いま保存する */
   function flushDraft() { if (draftTimer !== null) saveDraft().catch(() => {}); }
-  function saveDraft() {
+  function saveDraft({ edited = false } = {}) {
     if (draftTimer !== null) clock.clearTimeout(draftTimer);
     draftTimer = null;
     draftSavedAt = clock.now();
@@ -323,9 +327,15 @@ export function mountMainConversationDrafts(ports) {
     const text = ports.shellComposer.draftText();
     const old = drafts.get(id);
     const attached = state.attached.slice();
+    // 前の会話を開くときや pagehide では、まだ欄に戻していない下書きを消さない。
+    if (!id && !edited && !text && !attached.length && hasInput(old)) return Promise.resolve();
     if (old?.revision === ports.draftRevision && (text !== old.text || JSON.stringify(attached) !== JSON.stringify(old.attached))) ports.draftRevision = randomId();
     const creationRequest = !id ? state.draft.creationRequest ?? old?.creationRequest : null;
     const value = { text, attached, editing: ports.shellComposer.active ? undefined : ports.composerEditor.snapshotEditing(), version: 2, revision: ports.draftRevision, dirty: true, ...(creationRequest ? { creationRequest } : {}) };
+    if (!id && hasInput(value)) {
+      const hostId = old?.hostId ?? ports.mainHostId?.();
+      if (isHostId(hostId)) value.hostId = hostId;
+    }
     // 「編集中」も下書きと一緒に残す（会話を切り替えても、読み込み直しても続く。web/composer/edit-mode.mjs の snapshot）
     const edit = chatEdit.snapshot() ?? (ports.openingDraft?.id === id ? ports.openingDraft.pendingEdit : null);
     if (edit) value.edit = edit;
@@ -366,15 +376,13 @@ export function mountMainConversationDrafts(ports) {
     const next = workspaceId ?? "";
     const book = readBlankBook();
     if (book.owner === next) return;
+    if (book.owner === null) return claimBlankDraft(next);
     if (state.current === null) saveDraft().catch(() => {});
     drafts.selectBlank(null);
     const parked = { ...book.parked };
-    if (book.owner !== null) {
-      const blank = drafts.get("");
-      const { creationRequest: _request, ...value } = blank ?? {};
-      if (value.text || value.attached?.length) parked[book.owner] = { ...value, dirty: false };
-      else delete parked[book.owner];
-    }
+    const { creationRequest: _request, ...value } = drafts.get("") ?? {};
+    if (value.text || value.attached?.length) parked[book.owner] = { ...value, dirty: false };
+    else delete parked[book.owner];
     const restored = parked[next];
     delete parked[next];
     drafts.discard("");

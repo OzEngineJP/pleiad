@@ -849,12 +849,25 @@ export default withReactHistory(async function (t) {
     await context.startNew({ keepDrawer: true, lazy: true });
     t.ok('起動の欄の用意で新しい会話の欄に移る', state.current === null);
     // 再起動の後: 端末には前の回の '' の下書きが残っていて、欄は空から始まる（web/conversation-startup.mjs の openFallback が startNew を呼ぶ）
-    drafts.replace('', { text: '再起動をまたいだ書きかけ', attached: [] });
+    const file = { path: 'note.txt' };
+    await context.persistDraft('', { text: '再起動をまたいだ書きかけ', attached: [file], dirty: true, revision: 'before' });
     prompt.value = '';
+    await context.saveDraft();
+    const saved = () => new Map(JSON.parse(storage.get('pleiad-drafts-v1'))).get('');
+    t.ok('読み込み前に保存しても、端末の本文・添付・版は変わらない',
+      saved()?.revision === 'before' && saved().text === '再起動をまたいだ書きかけ' && saved().attached[0]?.path === file.path);
     await context.startNew({ keepDrawer: true, lazy: true });
     await settle();
     t.ok('起動で欄を整えても、残っていた下書きを空欄で上書きせず、欄に戻す',
-      prompt.value === '再起動をまたいだ書きかけ' && drafts.get('')?.text === '再起動をまたいだ書きかけ', prompt.value);
+      prompt.value === '再起動をまたいだ書きかけ' && state.attached[0]?.path === file.path, prompt.value);
+    await switchTo(a.id);
+    await context.startNew({ lazy: true });
+    t.ok('前の会話から戻っても本文と添付が戻る', prompt.value === '再起動をまたいだ書きかけ' && state.attached[0]?.path === file.path);
+    prompt.value = '';
+    state.attached = [];
+    context.saveDraftSoon();
+    await context.startNew({ lazy: true });
+    t.ok('人が消した本文も添付も戻らない', !prompt.value && !state.attached.length && !saved()?.text && !saved()?.attached.length);
   }
 
   // ---------------------------------------------------------------- 起動で開く新しい会話の欄（lazy）: 開くだけでは会話を作らない
@@ -876,6 +889,7 @@ export default withReactHistory(async function (t) {
   await reply('newSession', { sessionId: 's_lazy_first' });
   await reply('watchSession', { empty: true });
   await lazySend;
+  t.ok('送信後に新規チャットの下書きが残らない', !drafts.get('')?.text);
   t.ok('最初の送信で初めて会話を作り、その会話へ一度だけ送る',
     calls.filter(c => c.command === 'newSession').length === 1 && sends().length === lazyCount + 1
     && sends().at(-1)?.args.sessionId === 's_lazy_first' && sends().at(-1)?.args.prompt === '最初の字',

@@ -120,6 +120,18 @@ export default async function (t) {
   await duplicates.collect();
   t.ok('ホスト付きの会話・新しいチャット・流れ・スレッドは版や時刻が違っても片付ける',
     !duplicates.source.get(A)[0] && !duplicates.source.get(A)[2] && !JSON.parse(duplicates.source.get(A)[1]).parked.w);
+  const hosts = rig().chats;
+  hosts.replace('', { ...draft('first'), hostId: A });
+  hosts.selectBlank(B, 'one');
+  t.ok('別のホストでは未送信の本文を出さない', !hosts.get(''));
+  hosts.replace('', { ...draft('second'), hostId: B });
+  hosts.selectBlank(A, 'one');
+  t.ok('元のホストに戻すとその本文が残る', hosts.get('')?.text === 'first');
+  hosts.selectBlank(B, 'two');
+  t.ok('同じホストでも別のワークスペースでは出さない', !hosts.get(''));
+  hosts.selectBlank(B, 'one');
+  t.ok('同じホストとワークスペースでだけもう一方の本文が戻る', hosts.get('')?.text === 'second');
+
   const blanks = rig();
   blanks.data.set('pleiad-blank-drafts-v1', json({ owner: '', parked: { w: { ...draft(), dirty: false } } }));
   blanks.chats.replace('', { ...draft(), revision: 'local' });
