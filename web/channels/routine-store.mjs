@@ -81,6 +81,8 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
   let generation = 0;
   // 所属の判定には一覧を取得できた代を使う。
   let listedGeneration = null;
+  // 今の一覧が、読んだものではなく、書き込みのない組織を 0 件と見なしたもの。
+  let assumedEmpty = false;
   const listeners = new Set();
   const emit = (reason) => { for (const fn of [...listeners]) fn(rows, reason); };
   const clearReloadTimer = () => {
@@ -103,7 +105,7 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
     lastTry = now();
     const asked = generation;
     loading = (async () => {
-      let got;
+      let got, assumed = false;
       try {
         got = listOf(await invokeRoutineHost(host, at, 'routines.list', {}));
         if (asked !== generation) return;
@@ -113,9 +115,20 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
         if (asked !== generation) return;
         stale = true;
         try { got = storedRoutines(host.items, at, now()); } catch { got = null; }
+        // 保存先が一度も書かれていない組織は写しが有効にならない。ホストが使えず、何も読めていない間だけ 0 件と見なす。
+        const ready = routineHostState(host, at) === 'ready';
+        if (!got && !ready && (listedGeneration === null || assumedEmpty) && host.items?.unwrittenWorkspace?.()) {
+          got = [];
+          assumed = true;
+        }
         if (fails < backoff.length) scheduleReload(backoff[fails]);
         fails += 1;
         if (!got) {
+          // 0 件と見なした後にホストが動いて失敗したら、まだ読めていない扱いに戻す。
+          if (assumedEmpty && ready) {
+            assumedEmpty = fromPlace = false;
+            listedGeneration = null;
+          }
           // 読み直しの失敗では行も所属判定用の世代も変えない。
           if (listedGeneration === null && !failed && host.items?.pending?.() !== 'loading') {
             failed = true;
@@ -135,6 +148,7 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
       failed = false;
       rows = got;
       listedGeneration = asked;
+      assumedEmpty = assumed;
       emit('load');
     })();
     return loading;
