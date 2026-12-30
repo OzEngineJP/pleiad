@@ -80,7 +80,10 @@ export function createChatAttachments(ports) {
    * 保存できなければ例外のまま返す（部品が札を消さず、本当の理由つきの失敗にする）
    */
   async function adoptAttachment(owner, item, blank) {
-    if (blank && ports.drafts.parkAttachment(blank, item)) return;
+    if (blank) {
+      if (!ports.drafts.parkAttachment(blank, item)) ports.drafts.attachToBlankHost(blank, item);
+      return;
+    }
     const key = owner ?? "";
     const draft = ports.drafts.get(key) ?? { text: "", attached: [] };
     await ports.persistDraft(key, { ...draft, attached: [...(draft.attached ?? []), item], version: 2, dirty: true });

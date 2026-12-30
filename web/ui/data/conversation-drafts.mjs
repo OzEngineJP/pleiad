@@ -217,6 +217,16 @@ export function createConversationDrafts({ request, storage, randomId, changed, 
       blank = next;
       return true;
     },
+    // 同じ場所の別ホストで書いた本文は動かさず、窓から戻すときと同じホスト別の欄に置く。
+    attachToBlankHost({ workspace, hostId }, item) {
+      const key = blankKey(hostId, workspace);
+      const old = drafts.get(key);
+      drafts.set(key, { text: '', version: 2, ...old, hostId, attached: [...(old?.attached ?? []), item], revision: randomId(), dirty: true });
+      if (store()) return;
+      if (old) drafts.set(key, old);
+      else drafts.delete(key);
+      throw new Error(translate('chat.draft.saveFailed'));
+    },
     takeWindowDrafts(hostId, values) {
       return keepWindowDrafts({ drafts, storage, hostId, values, store });
     },
@@ -353,13 +363,16 @@ export function mountMainConversationDrafts(ports) {
   function writeBlankBook(book) {
     try { storage.setItem(blankBookKey, JSON.stringify(book)); } catch { /* 預けられなくても今の欄は残る */ }
   }
-  // 切り替え後に届いた添付だけを、預けてある本文に足す。まだ元の欄なら通常の下書きへ。
+  // 別のワークスペースに預けた分だけ。本文のホストが違う場合はホスト別の欄へ。
   function parkAttachment({ workspace, hostId }, item) {
     const book = readBlankBook();
     if (book.owner === workspace) return false;
     const draft = book.parked[workspace] ?? { text: "", version: 2, dirty: false };
+    if (draft.hostId && draft.hostId !== hostId) return false;
     book.parked[workspace] = { ...draft, hostId, attached: [...(draft.attached ?? []), item], revision: randomId() };
-    storage.setItem(blankBookKey, JSON.stringify(book));
+    const value = JSON.stringify(book);
+    storage.setItem(blankBookKey, value);
+    if (storage.getItem(blankBookKey) !== value) throw new Error(t("chat.draft.saveFailed"));
     return true;
   }
   /** 今の "" の持ち主がまだ決まっていなければ、今のワークスペースにする（起動して最初にワークスペースが読めたとき） */

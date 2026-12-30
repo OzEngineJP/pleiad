@@ -1531,6 +1531,55 @@ export default withReactHistory(async function (t) {
       state.attached = [];
       context.saveDraftSoon();
     }
+
+    context.plusHost = null;
+    const firstHost = context.mainHostId(), secondHost = 'hostbzzzzzzzzzzzzzzq4kuqxt';
+    const bookKey = 'pleiad-blank-drafts-v1';
+    const attach = () => context.attachFiles([{ name: 'file.txt', size: 1, type: 'text/plain' }]);
+    const file = attach();
+    context.mainHostId = () => secondHost;
+    t.ok('同じワークスペースでも別ホストの添付は送信を止めない', !context.uploadBlockReason());
+    await blank('team');
+    // 別ホストで書いた本文がすでに預けてある場合。
+    const book = JSON.parse(storage.get(bookKey));
+    book.parked[''] = { text: 'second', hostId: secondHost, attached: [] };
+    storage.set(bookKey, JSON.stringify(book));
+    uploading.at(-1).res({ path: 'file.txt', kind: 'file' });
+    await file;
+    const savedHost = JSON.parse(storage.get(bookKey)).parked[''].hostId;
+    await blank(null);
+    t.ok('預けてあった別ホストの本文に添付を混ぜず、ホストも変えない',
+      prompt.value === 'second' && !state.attached.length && savedHost === secondHost);
+    prompt.value = '';
+    context.saveDraftSoon();
+    context.flushDraft();
+    context.mainHostId = () => firstHost;
+    context.selectBlankHost(firstHost);
+    t.ok('添付を置いたホストに戻ると添付だけを使える', !prompt.value && state.attached[0]?.path === 'file.txt');
+
+    const chips = new Set();
+    context.composerEditor = editor({
+      insertAttachment: ({ pid }) => { chips.add(pid); return 'inserted'; },
+      hasAttachment: key => chips.has(key.slice(2)), updatePending: noop,
+      restoreDraft: text => { prompt.value = text; chips.clear(); }, placeAtEnd: noop,
+    });
+    context.chatAttach.bind(context.composerEditor, prompt);
+    context.renderAttached = () => context.chatAttach.placeTail();
+    const failing = attach();
+    const pid = context.uploadsHere()[0].id;
+    await blank('team');
+    const { setItem } = context.storage;
+    context.storage.setItem = (key, value) => {
+      if (key === bookKey) throw new Error('disk full');
+      setItem(key, value);
+    };
+    uploading.at(-1).res({ path: 'failed.txt', kind: 'file' });
+    await failing;
+    context.storage.setItem = setItem;
+    t.ok('預け先への保存失敗は切り替え先に表示しない', !chips.has(pid) && !context.uploadBlockReason());
+    await blank(null);
+    const chip = context.chatAttach.editorOptions.pending(pid);
+    t.ok('元の欄に戻ると保存に失敗した札に理由が出る', chips.has(pid) && chip?.state === 'failed' && chip.error === 'disk full' && Boolean(context.uploadBlockReason()));
   }
   mainView.dispose();
 });

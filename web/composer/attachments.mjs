@@ -75,8 +75,8 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
     if (bucket) return { owner: id, bucket: bucket(), hostId: host.mediaHost?.() ?? null };
     return id ? { owner: id } : { owner: id, hostId: host.draftHost?.() ?? null, workspace: host.draftWorkspace?.() };
   }
-  const sameWorkspace = u => u.workspace === undefined || u.workspace === host.draftWorkspace();
-  const here = u => u.owner === (owner() ?? null) && sameWorkspace(u);
+  const sameDraft = u => u.workspace === undefined || (u.workspace === host.draftWorkspace() && u.hostId === (host.draftHost?.() ?? null));
+  const here = u => u.owner === (owner() ?? null) && sameDraft(u);
 
   let button = null, fileInput = null;
   if (controls) {
@@ -245,6 +245,8 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
       return true;
     } catch (e) {
       u.failed = e?.message ?? String(e);
+      // 切り替え後の保存失敗は元の欄へ戻ったときに札で知らせる。
+      if (u.workspace !== undefined && !here(u)) { render(); return false; }
       // 札が字の欄にあれば札に理由・再試行・外すを出す。札の無い（平文の間など）失敗は一行で
       if (u.placed && editor.hasAttachment(`i:${u.id}`)) editor.updatePending(u.id);
       else { uploads.delete(u.id); say(t('chat.attach.failed', { name: file.name, error: u.failed })); }
@@ -270,7 +272,7 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
       onChange();
     } else {
       // 送っている間に別の持ち主へ移った。持ち主の下書きへ積む（位置は持たない: 文末に付く）。保存できたら札を消す
-      const blank = u.workspace === undefined ? undefined : { workspace: u.workspace, hostId: u.hostId };
+      const blank = sameDraft(u) ? undefined : { workspace: u.workspace, hostId: u.hostId };
       await adopt(u.owner, item, blank);
       uploads.delete(u.id);
       render();
@@ -413,13 +415,13 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
     /** 持ち主の付け替え（新しい会話の欄で始めた添付 → できた会話・切り離した "" の欄） */
     adoptOwner(from, to) {
       for (const u of uploads.values()) {
-        if (u.owner !== from || !sameWorkspace(u)) continue;
+        if (u.owner !== from || !sameDraft(u)) continue;
         u.owner = to;
         if (to) delete u.workspace;
       }
     },
-    /** 下書きを入れ替えた: 失敗・取り消した送信中のものを捨てる */
-    dropFailed() { for (const [id, u] of uploads) if (u.cancelled || u.failed) uploads.delete(id); },
+    /** ほかの欄で失敗した新規チャットの添付は元の欄へ戻す。 */
+    dropFailed() { for (const [id, u] of uploads) if (u.cancelled || (u.failed && u.workspace === undefined)) uploads.delete(id); },
     /**
      * 文中に無い添付（古い下書き・別の会話へ移った後に届いたもの・予定から戻したもの）を、字の欄の末尾に札として置く。
      * 一覧の面が無いので、札にしないと見えない。字の欄の値を入れた後に呼ぶ（restore の中では呼ばない: 字の欄はまだ前の文書）。
@@ -430,6 +432,9 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
       const inDoc = editor.attachmentKeys();
       const tail = attached().filter((a) => !inDoc.has(attachedKey(a.path))).map((a) => a.path);
       if (tail.length) editor.placeAtEnd(tail);
+      for (const u of mine()) {
+        if (u.workspace !== undefined && u.failed && !editor.hasAttachment(`i:${u.id}`)) editor.insertAttachment({ pid: u.id });
+      }
     },
     /** 下書きの添付の実体を置く。字の欄の値を入れる前に呼ぶ（本文の印は、ここにあるものだけが札になる） */
     restore(list_, undoItems) {
