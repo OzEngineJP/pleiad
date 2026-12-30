@@ -32,14 +32,15 @@ import { undelivered } from './undelivered.mjs';
 import { codexCompatTools, normalizeCompatTool } from './codex-compat-tools.mjs';
 import { codexCompatThread, isCodexCompatProviderId, redactSecret } from '../compat-endpoints.mjs';
 import { MAX_RESULT_CHARS, cutText } from "./shared.mjs";
-import { COMPUTER_CALL_TIMEOUT_SEC, codexComputerConfig, codexComputerName, computerFailed, computerPrompt, computerResult, computerToolInput, mcpText } from "./computer-delivery.mjs";
+import { codexComputerConfig, codexComputerName, computerFailed, computerPrompt, computerResult, computerToolInput, mcpText } from "./computer-delivery.mjs";
 import { readTurnRejections, rolloutPathOf, rolloutSize } from "./codex-rejections.mjs";
 import { readThread, readThreadTail } from "./codex-history.mjs";
 import { unknownField, listThreadsOfKinds, createThreadListMemo, codexSessionsStamp } from './codex-list.mjs';
 import { createCodexOrigins } from '../external-origin.mjs';
 import { BROWSER_SERVER } from "../browser-bridge.mjs";
 import { CONTROL_SERVER } from "../ops/surfaces/mcp.mjs";
-import { SHELL_SERVER, CALL_TIMEOUT_MS } from "../shell-bridge.mjs";
+import { MCP_TOOL_TIMEOUT_SEC } from "../execution-limits.mjs";
+import { SHELL_SERVER } from "../shell-bridge.mjs";
 import * as store from '../store.mjs';
 import { t, agentT } from "../i18n.mjs";
 import { loginCancelledError, loginTimeoutError } from "../auth/login-watch.mjs";
@@ -2015,15 +2016,15 @@ const backend = {
           'mcp_servers.ply': { command: process.execPath, enabled: false, required: false },
           // 内部呼出しの閉じ方（hooks・検索・画像・目標・記憶・コネクター・利用者の MCP・notify。上の internalConfig）
           ...(internalConfig ?? {}),
-          ...(agentRuntime ? { 'mcp_servers.pleiad_agents': { url: agentRuntime.url, http_headers: agentRuntime.headers, enabled: true, required: true, default_tools_approval_mode: 'approve', startup_timeout_sec: 20, tool_timeout_sec: 60 } } : {}),
+          ...(agentRuntime ? { 'mcp_servers.pleiad_agents': { url: agentRuntime.url, http_headers: agentRuntime.headers, enabled: true, required: true, default_tools_approval_mode: 'approve', startup_timeout_sec: 20, tool_timeout_sec: MCP_TOOL_TIMEOUT_SEC } } : {}),
           // エージェントのブラウザー操作（core/browser-bridge.mjs）
-          ...(browserRuntime ? { [`mcp_servers.${BROWSER_SERVER}`]: { url: browserRuntime.url, http_headers: browserRuntime.headers, enabled: true, required: false, default_tools_approval_mode: 'approve', startup_timeout_sec: 20, tool_timeout_sec: COMPUTER_CALL_TIMEOUT_SEC } } : {}),
+          ...(browserRuntime ? { [`mcp_servers.${BROWSER_SERVER}`]: { url: browserRuntime.url, http_headers: browserRuntime.headers, enabled: true, required: false, default_tools_approval_mode: 'approve', startup_timeout_sec: 20, tool_timeout_sec: MCP_TOOL_TIMEOUT_SEC } } : {}),
           // Pleiad の操作の一覧（core/ops/surfaces/control.mjs）。承認は registry.invoke が会話の承認モードで決めるので、ツールごとには聞かない
-          ...(controlRuntime ? { [`mcp_servers.${CONTROL_SERVER}`]: { url: controlRuntime.url, http_headers: controlRuntime.headers, enabled: true, required: false, default_tools_approval_mode: 'approve', startup_timeout_sec: 20, tool_timeout_sec: 60 } } : {}),
+          ...(controlRuntime ? { [`mcp_servers.${CONTROL_SERVER}`]: { url: controlRuntime.url, http_headers: controlRuntime.headers, enabled: true, required: false, default_tools_approval_mode: 'approve', startup_timeout_sec: 20, tool_timeout_sec: MCP_TOOL_TIMEOUT_SEC } } : {}),
           // Pleiad のシェルのツール。承認は橋が会話の承認モードで決める。run は最長 10 分待つ
-          ...(shellRuntime ? { [`mcp_servers.${SHELL_SERVER}`]: { url: shellRuntime.url, http_headers: shellRuntime.headers, enabled: true, required: false, default_tools_approval_mode: 'approve', startup_timeout_sec: 20, tool_timeout_sec: Math.ceil(CALL_TIMEOUT_MS / 1000) } } : {}),
+          ...(shellRuntime ? { [`mcp_servers.${SHELL_SERVER}`]: { url: shellRuntime.url, http_headers: shellRuntime.headers, enabled: true, required: false, default_tools_approval_mode: 'approve', startup_timeout_sec: 20, tool_timeout_sec: MCP_TOOL_TIMEOUT_SEC } } : {}),
             // The context bridge applies the selected mode to external tool calls.
-            ...(contextRuntime ? { 'mcp_servers.pleiad_context': { url: contextRuntime.url, http_headers: contextRuntime.headers, enabled: true, required: true, default_tools_approval_mode: 'approve', startup_timeout_sec: 20 } } : {}),
+            ...(contextRuntime ? { 'mcp_servers.pleiad_context': { url: contextRuntime.url, http_headers: contextRuntime.headers, enabled: true, required: true, default_tools_approval_mode: 'approve', startup_timeout_sec: 20, tool_timeout_sec: MCP_TOOL_TIMEOUT_SEC } } : {}),
           // コンピューターの操作（pleiad_computer）と、同梱の computer use を切る上書き。渡さない会話には何も足さない（利用者の ~/.codex に任せる）
           ...codexComputerConfig(computerRuntime),
           ...(compat ? compat.config : {}),

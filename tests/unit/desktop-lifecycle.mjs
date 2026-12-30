@@ -248,11 +248,23 @@ export default async function (t) {
     const installId = randomUUID(), otherInstall = randomUUID();
     await put(installId, { action: 'install', targetVersion: '1.1.0' });
     await put(otherInstall, { action: 'install', targetVersion: '1.1.0' });
+    await desktop.recordClose(installId, { closedAt: 100, guardAt: 105 });
     boot = { ...boot, version: '1.1.0', serverVersion: '1.1.0', updateRequest: installId };
-    desktop = createLifecycle({ ...options, dir: receipts, now: () => clock, log: error => errors.push(error) });
+    const logs = [];
+    desktop = createLifecycle({ ...options, dir: receipts, now: () => clock, log: error => errors.push(error),
+      mcpTiming: async () => ({ listeningAt: 300100, openedAt: 301100, held: 3, forwarded: 2, gone: 1 }),
+      logTiming: line => logs.push(line) });
     await desktop.reconcile();
     t.ok('Only the installer dispatch for this request can succeed on the new version',
       (await result(installId)).state === 'succeeded' && (await result(otherInstall)).state === 'failed');
+    const timing = async id => JSON.parse(await fs.readFile(file(id), 'utf8')).mcp;
+    for (let i = 0; i < 500 && (!(await timing(otherInstall)) || !(await timing(installId))?.openedAt); i++) await setImmediate();
+    const mcp = await timing(installId);
+    t.ok('更新の記録には 4 時刻を残し、公開する結果には混ぜない', mcp.closedAt === 100 && mcp.guardAt === 105 &&
+      mcp.listeningAt === 300100 && mcp.openedAt === 301100 && !('mcp' in await result(installId)));
+    t.ok('更新ごとに 1 行。門が開くまでの時間と件数を載せ、欠けた値は不明とする',
+      logs.length === 2 && logs.some(s => /301000 ms.*保留 3.*転送 2.*切断 1/.test(s)) &&
+      logs.some(s => /時間 不明.*保留 不明/.test(s)));
     clock += day;
     await desktop.reconcile();
     t.ok('Old damaged receipts stay quarantined after the next sweep', (await result(damaged))?.state === 'unknown');

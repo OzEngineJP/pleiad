@@ -18,7 +18,7 @@ import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 import { readSessions } from '../lib/data-store.mjs';
 import * as P from '../../core/protocol.mjs';
-import { COMPUTER_CALL_TIMEOUT_SEC } from '../../core/backends/computer-delivery.mjs';
+import { MCP_TOOL_TIMEOUT_SEC } from '../../core/execution-limits.mjs';
 
 export const name = 'browser-bridge';
 export const title = 'pleiad_browser の骨組み: 鍵付きの口・載せるツールが無い間の断り方・プロフィールの削除後の形（サーバー越し）・agy の束ね';
@@ -254,7 +254,7 @@ export default async function (t) {
       },
     }) });
     await backend.runTurn({ prompt: 'fixture', cwd: process.cwd(), mode: 'default', locale: 'ja', emit() {}, browserRuntime });
-    t.ok('待ちの 1 回分（600 秒）は MCP の上限（660 秒）より短い', BROWSER_WAIT_SLICE_MS === 600_000 && COMPUTER_CALL_TIMEOUT_SEC === 660 && BROWSER_WAIT_SLICE_MS < COMPUTER_CALL_TIMEOUT_SEC * 1000);
+    t.ok('待ちの 1 回分（600 秒）は MCP の上限（660 秒）より短い', BROWSER_WAIT_SLICE_MS === 600_000 && MCP_TOOL_TIMEOUT_SEC === 660 && BROWSER_WAIT_SLICE_MS < MCP_TOOL_TIMEOUT_SEC * 1000);
     t.ok('Claude はブラウザーの上限をミリ秒で渡す', http[BROWSER_SERVER]?.url === browserRuntime.url
       && !Object.hasOwn(sdk, BROWSER_SERVER) && http[BROWSER_SERVER]?.timeout === 660_000);
     t.ok('Codex はブラウザーの上限を秒で渡す', config['mcp_servers.' + BROWSER_SERVER]?.tool_timeout_sec === 660);

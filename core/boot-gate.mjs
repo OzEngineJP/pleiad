@@ -3,8 +3,8 @@
 // デスクトップの更新でサーバーが入れ替わるとき、保持役が生かしている CLI は同じ URL（ポート・トークン）を叩き続ける。
 // 新しいサーバーは、データ置き場の鍵を待つ間も、重い起動の段（会話・タスク・worktree の読み込み）の間も待ち受けを続け、
 // 付け直したターンの口（会話ごとの MCP の束縛）を戻し終えるまで、届いた呼び出しを断らずに待たせる。
-// CLI の MCP クライアントは、一度つなぎ損ねた HTTP の MCP をその run の間は再接続しないので、
-// つなぎ損ねさせない（ECONNREFUSED も 503 も返さない）のがこの門の役目。
+// Claude Code は再接続を試すが、先に失敗を受けたモデルがターンを終えることがある。
+// 接続を維持したまま、付け直しが済んでから答える。
 //
 //   hold(res)   開くまで待つ。'open'（開いた）・'timeout'（上限を過ぎた。呼び出し側が失敗を返す）・
 //               'full'（同時に保留している数が maxHeld。待たせずすぐ失敗を返す）・'gone'（呼び出した側が先に切った）
@@ -13,6 +13,16 @@
 // 保留の時間の上限は、context の口の REOPEN_WAIT_MS（120 秒）と同じ
 export const MCP_HOLD_MS = 120_000;
 export const MCP_HOLD_MAX = 256;
+
+export function heldPath(paths, target = '') {
+  const pathname = target.split('?')[0];
+  return paths.some(p => pathname === p || pathname.startsWith(p + '/'));
+}
+
+export function startingReply(res) {
+  res.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store', 'retry-after': '5' });
+  res.end(JSON.stringify({ error: 'Pleiad is starting' }));
+}
 
 export function createBootGate({ holdMs = MCP_HOLD_MS, maxHeld = MCP_HOLD_MAX, now = Date.now } = {}) {
   const createdAt = now();

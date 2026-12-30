@@ -142,7 +142,8 @@ import { createMcpWas } from './context-mcp-was.mjs';
 import { DocTouchError, applyDocTouch, buildDocMatrix, docScanPlan } from './context-doc-matrix.mjs';
 import { DOC_AGENT_IDS } from './backends/context-capabilities.mjs';
 import { createContextBridge, CONTEXT_MCP_PATH, connectServer } from './context-bridge.mjs';
-import { createBootGate } from './boot-gate.mjs';
+import { prepareGuard, takeGuard } from './port-guard.mjs';
+import { createBootGate, heldPath, startingReply } from './boot-gate.mjs';
 import { isContextGenericCall } from './context-mcp-tools.mjs';
 import { createMcpToolCache } from './mcp-tool-cache.mjs';
 import { noteMcpContact, watchMcpContacts } from './mcp-contact.mjs';
@@ -415,7 +416,7 @@ const bootStage = name => { bootStages.push(`${name}=${Math.round(performance.no
 // ---- 早い待ち受け ------------------------------------------------------------
 // 待ち受けは、重い起動の段（会話・タスク・worktree の読み込み。実データでは 1 分近くかかる）より前に始める。
 // 更新でサーバーが入れ替わる間、保持役の CLI は同じ URL を叩き続ける。待ち受けがないと、その間は ECONNREFUSED になり、
-// CLI の MCP クライアントは一度つなぎ損ねた HTTP の MCP をその run の間は再接続しない（動いていた子が pleiad_shell を使えなくなる。#386）。
+// Claude Code が再接続する前に、道具の失敗を受けたモデルがターンを終えることがある（#1607）。
 // 起動の途中で届いた要求の扱い:
 //   - 会話ごとの MCP・CLI の口（付け直したターンの CLI が叩き続ける URL）は、付け直したターンの口を戻し終えるまで断らずに保留する
 //     （core/boot-gate.mjs。上限は保留の時間 MCP_HOLD_MS と同時の数 MCP_HOLD_MAX。超えたら 503）
@@ -435,11 +436,10 @@ let serving = false;
 const mcpReplies = new AsyncLocalStorage();
 let handleRequest = null;   // 要求の本体（下の「要求の本体」で定める）。門を通った要求だけが渡る
 const MCP_HELD_PATHS = [AGENTS_MCP_PATH, CONTEXT_MCP_PATH, COMPUTER_MCP_PATH, BROWSER_MCP_PATH, CONTROL_MCP_PATH, SHELL_MCP_PATH, OPENCODE_RELAY_PATH, OPS_PATH];
-const isHeldPath = (target = '') => { const pathname = target.split('?')[0]; return MCP_HELD_PATHS.some(p => pathname === p || pathname.startsWith(`${p}/`)); };
-const startingReply = res => {
-  res.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store', 'retry-after': '5' });
-  res.end(JSON.stringify({ error: 'Pleiad is starting' }));
-};
+const isHeldPath = url => heldPath(MCP_HELD_PATHS, url);
+// 交代の際に短い応答を待つ上限。長い道具の終了で更新を止めない。
+const MCP_DRAIN_MS = 1000;
+let activeMcp = 0, onMcpIdle;
 const server = http.createServer(async (req, res) => {
   if (!serving || !mcpGate.isOpen) {
     if (!isHeldPath(req.url)) { if (!serving) return startingReply(res); }
@@ -452,7 +452,10 @@ const server = http.createServer(async (req, res) => {
   }
   if (!handleRequest) return startingReply(res);
   // 道具の呼び出し（MCP）の応答の口を、承認の待ちから引けるようにする（更新が承認を取り下げた後、結果が CLI へ出てから止まるため。askPermission の withdrawable）
-  return isHeldPath(req.url) ? mcpReplies.run(res, () => handleRequest(req, res)) : handleRequest(req, res);
+  if (!isHeldPath(req.url)) return handleRequest(req, res);
+  activeMcp++;
+  res.once('close', () => { if (--activeMcp === 0) onMcpIdle?.(); });
+  return mcpReplies.run(res, () => handleRequest(req, res));
 });
 // Windows は Hyper-V / WSL が TCP ポート範囲を予約するため、固定ポートが EACCES で落ちることがある。
 // `netsh interface ipv4 show excludedportrange protocol=tcp` で確認できる。範囲は再起動で動く。
@@ -481,7 +484,9 @@ const onListenError = (err) => {
   server.listen(0, HOST);
 };
 server.once("error", onListenError);
-const listening = new Promise(resolve => server.once('listening', () => { portTaken = true; resolve(); }));
+let listeningAt;
+const gateOpened = Promise.withResolvers();
+const listening = new Promise(resolve => server.once('listening', () => { listeningAt = Date.now(); portTaken = true; resolve(); }));
 /** 待ち受けを始める。waitMs: 固定のポートが塞がっているあいだ、空きポートへ移らずに待つ上限 */
 const beginListen = (waitMs) => {
   portDeadline = Date.now() + waitMs;
@@ -506,6 +511,11 @@ try {
   }
   throw error;
 }
+const guardRoot = HOST === '127.0.0.1' && BOOT_ENV.PLEIAD_RUNTIME_ROOT;
+const guardReport = EARLY_LISTEN && guardRoot
+  ? takeGuard({ dataDir: store.dataDir, root: guardRoot, port: PORT, server, listening })
+    .catch(() => console.warn('[update] could not take over port guard'))
+  : null;
 const lockWaitedMs = Date.now() - lockFrom;
 if (STARTED_BY_MAIN && lockWaitedMs > 0) console.log(`  [start] got the data lock after ${lockWaitedMs} ms at=${Date.now()}`);
 bootStage('lock');
@@ -17667,7 +17677,15 @@ mainPort.on("message", async ({ data }) => {
     mainPort.postMessage({ type: 'abort', id: data.id, ...result });
   }
   // 終わり（アプリの終了・更新・OS の終了）。止めるのはアプリの終了だけ（stopHeld: true）。更新では保持役の子を止めずに手を離す
-  if (data?.type === "shutdown") void shutdownServer({ stopHeld: data.stopHeld === true });
+  if (data?.type === "shutdown") {
+    const installRequest = data.installRequest && data.installRequest === lifecycleLeaseId?.toLowerCase() ? data.installRequest : null;
+    void shutdownServer({ stopHeld: data.stopHeld === true, installRequest });
+  }
+  if (data?.type === 'mcp-timing') {
+    const [report, openedAt] = await Promise.all([guardReport, gateOpened.promise]);
+    mainPort.postMessage({ type: data.type, id: data.id, listeningAt, openedAt,
+      ...(report?.requestId === data.requestId ? report : {}) });
+  }
 });
 
 /**
@@ -17725,7 +17743,7 @@ const CHROME_SHUTDOWN_CLOSE_WAIT_MS = 1500;
 /** 終了のとき、保存先を替える途中の操作を待つ締め切り（ms）。守るもの: つながらない保存先の前で、アプリの終了が止まらないこと。途中の移行は、次の起動が片付ける */
 const PLACE_SHUTDOWN_WAIT_MS = 3000;
 let shuttingDown = null;
-function shutdownServer({ stopHeld = false } = {}) {
+function shutdownServer({ stopHeld = false, installRequest } = {}) {
   shuttingDown ??= (async () => {
     if (!stopHeld) {
       // 通常の停止では、保持役の Claude CLI を Claude SDK の終了時の後片付け（killAll）から外し、次のサーバーが付け直せるようにする
@@ -17754,9 +17772,29 @@ function shutdownServer({ stopHeld = false } = {}) {
       // relay の状態変化で既に予約された carry だけを書き切る。終わり専用の状態コピーは持たない。
       try { await chromeLink.flush(); } catch (error) { console.error('  chrome-link: could not flush its pending state:', String(error?.message ?? error)); }
     }
+    let guard;
+    if (!stopHeld) {
+      if (installRequest && guardRoot) {
+        guard = await prepareGuard({ dataDir: store.dataDir, root: guardRoot, key: BOOT_ENV.PLEIAD_RUNTIME_KEY,
+          port: server.address().port, paths: MCP_HELD_PATHS, requestId: installRequest })
+          .catch(() => console.warn('[update] could not prepare port guard'));
+      }
+      shellBridge.prepareRestart();
+      // 短い呼び出しと裏へ移した run の応答を元の接続で返す。実行中の要求は再送しない。
+      if (activeMcp) await new Promise(resolve => {
+        const timer = setTimeout(resolve, MCP_DRAIN_MS);
+        onMcpIdle = () => { clearTimeout(timer); resolve(); };
+      });
+      onMcpIdle = null;
+    }
     try { store.flushNow(); } catch (e) { console.error('session store shutdown save failed:', e?.code ?? e?.message ?? e); }
     // 待ち受けと main との口を先に閉じる（Windows の名前付きパイプは持ち主が消えるまで同じ名前で立てられない）。新しいサーバーは同じポート・同じパイプで立つ
     server.close();
+    if (installRequest) {
+      const closedAt = Date.now();
+      const guardAt = await guard?.hold();
+      mainPort.postMessage({ type: 'mcp-closed', requestId: installRequest, closedAt, guardAt });
+    }
     await sessionSearch.stop().catch(() => {});
     server.closeAllConnections?.();
     // 履歴を読むためだけに起こした Devin/Grok の CLI は、返事を待たずに裏で終わらせている。ここで終了を待って残さない
@@ -17944,6 +17982,7 @@ for (const { card, source, ctx } of adopting) {
 const testGateDelayMs = Number(process.env.PLEIAD_TEST_BOOT_HOLD_MS) > 0 ? Number(process.env.PLEIAD_TEST_BOOT_HOLD_MS) : 0;
 void Promise.all(connectionsSettled).then(() => (testGateDelayMs ? new Promise(resolve => setTimeout(resolve, testGateDelayMs)) : null)).then(() => {
   mcpGate.open();
+  gateOpened.resolve(Date.now());
   // 実行中の会話の接続も復元し終えたので、次の定期点検を待たずに未使用の窓を整理する
   void sweepChromeIdleWindows();
   const { held, timedOut, gone, full } = mcpGate.stats();

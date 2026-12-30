@@ -42,6 +42,11 @@ export const SESSION_COMMAND_MINUTES = limit('SESSION_COMMAND_MINUTES', 5, {
   protects: '長いコマンドを待ち続けて、会話が黙ったまま過ぎないこと（経過を知らせるだけで止めない）',
   shown: false, lastResort: false,
 });
+/** Claude Code と Codex に渡す Pleiad の HTTP の道具 1 回の上限 */
+export const MCP_TOOL_TIMEOUT_SEC = limit('MCP_TOOL_TIMEOUT_SEC', 660, {
+  protects: '更新中の保留や画面操作のロックを待つ間に呼び出しが時間切れにならないこと',
+  shown: false, lastResort: true,
+});
 /** pleiad_shell の裏のジョブが止められるまで */
 export const JOB_TIMEOUT_MS = limit('JOB_TIMEOUT_MS', 24 * 60 * 60_000, {
   protects: '裏のジョブが終わらないまま残り続けないこと',

@@ -320,14 +320,25 @@ export default async function (t) {
       }
       const portA = a.port, tokenA = a.token;
       await sleep(800);   // 札の置き直しが保持役へ届くまで
-      const gate = await m1.request('update-lock', { preserveTurns: true, leaseId: randomUUID() });
+      const installRequest = randomUUID();
+      const gate = await m1.request('update-lock', { preserveTurns: true, leaseId: installRequest });
       assert.ok(gate.ok, gate.reason);
       ca.close(); ca = null;
-      // A を普通に止める（main が更新で止めるときと同じ道）。保持役の子は止めない
+      assert.ok(m1.link.postMessage({ type: 'shutdown', installRequest }));
+      await until(() => a.child.exitCode !== null, WAIT_MS, 'install shutdown');
+      const closed = m1.seen.messages.find(m => m.type === 'mcp-closed');
+      assert.ok(closed?.guardAt >= closed?.closedAt);
       await a.stop(); a = null;
+      // 番は認証を肩代わりしない。新サーバーが受け取ってから 401 を返す。
+      const held = fetch(`http://127.0.0.1:${portA}/mcp/shell`, { method: 'POST', body: '{}' })
+        .then(response => response.status, () => 0);
       b = await startServer({ env: { ...envH, PLEIAD_PORT: String(portA), PLEIAD_TOKEN: tokenA }, dataDir, timeoutMs: 60_000 });
       assert.equal(b.port, portA, 'S2 は S1 と同じポートで待ち受ける');
       m2 = await attachMain(dataDir, b);
+      const timing = await m2.request('mcp-timing', { requestId: installRequest });
+      t.ok('インストール中の要求を 1 回だけ新サーバーの認証へ渡す', await held === 401 &&
+        timing.held === 1 && timing.forwarded === 1 && timing.gone === 0 &&
+        timing.openedAt >= timing.listeningAt && timing.listeningAt >= closed.guardAt);
       cb = await open({ port: portA, token: tokenA });
       const askB = await cb.waitFor(e => e.type === 'permission' && e.sessionId === ids.Q, { ms: WAIT_MS });
       await sleep(500);
