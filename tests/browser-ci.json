@@ -122,6 +122,7 @@
   "pleiad-agent-picker.cjs": {"seconds": 4, "node": true},
   "plus-avatar.mjs": 9,
   "plus-host-transport.mjs": 13,
+  "host-approval-thread.mjs": 70,
   "stopped-settings.mjs": 35,
   "plus-served-pages-write.mjs": 1,
   "plus-settings.mjs": 47,

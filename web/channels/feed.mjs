@@ -444,6 +444,8 @@ export function createFeed(services) {
     const rows = calls?.personal(S.hostId, conversationRoom(S.channel), shownPosts()) ?? shownPosts();
     const empty = !rows.length && (S.channel?.kind === 'direct' ? t('channels:feed.directMessage', { name: S.channel.name }) : S.channel?.kind === 'dm'
       ? t('channels:feed.emptyDm', { name: S.channel.name }) : t('channels:feed.emptyChannel'));
+    // 出すものが無く PC の許可が足りないときは、「投稿がありません」で許可の案内を消さない
+    if (!rows.length && retryLoad?.approving?.()) return;
     posts.show({ posts: rows, dayLabel: dayText, empty,
       older: S.nextBefore || others.more() ? t('channels:feed.older') : undefined });
   }
@@ -546,7 +548,14 @@ export function createFeed(services) {
       if (!around) toBottom();
       fillLog(seq);
       markRead();
-      if (stored) retryLoad = { ready: () => load(id, around) };
+      if (stored) {
+        retryLoad = { ready: () => load(id, around) };
+        // 保存先の定義だけで開くと投稿は読みに行かない。出すものが無ければ、PC の許可が足りないかを見る
+        if (!shownPosts().length) {
+          retryLoad = failedLoad({ host, state: S, error: { hostId: S.hostId }, pane: posts, read: () => load(id, around),
+            loading: { loading: t('channels:feed.loading') }, onlyApproval: true });
+        }
+      }
     } catch (err) {
       if (seq !== S.seq) return;
       showLoadError(err, () => load(id));
