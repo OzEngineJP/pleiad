@@ -242,9 +242,14 @@ export function createDelegateCards(dependencies) {
     for (const [b, acct] of missing) loadVocab(b, acct, state.cwd || '').then(paint).catch(() => {});
   }
 
-  /** 委譲先の印（依頼元が子の設定を替えると変わる） */
-  const routeSig = routing => [routing?.target?.backend, routing?.target?.model, routing?.changed?.at,
-    Array.isArray(routing?.skipped) ? routing.skipped.length : '', routing?.signals ? 1 : 0, routing?.targetWindows?.length ?? ''].join('|');
+  /** 委譲先の印（依頼元が子の設定を替えた・上限や別 PC でアカウントが替わったときも変わる） */
+  const routeSig = routing => [
+    routing?.target?.backend, routing?.target?.model,
+    routing?.target?.account ?? '', routing?.target?.accountKind ?? '', routing?.target?.accountLabel ?? '',
+    routing?.target?.endpoint ?? '', routing?.target?.endpointLabel ?? '',
+    routing?.changed?.at,
+    Array.isArray(routing?.skipped) ? routing.skipped.length : '', routing?.signals ? 1 : 0, routing?.targetWindows?.length ?? '',
+  ].join('|');
 
   /** 依頼元が委譲先を替えた。題の前と行き先の行のロゴ、行き先の行を新しい委譲先で書き直す */
   function repaintRouteTarget(card) {

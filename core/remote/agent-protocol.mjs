@@ -36,6 +36,8 @@ export function normalizeAgentFeatures(value) {
  *   mirror 写しの項目の名前（省略は便りと同じ。載せない項目は書かない）
  *   plain  true は値をそのまま写す（便りに無ければ写しから消す）。省略は値の畳み方が項目ごとに違う（status は見せかけの判定、
  *          result は終わったものだけ、routing は形を直す、telemetry は活動の写しの各項目へ分ける）ので、写す側の個別の処理が持つ
+ *   optional true は便りに載らないことがある（telemetry は走っているときだけ。accountKind は送る側が名前の一覧を読み終える前の
+ *          「分からない」では載せず、accountLabel は名前があるときだけ。省略は必ず載せる。値が無ければ null）
  */
 export const REMOTE_TASK_FIELDS = Object.freeze([
   { wire: 'taskId' },                  // 写しの鍵（写しの項目ではない）
@@ -49,6 +51,8 @@ export const REMOTE_TASK_FIELDS = Object.freeze([
   { wire: 'limit', plain: true },
   { wire: 'loginExpired', plain: true },   // ログイン切れで失敗したときの切れた接続先（{ backend, account, name }）
   { wire: 'backend', plain: true }, { wire: 'model', plain: true }, { wire: 'effort', plain: true },
+  { wire: 'accountKind', mirror: 'accountKind', optional: true },   // ホスト側で解決した接続先の種類（named・cli・unknown）。受ける側で検査する
+  { wire: 'accountLabel', mirror: 'accountLabel', optional: true }, // ホスト側で伏せたアカウント・接続先の名前。受ける側で長さの上限を付ける
   { wire: 'mode', plain: true }, { wire: 'cwd', plain: true },
   { wire: 'sessionId', mirror: 'remoteSessionId', plain: true },   // ホストでの会話
   { wire: 'worktree', plain: true },
@@ -57,7 +61,7 @@ export const REMOTE_TASK_FIELDS = Object.freeze([
   { wire: 'instructionRevision', plain: true },   // 追加の指示の記録の変化の番号（端末の強制再読みに使う）
   { wire: 'pendingMessages', mirror: 'hostPendingMessages', plain: true },   // ホストで待機中の追加指示の件数
   { wire: 'childHosts', plain: true },            // 子を任されたときの、依頼元の会話の「子にも許可」のホスト（hostId の配列。無ければ null = 一覧の制限なし）
-  { wire: 'telemetry', mirror: ['hostTelemetry', 'hostLockWaiting', 'hostBackground', 'lastActivityAt', 'lastOutputAt', 'activeCommands'] },
+  { wire: 'telemetry', optional: true, mirror: ['hostTelemetry', 'hostLockWaiting', 'hostBackground', 'lastActivityAt', 'lastOutputAt', 'activeCommands'] },
 ]);
 
 /** 仮の親の ID。端末の会話の ID はホストに無いので、この形で「祖先」として扱う */

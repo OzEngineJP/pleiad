@@ -5,6 +5,7 @@ import { t, agentT } from './i18n.mjs';
 import { observeCommand, pauseCommands, commandElapsed, commandView, isWaitingCommand, commandKey, outputMoving, OUTPUT_MOVING_MS } from './task-commands.mjs';
 import { taskTitle } from './task-title.mjs';
 import { beforeCut, beforeCutGeneration } from '../web/before-cut.mjs';
+import { resolveTaskAccount, taskAccountFields } from '../web/task-account.mjs';
 import { openData } from './data-schema.mjs';
 import { taskTable } from './db.mjs';
 import { REMOTE_TASK_FIELDS } from './remote/agent-protocol.mjs';
@@ -186,6 +187,8 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   // 候補の切り替えで依頼元の会話が作り直されると、子は不変の parentSessionId（古い会話）を指したままになる。通知はスレッドの今の会話へ届ける
   // （古い会話を起こすと、スレッドの会話と並んで動く）。記録の parentSessionId は書き換えない（子の持ち主・pleiad_task_list の対象は今のまま。引き継ぎは別の仕事）
   ownerOf = null,
+  // タスクの行から、配信（running）に載せるアカウント・接続先の表示情報（{ accountKind, accountLabel }）を決める口
+  accountOf = null,
   // 子の回が終わり、止まった状態（完了・失敗・取り消し）になった。子の会話の id を渡す。エージェントのブラウザーのデーモンを止める（core/agent-browser.mjs）
   ended = () => {} }) {
   if (ownerOf) {
@@ -1444,18 +1447,24 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
      * 届いていないものだけ。依頼文・振り分けの記録・結果は載せない（過去のタスクは画面が会話ごとに delegation.tasks で読む）
      */
     running() {
-      return index.rows().filter(r => ACTIVE.has(r.status) || r.status === 'stopUnconfirmed' || UNDELIVERED.has(r.notification)).map(r => ({
-        taskId: r.taskId, title: taskTitle(r.title, r.task), status: r.status, parentSessionId: r.parentSessionId, sessionId: r.sessionId,
-        backend: r.backend ?? null, model: r.model ?? null, effort: r.effort ?? null, mode: r.mode ?? null,
-        createdAt: r.createdAt ?? null, updatedAt: r.updatedAt ?? null,
-        // 走っている間の最終活動。これが変わると running の配信が抑止を破り、開いているバックグラウンドの詳細が読み直される
-        // （ネイティブのサブエージェントの行が発言数・時刻を載せているのと同じ役目。2026-10-24）
-        lastActivityAt: r.lastActivityAt ?? null,
-        notification: r.notification, error: r.error ? beforeCut(String(r.error)).slice(0, 500) : null,
-        pendingMessages: r.host ? (r.hostPendingMessages ?? 0) : (r.instructions ?? []).filter(x => x.state === 'queued').length, instructionRevision: r.instructionRevision ?? 0,
-        worktree: r.worktree ?? null, retryOf: r.routing?.retry?.of ?? null,
-        ...(r.host ? { host: r.host, remoteSessionId: r.remoteSessionId ?? null, hostWaiting: waitingOf(r) } : {}),
-      }));
+      return index.rows().filter(r => ACTIVE.has(r.status) || r.status === 'stopUnconfirmed' || UNDELIVERED.has(r.notification)).map(r => {
+        const resolved = accountOf ? accountOf(r) : resolveTaskAccount(r);
+        const localAccount = !r.host && typeof r.routing?.target?.account === 'string' && r.routing.target.account ? r.routing.target.account : null;
+        return {
+          taskId: r.taskId, title: taskTitle(r.title, r.task), status: r.status, parentSessionId: r.parentSessionId, sessionId: r.sessionId,
+          backend: r.backend ?? null, model: r.model ?? null, effort: r.effort ?? null, mode: r.mode ?? null,
+          ...taskAccountFields(resolved),
+          ...(localAccount ? { account: localAccount } : {}),
+          createdAt: r.createdAt ?? null, updatedAt: r.updatedAt ?? null,
+          // 走っている間の最終活動。これが変わると running の配信が抑止を破り、開いているバックグラウンドの詳細が読み直される
+          // （ネイティブのサブエージェントの行が発言数・時刻を載せているのと同じ役目。2026-10-24）
+          lastActivityAt: r.lastActivityAt ?? null,
+          notification: r.notification, error: r.error ? beforeCut(String(r.error)).slice(0, 500) : null,
+          pendingMessages: r.host ? (r.hostPendingMessages ?? 0) : (r.instructions ?? []).filter(x => x.state === 'queued').length, instructionRevision: r.instructionRevision ?? 0,
+          worktree: r.worktree ?? null, retryOf: r.routing?.retry?.of ?? null,
+          ...(r.host ? { host: r.host, remoteSessionId: r.remoteSessionId ?? null, hostWaiting: waitingOf(r) } : {}),
+        };
+      });
     },
     todoState(taskId) {
       const row = records[taskId];
@@ -1644,19 +1653,38 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     },
     /**
      * 子のターンが始まった。子が実際に走る backend・model・effort・mode にタスクの記録を合わせる（人が子の予約を取り消した・替えたときの食い違いを残さない）。
-     * 依頼元が替えた委譲（routing.changed）なら routing.target も合わせる（アカウントが食い違えば、見出しは分からないので外す）。同じなら書かない。書いたらタスクの id を返す
+     * 依頼元が替えた委譲（routing.changed）か、接続（エージェント・アカウント・互換の接続先）が替わったなら、routing.target の backend・model・effort・接続を
+     * 1 組で合わせる（アカウントが食い違えば、見出しは分からないので外す）。同じなら書かない。書いたらタスクの id を返す
      */
-    async sync(sessionId, { backend, model, effort, mode, account = null }) {
+    async sync(sessionId, { backend, model, effort, mode, account = null, accountLabel = null, endpoint = null, endpointLabel = null }) {
       const r = bySession.get(sessionId);
-      const target = r?.routing?.changed ? r.routing.target : null;
-      const accountMoved = !!target && (target.account ?? null) !== account && !(account != null && (target.account ?? '') === (account ?? ''));
-      if (!r || ((r.backend ?? null) === backend && (r.model ?? '') === (model ?? '') && (r.effort ?? '') === (effort ?? '') && (r.mode ?? '') === (mode ?? '') && !accountMoved)) return null;
+      const target = r?.routing?.target ?? null;
+      const nextEndpoint = endpoint || null;
+      const nextAccount = nextEndpoint ? null : account;
+      const endpointMoved = Boolean(target) && (target.endpoint ?? null) !== nextEndpoint;
+      const accountMoved = Boolean(target) && !nextEndpoint && (target.account ?? null) !== nextAccount && !(nextAccount != null && (target.account ?? '') === (nextAccount ?? ''));
+      const labelAdded = Boolean(target) && ((nextEndpoint && endpointLabel && target.endpointLabel !== endpointLabel)
+        || (!nextEndpoint && nextAccount && accountLabel && target.accountLabel !== accountLabel));
+      // エージェントが替われば接続も別（CLI のログインどうしはアカウントの値が同じ '' のままなので、値だけでは分からない）
+      const backendMoved = Boolean(target?.backend) && target.backend !== backend;
+      const connectionMoved = backendMoved || accountMoved || endpointMoved;
+      if (!r || ((r.backend ?? null) === backend && (r.model ?? '') === (model ?? '') && (r.effort ?? '') === (effort ?? '') && (r.mode ?? '') === (mode ?? '')
+        && !connectionMoved && !labelAdded)) return null;
       await record(r.taskId, row => {
         row.backend = backend; row.model = model; row.effort = effort; row.mode = mode;
-        if (row.routing?.changed && row.routing.target) {
-          const moved = (row.routing.target.account ?? null) !== account && !(account != null && (row.routing.target.account ?? '') === (account ?? ''));
-          const { accountLabel, ...rest } = row.routing.target;
-          row.routing.target = { ...rest, backend, model, account, ...(accountLabel && !moved ? { accountLabel } : {}), effort: effort || null };
+        if (row.routing?.target && (row.routing.changed || connectionMoved || labelAdded)) {
+          const prev = row.routing.target;
+          const moved = backendMoved || ((prev.account ?? null) !== nextAccount && !(nextAccount != null && (prev.account ?? '') === (nextAccount ?? '')));
+          const { accountLabel: prevLabel, endpoint: _prevEp, endpointLabel: _prevEpLabel, ...rest } = prev;
+          const keptLabel = nextAccount ? (accountLabel ?? (!moved ? prevLabel : null)) : (!moved ? prevLabel : null);
+          const conn = nextEndpoint
+            ? { account: null, endpoint: nextEndpoint, ...(endpointLabel ? { endpointLabel } : {}) }
+            : { account: nextAccount, ...(keptLabel ? { accountLabel: keptLabel } : {}) };
+          row.routing.target = {
+            ...rest,
+            ...(row.routing.changed || connectionMoved ? { backend, model, effort: effort || null } : {}),
+            ...conn,
+          };
         }
       }, 'sync');
       return r.taskId;
