@@ -310,6 +310,14 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   let keepDrawerFor = null;  // 切り替えのボタンが開く面（次の show がこれなら、狭い画面の脇を閉じずに開く）
   let displayRevision = 0;
   let quietTabChange = false;
+  let onScreen = false;   // 本文に何かを出しているか
+  const noteEmpty = key => feed.noteEmpty?.(key);   // 画面の部品が無い組み立て（試験）では feed は空
+  // 開けない理由は、本文の空の表示に残す（通知は数秒で消える）。本文に何も出していなければ本文に残し、通知は重ねない。出している画面があるとき・チャットの面・確かめの後に何かを開くときは通知する
+  function cannotOpen(key) {
+    if (tabs.tab !== 'channels' || onScreen || access?.checking) { notify(t(key)); return; }
+    noteEmpty(key);
+    host.onOpenView?.();
+  }
   function cancelRequestedView() {
     requestedView?.resolve(false);
     requestedView = null;
@@ -360,8 +368,15 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
       retryOnHosts = button;
       cancelRequestedView();
       hold(false);
+      // 共有先を読んでいる間は決まっていないだけ。確定しても開く先が無く、何も出していなければ理由を残す
+      await host.workspaceHostsSettled?.();
+      if (current() && !onScreen) {
+        const scope = host.workspace?.();
+        noteEmpty(scope?.id && !scope.localShared && !scope.hosts?.length ? 'channels:feed.composer.noSharedHost' : 'channels:bot.hostUnavailable');
+      }
       return;
     }
+    noteEmpty();
     const enablement = organization && !stored && !ownless ? host.botEnablementOn(target) : host.botEnablement;
     // 停止中の設定確認は作成の確定時まで延ばす。タブを開くだけでは起こさない。
     try { answer = ownless || stored || creationGate(host.hostConnections, host.plusHost?.status, target) === 'wait' ? 'deferred' : await enablement.check(button, current); }
@@ -402,6 +417,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   }, onChange: (tab) => {
     each('sideTabChanged', tab);
     if (tab === 'chats') {
+      noteEmpty();
       displayRevision++;
       keepDrawerFor = null;
       routines.dismiss();
@@ -471,12 +487,13 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
         }
         if (view.threadId ? blocked(view.hostId) : unshared(view.hostId)) {
           if (!sidebar.storedView(view)) {
-            notify(t(view.threadId ? 'session.menu.carryUnshared' : 'channels:bot.hostUnavailable'));
+            cannotOpen(view.threadId ? 'session.menu.carryUnshared' : 'channels:bot.hostUnavailable');
             return false;
           }
           view.hostId = sidebar.defaultHost() ?? undefined;
         }
       }
+      noteEmpty();
       // 自分のホストにそのチャンネルがあれば、そちらから読む。自分のホストが無い画面では聞かない（宛先が無い）
       if (view.kind === 'channel' && view.id && isOtherHost(view.hostId) && ownHostIdOrNull()) {
         if (!blocked(null) && sidebar.hasChannel?.(null, view.id) === false) {
@@ -526,6 +543,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
         return revision === displayRevision && !signal.aborted ? view : false;
       }
       routines.dismiss();
+      onScreen = true;
       const pending = parts.map(part => part.show?.(part === feed && postId && !view.threadId ? { ...view, postId } : view));
       if (!postId || view.threadId) host.noteView(view);
       await Promise.all(pending);
@@ -546,7 +564,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
       }
       return current() ? view : false;
     },
-    hide() { viewHostId = null; each('hide'); tabs.set('chats'); },
+    hide() { viewHostId = null; onScreen = false; each('hide'); tabs.set('chats'); },
     sideTabChanged(tab) { if (tab === 'chats') viewHostId = null; each('sideTabChanged', tab); },
     /** 接続先の登録が変わった（アカウント・互換の接続先。web/client.mjs が一覧を取り直せる状態にしてから呼ぶ。bot のページの行。web/ui/channels/BotPage.tsx） */
     connChanged() { each('connChanged'); },
@@ -661,6 +679,8 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     host.forgetViews?.();
     routines.dismiss();
     viewHostId = null;
+    onScreen = false;
+    noteEmpty();
     each('hide');
     thread.forgetWorkspace?.();
     feed.forgetChannel?.();

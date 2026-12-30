@@ -1749,6 +1749,12 @@ export function createFeed(services) {
       });
     },
     forgetChannel,
+    /** 本文の空の表示の文（開けなかった理由を残すのは web/channels/index.mjs）。引数なしで元の文へ戻す */
+    noteEmpty(key = 'channels:feed.empty') {
+      if (!emptyNote) return;
+      emptyNote.dataset.i18n = key;   // 言語を替えても同じ文のまま訳し直す
+      emptyNote.textContent = t(key);
+    },
     hide() {
       hideFeed();
       calls?.placeStrip();
