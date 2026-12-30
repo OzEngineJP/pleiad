@@ -355,7 +355,8 @@ export const delegationOps = [
       humanOnlyFields(ctx, args, ['account', 'approved']);
       if (!ctx.actor.sessionId) throw new OpError('NEEDS_UI', agentT(ctx.locale, 'ops.errors.NEEDS_UI', { id: ctx.op.id }));
       const own = ctx.delegation.get(args.taskId);
-      if (!own || own.parentSessionId !== ctx.actor.sessionId) throw new OpError('TASK_NOT_FOUND', agentT(ctx.locale, 'ops.errors.TASK_NOT_FOUND', { id: args.taskId }));
+      const owned = ctx.delegation.owns ? await ctx.delegation.owns(ctx.actor.sessionId, args.taskId) : own?.parentSessionId === ctx.actor.sessionId;
+      if (!own || !owned) throw new OpError('TASK_NOT_FOUND', agentT(ctx.locale, 'ops.errors.TASK_NOT_FOUND', { id: args.taskId }));
       const r = await fromHost(() => ctx.delegation.retry(args));
       if (r.confirm) throw new OpError('NEEDS_UI', agentT(ctx.locale, 'ops.errors.NEEDS_UI', { id: `${ctx.op.id} (${r.confirm.mode})` }));
       return { task: taskRow(r.task) };
