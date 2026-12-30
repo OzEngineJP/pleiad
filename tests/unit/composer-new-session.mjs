@@ -1550,12 +1550,13 @@ export default withReactHistory(async function (t) {
     context.composerSelection = () => ({ newChat: true, followsHost: true, unknownModel: true, backend: 'fake', mode: '', draft: { model: '' } });
     type('host defaults');
     const byHost = context.submit();
-    await reply('newSession', { sessionId: 'by-host', session: { mode: 'bypass', model: 'host-model' } });
+    await reply('newSession', { sessionId: 'by-host', session: { backend: 'fake', mode: 'bypass', model: 'host-model', effort: 'high' } });
     await reply('watchSession', { empty: true });
     await byHost;
     const byHostSettings = sends().at(-1)?.args.settings;
-    t.ok('ホストに任せるときは作成に mode を載せず、送信のモードとモデルは空',
-      !Object.hasOwn(calls.find(c => c.command === 'newSession').args, 'mode') && byHostSettings?.mode === '' && byHostSettings.model === '',
+    t.ok('ホストに任せるときは作成に mode を載せず、送信のモードは空でモデルとエフォートは会話から引き継ぐ',
+      !Object.hasOwn(calls.find(c => c.command === 'newSession').args, 'mode') && byHostSettings?.mode === ''
+      && byHostSettings.model === 'host-model' && byHostSettings.effort === 'high',
       JSON.stringify([Object.keys(calls.find(c => c.command === 'newSession').args), byHostSettings]));
     context.composerSelection = select;
     context.cmd = oldCmd;

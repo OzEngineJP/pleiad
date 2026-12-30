@@ -409,7 +409,7 @@ export function createChatDelivery(ports) {
         // 作成中に画面に出ていなかったリポジトリの初期設定だけを補う。
         const row = createdSession ?? ports.conversationRows.find(id);
         // モデル未指定なら作成したホストの決定を使う。起動を待っても画面の選択は取り直さない。
-        if (firstChat && choice?.unknownModel && !choice.followsHost && row?.backend === captured.settings.backend) {
+        if (firstChat && choice?.unknownModel && row?.backend === captured.settings.backend) {
           captured.settings.model = row.model ?? '';
           captured.settings.effort ||= row.effort ?? '';
         }

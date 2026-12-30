@@ -141,7 +141,8 @@ test('New chat respects folder and host approval settings on a stopped / running
 });
 
 test('Member leaves approval and model to the running host', async t => {
-  const { open, page, check, mode, settings, scope } = await setup(t, 'member');
+  const { open, page, check, mode, settings, scope, cloud } = await setup(t, 'member');
+  await settings('set', { key: 'model', scope: 'host', backend: scope.backend, value: 'fixture' });
   await settings('set', { ...scope, value: 'default' });
   await open(false);
   assert.match(await page.locator('#modelChip').innerText(), /ホストの設定に従う/);
@@ -151,6 +152,10 @@ test('Member leaves approval and model to the running host', async t => {
   await page.keyboard.press('Escape');
   await check('member', '');
   assert.equal(await mode(), 'default');
+  // prepareTurn が実際に使うモデルを会話に記録した後で確かめる。
+  const sessionId = await page.locator('#groups .row[data-session]').getAttribute('data-session');
+  const row = await cloud.client.cmd('invoke', { op: 'sessions.get', args: { sessionId } });
+  assert.equal(row.model, 'fixture');
 });
 
 test('Member can ask for approval without changing host preferences', async t => {
