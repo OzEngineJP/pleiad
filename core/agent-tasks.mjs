@@ -1628,7 +1628,8 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     },
     /**
      * 子のターンが始まった。子が実際に走る backend・model・effort・mode にタスクの記録を合わせる（人が子の予約を取り消した・替えたときの食い違いを残さない）。
-     * 依頼元が替えた委譲（routing.changed）なら routing.target も合わせる（アカウントが食い違えば、見出しは分からないので外す）。同じなら書かない。書いたらタスクの id を返す
+     * 依頼元が替えた委譲（routing.changed）か、接続（エージェント・アカウント・互換の接続先）が替わったなら、routing.target の backend・model・effort・接続を
+     * 1 組で合わせる（アカウントが食い違えば、見出しは分からないので外す）。同じなら書かない。書いたらタスクの id を返す
      */
     async sync(sessionId, { backend, model, effort, mode, account = null, accountLabel = null, endpoint = null, endpointLabel = null }) {
       const r = bySession.get(sessionId);
@@ -1639,14 +1640,16 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
       const accountMoved = Boolean(target) && !nextEndpoint && (target.account ?? null) !== nextAccount && !(nextAccount != null && (target.account ?? '') === (nextAccount ?? ''));
       const labelAdded = Boolean(target) && ((nextEndpoint && endpointLabel && target.endpointLabel !== endpointLabel)
         || (!nextEndpoint && nextAccount && accountLabel && target.accountLabel !== accountLabel));
-      const connectionMoved = accountMoved || endpointMoved;
+      // エージェントが替われば接続も別（CLI のログインどうしはアカウントの値が同じ '' のままなので、値だけでは分からない）
+      const backendMoved = Boolean(target?.backend) && target.backend !== backend;
+      const connectionMoved = backendMoved || accountMoved || endpointMoved;
       if (!r || ((r.backend ?? null) === backend && (r.model ?? '') === (model ?? '') && (r.effort ?? '') === (effort ?? '') && (r.mode ?? '') === (mode ?? '')
-        && !accountMoved && !endpointMoved && !labelAdded)) return null;
+        && !connectionMoved && !labelAdded)) return null;
       await record(r.taskId, row => {
         row.backend = backend; row.model = model; row.effort = effort; row.mode = mode;
-        if (row.routing?.target && (row.routing.changed || accountMoved || endpointMoved || labelAdded)) {
+        if (row.routing?.target && (row.routing.changed || connectionMoved || labelAdded)) {
           const prev = row.routing.target;
-          const moved = (prev.account ?? null) !== nextAccount && !(nextAccount != null && (prev.account ?? '') === (nextAccount ?? ''));
+          const moved = backendMoved || ((prev.account ?? null) !== nextAccount && !(nextAccount != null && (prev.account ?? '') === (nextAccount ?? '')));
           const { accountLabel: prevLabel, endpoint: _prevEp, endpointLabel: _prevEpLabel, ...rest } = prev;
           const keptLabel = nextAccount ? (accountLabel ?? (!moved ? prevLabel : null)) : (!moved ? prevLabel : null);
           const conn = nextEndpoint

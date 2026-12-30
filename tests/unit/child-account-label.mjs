@@ -163,6 +163,15 @@ export default async function (t) {
       assert.equal(after4.routing.target.effort, 'low');
       assert.equal(after4.routing.target.account, null);
       assert.equal(after4.routing.target.endpoint, undefined);
+
+      // アカウントの値が同じまま（どちらも CLI のログイン）エージェントだけ替わっても、1 組で書き換える
+      await tasks.sync('child-sess-1', { backend: 'codex', model: 'gpt-6', effort: 'low', mode: 'default', account: '' });
+      await tasks.sync('child-sess-1', { backend: 'claude', model: 'sonnet', effort: 'medium', mode: 'default', account: '' });
+      const after5 = tasks.get(created.taskId);
+      assert.deepEqual(
+        [after5.routing.target.backend, after5.routing.target.model, after5.routing.target.effort, after5.routing.target.account],
+        ['claude', 'sonnet', 'medium', ''],
+      );
       t.ok('agentTasks.running() は最小項目だけ載せ、sync() はアカウント・接続先の切り替えで見出しを保ち、エージェントの切り替えを 1 組で残す', true);
     } finally {
       await tasks.close();
