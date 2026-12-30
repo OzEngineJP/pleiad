@@ -363,6 +363,7 @@ export function createChatDelivery(ports) {
       inDoc: ports.composerEditor.attachmentKeys(), attachedKey: ports.attachedKey, attachmentLine, cwd: settings?.cwd, mode: settings?.mode, settings, revision };
     if (!target && !receiptDestination()) { ports.notify(t('chat.send.destinationChanged')); return; }
     const claim = workspaceClaim(ports.plusHost);
+    const submittedDraft = ports.draft;
     const captured = pending ?? (!at && !compact ? chatSender.capture({ ...input, sessionId: target }) : null);
     if (captured && !pending && !target && ports.creatingSession && ports.draft.creationRequest
         && hostOrOwn(ports.draft.creationRequest.hostId) === hostOrOwn(ports.mainHostId?.())) {
@@ -393,11 +394,14 @@ export function createChatDelivery(ports) {
         createdSession = result.session;
         ports.noteSessionHost?.(id, creationHost);
         const inherited = keepsSourceSession(pending.creationRequest.sourceSessionId, creationHost, ports);
-        const chosen = Array.isArray(ports.draft?.childHosts) ? ports.draft.childHosts : null;
+        const chosen = Array.isArray(submittedDraft?.childHosts) ? submittedDraft.childHosts : null;
         if (chosen !== null || !inherited) await Promise.resolve(ports.applyNewChildHosts?.(id, chosen ?? [], { hostId: creationHost })).catch(() => {});
+        if (result.session && !isOwnHost(creationHost)) ports.openRemote?.adopt?.(result.session, creationHost);
         if (result.session && isOwnHost(creationHost) && ports.applySessionListDelta({ rows: [result.session], insertOnly: true })) ports.renderSessions();
         const blank = ports.drafts.get('');
-        if (blank?.creationRequest?.requestId === pending.creationRequest.requestId) {
+        if (ports.current === null && ports.draft === submittedDraft && workspaceClaim(ports.plusHost).workspaceId === claim.workspaceId) {
+          await ports.openCreated(result, creationHost);
+        } else if (blank?.creationRequest?.requestId === pending.creationRequest.requestId) {
           const { creationRequest: _, ...value } = blank;
           if (value.text || value.attached?.length) ports.persistDraft(id, value).catch(() => {});
           ports.dropBlankDraft();

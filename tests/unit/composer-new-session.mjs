@@ -1083,7 +1083,9 @@ export default withReactHistory(async function (t) {
   // 5. U-3-2b 後追い d: 別ホストに作る新しい会話では sourceSessionId が落ちるため、draft.childHosts が null でも [] を保存する
   {
     const savedCalls = [];
+    let openedHost;
     const prev = {
+      setCurrentHost: context.setCurrentHost,
       mainHostId: context.mainHostId,
       sessionHost: context.sessionHost,
       hostOfSession: context.hostOfSession,
@@ -1094,6 +1096,7 @@ export default withReactHistory(async function (t) {
     context.sessionHost = (sid) => (sid === 'host-b-src' ? 'hostbzzzzzzzzzzzzzzq4kuqxt' : sid === a.id ? 'hostlocalzzzzzzzzzzuqtvcue' : null);
     context.hostOfSession = (sid) => context.sessionHost(sid) ?? 'hostlocalzzzzzzzzzzuqtvcue';
     context.noteSessionHost = noop;
+    context.setCurrentHost = host => { openedHost = host; };
     context.applyNewChildHosts = (sid, hosts, opts) => {
       savedCalls.push({ sid, hosts, hostId: opts?.hostId });
       return Promise.resolve();
@@ -1123,7 +1126,9 @@ export default withReactHistory(async function (t) {
       });
       const retrying = context.submit({ retry: true });
       await reply('newSession', { sessionId: 's_retry_cross' });
+      await reply('watchSession', { empty: true });
       await retrying;
+      t.ok('別のホストで再送した会話を開く', state.current === 's_retry_cross' && openedHost === context.mainHostId());
       t.ok('chat-delivery: 作成やり直し経路でも別ホスト作成なら [] を保存する',
         savedCalls.length === 1 && savedCalls[0].sid === 's_retry_cross'
         && JSON.stringify(savedCalls[0].hosts) === '[]' && savedCalls[0].hostId === 'hostbzzzzzzzzzzzzzzq4kuqxt',
@@ -1140,6 +1145,7 @@ export default withReactHistory(async function (t) {
       });
       const retryingSame = context.submit({ retry: true });
       await reply('newSession', { sessionId: 's_retry_same' });
+      await reply('watchSession', { empty: true });
       await retryingSame;
       t.ok('元の会話と作成先が同じホスト（host-b）のときは、引き継ぎを保つため保存を飛ばす',
         savedCalls.length === 0, JSON.stringify(savedCalls));
@@ -1535,17 +1541,38 @@ export default withReactHistory(async function (t) {
     t.ok('作成時にも画面の承認モードを渡す', calls.find(c => c.command === 'newSession').args.mode === 'default');
     reload();
     const retryMode = paint(null).act.retry();
+    type('次の下書き');
     await reply('newSession', { sessionId: 'retry-mode', session: { ...a, id: 'retry-mode', backend: 'fake', mode: 'bypass' } });
+    await reply('watchSession', { empty: true });
     await retryMode;
+    t.ok('読み込み直した後の再送で、送った会話がそのまま開く', state.current === 'retry-mode', String(state.current));
+    t.ok('再送中に書いた文は送らず、開いた会話に残す', prompt.value === '次の下書き' && sends().at(-1)?.args.prompt === 'retry mode');
     t.ok('読み込み直した後の再送も最初の承認モード', sends().at(-1)?.args.settings?.mode === 'default');
     await blank(null);
     await fail('retry after selection');
     state.draft.changes = [{ mode: 'plan', rememberMode: true }];
     const retrySelected = paint(null).act.retry();
     await reply('newSession', { sessionId: 'retry-selected' });
+    await reply('watchSession', { empty: true });
     await retrySelected;
     t.ok('再送前に選び直した承認モードは作成と送信の両方に反映する',
       calls.filter(c => c.command === 'newSession').at(-1).args.mode === 'plan' && sends().at(-1)?.args.settings?.mode === 'plan');
+    for (const dest of ['別の会話', '別の新規チャット', '別のワークスペース']) {
+      await blank(null);
+      const original = prompt.value + '移動前の文';
+      await fail('移動前の文');
+      const retry = paint(null).act.retry();
+      await settle();
+      if (dest === '別の会話') await switchTo(b.id);
+      else await blank(dest === '別の新規チャット' ? null : 'ws-other');
+      const expected = prompt.value + '移動先の文';
+      type('移動先の文');
+      await reply('newSession', { sessionId: 'retried-away' });
+      await retry;
+      t.ok('再送中に' + dest + 'へ移ったら画面と下書きを保つ',
+        state.current === (dest === '別の会話' ? b.id : null) && prompt.value === expected
+        && sends().at(-1)?.args.prompt === original);
+    }
     await blank(null);
     context.composerSelection = () => ({ newChat: true, followsHost: true, unknownModel: true, backend: 'fake', mode: '', draft: { model: '' } });
     type('host defaults');

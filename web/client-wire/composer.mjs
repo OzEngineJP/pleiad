@@ -224,6 +224,7 @@ export function wireComposer() {
     get showMenu() { return app.showMenu; },
     get slashSkills() { return app.slashSkills; },
     get slowClient() { return app.slowClient; },
+    get openCreated() { return app.mainConversationSelection.openCreated; },
     get startNew() { return app.startNew; },
     get startWorktree() { return app.startWorktree; },
     get stopFromDialog() { return app.stopFromDialog; },
