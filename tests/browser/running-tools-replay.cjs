@@ -13,11 +13,17 @@ async page => {
   await page.locator('#prompt').fill('steps:' + JSON.stringify({ steps }));
   const sentWallTime = Date.now();
   const sentAt = performance.now();
+  // 落ちたときに、受け取りと読み直しのどちらが遅いかをログで見分ける（時間切れでも出す）
+  const report = async (phase, since) => {
+    const ms = Math.round(performance.now() - since);
+    const cards = await page.evaluate(() => document.querySelectorAll('#thread .tc').length).catch(() => '?');
+    console.log(`running-tools-replay: ${phase} ${ms} ms, ${cards} / 321 cards`);
+  };
   await page.locator('#send').click();
   const active = await page.waitForFunction(() => {
     const card = [...document.querySelectorAll('.tc-at-end')].find(row => row.toolInput?.command === 'replay-running-tool');
     return card && { id: card.dataset.id, start: card.toolStarted };
-  }, undefined, { polling: 100, timeout: 60000 });
+  }, undefined, { polling: 100, timeout: 60000 }).finally(() => report('receive', sentAt));
   const before = await active.jsonValue();
   const activeMs = Math.round(performance.now() - sentAt);
   const serverToolStart = before.start - sentWallTime;
@@ -28,10 +34,14 @@ async page => {
     setInterval(() => window.replayTicks++, 20);
   });
   const reloadAt = performance.now();
-  await page.reload();
-  await page.evaluate(() => { document.querySelector('#onboardingDialog')?.close(); return true; });
-  await page.waitForFunction(() => document.querySelectorAll('#thread .tc').length === 321, undefined, { polling: 100 })
-    .catch(error => { throw new Error('The 321 tools were not restored after reload', { cause: error }); });
+  try {
+    await page.reload();
+    await page.evaluate(() => { document.querySelector('#onboardingDialog')?.close(); return true; });
+    await page.waitForFunction(() => document.querySelectorAll('#thread .tc').length === 321, undefined, { polling: 100 })
+      .catch(error => { throw new Error('The 321 tools were not restored after reload', { cause: error }); });
+  } finally {
+    await report('restore', reloadAt);
+  }
   await page.locator('.tc-at-end').waitFor({ state: 'attached' });
   const after = await page.evaluate(() => {
     const card = document.querySelector('.tc-at-end');

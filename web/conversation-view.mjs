@@ -660,7 +660,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
         endStream();
         const stick = atBottom();
         const card = renderToolCall(ev.name, ev.input, { id: ev.id, at: ev.at, startedAt: ev.startedAt,
-          hostId: hooks.hostId, sessionId: here(), projectTool: hooks.historyBodies });
+          hostId: hooks.hostId, sessionId: here(), projectTool: hooks.historyBodies, deferInput: true });
         linkDelegateCard?.(card, ev.input);
         const boundary = hooks.isBoundaryTool(ev.name, hooks.subagentToolsOf(ev.backend ?? hooks.activeBackendId()));
         if (boundary) { closeBundle(); ensureTurnEl().append(card); }

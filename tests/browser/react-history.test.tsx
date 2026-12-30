@@ -1272,6 +1272,61 @@ test('deferred tool rows paint the closed card body only when it opens', () => {
   }
 });
 
+test('a live tool row whose body waits for opening shows the input and the result that arrived while closed', () => {
+  const thread = document.createElement('main');
+  document.body.append(thread);
+  const projectTool = createHistoryBodies(thread, () => createRoot(document.createDocumentFragment()));
+  const open = (row: HTMLElement) => {
+    const fold = row.querySelector<HTMLDetailsElement>('.tc-details')!;
+    fold.open = true;
+    fold.dispatchEvent(new Event('toggle'));
+  };
+  // web/conversation-view.mjs の tool.start と同じ呼び方（deferred なし）
+  const live = (name: string, input: object, id: string) => {
+    const row = renderToolCall(name, input, { id, projectTool, deferInput: true });
+    thread.append(row);
+    return row;
+  };
+  try {
+    const shell = live('Bash', { command: 'printenv' }, 'shell');
+    const edit = live('Edit', { file_path: 'note.txt', old_string: 'before text', new_string: 'after text' }, 'edit');
+    const failed = live('Read', { file_path: 'gone.txt' }, 'failed');
+    const running = live('Bash', { command: 'sleep 9' }, 'running');
+    applyToolResult(shell, { text: 'first line\nlast line' });
+    applyToolResult(edit, { text: 'edited' });
+    applyToolResult(failed, { text: 'no such file', isError: true });
+    for (const row of [shell, edit, failed, running]) {
+      expect(row.querySelector('.tc-pane'), row.dataset.id).toBeNull();
+      expect(row.querySelector('.tc-term'), row.dataset.id).toBeNull();
+    }
+    expect(failed.classList.contains('tc-error')).toBe(true);
+
+    open(shell);
+    expect(shell.querySelector('.tc-input')?.textContent).toContain('printenv');
+    expect(shell.querySelector('.tc-term')?.textContent).toContain('printenv');
+    expect(shell.querySelector('.tc-term')?.textContent).toContain('last line');
+    expect(shell.querySelector('.tc-output')?.textContent).toContain('first line');
+    expect(shell.querySelector('[role="tab"][data-tab-key="main"]')?.getAttribute('aria-selected')).toBe('true');
+    open(edit);
+    expect(edit.querySelector('.tc-input')?.textContent).toContain('note.txt');
+    expect(edit.querySelector('.tc-pane-main')?.textContent).toContain('before text');
+    expect(edit.querySelector('.tc-pane-main')?.textContent).toContain('after text');
+    open(failed);
+    expect(failed.querySelector('.tc-input')?.textContent).toContain('gone.txt');
+    expect(failed.querySelector('.tc-pane-main .tc-output')?.textContent).toContain('no such file');
+
+    // 実行中に開いたカードは、そのまま結果を受け取る
+    open(running);
+    expect(running.querySelector('.tc-input')?.textContent).toContain('sleep 9');
+    expect(running.querySelector('.tc-term')?.textContent).toContain('sleep 9');
+    applyToolResult(running, { text: 'woke up' });
+    expect(running.querySelector('.tc-term')?.textContent).toContain('woke up');
+  } finally {
+    projectTool.dispose();
+    thread.remove();
+  }
+});
+
 test('conversation search counts a deferred tool result from the row, before its card is opened', () => {
   const thread = document.createElement('div');
   const log = document.createElement('div');
