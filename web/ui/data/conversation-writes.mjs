@@ -253,6 +253,20 @@ export function createMainConversationSelection(ports) {
     html = formatted,
   } = ports;
 
+  function openCreated(result, creationHost) {
+    // 開き直しと違い、欄に触らない（無効にしない・下書きを読み直さない）。写しも取らない:
+    // 作っている間に書いた字は、終わった時点で欄にあるものがそのまま、この会話の下書きになる
+    if (result.session) state.mode = result.session.mode;
+    const transferDraft = Boolean($('prompt').value || state.attached.length);
+    const opening = select(result.sessionId, { fresh: true, hostId: creationHost }).catch(() => {});
+    if (state.current === result.sessionId) {
+      // 監視の登録を待つ間に閉じても残るように、移し先に保存してから元を片付ける。
+      if (transferDraft) ports.saveDraft().catch(() => {});
+      ports.dropBlankDraft();
+    }
+    return opening;
+  }
+
   /**
    * 新しいセッション。絞り込みの条件（一意に定まるもの）を引き継ぐ。
    * lazy: 起動で自動で開く新しい会話の欄（開くだけでは、サーバーに「未送信」の会話を作らない）。欄を整えるだけで作らず、
@@ -379,16 +393,7 @@ export function createMainConversationSelection(ports) {
         draft.created = null;
         let opening;
         if (state.current === null && state.draft === draft) {
-          // 開き直しと違い、欄に触らない（無効にしない・下書きを読み直さない）。写しも取らない:
-          // 作っている間に書いた字は、終わった時点で欄にあるものがそのまま、この会話の下書きになる
-          if (result.session) state.mode = result.session.mode;
-          const transferDraft = Boolean($('prompt').value || state.attached.length);
-          opening = select(result.sessionId, { fresh: true, hostId: creationHost }).catch(() => {});
-          if (state.current === result.sessionId) {
-            // 監視の登録を待つ間に閉じても残るように、移し先に保存してから元を片付ける。
-            if (transferDraft) ports.saveDraft().catch(() => {});
-            ports.dropBlankDraft();
-          }
+          opening = openCreated(result, creationHost);
         } else if (ports.drafts.get("")) {
           // 作っている間に別の会話へ移った。新しい会話の欄に書いてあった分（"" の下書き）は、この会話の下書きへ移す
           const blank = ports.drafts.get("");
@@ -1033,7 +1038,7 @@ export function createMainConversationSelection(ports) {
   }
 
   return {
-    startNew, draftReview, select, canEditDraft, openFromSearch,
+    startNew, openCreated, draftReview, select, canEditDraft, openFromSearch,
     openGate, openConversation, beginHistoryWait, mostRecentSession, syncHistory,
     forkFrom, forkTail, switchTo,
   };
