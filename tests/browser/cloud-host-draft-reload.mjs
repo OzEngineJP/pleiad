@@ -38,6 +38,11 @@ for (const state of ['stopped', 'ready']) {
     assert.ok(original.includes(text));
     const restored = () => page.evaluate(text => document.querySelector('#prompt').value.includes(text)
       && document.querySelector('#cbox').textContent.includes('note.txt'), text);
+    // 会話の指定が無く、新規チャットに直接戻る場合。
+    await page.reload();
+    await ready();
+    await page.waitForFunction(text => document.querySelector('#prompt')?.value.includes(text), text, { timeout: 8000 });
+    if (!await restored() || await page.evaluate(saved) !== original) failures.push(state + ' direct');
     // 前の会話のアドレスを復元する。新規チャットを離れる操作は挟まない。
     await page.evaluate(id => history.replaceState(null, '', '#pleiad/chats/' + id), fixture.sharedId);
     await page.reload();

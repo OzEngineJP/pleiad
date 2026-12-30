@@ -335,12 +335,12 @@ export function createMainConversationSelection(ports) {
     }
     if (source) ports.drafts.selectBlank?.(null);
     if (!keepInput) {
-      const switched = ports.drafts.selectBlank?.(creationHost);
+      const switched = ports.drafts.selectBlank?.(creationHost, claim.workspaceId === null ? '' : claim.workspaceId);
       // 起動直後も、前の会話から新規チャットに戻るときも、宛先を決めてから復元する。
       const blank = ports.drafts.get('');
-      if (switched || (!source || lazy) && !$('prompt').value && !state.attached.length && (blank?.text || blank?.attached?.length)) ports.loadDraft();
+      if (switched || (!$('prompt').value && !state.attached.length && (blank?.text || blank?.attached?.length))) ports.loadDraft();
     }
-    ports.saveDraft().catch(() => {});
+    ports.saveDraft(keepInput ? { moveTo: creationHost } : undefined).catch(() => {});
     clearThread();
     ports.syncTopbar({ list: false });
     ports.settleDrawer();   // 閉じた脇の背後の inert を、入力欄へ置く前に外す（setDrawer は後ろへ回している）
@@ -373,10 +373,12 @@ export function createMainConversationSelection(ports) {
           // 作っている間に書いた字は、終わった時点で欄にあるものがそのまま、この会話の下書きになる
           if (result.session) state.mode = result.session.mode;
           const transferDraft = Boolean($('prompt').value || state.attached.length);
-          opening = select(result.sessionId, { fresh: true, hostId: creationHost }).then(() => {
-            if (transferDraft && state.current === result.sessionId) ports.saveDraft().catch(() => {});
-          }).catch(() => {});
-          if (state.current === result.sessionId) ports.dropBlankDraft();
+          opening = select(result.sessionId, { fresh: true, hostId: creationHost }).catch(() => {});
+          if (state.current === result.sessionId) {
+            // 監視の登録を待つ間に閉じても残るように、移し先に保存してから元を片付ける。
+            if (transferDraft) ports.saveDraft().catch(() => {});
+            ports.dropBlankDraft();
+          }
         } else if (ports.drafts.get("")) {
           // 作っている間に別の会話へ移った。新しい会話の欄に書いてあった分（"" の下書き）は、この会話の下書きへ移す
           const blank = ports.drafts.get("");

@@ -298,7 +298,7 @@ export default withReactHistory(async function (t) {
   prompt.value = ''; restoredDraft = null;
   context.loadDraft();
   t.ok('下書き復元は編集APIへ境界情報を渡し2行を保つ', prompt.value === priorText && restoreEditing(prompt.value, restoredDraft.editing).length === 2);
-  drafts.replace('', { text: '古い仮置き', attached: [] });
+  drafts.replace('', { text: '', attached: [] });
   const making = context.startNew();
   t.ok('別の会話から移ったら欄を空にする', prompt.value === '');
   const parked = drafts.get('old');
@@ -868,6 +868,71 @@ export default withReactHistory(async function (t) {
     context.saveDraftSoon();
     await context.startNew({ lazy: true });
     t.ok('人が消した本文も添付も戻らない', !prompt.value && !state.attached.length && !saved()?.text && !saved()?.attached.length);
+
+    const local = 'hostlocalzzzzzzzzzzuqtvcue';
+    const remote = 'hostbzzzzzzzzzzzzzzq4kuqxt';
+    const previous = context.mainHostId;
+    let host = local;
+    context.mainHostId = () => host;
+    prompt.value = '送り先を選ぶ';
+    state.attached = [file];
+    await context.saveDraft();
+    host = remote;
+    context.selectBlankHost(host);
+    const follows = () => prompt.value === '送り先を選ぶ' && state.attached[0]?.path === file.path
+      && saved()?.hostId === host && saved().text === prompt.value && saved().attached[0]?.path === file.path;
+    t.ok('PC 版で送り先を替えると本文と添付もそのホストへ移る', follows());
+    host = local;
+    await context.startNew({ hostId: host, lazy: true, keepInput: true });
+    t.ok('入力を引き継いで新しいホストを開くと保存先も替わる', follows());
+    context.plusHost = { status: { hosts: [{ id: local }, { id: remote }] } };
+    context.draftHosts = () => context.plusHost.status.hosts ?? [];
+    host = remote;
+    on.mainHost(host);
+    t.ok('ブラウザー版で作業場所を替えても本文と添付を保存先ごと引き継ぐ', follows());
+    await switchTo(a.id);
+    await context.startNew({ lazy: true });
+    t.ok('替えたホストの新規チャットで本文と添付が戻る', follows());
+    context.plusHost.status.tenant = { id: 'team' };
+    await context.startNew({ lazy: true });
+    const book = () => JSON.parse(storage.get('pleiad-blank-drafts-v1'));
+    t.ok('窓が組織なら個人の本文と添付を退避して所属を直す',
+      book().owner === 'team' && book().parked['']?.text === '送り先を選ぶ' && !prompt.value && !state.attached.length);
+    context.plusHost.status.tenant = { id: 'mine', own: true };
+    await context.startNew({ lazy: true });
+    t.ok('個人に戻ったときだけ元の下書きが戻る', follows());
+
+    drafts.discard('');
+    host = 'cloud:new';
+    context.plusHost.status = { freshCloud: true, host: { id: host } };
+    await context.saveDraft();
+    prompt.value = '';
+    state.attached = [];
+    host = local;
+    context.plusHost.status = { hosts: [{ id: host, kind: 'cloud' }] };
+    await context.startNew({ lazy: true });
+    t.ok('初回のクラウドの仮の宛先が本物に替わっても書きかけが戻る', follows());
+    await switchTo(a.id);
+    host = remote;
+    context.plusHost.status = { hosts: [{ id: host, kind: 'cloud' }] };
+    await context.startNew({ lazy: true });
+    t.ok('一覧から消えたクラウドの下書きを作り直したクラウドで開ける', follows());
+    delete context.draftHosts;
+    context.plusHost = null;
+    context.mainHostId = previous;
+    drafts.discard('');
+    prompt.value = 'すぐ作る';
+    state.attached = [file];
+    await context.saveDraft();
+    await switchTo(a.id);
+    const immediate = context.startNew();
+    await reply('newSession', { sessionId: 'immediate' });
+    t.ok('監視の登録を待つ間にも移した下書きが端末に残る',
+      new Map(JSON.parse(storage.get('pleiad-drafts-v1'))).get('immediate')?.text === 'すぐ作る');
+    await reply('watchSession', { empty: true });
+    await immediate;
+    t.ok('既存の会話からすぐ作成した会話に本文と添付を移す',
+      prompt.value === 'すぐ作る' && drafts.get('immediate')?.text === prompt.value && drafts.get('immediate').attached[0]?.path === file.path);
   }
 
   // ---------------------------------------------------------------- 起動で開く新しい会話の欄（lazy）: 開くだけでは会話を作らない

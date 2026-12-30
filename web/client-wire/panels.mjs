@@ -44,6 +44,11 @@ export function wirePanels() {
     // （開いていない口は張らない・止まったクラウドは起こさない。更新の前の保存がそれを待たないため）
     hostOfSession: id => app.hostRouter?.knownHostOfSession(id) ?? null,
     mainHostId: () => app.mainHostId?.(),
+    draftHosts: () => {
+      if (app.plusHost) return app.plusHost.status?.hosts ?? [];
+      const pcs = [ownHostIdOrNull(), ...Object.keys(app.state.work?.remoteHosts ?? {})];
+      return [...(app.mainControls?.plusHosts?.() ?? []), ...pcs.map(id => ({ id }))];
+    },
     hostReady: hostId => {
       const id = hostOrOwn(hostId);
       return isOwnHost(id) || (app.hostConnections.openHosts().includes(id) && app.hostConnections.hostConnection(id).state === 'ready');
