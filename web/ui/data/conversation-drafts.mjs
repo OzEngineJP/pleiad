@@ -360,8 +360,13 @@ export function mountMainConversationDrafts(ports) {
     } catch { /* 読めなければ預けた分は無いものとする */ }
     return { owner: null, parked: {} };
   }
+  function storeBlankBook(book) {
+    const value = JSON.stringify(book);
+    storage.setItem(blankBookKey, value);
+    if (storage.getItem(blankBookKey) !== value) throw new Error(t("chat.draft.saveFailed"));
+  }
   function writeBlankBook(book) {
-    try { storage.setItem(blankBookKey, JSON.stringify(book)); } catch { /* 預けられなくても今の欄は残る */ }
+    try { storeBlankBook(book); } catch { /* 預けられなくても今の欄は残る */ }
   }
   // 別のワークスペースに預けた分だけ。本文のホストが違う場合はホスト別の欄へ。
   function parkAttachment({ workspace, hostId }, item) {
@@ -370,9 +375,7 @@ export function mountMainConversationDrafts(ports) {
     const draft = book.parked[workspace] ?? { text: "", version: 2, dirty: false };
     if (draft.hostId && draft.hostId !== hostId) return false;
     book.parked[workspace] = { ...draft, hostId, attached: [...(draft.attached ?? []), item], revision: randomId() };
-    const value = JSON.stringify(book);
-    storage.setItem(blankBookKey, value);
-    if (storage.getItem(blankBookKey) !== value) throw new Error(t("chat.draft.saveFailed"));
+    storeBlankBook(book);
     return true;
   }
   /** 今の "" の持ち主がまだ決まっていなければ、今のワークスペースにする（起動して最初にワークスペースが読めたとき） */
