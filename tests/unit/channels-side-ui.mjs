@@ -36,7 +36,10 @@ export const name = 'channels-side-ui';
 export const title = '脇の Channels: 並べ方・bot の状態・タブの点・検索の行・開く先・配線';
 
 // 組織の保存先にだけある行を開く試験の足場。ホストは定義を知らず、止まったクラウドを起こさない。
-async function orgStoredCase(t, label, { shape = 'pc', cloud = true, fresh = false, kind = 'channel' } = {}) {
+// late: 保存先の一覧が届く前に住所を直接開く（読み込み直し・起動し直し）。'held' 届いて定義がある / 'absent' 届いたが定義が無い /
+// 'down' 読めない / 'known' 共有済みの PC が定義を知っていて、一覧は届かないまま / 'woke' 待つ間にクラウドが起き、保存先に定義は無く、
+// ホストが bot を返す。link は未共有の PC を指す住所で開く
+async function orgStoredCase(t, label, { shape = 'pc', cloud = true, fresh = false, kind = 'channel', late = null, link = false } = {}) {
   await withPage(async ui => {
     const stopped = shape === 'cloud' ? creationCloud('organization') : null;
     const ownId = shape === 'cloud' ? CLOUD_ID : shape === 'none' ? '' : OWN;
@@ -44,16 +47,21 @@ async function orgStoredCase(t, label, { shape = 'pc', cloud = true, fresh = fal
     const offWorkspace = watchCurrentWorkspace({ getState: () => ({ current: 'org', status: 'ready' }) });
     let channel = { id: 'stored', kind: 'channel', name: 'stored channel', purpose: '', memo: '', members: [], createdAt: 1 };
     const bot = { id: 'assistant', name: 'stored bot', usualHostId: OWN, color: 'blue', createdAt: 1 };
+    let storage = late ? 'loading' : null;
+    const listeners = new Set();
     const items = {
-      current: () => items,
-      list: itemKind => (itemKind === 'channel' ? [channel] : itemKind === 'bot' ? [bot] : []),
-      pending: () => null, localOnly: () => false, workspaceId: () => 'org', withHeadings: rows => rows,
-      onChange: () => () => {}, sync: async () => {}, accountChanged() {}, close() {},
+      current: () => (storage ? null : items),
+      list: itemKind => (storage ? null : late === 'absent' || late === 'woke' ? [] : itemKind === 'channel' ? [channel] : itemKind === 'bot' ? [bot] : []),
+      pending: () => storage, settled: () => true, localOnly: () => false, workspaceId: () => 'org', withHeadings: rows => rows,
+      onChange: f => { listeners.add(f); return () => listeners.delete(f); }, sync: async () => {}, accountChanged() {}, close() {},
     };
     let wired;
     let unknown = false;
-    const target = fresh ? 'cloud:new' : cloud ? CLOUD_ID : null;
-    const hosts = target ? [{ id: target, name: 'cloud', kind: 'cloud', status: 'stopped' }] : [];
+    let awake = false;
+    const shared = late === 'known';
+    const target = fresh ? 'cloud:new' : shared ? OWN : cloud ? CLOUD_ID : null;
+    const hosts = !target ? [] : shared ? [{ id: OWN, name: 'pc', kind: 'pc', status: 'online' }]
+      : [{ id: target, name: 'cloud', kind: 'cloud', status: 'stopped' }];
     let directory;
     const calls = [];
     const invokeOn = async (at, op, args, _extra, options) => {
@@ -71,6 +79,9 @@ async function orgStoredCase(t, label, { shape = 'pc', cloud = true, fresh = fal
       if (op === 'channels.list') return { channels: [], next: null };
       if (op === 'bots.list') return { bots: [], next: null };
       if (op === 'routines.list') return { routines: [], next: null };
+      if (shared && op === 'channels.get') return channel;
+      if (shared && op === 'channels.read') return { posts: [], summaries: {}, threads: [], nextBefore: null };
+      if (awake && op === 'bots.get') return bot;
       if (op === 'channels.get' && shape === 'cloud') return null;
       if (op === 'channels.get' || op === 'channels.read') throw Object.assign(new Error('channel not found'), { code: 'CHANNEL_NOT_FOUND' });
       throw new Error('unsupported-stopped-read');
@@ -82,7 +93,7 @@ async function orgStoredCase(t, label, { shape = 'pc', cloud = true, fresh = fal
         : { id: 'org', name: 'org', localShared: hosts.some(h => h.id === ownId), hosts },
       ownHostId: () => ownId, defaultHost: () => unknown ? null : target,
       blockedHost: id => unknown || !hosts.some(h => h.id === id),
-      hostStateOf: id => (!unknown && cloud && id === CLOUD_ID ? 'cloud-stopped' : 'ready'),
+      hostStateOf: id => (!unknown && !awake && cloud && id === CLOUD_ID ? 'cloud-stopped' : 'ready'),
       plusHosts: () => [], remoteHosts: () => ({}),
       forgetViews() {}, createDeleteConfirmation: h => { wired = h; return {}; },
       noteView() {}, onOpenView() {}, openSidebar() {}, navigate() {}, openSession() {},
@@ -97,6 +108,35 @@ async function orgStoredCase(t, label, { shape = 'pc', cloud = true, fresh = fal
       await settle();
       channels.setTab('channels');
       await settle();
+      if (late) {
+        const id = kind === 'bot' ? bot.id : channel.id;
+        const at = link ? OWN : cloud && !shared ? CLOUD_ID : undefined;
+        const text = () => document.querySelector('#channelsView')?.textContent ?? '';
+        const opening = channels.show({ kind, id, ...(at && at !== ownId && { hostId: at }), ...(link && { hostId: at }) });
+        await settle();
+        if (!shared) {
+          t.ok(`${label}: 一覧が届くまでは、読めないとも無いとも言わない`, !/読み込めません|見つかりません|起動する/.test(text()), text());
+          awake = late === 'woke';
+          storage = late === 'down' ? 'down' : null;
+          for (const listener of [...listeners]) listener();
+        }
+        const opened = await opening;
+        await settle();
+        if (kind === 'bot') {
+          t.ok(label, opened && document.querySelector('#botName')?.value === bot.name, JSON.stringify({ calls, text: text() }));
+        } else if (late === 'held') {
+          t.ok(label, opened && text().includes(channel.name) && text().includes('今使えるホストから読める投稿はありません'), text());
+        } else if (late === 'known') {
+          t.ok(label, opened && text().includes(channel.name) && text().includes('まだ投稿がありません') && storage === 'loading', text());
+        } else {
+          const reason = late === 'absent' ? 'このチャンネルは見つかりません' : '読み込めませんでした';
+          t.ok(label, text().includes(reason) && !/channel not found|CHANNEL_NOT_FOUND|Cannot read/.test(text()), text());
+        }
+        t.ok(`${label}: 起動も、未共有の PC への送信もしない`,
+          !calls.some(call => call.startsWith('wake:') || (!shared && shape !== 'cloud' && call.endsWith('@own'))), JSON.stringify(calls));
+        if (stopped) t.ok(`${label}: クラウドを起こさない`, !stopped.events.includes('wake'), stopped.events.join());
+        return;
+      }
       const row = directory?.[kind + 's'].find(item => item.id === (kind === 'bot' ? bot.id : channel.id));
       const expected = cloud && !fresh ? CLOUD_ID : undefined;
       t.ok(label + ' の行き先', row?.hostId === expected, row?.hostId);
@@ -111,7 +151,7 @@ async function orgStoredCase(t, label, { shape = 'pc', cloud = true, fresh = fal
         t.ok(label, opened && document.querySelector('#botName')?.value === bot.name, JSON.stringify(calls));
       } else {
         const text = document.querySelector('#channelsView')?.textContent ?? '';
-        t.ok(label, opened && text.includes(channel.name) && text.includes('まだ投稿がありません'), JSON.stringify(calls));
+        t.ok(label, opened && text.includes(channel.name) && text.includes('今使えるホストから読める投稿はありません'), JSON.stringify(calls));
       }
       t.ok(`${label}: 未共有の PC に送らず、起動も投稿の取得もしない`,
         !calls.some(call => call.startsWith('wake:') || call.startsWith('channels.read@') || (shape !== 'cloud' && call.endsWith('@own'))), JSON.stringify(calls));
@@ -1253,6 +1293,16 @@ export default async function (t) {
   await orgStoredCase(t, 'PC 版・保存先にだけある bot', { kind: 'bot' });
   await orgStoredCase(t, 'ブラウザー版・停止中のクラウドの bot', { shape: 'cloud', kind: 'bot' });
   await orgStoredCase(t, 'ブラウザー版・ホスト無しの bot', { shape: 'none', cloud: false, kind: 'bot' });
+  await orgStoredCase(t, 'PC 版で起動し直す（保存先は後から届く）', { late: 'held' });
+  await orgStoredCase(t, 'ブラウザー版で読み込み直す（保存先は後から届く）', { shape: 'cloud', late: 'held' });
+  await orgStoredCase(t, '保存先が後から届く bot', { kind: 'bot', late: 'held' });
+  await orgStoredCase(t, '保存先を待つ間にクラウドが起きた bot はホストから開く', { kind: 'bot', late: 'woke' });
+  await orgStoredCase(t, 'ブラウザー版で保存先が後から届く bot', { shape: 'cloud', kind: 'bot', late: 'held' });
+  await orgStoredCase(t, '保存先が届く前の未共有 PC を指すリンク', { late: 'held', link: true });
+  await orgStoredCase(t, '届いた保存先にも定義が無い', { late: 'absent' });
+  await orgStoredCase(t, '届いた保存先にも定義が無い（停止中のクラウドは null）', { shape: 'cloud', late: 'absent' });
+  await orgStoredCase(t, '保存先が読めない', { late: 'down' });
+  await orgStoredCase(t, '共有済みの PC は保存先を待たない', { late: 'known' });
 
   // 止まったまま読み込んだチャンネルの住所は、接続できなかった時の始め方でも開く（チャットに置き換えない）
   await withPage(async () => {
