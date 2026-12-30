@@ -3499,6 +3499,7 @@
       "closeListTitle": "Close list ({{key}})",
       "groupRunning": "Running",
       "groupEnded": "Finished",
+      "unknownAccount": "Unknown account",
       "showMore": "Show {{count}} more",
       "delegated": "· {{count}} delegated",
       "instructionsWaiting_one": "{{count}} follow-up instruction waiting",

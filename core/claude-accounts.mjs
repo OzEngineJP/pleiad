@@ -158,6 +158,10 @@ export function createClaudeAccounts({ dataDir, cliConfig = cliConfigFile(), log
     async has(id) {
       return (await read()).accounts.some(a => a.id === id);
     },
+    /** 全部の { id, name }（台帳だけを読む。ログインの印は見ない） */
+    async names() {
+      return (await read()).accounts.map(a => ({ id: a.id, name: a.name }));
+    },
     /** 一覧の 1 行（{ id, name }）。無ければ null */
     async get(id) {
       const entry = (await read()).accounts.find(a => a.id === id);

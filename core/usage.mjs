@@ -3,6 +3,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { t, agentT } from './i18n.mjs';
+import { maskEmail } from '../web/task-account.mjs';
+export { maskEmail };
 import { openData } from './data-schema.mjs';
 import { usageTable } from './db.mjs';
 import { writeAtomic } from './atomic-file.mjs';
@@ -286,8 +288,7 @@ export async function readProviderUsage(backend, { read, latest, summary, held }
 
 // エージェント（pleiad_usage）へ渡す使用枠。委譲先を選ぶ判断に要る分だけに絞る（残率・期間の分・ローカル実績は落とす）。
 // Claude のアカウントの見出しは人が付けた表示名なので、メールアドレスを書いていることがある。
-// 会話へそのまま流さないよう、ローカル部を1文字だけ残して伏せる（見出しとして見分けは付く）
-export const maskEmail = text => typeof text === 'string' ? text.replace(/([^\s@<>()"'「」（）]?)[^\s@<>()"'「」（）]*@([^\s@<>()"'「」（）]+\.[A-Za-z]{2,})/g, '$1***@$2') : null;
+// 会話へそのまま流さないよう、ローカル部を1文字だけ残して伏せる（見出しとして見分けは付く。実体は web/task-account.mjs の maskEmail）
 // 使用率は小数第 1 位まで（残率から逆算した 9.999999999999998 のような端数を渡さない）
 const percent = value => number(value) == null ? null : Math.round(value * 10) / 10;
 // リセット時刻を過ぎた枠の使用率は今の値ではない。画面（web/usage.mjs）と同じく不明（null）として渡す

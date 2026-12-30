@@ -16,6 +16,7 @@ import { workStop } from "./work-stop.mjs";
 import { createSessionTodo, originTitle } from "./session-todo.mjs";
 import { openExternalLink } from "./link-open.mjs";
 import { todoWaitShown } from "./work-status.mjs";
+import { formatTaskAccount, inheritTaskAccount, resolveTaskAccount, taskModelParts } from "./task-account.mjs";
 // 作業のダイアログ（#workDialog）の一覧の開け閉め。メインの脇の決まり（web/client.mjs の「脇の開閉」・web/file-preview.css の
 // 761〜1150px で脇を畳む決まり）に合わせ、違いはモーダルが 0 ではなく 52px のレールを残すこと。
 //   ・広さの決まり（RAIL・LIST・CONV_MIN・自動で畳む幅）と、右の欄の幅の式はこのファイルが持つ（web/file-preview.mjs も使う）。
@@ -229,7 +230,7 @@ export function createClientWorkSupport(dependencies) {
       const lookup = `${sessionId}:${call.id}`;
       if ((bg.history.has(lookup) && !dependencies.subagentLive(bg.history.get(lookup))) || bg.finding.has(lookup) || bg.notFound.has(lookup)) continue;
       bg.finding.add(lookup);
-      dependencies.conversationSupport.findSubagent(sessionId, call.id).then(({ agentId, status, startedAt, endedAt }) => {
+      dependencies.conversationSupport.findSubagent(sessionId, call.id).then(({ agentId, status, startedAt, endedAt, accountKind, accountLabel }) => {
         if (!agentId) {
           if (call.done) {
             bg.notFound.add(lookup);
@@ -239,6 +240,7 @@ export function createClientWorkSupport(dependencies) {
         }
         bg.history.set(lookup, { id: agentId, sessionId, backend, origin: call.id,
           description: call.said || agentId,
+          ...(accountKind ? { accountKind } : {}), ...(accountLabel ? { accountLabel } : {}),
           status: status ?? (call.failed ? 'failed' : 'completed'), startedAt: startedAt ?? call.at ?? null,
           endedAt: endedAt ?? call.at ?? null });
         if (dependencies.state.current === sessionId) { syncWorkEntry(); if (dependencies.$('workDialog').open) renderBackground(); }
@@ -345,25 +347,44 @@ export function createClientWorkSupport(dependencies) {
     dependencies.notifyWatchers();
   }
 
-  /** 作業の項目の会話のアカウント（項目が持つか、無ければタスクの記録から。ログイン中・持たないものは ''）。モデルの表示名はこのアカウントの一覧で引く */
+  /** 作業の項目の会話のアカウント（項目が持つか、無ければタスクの記録から。ログイン中・持たないもの・別ホストは ''）。モデルの表示名はこのアカウントの一覧で引く */
   function itemAccount(item) {
-    return item?.account ?? (item?.taskId && dependencies.taskById(item.taskId, undefined, bg.scope?.hostId)?.account) ?? '';
+    if (item?.host || item?.hostDescendant) return '';
+    const stored = item?.taskId ? dependencies.taskById(item.taskId, undefined, bg.scope?.hostId) : null;
+    return item?.account ?? item?.routing?.target?.account ?? stored?.account ?? stored?.routing?.target?.account ?? '';
   }
 
   let vocabAsked;
 
-  /** モデルの表示名。語彙がまだ無いエージェントは取りに行き、取れたら描き直す */
-  function modelText(item) {
+  /** 作業の項目に出すアカウント・接続先の名前（1 か所の解決。見る画面の言語で出す） */
+  function itemAccountText(item) {
+    const resolved = resolveTaskAccount(item);
+    return formatTaskAccount(resolved, {
+      cliLabel: t('conn.cliLogin'),
+      unknownLabel: t('dialog.work.unknownAccount'),
+    });
+  }
+
+  /** モデル・思考の強さ・アカウントの部品（一覧・詳細の見出し・委譲カードの読み上げ名で共有）。語彙がまだ無いエージェントは取りに行き、取れたら描き直す */
+  function modelParts(item, { fallbackBackend = false } = {}) {
     const account = itemAccount(item);
     const vocab = dependencies.cachedVocabFor(item.backend, account, { exact: true });
     const askedKey = JSON.stringify([item.backend, account]);
     if (!vocab && item.backend && !vocabAsked.has(askedKey)) {
       vocabAsked.add(askedKey);
-      dependencies.loadVocab(item.backend, account, (item.taskId && dependencies.taskById(item.taskId, undefined, bg.scope?.hostId)?.cwd) || '').then(() => { if (dependencies.$('workDialog').open) renderBackground(); }).catch(() => {});
+      const localCwd = (!item.host && !item.hostDescendant && item.taskId && dependencies.taskById(item.taskId, undefined, bg.scope?.hostId)?.cwd) || '';
+      dependencies.loadVocab(item.backend, account, localCwd).then(() => { if (dependencies.$('workDialog').open) renderBackground(); }).catch(() => {});
     }
     const models = (vocab ?? dependencies.cachedVocabFor(item.backend, account))?.models ?? {};
-    const name = item.model ? modelDisplayName(models, item.model) : item.source === 'task' ? resolvedModel(models, '').label : '';
-    return name && item.effort ? `${name} · ${item.effort}` : name;
+    const rawModel = item.model ? modelDisplayName(models, item.model) : item.source === 'task' ? resolvedModel(models, '').label : '';
+    const model = rawModel || (fallbackBackend ? dependencies.labelOf(item.backend) : '');
+    const accountText = itemAccountText(item);
+    return taskModelParts({ model, effort: item.effort || '', account: accountText });
+  }
+
+  /** モデルの表示名（アカウントを含む）。委譲カードの読み上げ名などが使う */
+  function modelText(item) {
+    return modelParts(item).full;
   }
 
   /**
@@ -426,8 +447,11 @@ export function createClientWorkSupport(dependencies) {
       add(item.kindLabel);
       add(item.task?.cwd, 'mono');
     } else {
-      // 骨組みだけの行（stub）は、モデル・待っている指示の欄を空けておく（行の中身が届いたら描き直す）
-      if (!item.stub) add(modelText(item), 'bg-model');
+      // 骨組みだけの行（stub）は、モデル・アカウント・待っている指示の欄を空けておく（行の中身が届いたら描き直す）
+      if (!item.stub) {
+        const parts = modelParts(item);
+        if (parts.full) details.push({ text: parts.full, className: 'bg-model', model: parts });
+      }
       add(statusText(item), item.waiting ? 'bg-waiting' : undefined);
       if (item.hostOffline) add(item.hostUntil ? t('dialog.work.hostOfflineRow', { time: dependencies.clockOf(item.hostUntil) }) : t('chat.approval.relay.hostOffline'));
       else if (item.hostStale) add(item.hostUntil ? t('dialog.work.hostStaleRow', { time: dependencies.clockOf(item.hostUntil) }) : t('dialog.work.hostStaleRowNoTime'));
@@ -610,10 +634,11 @@ export function createClientWorkSupport(dependencies) {
       text: t('dialog.work.stop'),
       run: button => dependencies.stopBackground(button, item.entry.sessionId, item.task),
     } : null;
+    const parts = agent ? modelParts(item, { fallbackBackend: true }) : null;
     presentWorkDetailHead({
       title: item.title, request: item.request ?? item.title, command, mark: markOf(item),
       host: agent && item.host ? dependencies.hostMark(item.host) : null,
-      model: agent ? { label: modelText(item) || dependencies.labelOf(item.backend), logo: backendLogo(item.backend, dependencies.labelOf(item.backend)) } : null,
+      model: agent ? { label: parts.full, parts, logo: backendLogo(item.backend, dependencies.labelOf(item.backend)) } : null,
       status: statusText(item), waiting: Boolean(item.waiting),
       elapsed: item.hostOffline ? (item.hostUntil ? t('dialog.work.hostOfflineUntil', { time: dependencies.clockOf(item.hostUntil) }) : t('dialog.work.hostOfflineThread')) : elapsedText(item),
       backLabel: t('dialog.work.backToList'),
@@ -698,11 +723,16 @@ export function createClientWorkSupport(dependencies) {
     const sessionId = ctx?.sessionId ?? dependencies.state.current;
     button.disabled = true;
     try {
-      const { agentId, status, startedAt, endedAt } = await dependencies.conversationSupport.findSubagent(sessionId, toolId);
+      const { agentId, status, startedAt, endedAt, accountKind, accountLabel } = await dependencies.conversationSupport.findSubagent(sessionId, toolId);
       if (!agentId) throw new Error(t('dialog.work.notFound'));
       const key = `a:${sessionId}:${agentId}`;
       const title = card.dataset.bgTitle;
-      bg.extra.set(key, { key, group: 'agent', source: 'native', title: title || agentId, backend: ctx?.backend ?? dependencies.activeBackendId(), model: null, effort: null,
+      const backend = ctx?.backend ?? dependencies.activeBackendId();
+      const parentTask = dependencies.allTasks({ outline: true }, scope?.hostId).find(row => row.sessionId === sessionId);
+      const inherited = accountKind ? { accountKind, ...(accountLabel ? { accountLabel } : {}) }
+        : parentTask && !parentTask.stub ? inheritTaskAccount(parentTask) : {};
+      bg.extra.set(key, { key, group: 'agent', source: 'native', title: title || agentId, backend, model: null, effort: null,
+        ...inherited,
         status: status ?? (card.classList.contains('tc-fail') ? 'failed' : 'completed'), live: status === 'running', extra: true,
         startedAt: startedAt ?? null, endedAt: endedAt ?? null, origin: toolId, parentId: sessionId, agentId });
       openWork(key, scope, { from: 'tool', at });

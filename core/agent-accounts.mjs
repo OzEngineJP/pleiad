@@ -87,6 +87,8 @@ export function createAgentAccounts({ dataDir, secrets }) {
       return accounts.filter((a) => !backend || a.backend === backend)
         .map((a) => ({ id: a.id, backend: a.backend, name: a.name, createdAt: a.createdAt ?? null, hasCredential: stored.has(key(a.id)) }));
     },
+    /** 全部の { id, name }（台帳だけを読む。秘密の置き場には聞かない） */
+    async names() { return (await read()).accounts.map((a) => ({ id: a.id, name: a.name })); },
     async get(id) {
       const entry = (await read()).accounts.find((a) => a.id === id);
       return entry ? { id: entry.id, backend: entry.backend, name: entry.name, dir: dirOf(entry) } : null;
