@@ -518,6 +518,8 @@ export function createFeed(services) {
     posts.show({ loading: t('channels:feed.loading') });
     // 読み元のホストから読めない時は、定義を保存先から読み（web/items/screen.mjs の storedRead）、そのホストのスレッドも行から並べる
     try {
+      // 定義を読んでいる途中で接続が落ち着くことがある。最初から停止中で定義しかなかった場合と区別する。
+      const connecting = S.hostId && host.hostStateOf?.(S.hostId) === 'connecting';
       const [channel] = await Promise.all([host.invoke('channels.get', { channelId: id }), loadBots()]);
       if (seq !== S.seq) return;
       // ホストも保存先も知らないチャンネル
@@ -557,7 +559,7 @@ export function createFeed(services) {
         retryLoad = { ready: () => load(id, around) };
         // 保存先の定義だけで開くと投稿は読みに行かない。出すものが無ければ、PC の許可が足りないかを見る
         if (!shownPosts().length) {
-          retryLoad = failedLoad({ host, state: S, error: { hostId: S.hostId }, pane: posts, read: () => load(id, around),
+          retryLoad = failedLoad({ host, state: S, error: { hostId: S.hostId, connecting }, pane: posts, read: () => load(id, around),
             loading: { loading: t('channels:feed.loading') }, onlyApproval: true });
         }
       }

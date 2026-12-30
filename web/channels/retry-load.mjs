@@ -83,11 +83,18 @@ export function failedLoad({ host, state, error, pane, loading, message, read, o
   const finish = () => { done = true; stopWatching?.(); read(); };
   // PC 版は停止の返事より後に一覧が届くと、接続状態は変わらず読み取りだけが可能になる。
   // 断られてからここに届く間に一覧が来た場合も拾う。操作自体の失敗（code 付き）は再送しない。
-  const readable = () => connection?.kind === 'desktop' && error.state === 'cloud-stopped' && !error.code && connection.canReadStopped;
+  const readable = () => {
+    if (connection?.kind !== 'desktop' || host.channelVisible?.() === false) return false;
+    if (error.workspacePending) return Boolean(host.workspace?.()?.id);
+    if (error.connecting) return connection.state === 'ready' || connection.canReadStopped;
+    if (error.state !== 'cloud-stopped' || error.code) return false;
+    return connection.canReadStopped || (host.workspace?.()?.id && host.blockedHost?.(error.hostId));
+  };
   if (readable()) { finish(); return null; }
   paint();
   stopWatching = connection?.onState?.(() => {
     if (waiting || !current()) { stopWatching(); return; }
+    if (readable()) { finish(); return; }
     const found = step();
     if (found) {
       if (askAgain && found.step === 'need') { askAgain = false; connection.approve(); } else paint();

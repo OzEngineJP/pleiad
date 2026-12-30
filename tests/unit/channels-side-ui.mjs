@@ -1,3 +1,4 @@
+import { workspaceScope } from '../../web/workspace-hosts.mjs';
 import { createWorkspaceHostGate } from '../../web/workspace-host-gate.mjs';
 import { wireSession } from '../../web/client-wire/session.mjs';
 import { app } from '../../web/client-app.mjs';
@@ -208,25 +209,29 @@ const AB_OWN = [HOST_A, HOST_B, OWN].join();
 
 
 // PC 版の起動時。ログイン待ちの一覧と、停止を返すデスクトップの接続を別々に進める。
-async function restoreStopped(t, { early = false, thread = false, empty = false, mine = true }) {
+async function restoreStopped(t, { early = false, thread = false, empty = false, mine = true, outcome = 'listed' }) {
   await withPage(async ui => {
     const before = { ...app };
     const off = watchCurrentWorkspace({ getState: () => ({ current: 'org', status: 'ready' }) });
     const channel = { id: 'stored', kind: 'channel', name: 'test', members: [], createdAt: 1 };
     const post = { id: 'root', channelId: channel.id, author: { kind: 'human' }, text: '保存済みの本文', at: 1 };
     const reads = [], opens = [];
+    const stopped = Promise.withResolvers();
     const cloud = { id: CLOUD_ID, kind: 'cloud', status: 'stopped', mine, workspaces: [{ tenantId: 'org', shared: true }] };
     let channels, listed = early, active = true;
     const gate = createWorkspaceHostGate({
       enabled: () => active, target: null, onChange: () => channels?.hostsChanged(),
-      request: async () => listed ? { workspaceId: 'org', hosts: [cloud] } : { pending: true },
+      request: async () => listed ? { workspaceId: 'org', hosts: outcome === 'absent' ? [] : [cloud] } : { pending: true },
     });
     const plusHosts = () => gate.value?.hosts;
+    const workspace = () => workspaceScope(gate.value);
+    const blockedHost = id => Boolean(workspace()) && !workspace().hosts.some(h => h.id === id);
     const text = () => document.querySelector(thread ? '#chThread' : '#channelsView')?.textContent.replaceAll(/\s+/g, '') ?? '';
     const settle = () => new Promise(resolve => setImmediate(resolve));
     try {
       window.pleiadDesktop = { hostConnections: { async open(id, options) {
         opens.push(options);
+        if (early && !thread && !mine) await stopped.promise;
         return { ok: false, code: 'cloud-stopped' };
       } } };
       app.state = { work: { remoteHosts: {} }, sessions: [], backends: [] };
@@ -243,25 +248,45 @@ async function restoreStopped(t, { early = false, thread = false, empty = false,
       await gate.settled();
       channels = setupChannels({
         ...ui, ...createChannelActions(app.requestHost), hostConnections, state: app.state,
-        ownHostId: () => OWN, defaultHost: () => CLOUD_ID, plusHosts, workspace: () => gate.value,
+        ownHostId: () => OWN, defaultHost: () => CLOUD_ID, plusHosts, workspace, blockedHost, workspaceHostsSettled: gate.settled, initialTab: 'channels',
         hostStateOf: id => id === OWN ? 'ready' : hostConnections.hostStateIfOpen(id),
-        items: { current: () => true, list: kind => kind === 'channel' ? [channel] : [], onChange: () => () => {},
+        items: { current: () => true, list: kind => kind === 'channel' && outcome !== 'absent' ? [channel] : [], onChange: () => () => {},
           localOnly: () => false, workspaceId: () => 'org', withHeadings: rows => rows, sync: async () => {}, close() {} },
         botEnablement: { check: async () => 'enabled' }, side: { refreshChannelExtras() {} },
         forgetViews() {}, createDeleteConfirmation: () => ({}), noteView() {}, onOpenView() {}, openSidebar() {},
         navigate() {}, openSession() {}, loadModes: async () => ({}), loadSkills: async () => [], renderAssistantMarkdown: value => value,
       }, { legacyEvents: false });
-      await channels.show({ kind: 'channel', id: channel.id, hostId: CLOUD_ID, ...(thread && { threadId: post.id }) });
+      const opening = channels.show({ kind: 'channel', id: channel.id, hostId: CLOUD_ID, ...(thread && { threadId: post.id }) });
+      if (early && !thread && !mine) {
+        await settle();
+        t.ok('接続中は定義だけで開き、停止の通知まで本文は読まない', text().includes('今使えるホストから読める投稿はありません') && !reads.length);
+      }
+      stopped.resolve();
+      await opening;
       await settle();
       if (!early) {
         t.ok('一覧が来ない間は停止の理由と再読み込みを出し、宛先を推測しない',
-          !reads.length && text().includes('停止中') && text().includes('もう一度読む'), text());
+          !reads.length && text().includes(thread ? 'サーバーから返事がありません' : '停止中')
+          && text().includes('もう一度読む') && !text().includes('共有されていません'), text().slice(0, 100));
+        if (outcome === 'missing') return;
+        if (outcome === 'leave') await channels.show({ kind: 'channel', id: 'home' });
         listed = true;
         await gate.load();
         await settle();
       }
+      if (outcome === 'leave') {
+        t.ok('別の画面に移った後は本文を取り直さない', !reads.some(r => r.kind === 'channel'));
+        return;
+      }
+      if (outcome === 'absent') {
+        const reason = early ? document.querySelector('#channelsBody > .ch-empty')?.textContent ?? '' : text();
+        t.ok('共有されていないホストの理由を本文に残す', !reads.length && reason.includes(thread ? '共有されていません' : '接続できません'), reason);
+        return;
+      }
       t.ok('停止したクラウドの復元 ' + JSON.stringify({ early, thread, empty, mine }),
-        text().includes('#test') && text().includes(empty ? '今使えるホストから読める投稿はありません' : post.text),
+        text().includes('#test') && !text().includes('もう一度読む') && (thread && empty
+          ? text().includes('返信はまだありません') && reads.some(r => r.kind === 'channel' && r.params.threadId === post.id)
+          : text().includes(empty ? '今使えるホストから読める投稿はありません' : post.text)),
         JSON.stringify({ text: text().slice(0, 100), reads }));
       t.ok('起こさず、共有ならホストを指定して読む', opens.length && opens.every(o => !o.wake)
         && reads.length && reads.every(r => r.hostId === (mine ? null : CLOUD_ID)), JSON.stringify({ opens, reads }));
@@ -279,11 +304,13 @@ async function restoreStopped(t, { early = false, thread = false, empty = false,
 }
 
 export default async function (t) {
-  await restoreStopped(t, { early: true });
-  await restoreStopped(t, { early: true, empty: true });
-  await restoreStopped(t, { empty: true });
-  await restoreStopped(t, { mine: false });
-  await restoreStopped(t, { thread: true });
+  for (const thread of [false, true]) {
+    for (const early of [false, true]) for (const empty of [false, true]) for (const mine of [false, true]) {
+      await restoreStopped(t, { thread, early, empty, mine });
+    }
+    await restoreStopped(t, { thread, early: true, outcome: 'absent' });
+    for (const outcome of ['missing', 'absent', 'leave']) await restoreStopped(t, { thread, outcome });
+  }
   for (const kind of ['personal', 'organization']) await withPage(async () => {
     const cloud = creationCloud(kind);
     const access = createStoppedCloudAccess({ read: async () => ({
