@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createAgentTasks } from '../../core/agent-tasks.mjs';
 import { agentT } from '../../core/i18n.mjs';
+import { readAgentTasks } from '../lib/data-store.mjs';
 
 export const name = 'agent-tasks-silence';
 export const title = '子の無音通知と最後の活動時刻';
@@ -26,9 +27,15 @@ export default async function(t) {
     await until(() => release);
     t.ok('開始時刻を status と list に載せる', (await manager.call('parent', 'pleiad_task_status', { taskId: task.taskId })).lastActivityAt === 0
       && (await manager.call('parent', 'pleiad_task_list')).tasks[0].lastActivityAt === 0);
+    manager.observe('child', { type: 'compaction', phase: 'complete', trigger: 'auto' });
+    clock = 1;
+    manager.observe('child', { type: 'text.delta', text: 'after' });
+    t.ok('圧縮後も活動時刻は進む。観測だけでは保存した時刻は進まない',
+      (await manager.call('parent', 'pleiad_task_status', { taskId: task.taskId })).lastActivityAt === 1
+      && readAgentTasks(dir)[task.taskId].lastActivityAt === 0);
     clock = 14 * 60000; manager.checkSilence(); await sleep(20);
     t.ok('15 分未満は通知しない', notices.length === 0);
-    clock = 15 * 60000; manager.checkSilence();
+    clock = 15 * 60000 + 1; manager.checkSilence();
     await until(() => notices.length === 1);
     t.ok('親へ題・時刻・分数を渡す', notices[0].task.title === 'Long work' && notices[0].task.taskId === task.taskId && notices[0].minutes === 15);
     const ja = agentT('ja', 'delegation.silenceNotice', { taskId: task.taskId, title: notices[0].task.title, minutes: notices[0].minutes });

@@ -91,7 +91,19 @@ export class HeldAppServer {
 
   /** 付け直す子は、attach の答え（控えの鍵 pendingRequests）まで先に済ませる */
   async open() {
-    this.attachedState = await this.source.open(this.from);
+    // 印より後の記録が落ちても、未回答の依頼は保持役が attach の直後に別に送り直す。
+    // 空の読み直しの答えまでに届く（同じ接続の順序）。通常の再生と二重には渡さない。
+    this.pendingLines = [];
+    const collect = frame => {
+      if (frame.id === this.id && frame.redelivered) this.pendingLines.push([frame.seq, frame.line]);
+    };
+    this.client.on('out', collect);
+    try {
+      this.attachedState = await this.source.open(this.from);
+      if (this.attachedState?.pendingRequests?.some(p => p.seq < this.from)) {
+        await this.client.replay(this.id, this.from, this.from - 1);
+      }
+    } finally { this.client.off('out', collect); }
     // 前のサーバーの実行の印は、答えの無い呼び出しの分だけを持つ（startedCalls）。答えの付いた分は外す（記録が溜まらないように）
     const pending = new Set((this.attachedState?.pendingRequests ?? []).map(p => p.requestId));
     for (const name of Object.keys(this.attachedState?.marks ?? {})) {
@@ -319,8 +331,19 @@ function turnSource({ held, child, threadId, card, rpc }) {
     rpc,
     account: held.account,
     pendingKeys,
-    /** 印から ack までの記録（全部のスレッドの行）。付け直す側が、このスレッドの分を選ぶ */
-    replay: (from, to) => held.source.replay(from, to),
+    canRecoverTruncated: Boolean(card?.backendCard?.held && typeof card.backendCard.turnId === 'string' && card.backendCard.turnId),
+    /** 印から ack までの記録。欠けたときは未回答の依頼だけ。付け直す側が、このスレッドの分を選ぶ */
+    async replay(from, to) {
+      if (!source.state.truncated) {
+        try { return await held.source.replay(from, to); }
+        catch (error) {
+          // 起動時の一覧を取ってから読み直すまでにも、ほかの会話の出力で先頭は進む。
+          if (error.code !== 'RECORD_TRUNCATED' || !source.canRecoverTruncated) throw error;
+          source.state.truncated = true;
+        }
+      }
+      return held.pendingLines.filter(([seq]) => seq >= from && seq <= to);
+    },
     ack() {},
     release() {},
     dispose() {
