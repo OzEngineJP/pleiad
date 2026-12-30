@@ -426,14 +426,12 @@ export function createAgentAuthentication(dependencies) {
         window.dispatchEvent(new CustomEvent('pleiad:claude-accounts-changed'));
         agentConnections.invalidate(); renderAuth();
         try { dependencies.channelsUi.connChanged(); } catch {}
-        try { dependencies.workConnectionsChanged?.(dependencies.claudeAccounts.agent); } catch {}
         break;
       case 'agentAccountsChanged':
         dependencies.agentAccounts.invalidate(ev.backend);
         forgetVocab(ev.backend);
         agentConnections.invalidate(); renderAuth();
         try { dependencies.channelsUi.connChanged(); } catch {}
-        try { dependencies.workConnectionsChanged?.(ev.backend ?? null); } catch {}
         break;
       case 'compatEndpointsChanged':
         dependencies.compatEndpoints.invalidate();
@@ -443,7 +441,6 @@ export function createAgentAuthentication(dependencies) {
         // 数と既定の印は取り直した一覧で描く（askConnLists が読み終えてから描き直す）
         agentConnections.invalidate(); renderAuth();
         try { dependencies.channelsUi.connChanged(); } catch {}
-        try { dependencies.workConnectionsChanged?.(null); } catch {}
         // 設定 › 委譲の互換の接続先の候補（名前・「使えない（確認に失敗）」）を取り直す
         break;
     }

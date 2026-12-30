@@ -151,7 +151,7 @@ import { createSecretStore, defaultCipher } from './secret-store.mjs';
 import { createApiKeys, ApiKeyError, USES as API_KEY_USES } from './api-keys.mjs';
 import { createSecrets, SecretsError, ENV_NAME as SECRET_ENV_NAME, reservedEnvName, normalizeSite, normalizeFolder, normalizeScope } from './secrets.mjs';
 import { createSecretMasker, createStreamMasker } from './secret-mask.mjs';
-import { setBeforeCut, beforeCut } from '../web/before-cut.mjs';
+import { setBeforeCut, beforeCut, beforeCutGeneration } from '../web/before-cut.mjs';
 import { cleanAccountLabel, resolveTaskAccount, taskAccountFields } from '../web/task-account.mjs';
 import { createSecretsReader, readIfChanged } from './secrets-turn.mjs';
 import { shellSecretsNotice, turnSecretsPrompt } from './secrets-prompt.mjs';
@@ -2761,14 +2761,33 @@ const serverAccountLookup = {
   hasAccounts: backendId => Boolean(accountKind(getBackend(backendId))),
   defaultConnectionLabel: backendId => getBackend(backendId)?.defaultConnectionLabel ?? null,
 };
+// アカウント名の伏せた結果は種類が少ないので、伏せる値の一覧が変わるまで使い回す（数千件の一覧で同じ文字列を何度も照合しない）
+const accountLabelCuts = new Map();
+function cutAccountLabel(value) {
+  const generation = beforeCutGeneration();
+  const cached = accountLabelCuts.get(value);
+  if (cached?.generation === generation) return cached.text;
+  const text = cleanAccountLabel(beforeCut(value));
+  accountLabelCuts.set(value, { generation, text });
+  return text;
+}
 /** タスク・サブエージェントのアカウント名を 1 か所で解決する（秘密とメールを伏せて返す） */
 function resolveServerTaskAccount(row) {
   const resolved = resolveTaskAccount(row, serverAccountLookup);
   if (resolved.accountKind === 'named' && resolved.accountLabel) {
-    const safe = cleanAccountLabel(beforeCut(resolved.accountLabel));
+    const safe = cutAccountLabel(resolved.accountLabel);
     return safe ? { accountKind: 'named', accountLabel: safe } : { accountKind: 'unknown', accountLabel: null };
   }
   return resolved;
+}
+/** 会話の今の設定から、その会話が生んだサブエージェントのアカウント・接続先を決める（終わった子の過去の分までは追わない） */
+async function subagentAccountFields(sessionId, backend = null) {
+  const meta = sessionId ? await store.get(sessionId).catch(() => null) : null;
+  const backendId = meta?.backend ?? backend?.id ?? null;
+  const effectiveBackend = getBackend(backendId) ?? backend;
+  const endpoint = meta?.compatEndpoint || null;
+  const account = endpoint ? null : (accountKind(effectiveBackend) ? (meta?.claudeAccount ?? '') : null);
+  return taskAccountFields(resolveServerTaskAccount({ backend: backendId, account, endpoint }));
 }
 /** 画面へ返すタスクの行に、今の登録名から解決したアカウント・接続先を重ねる（名前変更や既存記録でも正しく出る） */
 function withTaskAccount(row) {
@@ -10026,14 +10045,15 @@ const opsSessionWork = {
   // 会話の中の委譲ツールのカードから、それが生んだサブエージェントを引く（終わってターンの一覧から外れた子を開くため）
   findSubagent: async (sessionId, toolId) => {
     const backend = await resolveBackendForSession(sessionId);
+    const accountFields = await subagentAccountFields(sessionId, backend);
     if (backend?.listSubagents && backend.getSubagentOrigin) {
       for (const id of await backend.listSubagents(sessionId).catch(() => [])) {
-        if (await backend.getSubagentOrigin(sessionId, id).catch(() => null) === toolId) return { agentId: id, ...(await subagentStateOf(backend, sessionId, id)) };
+        if (await backend.getSubagentOrigin(sessionId, id).catch(() => null) === toolId) return { agentId: id, ...accountFields, ...(await subagentStateOf(backend, sessionId, id)) };
       }
     }
     // ネイティブの記録に子が残っていなくても、親の会話の委譲ツールの結果があればカードを開ける（中身は読めない印付き）
     const recorded = await recordedSubagentCall(sessionId, toolId);
-    if (recorded) return { agentId: `record:${toolId}`, missingContent: true,
+    if (recorded) return { agentId: `record:${toolId}`, missingContent: true, ...accountFields,
       status: recorded.result ? (recorded.result.isError ? 'failed' : 'completed') : null, startedAt: recorded.at, endedAt: recorded.result ? recorded.at : null };
     return { agentId: null };
   },
@@ -10045,7 +10065,8 @@ const opsSessionWork = {
     const backend = await resolveBackendForSession(sessionId);
     if (!backend?.listSubagents) return { total: 0, children: [] };
     const ids = await backend.listSubagents(sessionId).catch(() => []);
-    const children = await Promise.all(ids.slice(offset, offset + rows).map(async (id) => ({ agentId: id,
+    const accountFields = await subagentAccountFields(sessionId, backend);
+    const children = await Promise.all(ids.slice(offset, offset + rows).map(async (id) => ({ agentId: id, ...accountFields,
       origin: backend.getSubagentOrigin ? await backend.getSubagentOrigin(sessionId, id).catch(() => null) : null,
       description: await subagentHeading(backend, sessionId, id),
       ...(await subagentStateOf(backend, sessionId, id)) })));
@@ -10055,7 +10076,8 @@ const opsSessionWork = {
     const backend = await resolveBackendForSession(sessionId);
     if (!backend?.listSubagents) return [];
     const ids = await backend.listSubagents(sessionId).catch(() => []);
-    return Promise.all(ids.map(async (id) => ({ agentId: id, origin: backend.getSubagentOrigin ? await backend.getSubagentOrigin(sessionId, id).catch(() => null) : null,
+    const accountFields = await subagentAccountFields(sessionId, backend);
+    return Promise.all(ids.map(async (id) => ({ agentId: id, ...accountFields, origin: backend.getSubagentOrigin ? await backend.getSubagentOrigin(sessionId, id).catch(() => null) : null,
       description: await subagentHeading(backend, sessionId, id, masker),
       ...(await subagentStateOf(backend, sessionId, id)) })));
   },

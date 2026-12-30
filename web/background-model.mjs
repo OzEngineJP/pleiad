@@ -265,7 +265,7 @@ export function createChildSubagentIndex({ subagents, subagentPages, changed, no
 
 /** Normalizes the task ledger, native subagents and commands for the dialog and its entry chip. */
 export function workItems({ roots, tasks, subagents = [], past = [], commands = [], extra = [],
-  hostTree, childSubagents, hostState, waiting, backend, sessionAccount = null, scoped = false, now = Date.now() }) {
+  hostTree, childSubagents, hostState, waiting, backend, scoped = false, now = Date.now() }) {
   const items = [];
   const nativeKeys = new Set();
   function native(agent, extra = {}) {
@@ -285,7 +285,7 @@ export function workItems({ roots, tasks, subagents = [], past = [], commands = 
       ? nativeChildren(root, subagents, scoped ? [] : past.filter(agent => agent.sessionId === root))
       : subagents.filter(agent => !agent.sessionId);
     for (const agent of nativeRows) {
-      const item = native(agent, sessionAccount?.(root, agent) ?? {});
+      const item = native(agent);
       if (nativeKeys.has(item.key)) continue;
       nativeKeys.add(item.key);
       items.push(item);

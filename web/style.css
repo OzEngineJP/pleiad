@@ -2036,7 +2036,8 @@ main.dropping #log{background:var(--surface-1)}
 .bg-row-title{font-size:var(--fs-s);min-width:0;display:flex;align-items:center;gap:6px}
 .bg-row-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bg-row-time{font-size:var(--fs-xs);color:var(--ink-weak)}
-.bg-row-meta{grid-column:2/4;display:flex;flex-wrap:wrap;align-items:center;gap:0 6px;font-size:var(--fs-xs);color:var(--ink-weak);min-width:0;overflow:hidden;white-space:nowrap}
+.bg-row-meta{grid-column:2/4;display:flex;align-items:center;gap:0 6px;font-size:var(--fs-xs);color:var(--ink-weak);min-width:0;overflow:hidden;white-space:nowrap}
+.bg-row-meta.wrap{flex-wrap:wrap}
 .bg-row-meta>span{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .bg-row.sub{position:relative;margin-left:calc(20px * min(var(--bg-depth), 4));width:calc(100% - 20px * min(var(--bg-depth), 4))}
 .bg-row.sub::before{content:"";position:absolute;left:-12px;top:0;width:11px;height:21px;background:linear-gradient(var(--line),var(--line)) left top/1px 21px no-repeat,linear-gradient(var(--line),var(--line)) left bottom/11px 1px no-repeat}

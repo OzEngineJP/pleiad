@@ -51,7 +51,7 @@ export function WorkList({ groups, selected, empty, select, showMore }: WorkList
         <span className="bg-row-name">{row.title}</span>
       </span>
       <span className="bg-row-time">{row.elapsed}</span>
-      <span className="bg-row-meta">{row.details.map(({ text, className, model }, detail) =>
+      <span className={`bg-row-meta${row.command ? '' : ' wrap'}`}>{row.details.map(({ text, className, model }, detail) =>
         <span key={detail} className={className}>{model ? <ModelLabel parts={model} /> : text}</span>)}</span>
     </Button>)}
     {group.more && <Button className="btn bg-more" onClick={showMore}>{group.more}</Button>}

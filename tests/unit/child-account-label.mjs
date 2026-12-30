@@ -67,6 +67,9 @@ export default async function (t) {
     // 互換の接続先
     const compat = resolveTaskAccount({ backend: 'claude', routing: { target: { backend: 'claude', account: null, endpoint: 'ep-or', endpointLabel: 'OldName' } } }, lookup);
     assert.deepEqual(compat, { accountKind: 'named', accountLabel: 'OpenRouter' });
+    // 接続先の名前が届いていないときは id を名前のように出さず不明
+    const compatUnknown = resolveTaskAccount({ backend: 'claude', routing: { target: { backend: 'claude', account: null, endpoint: 'ep-missing' } } }, lookup);
+    assert.deepEqual(compatUnknown, { accountKind: 'unknown', accountLabel: null });
     // 途中で替わった子（routing.target が今のアカウントを指す）
     const switched = resolveTaskAccount({
       backend: 'claude',
@@ -149,7 +152,18 @@ export default async function (t) {
       assert.equal(after3.routing.target.account, '');
       assert.equal(after3.routing.target.accountLabel, undefined);
       assert.equal(after3.routing.target.endpoint, undefined);
-      t.ok('agentTasks.running() は最小項目だけ載せ、sync() はアカウント・接続先の切り替えで見出しを保つ', true);
+
+      // 人が子を別のエージェントへ替えた（routing.changed は無い）とき、target の backend・model・effort・接続を 1 組で書き換える
+      const synced4 = await tasks.sync('child-sess-1', { backend: 'codex', model: 'gpt-6', effort: 'low', mode: 'default', account: null });
+      assert.equal(synced4, created.taskId);
+      const after4 = tasks.get(created.taskId);
+      assert.equal(after4.backend, 'codex');
+      assert.equal(after4.routing.target.backend, 'codex');
+      assert.equal(after4.routing.target.model, 'gpt-6');
+      assert.equal(after4.routing.target.effort, 'low');
+      assert.equal(after4.routing.target.account, null);
+      assert.equal(after4.routing.target.endpoint, undefined);
+      t.ok('agentTasks.running() は最小項目だけ載せ、sync() はアカウント・接続先の切り替えで見出しを保ち、エージェントの切り替えを 1 組で残す', true);
     } finally {
       await tasks.close();
       await fs.rm(dir, { recursive: true, force: true });
@@ -300,13 +314,12 @@ export default async function (t) {
       roots: ['root-sess'],
       tasks: [parentTask],
       subagents: [
-        { id: 'sub-root', sessionId: 'root-sess', backend: 'claude', model: 'sonnet', status: 'running', startedAt: 200 },
+        { id: 'sub-root', sessionId: 'root-sess', backend: 'claude', model: 'sonnet', status: 'running', startedAt: 200, accountKind: 'named', accountLabel: '個人用' },
         { id: 'sub-child', sessionId: 'child-sess', backend: 'claude', model: 'haiku', status: 'running', startedAt: 300 },
         { id: 'sub-server', sessionId: 'root-sess', backend: 'claude', model: 'sonnet', status: 'running', startedAt: 400, accountKind: 'named', accountLabel: 'OpenRouter' },
       ],
       waiting: () => false,
       backend: 'claude',
-      sessionAccount: (root) => (root === 'root-sess' ? { backend: 'claude', account: 'acct-root', accountLabel: '個人用' } : {}),
     });
     const subRoot = items.find(x => x.agentId === 'sub-root');
     const subChild = items.find(x => x.agentId === 'sub-child');

@@ -64,13 +64,25 @@ export function resolveTaskAccount(row, lookup = {}) {
   const endpoint = typeof row.endpoint === 'string' && row.endpoint ? row.endpoint
     : typeof target?.endpoint === 'string' && target.endpoint ? target.endpoint : null;
   const endpointLabel = row.endpointLabel ?? target?.endpointLabel ?? null;
+  const account = row.account !== undefined ? row.account : target?.account;
+  const savedLabel = row.accountLabel ?? target?.accountLabel ?? null;
+
+  // サーバーが解決して載せた種類は、記録の id より先に読む（別の PC の id をこの PC の登録から引かない。
+  // 古いサーバーからの行は kind が無いので、下で記録の id・名前から決める）
+  const explicitKind = ACCOUNT_KINDS.has(row.accountKind) ? row.accountKind
+    : ACCOUNT_KINDS.has(target?.accountKind) ? target.accountKind : null;
+  if (explicitKind === 'cli') return { accountKind: 'cli', accountLabel: null };
+  if (explicitKind === 'named') {
+    const label = cleanAccountLabel(savedLabel);
+    return label ? { accountKind: 'named', accountLabel: label } : { accountKind: 'unknown', accountLabel: null };
+  }
+  if (explicitKind === 'unknown') return { accountKind: 'unknown', accountLabel: null };
+
   if (endpoint) {
-    const name = cleanAccountLabel(lookup.endpointName?.(endpoint) || endpointLabel || endpoint);
+    const name = cleanAccountLabel(lookup.endpointName?.(endpoint) || endpointLabel);
     return name ? { accountKind: 'named', accountLabel: name } : { accountKind: 'unknown', accountLabel: null };
   }
 
-  const account = row.account !== undefined ? row.account : target?.account;
-  const savedLabel = row.accountLabel ?? target?.accountLabel ?? null;
   if (typeof account === 'string' && account) {
     const live = cleanAccountLabel(lookup.accountName?.(account, backend));
     if (live) return { accountKind: 'named', accountLabel: live };
@@ -83,17 +95,6 @@ export function resolveTaskAccount(row, lookup = {}) {
   if (account === '') {
     return defaultLabel ? { accountKind: 'named', accountLabel: defaultLabel } : { accountKind: 'cli', accountLabel: null };
   }
-
-  const kind = ACCOUNT_KINDS.has(row.accountKind) ? row.accountKind
-    : ACCOUNT_KINDS.has(target?.accountKind) ? target.accountKind : null;
-  if (kind === 'cli') {
-    return defaultLabel ? { accountKind: 'named', accountLabel: defaultLabel } : { accountKind: 'cli', accountLabel: null };
-  }
-  if (kind === 'named') {
-    const label = cleanAccountLabel(savedLabel);
-    return label ? { accountKind: 'named', accountLabel: label } : { accountKind: 'unknown', accountLabel: null };
-  }
-  if (kind === 'unknown') return { accountKind: 'unknown', accountLabel: null };
 
   if (defaultLabel) return { accountKind: 'named', accountLabel: defaultLabel };
   if (backend && typeof lookup.hasAccounts === 'function' && !lookup.hasAccounts(backend)) {

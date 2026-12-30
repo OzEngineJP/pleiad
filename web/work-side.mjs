@@ -230,7 +230,7 @@ export function createClientWorkSupport(dependencies) {
       const lookup = `${sessionId}:${call.id}`;
       if ((bg.history.has(lookup) && !dependencies.subagentLive(bg.history.get(lookup))) || bg.finding.has(lookup) || bg.notFound.has(lookup)) continue;
       bg.finding.add(lookup);
-      dependencies.conversationSupport.findSubagent(sessionId, call.id).then(({ agentId, status, startedAt, endedAt }) => {
+      dependencies.conversationSupport.findSubagent(sessionId, call.id).then(({ agentId, status, startedAt, endedAt, accountKind, accountLabel }) => {
         if (!agentId) {
           if (call.done) {
             bg.notFound.add(lookup);
@@ -240,6 +240,7 @@ export function createClientWorkSupport(dependencies) {
         }
         bg.history.set(lookup, { id: agentId, sessionId, backend, origin: call.id,
           description: call.said || agentId,
+          ...(accountKind ? { accountKind } : {}), ...(accountLabel ? { accountLabel } : {}),
           status: status ?? (call.failed ? 'failed' : 'completed'), startedAt: startedAt ?? call.at ?? null,
           endedAt: endedAt ?? call.at ?? null });
         if (dependencies.state.current === sessionId) { syncWorkEntry(); if (dependencies.$('workDialog').open) renderBackground(); }
@@ -289,35 +290,6 @@ export function createClientWorkSupport(dependencies) {
     childTails = observer;
   }
 
-  const accountLookup = {
-    accountName: (id, bid) => {
-      const lists = bid ? [dependencies.accountList?.(bid) ?? []] : (dependencies.state.backends ?? []).map(b => dependencies.accountList?.(b.id) ?? []);
-      return lists.flat().find(a => a.id === id)?.name ?? null;
-    },
-    endpointName: id => dependencies.compatEndpoints?.get?.(id)?.name ?? null,
-    hasAccounts: bid => Boolean(dependencies.capsOf?.(bid)?.accounts),
-    defaultConnectionLabel: bid => dependencies.state.backends?.find(b => b.id === bid)?.defaultConnectionLabel ?? null,
-  };
-
-  let connAsked;
-
-  /** 会話の行から、直下のネイティブサブエージェントが継ぐアカウント・接続先を引く */
-  function sessionAccountFor(sessionId, agent = null, scope = null) {
-    const hostId = scope?.hostId ?? (sessionId ? dependencies.conversationRows?.hostOf?.(sessionId) : null);
-    const session = sessionId
-      ? (dependencies.conversationRows?.find?.(sessionId, hostId) ?? dependencies.state.sessions?.find(s => s.id === sessionId) ?? null)
-      : null;
-    const backend = agent?.backend ?? session?.backend ?? dependencies.activeBackendId();
-    const endpoint = session?.compatEndpoint || null;
-    const account = endpoint ? null : (dependencies.capsOf?.(backend)?.accounts ? (session?.claudeAccount ?? '') : null);
-    if (backend && ((account && !accountLookup.accountName(account, backend)) || (endpoint && !accountLookup.endpointName(endpoint)))
-      && connAsked && !connAsked.has(backend)) {
-      connAsked.add(backend);
-      dependencies.connChoices?.load?.(backend).then(() => { if (dependencies.$('workDialog').open) renderBackground({ skipDetailRead: true }); }).catch(() => {});
-    }
-    return { backend, account, endpoint };
-  }
-
   function backgroundItems(scope = null) {
     const roots = scope ? [...scope.sessions()] : [dependencies.state.current];
     const items = workItems({
@@ -330,7 +302,6 @@ export function createClientWorkSupport(dependencies) {
       extra: bg.extra.values(),
       scoped: Boolean(scope),
       backend: dependencies.activeBackendId(),
-      sessionAccount: (root, agent) => sessionAccountFor(root, agent, scope),
       hostTree: dependencies.hostTree,
       childSubagents,
       waiting: dependencies.taskWaiting,
@@ -387,7 +358,7 @@ export function createClientWorkSupport(dependencies) {
 
   /** 作業の項目に出すアカウント・接続先の名前（1 か所の解決。見る画面の言語で出す） */
   function itemAccountText(item) {
-    const resolved = resolveTaskAccount(item, accountLookup);
+    const resolved = resolveTaskAccount(item);
     return formatTaskAccount(resolved, {
       cliLabel: t('conn.cliLogin'),
       unknownLabel: t('dialog.work.unknownAccount'),
@@ -718,7 +689,6 @@ export function createClientWorkSupport(dependencies) {
     workChip = createBackgroundChip(dependencies.$('workEntryButton'));
     dependencies.$('workEntryButton').onclick = () => openWork();
     vocabAsked = new Set();
-    connAsked = new Set();
     paintWorkList = dependencies.createWorkListPresentation(dependencies.$('workList'));
     presentWorkDetailHead = dependencies.createWorkDetailHeadPresentation(dependencies.$('workHead'));
     workDetailEntries = ['workTocEntry', 'workBrowserEntry', 'workMore'].map(dependencies.$);
@@ -753,13 +723,14 @@ export function createClientWorkSupport(dependencies) {
     const sessionId = ctx?.sessionId ?? dependencies.state.current;
     button.disabled = true;
     try {
-      const { agentId, status, startedAt, endedAt } = await dependencies.conversationSupport.findSubagent(sessionId, toolId);
+      const { agentId, status, startedAt, endedAt, accountKind, accountLabel } = await dependencies.conversationSupport.findSubagent(sessionId, toolId);
       if (!agentId) throw new Error(t('dialog.work.notFound'));
       const key = `a:${sessionId}:${agentId}`;
       const title = card.dataset.bgTitle;
       const backend = ctx?.backend ?? dependencies.activeBackendId();
       const parentTask = dependencies.allTasks({ outline: true }, scope?.hostId).find(row => row.sessionId === sessionId);
-      const inherited = parentTask && !parentTask.stub ? inheritTaskAccount(parentTask) : sessionAccountFor(sessionId, { backend }, scope);
+      const inherited = accountKind ? { accountKind, ...(accountLabel ? { accountLabel } : {}) }
+        : parentTask && !parentTask.stub ? inheritTaskAccount(parentTask) : {};
       bg.extra.set(key, { key, group: 'agent', source: 'native', title: title || agentId, backend, model: null, effort: null,
         ...inherited,
         status: status ?? (card.classList.contains('tc-fail') ? 'failed' : 'completed'), live: status === 'running', extra: true,
@@ -828,20 +799,10 @@ export function createClientWorkSupport(dependencies) {
     return { sessionTodo };
   }
 
-  function connectionsChanged(backend = null) {
-    if (backend) connAsked?.delete(backend);
-    else connAsked?.clear();
-    if (!dependencies.$('workDialog')?.open) return;
-    const targets = backend ? [backend] : [...new Set(dialogItems().map(item => item.backend).filter(Boolean))];
-    void Promise.all(targets.map(bid => Promise.resolve(dependencies.connChoices?.load?.(bid)).catch(() => {}))).then(() => {
-      if (dependencies.$('workDialog')?.open) renderBackground({ skipDetailRead: true });
-    });
-  }
-
   return {
     mountDialog, mountListSide, backgroundHere, timeOf, restorePastSubagents,
     restoreChildSubagents, backgroundItems, backgroundCounts, syncWorkEntry, itemAccount,
     modelText, clockText, elapsedText, markOf, renderBackground, openWork, paintDetailHead,
-    syncWorkStop, mountWorkList, openFromCard, bindDialogClose, mountTodo, connectionsChanged,
+    syncWorkStop, mountWorkList, openFromCard, bindDialogClose, mountTodo,
   };
 }

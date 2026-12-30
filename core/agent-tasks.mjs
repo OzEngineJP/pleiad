@@ -1639,6 +1639,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
       const accountMoved = Boolean(target) && !nextEndpoint && (target.account ?? null) !== nextAccount && !(nextAccount != null && (target.account ?? '') === (nextAccount ?? ''));
       const labelAdded = Boolean(target) && ((nextEndpoint && endpointLabel && target.endpointLabel !== endpointLabel)
         || (!nextEndpoint && nextAccount && accountLabel && target.accountLabel !== accountLabel));
+      const connectionMoved = accountMoved || endpointMoved;
       if (!r || ((r.backend ?? null) === backend && (r.model ?? '') === (model ?? '') && (r.effort ?? '') === (effort ?? '') && (r.mode ?? '') === (mode ?? '')
         && !accountMoved && !endpointMoved && !labelAdded)) return null;
       await record(r.taskId, row => {
@@ -1653,7 +1654,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
             : { account: nextAccount, ...(keptLabel ? { accountLabel: keptLabel } : {}) };
           row.routing.target = {
             ...rest,
-            ...(row.routing.changed ? { backend, model, effort: effort || null } : {}),
+            ...(row.routing.changed || connectionMoved ? { backend, model, effort: effort || null } : {}),
             ...conn,
           };
         }

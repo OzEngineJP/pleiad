@@ -90,7 +90,6 @@ export function wireSession() {
     openSettings: app.openSettings,
     get claudeAccounts() { return app.claudeAccounts; }, forgetVocab: app.forgetVocab,
     get channelsUi() { return app.channelsUi; },
-    workConnectionsChanged: backend => app.work?.connectionsChanged?.(backend),
     get agentAccounts() { return app.agentAccounts; },
     get compatEndpoints() { return app.compatEndpoints; }, effortsLoader: app.effortsLoader, sessionStore: app.sessionStore, syncTopbar: app.syncTopbar, state: app.state,
     settingsOperations: app.settingsOperations,
