@@ -261,10 +261,10 @@ export function createClientSettings(dependencies) {
     settingsTransport = { request: settingsConnection.requestFor('voice'), subscribe: settingsConnection.subscribeFrames };
     // bot の電源も、止まっているクラウドでは保存値を読み、ほかの行と同じ待ちで保存する
     const { stopped } = settingsConnection;
-    const power = (op, args) => settingsConnection.requestFor('general')('invoke', { op, args: { key: 'botEnabled', ...args } }).then(result => result.value);
+    const power = (op, args, options) => settingsConnection.requestFor('general')('invoke', { op, args: { key: 'botEnabled', ...args } }, options).then(result => result.value);
     const enabled = createBotEnablement(settingsConnection.operations.invoke);
     const botPower = botEnablement ? {
-      read: () => stopped.getSnapshot().stopped ? power('settings.get') : enabled.read(),
+      read: options => stopped.getSnapshot().stopped ? power('settings.get', {}, options) : enabled.read(options),
       write: value => power('settings.set', { value }),
     } : botEnablement;
     const initial = settingsConnection.target().initial;

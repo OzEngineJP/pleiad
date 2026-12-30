@@ -8,12 +8,14 @@ import { createWorkspaceClient } from '../../web/ui/workspace-pages/workspace-cl
 import { createWorkspaceSwitcher, type WorkspaceItem, type WorkspaceSwitcher } from '../../web/ui/workspace-pages/workspaces';
 import { watchCurrentWorkspace } from '../../web/current-workspace.mjs';
 import { createTransport } from '../../web/transport.mjs';
+import { workspaceList } from '../../core/plus/workspace-operations.mjs';
 import { announceWorkspaceSwitch, wireWorkspaceReconnect } from '../../web/workspace-switch.mjs';
 import { holdWorkspaceSwitch, resetWorkspaceSwitch, SWITCH_SETTLE_LIMIT_MS } from '../../web/workspace-switch-gate.mjs';
 import { createSidebarActions } from '../../web/ui/data/sidebar-actions.mjs';
 
 // The dictionaries are read from disk by the browser build; here the key stands for its text
-vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key, fmt: { dateTime: (value: string) => value } }));
+const screenLanguage = vi.hoisted(() => ({ lang: 'en' }));
+vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key, fmt: { dateTime: (value: string) => value }, get lang() { return screenLanguage.lang; } }));
 vi.mock('../../web/plus-host-transport.mjs', () => ({ createPlusHostTransport: () => ({}) }));
 
 afterEach(cleanup);
@@ -67,6 +69,21 @@ test('the store reads the host once per ask, and a host without workspaces (the 
   expect(request).toHaveBeenCalledTimes(1);
   expect(store.getState()).toMatchObject({ status: 'ready', current: 'me', email: 'user@example.com' });
   expect(store.scope.getSnapshot()).toBe(0);
+});
+
+test('a Japanese screen shows the Japanese name Plus gives a personal workspace; English, a row without one and organizations keep the name', async () => {
+  // Plus の /session の tenants の形
+  const tenants = [
+    { id: 'me', kind: 'personal', own: true, role: 'owner', name: "Hanako's workspace", nameJa: 'Hanako のワークスペース' },
+    { id: 'acme', kind: 'organization', role: 'member', name: 'Acme' },
+    { id: 'taro', kind: 'personal', role: 'guest', name: "Taro's workspace" },
+  ];
+  for (const [lang, own] of [['ja', 'Hanako のワークスペース'], ['en', "Hanako's workspace"]] as const) {
+    screenLanguage.lang = lang;
+    const store = createWorkspaceSwitcher({ requestWorkspace: async () => workspaceList({ uid: 'user-1', tenants, current: 'me' }) });
+    await store.refresh();
+    expect(store.getState().items.map(item => item.name)).toEqual([own, 'Acme', "Taro's workspace"]);
+  }
 });
 
 test('a local answer because Plus was unreachable is marked unreachable; one because Plus cannot be used is marked offline', async () => {

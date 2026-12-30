@@ -3,7 +3,8 @@
  * @param {ReturnType<typeof import('./transport.mjs').createTransport>['request']} request
  */
 export function createSettingsOperations(request) {
-  const invoke = (op, args = {}) => request('invoke', { op, args });
+  // options（返事を待つ上限など）は、渡されたときだけ線へ足す
+  const invoke = (op, args = {}, ...options) => request('invoke', { op, args }, ...options);
   return {
     invoke,
     setPreference: (key, value) => request('setPref', { key, value }),

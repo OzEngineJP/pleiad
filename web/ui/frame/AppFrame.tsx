@@ -177,8 +177,6 @@ export function AppFrame(props: AppFrameProps) {
   const workspaceName = currentWorkspace
     ? (currentWorkspace.name || (isPersonalKind(currentWorkspace.kind) ? personName({ displayName: workspaceState.displayName, email: workspaceState.email }) : ''))
     : workspaceEntrySub;
-  // 設定の左の列の、ワークスペースのまとまりの見出し。個人は「個人」（アカウントの名前はその上の「アカウント」と紛れる）。ページの上の帯は workspaceName のまま
-  const navWorkspaceName = isPersonalKind(currentWorkspace?.kind) ? props.translate('settings.remote.workspaces.personal') : workspaceName;
   const { route, translate: t, outlets, onNavigate, onListChange, narrow } = props;
   // 通知はチャンネルとページの間。登録（props.areas）があるときだけ出す
   const notified = props.areas.some(entry => entry.id === 'notifications');
@@ -221,7 +219,7 @@ export function AppFrame(props: AppFrameProps) {
   return <>
     {createPortal(<Rail {...props} areas={areas.filter(item => (!item.requiresPlus || props.plus.connected) && (item.id !== 'pages' || props.pagesReady))} />, outlets.rail)}
     {createPortal(<ListHeader {...props} label={label} title={Title && <Title {...section} label={label} />} />, outlets.header)}
-    {createPortal(<SettingsNavigation pages={pages} current={place?.page.id} translate={t} onOpen={open} narrow={narrow} workspaceName={navWorkspaceName || undefined} />, outlets.settingsNav)}
+    {createPortal(<SettingsNavigation pages={pages} current={place?.page.id} translate={t} onOpen={open} narrow={narrow} workspaceName={workspaceName || undefined} />, outlets.settingsNav)}
     {createPortal((List || pageArea) && <section className="app-area-list" id={`${area?.id}List`} aria-label={label}>
       {List ? <List {...section} /> : <p>{empty}</p>}
     </section>, outlets.list)}

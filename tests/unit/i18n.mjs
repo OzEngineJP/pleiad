@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { roundLocale, resolveLocale, systemLocale, localeInfo, t as serverT, setLocale, currentLocale } from "../../core/i18n.mjs";
 import * as ui from "../../web/i18n.mjs";
+import { shows } from "../../web/setting-shows.mjs";
 import { startServer } from "../lib/server.mjs";
 import { open } from "../lib/ws-client.mjs";
 
@@ -42,6 +43,17 @@ export default async function (t) {
     && localeInfo({ locale: "xx" }, {}).setting === "auto"
     && localeInfo({ locale: "xx" }, {}).explicit === false
     && localeInfo({}, { PLEIAD_LOCALE: "en", PLEIAD_SYSTEM_LOCALE: "ja" }).explicit === true);
+
+  // ---- Plus のブラウザー版の辞書（ui.json に cloudSettings を重ねる。web/i18n.mjs）
+  // ブラウザー版の設定には「リモート接続」の行が無いので、端末が無いときの案内でそこを指さない
+  const noRemoteRow = !shows("page.remote", { screen: "browser", host: "cloud" }) && !shows("page.remote", { screen: "browser", host: "pc" });
+  const phoneEmpty = [];
+  for (const lng of ["ja", "en"]) {
+    const bundle = JSON.parse(await fs.readFile(new URL(`../../web/locales/${lng}/ui.json`, import.meta.url), "utf8"));
+    phoneEmpty.push(bundle.cloudSettings.settings.notify?.phone?.empty ?? bundle.settings.notify.phone.empty);
+  }
+  t.ok("ブラウザー版の「スマホ」が空のときの文は、無い「リモート接続」の行を案内しない",
+    noRemoteRow && phoneEmpty.every((text) => !/リモート接続|Remote access/.test(text)), phoneEmpty.join(" / "));
 
   // ---- サーバーの辞書
   const before = currentLocale();
@@ -123,6 +135,12 @@ export default async function (t) {
     t.ok("PLEIAD_LOCALE=ja は OS が英語でも日本語で explicit は true", f.ready.locale?.lang === "ja" && f.ready.locale?.explicit === true, JSON.stringify(f.ready.locale));
     const res = await get(forced.port, "/locales/en/ui.json", forced.token);
     t.ok("辞書を JSON として配る", res.ok && /application\/json/.test(res.type) && JSON.parse(res.body).time?.justNow === "just now", res.type);
+    // チャンネルが 1 つも無いときの右の面の見出し（#channelsPageTitle の訳のキーを、配る画面から引く）
+    const page = await get(forced.port, "/", forced.token);
+    const headingKey = /id="channelsPageTitle" data-i18n="channels:([^"]+)"/.exec(page.body)?.[1] ?? "";
+    const channels = JSON.parse((await get(forced.port, "/locales/ja/channels.json", forced.token)).body);
+    const heading = headingKey.split(".").reduce((node, part) => node?.[part], channels);
+    t.ok("チャンネルの見出しは、日本語の画面では「チャンネル」", heading === "チャンネル", `${headingKey}: ${heading}`);
     const lib = await get(forced.port, "/vendor/i18next.mjs", forced.token);
     t.ok("i18next を配る", lib.ok && /javascript/.test(lib.type) && /createInstance/.test(lib.body), lib.type);
   } finally {

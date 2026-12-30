@@ -172,6 +172,8 @@ const workspaceGroup = tenant => tenant.role === 'guest' ? 'shared' : tenantKind
 /** 画面が「今の所が変わった」と知る印。ログインした人と tenant の組 */
 export const workspaceKey = (uid, tenantId) => `${uid}:${tenantId}`;
 export const workspaceItem = tenant => ({ id: tenant.id, name: String(tenant.name ?? ''), kind: tenantKind(tenant),
+  // Plus が既定の名前を付けた個人のワークスペースは、日本語の名前も返す。どちらを出すかは画面が決める（web/ui/workspace-pages/workspaces.ts）
+  ...(typeof tenant.nameJa === 'string' && tenant.nameJa && { nameJa: tenant.nameJa }),
   role: tenant.role ?? 'member', group: workspaceGroup(tenant), writable: tenant.role !== 'guest' && !scheduledForDeletion(tenant),
   // 削除予定の組織は消える日時、読むだけの期間の個人は読める期限（どちらも ISO 8601）。切り替えの一覧が「削除予定」「〜まで」と出す
   ...(scheduledForDeletion(tenant) && { deleteAt: tenant.deleteAt }) });

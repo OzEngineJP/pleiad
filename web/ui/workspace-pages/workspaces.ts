@@ -1,4 +1,4 @@
-import { fmt, t } from '../../i18n.mjs';
+import { fmt, lang, t } from '../../i18n.mjs';
 import { announceWorkspaceSwitch } from '../../workspace-switch.mjs';
 import { validDisplayName } from '../../plus-profile.mjs';
 import { isPersonalKind } from '../../workspace-key.mjs';
@@ -8,7 +8,10 @@ import type { WorkspaceTransport } from '../data/workspace-http';
 export type WorkspaceGroup = 'personal' | 'organization' | 'shared';
 export type WorkspaceItem = {
   id: string;
+  /** The name to show, already in the screen's language (parse). Every place that shows a workspace reads this one. */
   name: string;
+  /** The Japanese form of a name Plus made (the default name of a personal workspace). */
+  nameJa?: string;
   kind: 'personal' | 'organization';
   role: string;
   /** The heading of the menu: the person's own, an organization they belong to, or pages shared with them as a guest. */
@@ -99,7 +102,8 @@ function parse(value: unknown): Answer | undefined {
   const answer = value as { key?: unknown; current?: unknown; email?: unknown; displayName?: unknown; items?: unknown } | null;
   if (!answer || typeof answer.key !== 'string' || !Array.isArray(answer.items)) return undefined;
   const items = answer.items.filter((item): item is WorkspaceItem =>
-    typeof item?.id === 'string' && item.id !== '' && groups.has(item.group));
+    typeof item?.id === 'string' && item.id !== '' && groups.has(item.group))
+    .map(item => lang === 'ja' && item.nameJa ? { ...item, name: item.nameJa } : item);
   if (typeof answer.current !== 'string' || !items.some(item => item.id === answer.current)) return undefined;
   return { key: answer.key, current: answer.current, email: typeof answer.email === 'string' ? answer.email : undefined,
     displayName: validDisplayName(answer.displayName), items };

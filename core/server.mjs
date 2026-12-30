@@ -219,7 +219,7 @@ import { createPleiadHooks } from './pleiad-hooks.mjs';
 import { createHooksAgents } from './hooks-agents.mjs';
 import { prepareHooksTurn, unifyPreview, importCandidate } from './hooks-unify.mjs';
 import { deliverable, classifyNativeRun } from './hooks-plan.mjs';
-import { createRemoteHost } from './remote/connector.mjs';
+import { createRemoteHost, isNotifyPhone } from './remote/connector.mjs';
 import { createHostPlace } from './rows/place.mjs';
 import { adoptHome } from './place/kinds/channel.mjs';
 import { createHeading, headingEntries, renameHeading, setHeadingIcon } from './place/kinds/heading.mjs';
@@ -2179,10 +2179,10 @@ const residentPrefs = createResidentPrefs({ dataDir: store.dataDir });
 // keepRunning は設定ではなくなった（いつも常駐）。前の版の画面・端末が読むので、いつも true で載せる
 const withResident = status => ({ ...status, resident: { available: mainPort.hosted, keepRunning: true, ...residentPrefs.get() } });
 const remoteStatus = async () => ({ ...withResident(await remote.status()), rowsNotice: { destinations: rowsNoticeDestinations } });
-/** 設定 › 通知の材料: この PC の設定と、スマホ（デスクトップ版の端末以外）の一覧。鍵は含まない */
+/** 設定 › 通知の材料: この PC の設定と、スマホ（通知を受け取る端末）の一覧。鍵は含まない */
 const notifyStatus = async () => ({
   pc: await notifySettings.pc(),
-  devices: (await remote.devices()).filter(d => d.platform !== 'desktop'),
+  devices: (await remote.devices()).filter(isNotifyPhone),
   relayConnected: relayReachable(await remote.status()),
 });
 const residentPublisher = createResidentPublisher({ mainPort, residentPrefs, getBotHost: () => botHost, getLocale: () => locale.lang });

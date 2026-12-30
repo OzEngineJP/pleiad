@@ -90,7 +90,7 @@ export const COMMANDS = new Set([
   'sharedHostPolicy',     // {} -> { cloud, consented, consentAt, workspacesError, workspaces: [{ id, name, folders, secrets }] }（設定 › 共有。ホストの画面の人だけ）
   'sharedHostPolicySet',  // { consent? } | { tenantId, folders, secrets } -> sharedHostPolicy と同じ形。同意と、ワークスペースごとに使ってよい作業フォルダー・秘密情報の id
   'presence',             // { visible, sessionId } -> 'ok'。見ている会話を知らせる（変わるたびと 1 分ごと）
-  'notifyStatus',         // {} -> { pc: { done, reply, failed }, devices: [{ id, name, platform, connected, notify: { registered, enabled, muted, lastSentAt } }], relayConnected }
+  'notifyStatus',         // {} -> { pc: { done, reply, failed }, devices: [{ id, name, platform, connected, notify: { registered, enabled, muted, lastSentAt } }], relayConnected }（devices はスマホだけ）
   'setNotifyPc',          // { done?, reply?, failed? } -> notifyStatus。notifyStatus イベントで全接続へ
   'setNotifyDevice',      // { id, muted } -> notifyStatus。ホスト側でスマホ 1 台への通知を止める
   'notifyRegister',       // { key（base64url の 32 バイト）, settings } -> { registered, enabled, muted, lastSentAt }。端末の画面（中継越し）からだけ
