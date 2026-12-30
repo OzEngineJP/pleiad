@@ -2,7 +2,7 @@ import { remoteBridge } from '../shell-bridge.mjs';
 import { fixable, sendFailureRecovery } from '../send-fail.mjs';
 import { el, randomId } from '../dom.mjs';
 import { t, lang as uiLang } from '../i18n.mjs';
-import { createSender } from './sender.mjs';
+import { createSender, UNKNOWN_WORKSPACE } from './sender.mjs';
 import { attachmentLine } from '../timeline.mjs';
 import { commentMessage } from '../comment-text.mjs';
 import { annotatePictures, attachmentPlans, keepUnattachedInk } from '../chat-annotations.mjs';
@@ -10,7 +10,7 @@ import { inkEntries, sentInks } from '../preview-ink.mjs';
 import { sendAttachment } from '../attach-upload.mjs';
 import { keepsSourceSession } from '../workspace-hosts.mjs';
 import { hostOrOwn, hostOrOwnOrNull, isOwnHost, noHost, ownHostIdOrNull } from '../host-ref.mjs';
-import { currentWorkspaceId, currentWorkspaceReady } from '../current-workspace.mjs';
+import { currentWorkspaceId, currentWorkspaceReady, workspaceClaim } from '../current-workspace.mjs';
 import { isOwnPersonal, PERSONAL, recordWorkspace } from '../workspace-key.mjs';
 import { settleForSend } from '../host-router.mjs';
 import { failureOf } from '../host-connection.mjs';
@@ -22,10 +22,12 @@ export function createChatDelivery(ports) {
   function receiptDestination(id) {
     const status = ports.plusHost?.status;
     const tenant = status?.tenant;
-    if (ports.plusHost ? !tenant?.id : !currentWorkspaceReady()) return null;
-    const workspaceId = tenant?.id ?? recordWorkspace({ workspaceId: currentWorkspaceId() });
+    if (ports.plusHost && !tenant?.id) return null;
+    const workspaceId = tenant?.id ?? (currentWorkspaceReady() ? recordWorkspace({ workspaceId: currentWorkspaceId() }) : UNKNOWN_WORKSPACE);
     const hostId = id ? ports.sessionHost?.(id) ?? ports.mainHostId?.() : ports.mainHostId?.();
+    const row = id && ports.conversationRows.find(id);
     return { workspaceId, hostId: status?.freshCloud && hostId === status.host?.id ? null : hostOrOwnOrNull(hostId),
+      creationRequestId: row?.unsent ? row.creationRequestId : undefined,
       personal: tenant ? isOwnPersonal(tenant) : workspaceId === PERSONAL };
   }
   // 送りかけの発言（messageId）ごとに、送る直前に写したプレビューのコメントと書き込み。送信が成功した後に、送った分だけ消す
@@ -339,8 +341,9 @@ export function createChatDelivery(ports) {
     const input = pending ? null : { text: commentMessage(text, notes, agentLang, attachedImages, inksForMessage), ordered: sendOrdered, at, agentLang,
       inDoc: ports.composerEditor.attachmentKeys(), attachedKey: ports.attachedKey, attachmentLine, cwd: settings?.cwd, mode: settings?.mode, settings, revision };
     if (!target && !receiptDestination()) { ports.notify(t('chat.send.destinationChanged')); return; }
+    const claim = workspaceClaim(ports.plusHost);
     const captured = pending ?? (!at && !compact ? chatSender.capture({ ...input, sessionId: target }) : null);
-    if (captured && !pending && !target && ports.draft.creationRequest
+    if (captured && !pending && !target && ports.creatingSession && ports.draft.creationRequest
         && hostOrOwn(ports.draft.creationRequest.hostId) === hostOrOwn(ports.mainHostId?.())) {
       captured.creationRequest = ports.draft.creationRequest;
     }
@@ -352,7 +355,6 @@ export function createChatDelivery(ports) {
     let sessionId = target;
     let createdSession;
     const resolveSession = async () => {
-      if (target) return target; // 一覧で作成要求が一致した未送信の会話
       // 初回は起動すると初めて実 ID が届く。仮の宛先で会話や再送用の要求を作らない。
       if (fresh && creationHost) {
         await settleForSend(creationHost, { cause: 'first-send' });
@@ -364,7 +366,7 @@ export function createChatDelivery(ports) {
       let id;
       if (pending?.creationRequest && !ports.creatingSession) {
         const creationHost = hostOrOwn(pending.hostId ?? pending.creationRequest.hostId);
-        const result = await conversationWrites.create({ ...pending.creationRequest, hostId: creationHost });
+        const result = await conversationWrites.create({ ...pending.creationRequest, ...claim, hostId: creationHost });
         id = result.sessionId;
         createdSession = result.session;
         ports.noteSessionHost?.(id, creationHost);
@@ -379,7 +381,7 @@ export function createChatDelivery(ports) {
           ports.dropBlankDraft();
         }
       } else {
-        id = await (ports.creatingSession ?? ports.startNew({ status: ports.draft.status, firstSend: captured, onCreated: session => { createdSession = session; } }));
+        id = await (ports.creatingSession ?? ports.startNew({ status: ports.draft.status, firstSend: captured, claim, onCreated: session => { createdSession = session; } }));
       }
       if (captured?.settings) {
         // 作成中に画面に出ていなかったリポジトリの初期設定だけを補う。
@@ -401,7 +403,7 @@ export function createChatDelivery(ports) {
         const key = captured.workspaceId ? delivery.firstKey(captured) : target;
         // 受け取りは同期で置かれる。応答を待たずに、会話の中へ「送信中」の吹き出しを出す
         const sending = conversationWrites.send(captured.messageId, captured, () => chatSender.sendCaptured(key, captured, resolveSession,
-          (request, read, waited) => refreshSendSettings(request, read, { retry, cold, waited, createdSession })));
+          (request, read, waited) => refreshSendSettings(request, read, { retry, cold, waited, createdSession }), target));
         ports.paintOutbox();
         if (cold && ports.plusHost) ports.renderSessions();
         const receipt = await sending;
@@ -456,7 +458,7 @@ export function createChatDelivery(ports) {
   function initDelivery() {
     const writesTransport = ports.hostTransport ?? ports.transport;
     delivery = ports.createConversationDelivery({
-      destination: receiptDestination, rowFor: id => ports.conversationRows.find(id),
+      destination: receiptDestination,
       storage: ports.readStorage, commands: ports.conversationRequests, generation: () => writesTransport.generation,
       settleSend: id => conversationWrites.settleSend(id),
       changed(id, messages) {

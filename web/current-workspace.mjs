@@ -17,7 +17,7 @@ function read(workspaces) {
 }
 
 /** workspace-pages の切り替えを登録する。client ごとに 1 回呼ばれる。戻り値で登録を外せる */
-import { isPersonalKind, storedWorkspace } from './workspace-key.mjs';
+import { isPersonalKind, storedWorkspace, tenantWorkspace } from './workspace-key.mjs';
 
 export function watchCurrentWorkspace(workspaces) {
   noSwitcher = false;
@@ -102,11 +102,15 @@ export function currentWorkspaceName() {
 }
 
 /**
- * 状態の操作（statuses.*・setStatusIcon・createStatus・renameStatus・listStatuses）に添える、どのワークスペースの表かの印。
+ * 会話の作成や状態の操作に添える宛先。ブラウザー版の会話は窓の所属を使い、本人の個人は null にする。
  * scope の無い PC 同士の接続は、受け側が今選んでいるワークスペースではなく、この値に従う（core/remote/browser-workspace.mjs の resolveStatusWorkspace）。
  * 切り替えがまだ読めていないときは添えない（受け側は、画面なら選択に、端末なら個人に従う）。
  */
-export function workspaceClaim() {
+export function workspaceClaim(plusHost) {
+  if (plusHost) {
+    const tenant = plusHost.status?.tenant;
+    return tenant?.id ? { workspaceId: storedWorkspace(tenantWorkspace(tenant)) } : {};
+  }
   return ready ? { workspaceId: current } : {};
 }
 

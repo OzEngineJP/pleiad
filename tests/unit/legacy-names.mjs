@@ -130,7 +130,7 @@ export default async function (t) {
       const delivery = createConversationDelivery({ storage: oldLocal, commands: {}, generation: () => 0, settleSend: () => {}, changed: () => {},
         destination: () => ({ personal: true, workspaceId: 'mine' }) });
       t.ok('旧版が書いた未確認の送信の控え（ply-message-receipts）を、新版の配送が読める',
-        delivery.getReceipt('')?.messageId === 'm-old-1' && !delivery.getReceipt('').sessionId && !delivery.getReceipt('s-old-1')
+        delivery.getReceipt('s-old-1')?.messageId === 'm-old-1' && !delivery.getReceipt('')
         && oldLocal.getItem('ply-message-receipts') === JSON.stringify(receipt));
       const fresh = memoryStorage({ 'ply-message-receipts': JSON.stringify(receipt), 'pleiad-message-receipts': '[]' });
       migrateLegacyStorage({ local: fresh, session: memoryStorage() });

@@ -6,6 +6,8 @@
 // 送る前の確かめ（編集中・シェル・書けない待ち・設定の保存待ち・/compact）と、送った後の欄の片付けは呼び出し側が持つ。
 // 状態（送信中の集合・受け取り・予定の印）は入力欄ごとに呼び出し側が渡す（会話の id で引く）。
 export const NL = String.fromCharCode(10);
+// PC で所属を読めない間の受け取り専用。サーバーには渡さない。
+export const UNKNOWN_WORKSPACE = 'unknown';
 
 /** 本文と添付から、エージェントへ送る文を作る。文中の印（[添付] パス）にある添付は足さず、無いものだけ末尾に印で足す */
 export function composeSend({ text, attachments, inDoc, attachedKey, attachmentLine, agentLang }) {
@@ -37,12 +39,18 @@ export function createSender(d) {
   const accept = d.accept ?? ((request, options) => d.cmd('sendMessage', request, options));
   const scheduleSend = d.scheduleSend ?? (request => d.limitOp('sessions.scheduleSend', request));
   const scheduleAttempts = new Map();   // 予定を置く応答が届かず送り直しても、同じ予定を二重に作らない
-  function checkDestination(receipt) {
-    if (receipt.sessionId && !receipt.workspaceId && !receipt.creationRequest) return; // 既存の会話への発言
-    const current = d.destination?.(receipt.sessionId);
-    if (!receipt.workspaceId || receipt.workspaceId !== current?.workspaceId ||
-        (receipt.hostId && receipt.hostId !== current.hostId) ||
-        (receipt.creationRequest?.hostId && receipt.creationRequest.hostId !== current.hostId)) {
+  function checkDestination(receipt, target) {
+    if (receipt.sessionId && !receipt.hostId && !receipt.creationRequest?.hostId) return;
+    const current = d.destination?.(receipt.sessionId ?? target);
+    // 会話が決まったら、画面が別の所に移ってもその会話のホストへ送る。
+    if ((receipt.hostId && receipt.hostId !== current?.hostId) ||
+        (receipt.creationRequest?.hostId && receipt.creationRequest.hostId !== current?.hostId)) {
+      throw new Error(d.t('chat.send.destinationChanged'));
+    }
+    if (receipt.sessionId) return;
+    if (!receipt.workspaceId || (target
+      ? !current?.creationRequestId || current.creationRequestId !== receipt.creationRequest?.requestId
+      : receipt.workspaceId !== current?.workspaceId)) {
       throw new Error(d.t('chat.send.destinationChanged'));
     }
   }
@@ -55,11 +63,11 @@ export function createSender(d) {
       const scope = destination && { workspaceId: destination.workspaceId, hostId: destination.hostId };
       return { sessionId, ...scope, messageId: d.randomId(), prompt, ...(attachments.length ? { attachments } : {}), settings, revision };
     },
-    async sendCaptured(key, captured, resolveSession, refreshSettings) {
+    async sendCaptured(key, captured, resolveSession, refreshSettings, target) {
       if (!key && !captured.workspaceId) throw new Error(d.t('chat.send.destinationChanged'));
       let receipt = d.receipts.get(key);
-      checkDestination(captured);
-      if (receipt) checkDestination(receipt);
+      checkDestination(captured, target);
+      if (receipt && receipt !== captured) checkDestination(receipt, target);
       if (!refreshSettings && receipt && !receipt.workspaceId && receipt.revision === undefined) {
         const { sessionId, messageId } = receipt;
         await accept(receipt, { timeoutMs: 15_000 });
@@ -71,7 +79,7 @@ export function createSender(d) {
       receipt ??= captured;
       d.receipts.set(key, receipt);
       d.saveReceipts(receipt.messageId);
-      const sessionId = receipt.sessionId ?? await resolveSession();
+      const sessionId = receipt.sessionId ?? target ?? await resolveSession();
       if (!sessionId) throw new Error(d.t('app.noReply'));
       if (!receipt.sessionId) {
         receipt = { ...receipt, sessionId };

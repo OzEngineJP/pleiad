@@ -275,6 +275,7 @@ export function wireSession() {
   app.creatingSession = null;
   app.historyWaitId = 0;
   app.mainConversationSelection = createMainConversationSelection({
+    get plusHost() { return app.plusHost; },
     currentActivity: id => app.currentActivity(id),
     state: app.state, uiStore: app.uiStore, runtime: app.runtime, draftView: app.draftView, activeBackendId: app.activeBackendId,
     mainHostId: () => app.mainHostId?.() ?? ownHostIdOrNull(),
