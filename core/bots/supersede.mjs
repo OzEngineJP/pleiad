@@ -16,15 +16,30 @@ export const supersededByOf = (sb) => (typeof sb?.supersededBy === 'string' && s
  * - 輪（A → B → A）: 末尾が無いので、転送せず sessionId 自身を返す
  */
 export async function currentSessionOf(sessionId, read, { maxHops = SUPERSEDE_MAX_HOPS } = {}) {
+  const walk = replacements(sessionId, maxHops);
+  let step = walk.next();
+  while (!step.done) step = walk.next(await read(step.value));
+  return step.value;
+}
+
+/** 画面の一覧は読み込み済みの会話だけで同じ鎖をたどる。 */
+export function workSessionOf(sessionId, peek) {
+  const walk = replacements(sessionId, SUPERSEDE_MAX_HOPS);
+  let step = walk.next();
+  while (!step.done) step = walk.next(peek(step.value));
+  return step.value;
+}
+
+function* replacements(sessionId, maxHops) {
   if (!sessionId) return sessionId;
   const seen = new Set([sessionId]);
   let id = sessionId;
-  let sb = await read(id);
+  let sb = yield id;
   for (let hop = 0; hop < maxHops; hop++) {
     const next = supersededByOf(sb);
     if (!next) return id;
     if (seen.has(next)) return sessionId;
-    const nextSb = await read(next);
+    const nextSb = yield next;
     if (!nextSb) return id;
     seen.add(next);
     id = next;

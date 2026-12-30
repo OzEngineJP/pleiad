@@ -1,4 +1,5 @@
 import { desktopBridge, remoteBridge } from './shell-bridge.mjs';
+import { workCommands } from './work-status.mjs';
 import { notify } from "./file-actions.mjs";
 import { clock } from "./tool-bundle.mjs";
 import { resolvedModel } from "./composer-controls.mjs";
@@ -182,18 +183,7 @@ export function createClientWorkSupport(dependencies) {
   const activityOf = scope => dependencies.activityForHost?.(scope?.hostId) ?? dependencies.state;
   function backgroundHere(scope = null) {
     const work = activityOf(scope).work ?? {};
-    const ownerOf = scope ? sessionOwners(scope) : null;
-    const mine = scope ? (x) => ownerOf.has(x.sessionId) : dependencies.belongsHere;
-    const ownerFor = (sessionId) => (scope ? { owner: ownerOf.get(sessionId) } : {});
-    const rows = (work.background ?? []).filter(mine)
-      .flatMap((entry) => (entry.tasks ?? []).map((task) => ({ task, entry, ...ownerFor(entry.sessionId) })));
-    for (const turn of (work.turns ?? []).filter(mine)) {
-      for (const task of turn.background ?? []) {
-        if (task.kind === "agent") continue;
-        rows.push({ task, entry: { sessionId: turn.sessionId, backend: turn.backend }, ...ownerFor(turn.sessionId) });
-      }
-    }
-    return rows;
+    return workCommands(work, scope ? sessionOwners(scope) : null, dependencies.belongsHere);
   }
 
   /** scope の会話（根）と、そこから委譲した子孫の会話 → 根の会話。子の会話の裏のコマンドも、根の bot に寄せるため */

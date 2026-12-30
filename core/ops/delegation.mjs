@@ -39,9 +39,7 @@ export const taskRow = (r) => ({
  * 親の会話から下の階まで、記録に入った順にたどる。索引（ctx.delegation.descendants）があればそれを使う
  * （数千件の記録をなめない）。無いときだけ全件を読んで、昔と同じ順で絞る
  */
-function subtree(ctx, roots) {
-  if (ctx.delegation?.descendants) return ctx.delegation.descendants(roots);
-  const rows = ctx.delegation?.list(undefined) ?? [];
+function subtree(rows, roots) {
   const byParent = new Map();
   for (const r of rows) {
     if (!byParent.has(r.parentSessionId)) byParent.set(r.parentSessionId, []);
@@ -61,11 +59,18 @@ function subtree(ctx, roots) {
  * delegation.tasks の行を選ぶ。parentSessionId（parentSessionIds で複数）はその会話から委譲したもの、
  * tree を付けると子の会話がさらに委譲した子孫まで。taskIds はその id の行だけ（ほかの条件と重ねる）
  */
-function selectTasks(ctx, { parentSessionId, parentSessionIds, tree = false, taskIds }) {
+function selectTasks(ctx, { parentSessionId, parentSessionIds, tree = false, taskIds }, screenParent) {
   const roots = [...new Set([...(parentSessionIds ?? []), ...(parentSessionId ? [parentSessionId] : [])])].filter(Boolean);
   let rows;
-  if (!roots.length) rows = ctx.delegation?.list(undefined) ?? [];
-  else if (tree) rows = subtree(ctx, roots);
+  if (screenParent && (tree || roots.length || taskIds)) {
+    // 権限で絞った後、画面の木だけ親を今の会話に合わせる。ページの件数もこの木で数える。
+    rows = ctx.delegation.list(undefined).map(row => {
+      const id = screenParent(row.parentSessionId);
+      return id === row.parentSessionId ? row : { ...row, parentSessionId: id };
+    });
+    if (roots.length) rows = tree ? subtree(rows, roots) : rows.filter(row => roots.includes(row.parentSessionId));
+  } else if (!roots.length) rows = ctx.delegation?.list(undefined) ?? [];
+  else if (tree) rows = ctx.delegation?.descendants?.(roots) ?? subtree(ctx.delegation?.list(undefined) ?? [], roots);
   else rows = roots.flatMap((id) => ctx.delegation?.list(id) ?? []);
   if (taskIds) { const ids = new Set(taskIds); rows = rows.filter((r) => ids.has(r.taskId)); }
   return rows;
@@ -145,7 +150,7 @@ export const delegationOps = [
     // 会話の分（tree）・指定の行（taskIds）は委譲カードとバックグラウンドの一覧に使う形で、結果の本文と拒否の記録を載せない
     // （running は過去のタスクを配らない。docs/specs/host.md）
     uiHandler: (ctx, { status, ...pick }) => {
-      const rows = selectTasks(ctx, pick).filter((r) => !status || r.status === status);
+      const rows = selectTasks(ctx, pick, ctx.delegation?.screenParent).filter((r) => !status || r.status === status);
       if (!pick.tree && !pick.taskIds) return rows;
       // 骨組み: 親子・状態・題・時刻・エージェント・やり直し元だけ
       if (pick.tree && pick.outline && pick.parentSessionIds && pick.page) {

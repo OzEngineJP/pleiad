@@ -39,8 +39,29 @@ export default function (t) {
   t.ok("検査対象のファイルが全部ある", missing.length === 0, missing.map((f) => path.relative(ROOT, f)).join(", "));
   if (missing.length) return;
 
-  const V = lint(readFiles([...FILES, ...sourceFiles(WEB(""), p => /\.(mjs|ts|tsx)$/.test(p)),
-    ...["ui", "controls"].flatMap(dir => sourceFiles(WEB(dir), p => p.endsWith('.css')))]), { strict: true });
+  const scripts = readFiles(sourceFiles(WEB(""), p => /\.(mjs|ts|tsx)$/.test(p)));
+  // 印を出す場所が増えたら work-status の表にも加える。描画部品の引数渡しも拾う。
+  const sites = [];
+  for (const { name, text } of scripts) {
+    const source = text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
+    for (const line of source.split('\n')) {
+      if (/^\s*(import|export function)\b/.test(line)) continue;
+      for (const [call] of line.matchAll(/\b(?:threadMarkNodes|groupMarkNodes|subsChip\.update|threadActivity|threadMarkState|channelWorkRows|combineMarkStates)\b/g))
+        sites.push(name.split('/web/').at(-1) + ' ' + call);
+    }
+  }
+  const covered = [
+    'sidebar-rows.mjs threadActivity', 'sidebar-rows.mjs threadActivity', 'sidebar-rows.mjs channelWorkRows',
+    'side.mjs channelWorkRows', 'side.mjs groupMarkNodes', 'side.mjs groupMarkNodes',
+    ...Array(7).fill('side.mjs combineMarkStates'), 'sidebar-marks.mjs combineMarkStates',
+    'channels/board-model.mjs combineMarkStates', 'channels/board-model.mjs threadMarkState',
+    'channels/feed.mjs threadMarkState', 'channels/feed.mjs threadMarkNodes', 'channels/feed.mjs threadMarkNodes',
+    'channels/feed.mjs groupMarkNodes', 'channels/thread.mjs threadMarkState', 'channels/thread.mjs threadMarkNodes',
+    'channels/thread.mjs subsChip.update',
+  ].sort();
+  t.ok('印の表示場所を追加したら work-status の表でも確かめる', JSON.stringify(sites.sort()) === JSON.stringify(covered), sites.join(', '));
+  const V = lint([...scripts, ...readFiles([...FILES,
+    ...["ui", "controls"].flatMap(dir => sourceFiles(WEB(dir), p => p.endsWith('.css')))])], { strict: true });
   const byRule = {};
   for (const v of V) byRule[v.rule] = (byRule[v.rule] ?? 0) + 1;
   for (const v of V.slice(0, 30)) t.note(`${path.relative(ROOT, v.file)}:${v.line}  [${v.rule}]  ${v.message}`);

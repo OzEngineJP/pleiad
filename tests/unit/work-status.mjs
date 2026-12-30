@@ -1,8 +1,63 @@
-import { behindOfTasks, liveTasksOf, threadActivity, todoWaitShown, createClientWorkStatus } from '../../web/work-status.mjs';
-import { sidebarRows, threadMarkState } from '../../web/sidebar-rows.mjs';
+import { behindOfTasks, liveTasksOf, threadActivity, todoWaitShown, createClientWorkStatus,
+  runningProjection, waitingProjection, taskForDisplay, threadWorkIds, workCommands } from '../../web/work-status.mjs';
+import { sidebarRows, threadMarkState, channelWorkRows } from '../../web/sidebar-rows.mjs';
+import { workItems, backgroundSummary } from '../../web/background-model.mjs';
+import { groupMarkState, rowMarkState } from '../../web/sidebar-marks.mjs';
+import { boardGroups } from '../../web/channels/board-model.mjs';
+import { workSessionOf } from '../../core/bots/supersede.mjs';
 export const name = 'work-status';
 export const title = '端末の待ち受けをAIの結果待ちとして表示しない・ToDo の返事待ちを「回答待ち」にする';
+
 export default function (t) {
+  for (const [scene, hops] of [['通常', 0], ['交代', 1], ['再交代', 2], ['送り直し中', -1], ['DM', 1], ['ルーティン', 2], ['別ホスト', 1]]) {
+    const channelId = scene === 'DM' ? 'dm' : 'room';
+    const chain = Array.from({ length: Math.max(0, hops) + 1 }, (_, i) => ({ botId: 'b', channelId, threadId: 'root',
+      kind: scene === 'ルーティン' ? 'routine' : 'thread', ...(i < hops ? { supersededBy: String(i + 1) } : {}) }));
+    const owner = workSessionOf('0', id => chain[id]);
+    const th = { channelId, threadId: 'root', sessions: hops < 0 ? {} : { b: String(hops) },
+      ...(hops < 0 ? { sessionPredecessors: { b: '0' } } : {}) };
+    const row = { workChannelId: channelId, workThreadId: th.threadId, workSessionId: owner };
+    const task = { ...row, parentSessionId: '0', taskId: 'child', status: 'running' };
+    for (const [kind, work, ask] of [
+      ['ターン', { turns: [{ ...row, sessionId: '0' }] }],
+      ['裏のコマンド', { turns: [{ ...row, sessionId: '0', phase: 'waiting', background: [{ kind: 'shell', waitable: true }] }] }],
+      ['pleiad_shell', { background: [{ ...row, sessionId: '0', tasks: [{ kind: 'shell', waitable: true }] }] }],
+      ['子', { tasks: [task] }], ['ホストの子', { tasks: [{ ...task, host: { hostId: 'other' } }] }],
+      ['承認', { tasks: [task] }, 'tool'], ['質問', { tasks: [task] }, 'question'],
+    ]) {
+      const { running, behind } = runningProjection(work);
+      const { waiting, answerOnly } = waitingProjection(ask ? [{ ...row, sessionId: '0', kind: ask }] : []);
+      const state = { sessions: [], threadIndex: { threads: [th] }, runningIds: running, bgWaiting: behind, waitingIds: waiting, answerWaitIds: answerOnly };
+      const side = sidebarRows(state, [], () => false);
+      const markOf = thread => threadMarkState(thread, state, { remote: scene === '別ホスト' });
+      const group = boardGroups({ rows: [th], statuses: [], markOf })[0];
+      const rows = channelWorkRows(work, scene === '別ホスト' ? 'other' : null);
+      const roots = [...threadWorkIds(th)];
+      const chip = backgroundSummary(workItems({ roots, scoped: true, tasks: (work.tasks ?? []).map(taskForDisplay),
+        commands: workCommands(work, new Map(roots.map(id => [id, id]))), hostTree: new Map(), hostState: () => ({}),
+        waiting: () => Boolean(ask) }));
+      const expected = kind === 'ターン' ? 'running' : 'behind';
+      const places = {
+        '脇のスレッド': rowMarkState(side.threadRows[0], side),
+        'チャンネル・bot・DM': groupMarkState(rows, state),
+        'ボード': group.cards[0].mark, '畳んだ節': group.mark,
+        '投稿・見出し': markOf(th),
+      };
+      const missing = Object.keys(places).filter(key => {
+        const m = places[key];
+        return m.activityKind !== expected || m.kind !== (ask ? 'waiting' : expected) || m.behind !== Number(expected === 'behind');
+      });
+      if (chip.live !== Number(expected === 'behind') || Boolean(chip.groups[0]?.waiting) !== Boolean(ask)) missing.push('入力欄');
+      t.ok(scene + ' / ' + kind + ' 全箇所の印と件数・行き場が一つ', !missing.length && rows.length === 1 && rows[0].id === owner
+        && markOf(th).answerWait === (ask === 'question'), missing.join(','));
+    }
+  }
+  const mixed = { tasks: [{ parentSessionId: 'old', workSessionId: 'now', status: 'running' },
+    { parentSessionId: 'now', status: 'running' }], background: ['old', 'now'].map(sessionId => ({
+      sessionId, workSessionId: 'now', tasks: [{ kind: 'shell', waitable: true }],
+    })) };
+  const merged = runningProjection(mixed);
+  t.ok('新旧の子とコマンドを漏れなく一度ずつ数える', merged.behind.size === 1 && merged.behind.get('now') === 4);
   // ---- 文字の質問（サーバーの開いた待ちの一覧 openWaits の ask 'text'）: 「回答待ち」。承認などの待ちがあればそちらが先。
   // 元は入力欄の上の「あなた待ち」と同じ 1 つの一覧。走っている会話の行はサーバーが載せない（core/notification-sources.mjs の syncTodoWaits）。
   // todoWaits は行の項目がほかに付く会話（スレッドの持ち主など）を足すのにだけ使い、todoWaits だけでは印を出さない

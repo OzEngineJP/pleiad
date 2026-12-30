@@ -7,6 +7,7 @@ import { carryItems } from './carry.mjs';
 // 板の並べ方・滑らせ方は deck.mjs（流れとの 2 枚）。この部品は #chThread の中身だけを持つ。
 // 部品の口（web/channels/index.mjs）: openThread(channelId, threadId)・show(view)・hide()・onEvent(ev)・contextForPanel(anchor)。
 import { threadMarkState } from '../sidebar-rows.mjs';
+import { threadWorkIds, workOwner } from '../work-status.mjs';
 import { paintMarks, threadMarkNodes } from '../side.mjs';
 import { el } from '../dom.mjs';
 import { botIcon } from './bot-icon.mjs';
@@ -885,7 +886,7 @@ export function createThread(host) {
     if (turn) return turn.turn.sessionId;
     return Object.values(S.thread?.sessions ?? {}).at(-1) ?? null;
   }
-  const sessionIds = () => new Set([...Object.values(S.thread?.sessions ?? {}), ...S.posts.map((p) => p.turn?.sessionId).filter(Boolean)]);
+  const sessionIds = () => threadWorkIds(S.thread, S.posts);
   // 右パネルのファイルは会話の持ち主のホストから読む。知らせがまだ届いていない会話も、スレッドを読んだホストで覚える
   function noteSessions() {
     const at = hostOrOwnOrNull(S.hostId);
@@ -1918,7 +1919,7 @@ export function createThread(host) {
   // ---------------------------------------------------------------- 承認のカード
   function showCard(ev) {
     if (!ev?.id || cards.has(ev.id)) return;
-    if (ev.thread ? ev.thread.channelId !== S.channelId || ev.thread.threadId !== S.threadId : !sessionIds().has(ev.sessionId)) return;
+    if (ev.thread ? ev.thread.channelId !== S.channelId || ev.thread.threadId !== S.threadId : !sessionIds().has(workOwner(ev))) return;
     if (perms.querySelector(`[data-key="perm:${CSS.escape(ev.id)}"]`)) return;
     const stick = nearBottom();
     const m = host.permissionCard(ev, perms);

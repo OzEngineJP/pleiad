@@ -6,13 +6,28 @@ import { localTime } from "./server-clock.mjs";
 // 終わりの合図が無い裏のシェル・端末は、数えると印が消えなくなるので数えない。
 import { t } from './i18n.mjs';
 
-export function threadActivity(thread, { runningIds, waitingIds, bgWaiting }) {
-  const ids = [...new Set(Object.values(thread.sessions ?? {}).filter(Boolean))];
+// 作業の所属はホストが決める。欄が無いホストでは、従来どおり元の会話で引く。
+export const workOwner = row => row.workSessionId ?? ('parentSessionId' in row ? row.parentSessionId : row.sessionId);
+export const taskForDisplay = row => row.workSessionId && row.workSessionId !== row.parentSessionId
+  ? { ...row, parentSessionId: row.workSessionId } : row;
+
+export const threadWorkSessions = thread => thread?.sessionPredecessors
+  ? { ...thread.sessionPredecessors, ...thread.sessions } : thread?.sessions ?? {};
+
+export function threadWorkIds(thread, posts = []) {
+  return new Set([...Object.values(threadWorkSessions(thread)),
+    ...posts.map(p => p.turn?.sessionId)].filter(Boolean));
+}
+
+export function threadActivity(thread, { runningIds, waitingIds, bgWaiting, answerWaitIds }) {
+  const ids = [...threadWorkIds(thread)];
+  const waits = ids.filter(id => waitingIds.has(id));
   const behind = ids.reduce((count, id) => count + (bgWaiting.get(id) ?? 0), 0);
   return {
     running: ids.some(id => runningIds.has(id) && !bgWaiting.has(id))
       || (!behind && (thread.state === 'working' || Object.values(thread.live ?? {}).includes('working'))),
-    waiting: ids.some(id => waitingIds.has(id)),
+    waiting: waits.length > 0,
+    answerWait: waits.length > 0 && waits.every(id => answerWaitIds?.has(id)),
     behind,
   };
 }
@@ -36,14 +51,49 @@ export function behindOfTasks(tasks, { waiting = false } = {}) {
 const LIVE_TASK = new Set(['queued', 'running', 'cancelling', 'waiting']);
 export function liveTasksOf(tasks, parentSessionId) {
   if (!parentSessionId) return [];
-  return (tasks ?? []).filter(x => x.parentSessionId === parentSessionId && LIVE_TASK.has(x.status))
+  return (tasks ?? []).filter(x => workOwner(x) === parentSessionId && LIVE_TASK.has(x.status))
     .map(x => ({ kind: 'task', waitable: true, taskId: x.taskId }));
 }
 
-/** ターン行 -> 裏を待っているなら { n, label }、そうでなければ null。委譲した Pleiad タスクもこの会話の裏で動いている子として数える */
-export function behindOfTurn(turn, tasks) {
-  return turn?.phase === 'waiting'
-    ? behindOfTasks([...(turn.background ?? []), ...liveTasksOf(tasks, turn.sessionId)], { waiting: true }) : null;
+/** 同じ会話に引き継がれた分をまとめる。操作に使う行（とくにコマンドの元の会話）は保つ。 */
+export function workByOwner(work) {
+  const groups = new Map();
+  function group(row) {
+    const id = workOwner(row);
+    if (!groups.has(id)) groups.set(id, { row, turns: [], background: [], tasks: [] });
+    return groups.get(id);
+  }
+  for (const row of work?.turns ?? []) group(row).turns.push(row);
+  for (const row of work?.background ?? []) group(row).background.push(row);
+  for (const row of work?.tasks ?? []) group(row).tasks.push(row);
+  return groups;
+}
+
+function behindOfGroup(id, group) {
+  if (!group || group.turns.some(turn => turn.phase !== 'waiting')) return null;
+  return behindOfTasks([
+    ...group.turns.flatMap(turn => turn.background ?? []),
+    ...group.background.flatMap(entry => entry.tasks ?? []),
+    ...liveTasksOf(group.tasks, id),
+  ], { waiting: group.turns.length > 0 });
+}
+
+/** 入力欄の上と詳細に出すコマンド。元の会話で操作し、所属でまとめる。 */
+export function workCommands(work, owners, belongsHere) {
+  const rows = [];
+  for (const [id, group] of workByOwner(work)) {
+    if (owners ? !owners.has(id) : !belongsHere(group.row)) continue;
+    const owner = owners ? { owner: owners.get(id) } : {};
+    for (const entry of group.background) {
+      for (const task of entry.tasks ?? []) rows.push({ task, entry, ...owner });
+    }
+    for (const turn of group.turns) {
+      for (const task of turn.background ?? []) {
+        if (task.kind !== 'agent') rows.push({ task, entry: { sessionId: turn.sessionId, backend: turn.backend }, ...owner });
+      }
+    }
+  }
+  return rows;
 }
 
 /**
@@ -52,24 +102,17 @@ export function behindOfTurn(turn, tasks) {
  */
 export function runningProjection(work, pending = []) {
   const turns = work?.turns ?? [];
-  const running = new Set(turns.map((t) => t.sessionId).filter(Boolean));
+  const running = new Set();
   const behind = new Map();
   const stopping = new Set(turns.filter((t) => t.stopping && t.sessionId).map((t) => t.sessionId));
-  // 中断を押してからサーバーが受け付けるまでの通知でも、走っている間は印を残す。
-  for (const id of pending) if (running.has(id)) stopping.add(id);
-  for (const t of turns) {
-    const b = behindOfTurn(t, work?.tasks);
-    if (b && t.sessionId) behind.set(t.sessionId, b.n);
-  }
-  // ターンの外で裏に残っている作業（Codex の端末）。ターンが走っていればそちらが優先（弧）
-  // 委譲したタスクが終わっていない依頼元の会話も衛星（ターンが走っていれば behindOfTurn が数える）
-  const idle = new Set([...(work?.background ?? []).map((x) => x.sessionId), ...(work?.tasks ?? []).map((x) => x.parentSessionId)]);
-  for (const id of idle) {
-    if (!id || running.has(id)) continue;
-    const tasks = [...((work?.background ?? []).find((x) => x.sessionId === id)?.tasks ?? []), ...liveTasksOf(work?.tasks, id)];
-    const b = behindOfTasks(tasks);
+  for (const [id, group] of workByOwner(work)) {
+    if (!id) continue;
+    if (group.turns.length) running.add(id);
+    const b = behindOfGroup(id, group);
     if (b) behind.set(id, b.n);
   }
+  // 中断を押してからサーバーが受け付けるまでの通知でも、走っている間は印を残す。
+  for (const id of pending) if (running.has(id)) stopping.add(id);
   return { running, behind, stopping };
 }
 
@@ -82,7 +125,7 @@ export function waitingProjection(cards, openWaits = [], todoWaits = []) {
   const chromeOnly = new Set(), answerOnly = new Set();
   const list = cards instanceof Map ? cards.values() : cards ?? [];
   for (const card of list) {
-    const id = card.sessionId;
+    const id = workOwner(card);
     if (!id) continue;
     const chrome = Boolean(card.browserHandoff || card.chromeWait);
     const question = card.kind === 'question';
@@ -143,18 +186,17 @@ export function createClientWorkStatus(dependencies) {
 
   /** ターン行 -> 裏を待っているなら { n, label }、そうでなければ null */
   const currentWork = () => (dependencies.currentActivity?.() ?? dependencies.state).work ?? {};
-  const behindOf = (t) => behindOfTurn(t, currentWork().tasks);
 
   /**
    * この画面の会話が裏を待っているか。ターンが走っていればターン行（Claude の phase: waiting）、
    * 走っていなければ running の background（Codex: ターンは終わったがバックグラウンド端末が残っている）
    */
   function behindHere() {
-    const t = (currentWork().turns ?? []).find(dependencies.belongsHere);
-    if (t) return behindOf(t);
-    const b = (currentWork().background ?? []).find(dependencies.belongsHere);
-    const all = [...(b?.tasks ?? []), ...liveTasksOf(currentWork().tasks, dependencies.state.current)];
-    return all.length ? behindOfTasks(all) : null;
+    const id = dependencies.state.current;
+    const groups = workByOwner(currentWork());
+    if (id) return behindOfGroup(id, groups.get(id));
+    for (const [key, group] of groups) if (dependencies.belongsHere(group.row)) return behindOfGroup(key, group);
+    return null;
   }
 
   /** この会話で走っているターンが始まった時刻（この画面の時計の ms）。分からなければ null */

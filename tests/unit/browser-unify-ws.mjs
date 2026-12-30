@@ -307,7 +307,8 @@ export default async function(t) {
         onTabEvent(fn) { famEmit = fn; return () => { famEmit = null; }; },
         unify:{ tabInfo:{ list:id => id === 'one' ? tabs : id === 'one/child' ? childTabs : [] },
           tabHolder:{ held:id => id === 'one/child' ? [{ targetId:'c1', holder:'human', by:'device', since:1, last:2, pinned:false, viewport:null }] : [] } } },
-      clients:() => new Set([famClient]), watching:client => famWatching.get(client), descendants:id => id === 'one' ? ['one/child'] : [] });
+      clients:() => new Set([famClient]), watching:client => famWatching.get(client),
+      descendants:(id, display) => id === 'one' || (display && id === 'replacement') ? ['one/child'] : [] });
     fam.snapshot(famClient, 'one');
     t.ok('snapshot はタブのある子を親の reset にまとめ、人の持ち手を送る',
       famMessages.filter(e => e.type === 'tab:info' && e.reset).map(e => e.sessionId).join(',') === 'one' && famMessages[0].children[0].sessionId === 'one/child'
@@ -324,6 +325,13 @@ export default async function(t) {
     famWatching.set(famClient, 'two'); famMessages.length = 0;
     famEmit('tab:info', { ...childTabs[0], title:'Again' });
     t.ok('見ている会話を替えると子孫の届け先も替わる', famMessages.length === 0);
+    famWatching.set(famClient, 'replacement');
+    fam.snapshot(famClient, 'replacement');
+    famEmit('tab:info', childTabs[0]);
+    t.ok('作り直した親にも子のタブの初期表示と更新が届く', famMessages[0]?.children?.[0]?.sessionId === 'one/child'
+      && famMessages.at(-1)?.sessionId === 'one/child' && famMessages.at(-1)?.type === 'tab:info');
+    const refused = await fam.handle({ command:'pageWatch', args:{ sessionId:'one/child', path:file, kind:'file' }, client:famClient }).catch(e => e.code);
+    t.ok('表示先が替わっても操作の許可は広げない', refused === 'INVALID');
     famWatching.set(famClient, 'one');
     const famWatch = await fam.handle({ command:'pageWatch', args:{ sessionId:'one/child', path:file, kind:'file' }, client:famClient }).catch(e => e.code);
     t.ok('見ている会話の子孫へのページの操作も受け付ける', famWatch?.removed === true);

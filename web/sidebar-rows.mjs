@@ -1,4 +1,4 @@
-import { threadActivity } from './work-status.mjs';
+import { threadActivity, threadWorkSessions, workByOwner } from './work-status.mjs';
 import { isInterrupted, interruptUnread } from './interrupt.mjs';
 import { attentionCounts, paintOpenSidebars } from './open-sidebar-mark.mjs';
 import { otherRowSnapshot, rowMarkState } from './sidebar-marks.mjs';
@@ -9,12 +9,6 @@ const NO_WAITS = new Map();
 /** スレッドの止まり方（行の注意の三角）。人が止めた（stopped）か、最後のターンが失敗した（state: 'failed'） */
 export const threadStopped = (th) => th?.stopped ?? (th?.state === 'failed' ? { failed: true } : null);
 
-/** スレッドの中の会話の待ちが、全部「回答待ち」（質問・ToDo の返事待ち）か */
-function answerWaitOnly(th, state) {
-  const waits = Object.values(th.sessions ?? {}).filter(sid => sid && state.waitingIds?.has(sid));
-  return waits.length > 0 && waits.every(sid => state.answerWaitIds?.has(sid));
-}
-
 /**
  * スレッド 1 つの印の状態（web/sidebar-marks.mjs の rowMarkState の形と answerWait）。脇のチャンネルの行と、チャンネルの画面の
  * スレッドの行（投稿の足元・ボード）が同じ決め方を使う。th は channels.threads の行か ThreadState（sessions・state・live・stopped・unread）、
@@ -23,7 +17,7 @@ function answerWaitOnly(th, state) {
  */
 export function threadMarkState(th, state = {}, { remote = false } = {}) {
   const id = 'thread';
-  const activity = threadActivity(th, { runningIds: state.runningIds ?? NO_IDS, waitingIds: state.waitingIds ?? NO_IDS, bgWaiting: state.bgWaiting ?? NO_WAITS });
+  const activity = threadActivity(th, { runningIds: state.runningIds ?? NO_IDS, waitingIds: state.waitingIds ?? NO_IDS, bgWaiting: state.bgWaiting ?? NO_WAITS, answerWaitIds: state.answerWaitIds });
   // 古いホストでカードが届かないときも、スレッドの索引に載った待ちは残す。
   const waiting = activity.waiting || (remote && (th.state === 'waiting' || Object.values(th.live ?? {}).includes('waiting')));
   const marks = rowMarkState({ id, stopped: threadStopped(th) }, {
@@ -32,7 +26,7 @@ export function threadMarkState(th, state = {}, { remote = false } = {}) {
     bgWaiting: activity.behind ? new Map([[id, activity.behind]]) : NO_WAITS,
     unreadIds: th.unread ? new Set([id]) : NO_IDS,
   });
-  return { ...marks, answerWait: waiting && answerWaitOnly(th, state) };
+  return { ...marks, answerWait: activity.answerWait };
 }
 
 // チャンネルのスレッドにいる bot の会話（人が立てたスレッドも、ルーティンが立てたスレッドも）。core/channels/types.mjs の
@@ -60,7 +54,7 @@ export function sidebarRows(state, visibleRows, hasUnread) {
   const bgWaiting = new Map(state.bgWaiting);
   let sessionsById;
   const workOf = (th) => {
-    const entries = Object.entries(th.sessions ?? {})
+    const entries = Object.entries(threadWorkSessions(th))
       .map(([botId, sessionId]) => ({ botId, session: (sessionsById ??= new Map(state.sessions.map(s => [s.id, s]))).get(sessionId) }))
       .filter(({ session }) => session?.cwd && !session.unsent);
     if (!entries.length) return {};
@@ -78,7 +72,7 @@ export function sidebarRows(state, visibleRows, hasUnread) {
     else if (activity.behind) bgWaiting.set(id, activity.behind);
     if (activity.waiting) {
       waitingIds.add(id);
-      if (answerWaitOnly(th, state)) answerWaitIds.add(id);
+      if (activity.answerWait) answerWaitIds.add(id);
     }
     if (th.unread) unreadIds.add(id);
     return { id, thread: { channelId: th.channelId, threadId: th.threadId, ...(th.branchOf ? { branch: true } : {}) }, bot: { botId: th.bots?.[0] ?? null, channelId: th.channelId, threadId: th.threadId, kind: 'thread' },
@@ -135,9 +129,7 @@ export function channelWorkRows(work, hostId = null, waits = []) {
   function addWork(row, id) {
     if (row.workChannelId) channelWork.set(id, { id, hostId, thread: { channelId: row.workChannelId, threadId: row.workThreadId } });
   }
-  for (const row of work?.turns ?? []) addWork(row, row.sessionId);
-  for (const row of work?.background ?? []) addWork(row, row.sessionId);
-  for (const row of work?.tasks ?? []) addWork(row, row.parentSessionId);
+  for (const [id, { row }] of workByOwner(work)) addWork(row, id);
   // 回答待ちはターンの外にも残る。通知の行が持つ所属を使い、同じ会話の実行と重ねない。
   for (const { target } of waits) {
     if (target?.channelId && target.threadId && target.sessionId && !channelWork.has(target.sessionId)) {

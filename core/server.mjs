@@ -236,6 +236,7 @@ import { createRowConnection, createRowSender } from './rows/sender.mjs';
 import { ROWS_PATH } from '../relay/rows/http.mjs';
 import { isTeamHost } from '../relay/items/contract.mjs';
 import { runningProjection, waitingProjection } from '../web/work-status.mjs';
+import { workSessionOf } from './bots/supersede.mjs';
 import { cloudTaskLinkAccess, createTaskLinkHandler } from './remote/task-links.mjs';
 import { createAgentPort } from './remote/agent-port.mjs';
 import { viewAnswer, viewInstructions, pickDescendants } from './remote/agent-view.mjs';
@@ -348,7 +349,7 @@ const rowPlace = ({ workspaceId = null, uid = null, visible } = {}) => createHos
   sessions: () => sessionList({ workspaceId, track: false, externalLimit: EXTERNAL_ROWS, externalWait: false }),
   threads: async channelIds => await botHost?.opsDeps().channels.threadRows(channelIds, { visible, uid }) ?? new Map(),
   activity: () => ({ runningIds: rowsWork.running, bgWaiting: rowsWork.behind,
-    waitingIds: waitingProjection([...runtime.waiting.values()].map(w => w.payload), inbox.waits().items, todoWaitItems).waiting }),
+    waitingIds: waitingProjection([...runtime.waiting.values()].map(w => withWorkOwner(w.payload, w.payload.sessionId)), inbox.waits().items, todoWaitItems).waiting }),
   readChat: (sessionId, at) => markReads([[sessionId, at]]),
   readThread: (channelId, threadId, at) => botHost.opsDeps().channels.markRead({ channelId, threadId, at, ...(uid ? { uid } : {}) }),
   mask: title => secretMasker.text(title),
@@ -4426,9 +4427,7 @@ const browserUnifyWs = createBrowserUnifyWs({ relay: chromeRelay ?? null, ports:
   watchingWindows: client => watchingWindows.get(client) ?? [],
   access: fileAccessFor,
   // タブ情報の届け先を「見ている会話とその直接の子」へ広げる（docs/specs/web.md。子の確かめ方は delegatedChromeTarget と同じ）
-  descendants: id => (agentTasks?.rowsWhere(row => row.parentSessionId === id && row.sessionId && !row.host
-    && store.peek(row.sessionId)?.delegation?.taskId === row.taskId
-    && store.peek(row.sessionId)?.delegation?.parentSessionId === id) ?? []).map(row => row.sessionId),
+  descendants: (id, display) => screenChildren(id, display).map(row => row.sessionId),
   cwd: async id => {
     const cached = store.peek(id)?.cwd;
     if (cached) return cached;
@@ -9003,7 +9002,7 @@ const opsChrome = chromeConnection ? {
     stop: (sessionId, id) => chromeRelay.downloads.stop(sessionId, id),
   } : null,
   windows: async parentId => {
-    const rows = delegatedChromeWindows(parentId, { rows: () => agentTasks?.rowsWhere(row => row.parentSessionId === parentId && row.sessionId && store.peek(row.sessionId)?.delegation?.taskId === row.taskId) ?? [],
+    const rows = delegatedChromeWindows(parentId, { rows: () => screenChildren(parentId, true),
       sessions: () => chromeRelay?.view.sessions() ?? [], summary: id => chromeRelay.view.summary(id), profile: id => chromeProfiles?.profileFor(id), state: id => chromeControl?.state(id)?.state ?? 'idle', waiting: id => Boolean(chromeHandoffs?.current?.(id)) });
     const profiles = (await chromeProfiles?.list({ all: true })?.catch(() => null))?.profiles ?? [];
     return rows.map(row => ({ ...row, profileName: profiles.find(p => p.browser === row.profile?.browser && p.dir === row.profile?.dir)?.name ?? row.profile?.dir ?? null }));
@@ -10380,7 +10379,7 @@ function rememberSettingsRead(op, args, result) {
 
 /** 委譲のタスクの操作（ctx.delegation。core/ops/delegation.mjs）。所で狭めるのは関所（core/ops/workspace-scope.mjs） */
 function opsDelegation() {
-  return { list: (owner) => withWorktreeLive(agentTasks?.list(owner) ?? []).map(withTaskAccount), get: (taskId, offset) => withTaskAccount(agentTasks?.get(taskId, offset) ?? null),
+  return { screenParent, list: (owner) => withWorktreeLive(agentTasks?.list(owner) ?? []).map(withTaskAccount), get: (taskId, offset) => withTaskAccount(agentTasks?.get(taskId, offset) ?? null),
     owns: (owner, taskId) => agentTasks?.owns(owner, taskId) ?? false,
     call: (owner, name, args, locale) => callAgentOp(owner, name, args, { locale }),
     instructions: (taskId) => agentTasks.instructions(taskId),
@@ -10804,7 +10803,7 @@ function waitingSnapshot(resolutions = []) {
       childSessionId: w.remote.childSessionId, online: w.remote.online, hostOnly: w.remote.hostOnly,
     };
     return {
-      id, kind, sessionId, targetSessionId, toolName, toolUseID, title, conversationTitle,
+      id, kind, ...withWorkOwner({ sessionId }, sessionId), targetSessionId, toolName, toolUseID, title, conversationTitle,
       canAlways, questions, editableField, browserSite, computerApp, settingChange, secretRequest,
       browserHandoff, chromeWait, remoteOrigin, ...(thread ? { thread } : {}), remote, relay: Boolean(w.relay), detached: Boolean(w.detached),
       outlivesTurn: Boolean(w.outlivesTurn), blocking: blocksTurn(w), askedAt: w.askedAt,
@@ -10970,16 +10969,36 @@ function announcePermissionSettled({ id, payload, answer, via = null, answeredBy
   botHost?.onPermission({ id, ...payload, sessionId: via || payload.sessionId }, 'settled');
 }
 
+// 表示だけを今の会話へ寄せる。操作・権限の確認には記録のままの親を使う。
+function screenParent(id) {
+  const bot = id && store.peek(id)?.bot;
+  if (!bot?.supersededBy || !isChannelThreadConversation(bot) || !canSeeSession(id)) return id;
+  const current = workSessionOf(id, key => {
+    const next = store.peek(key)?.bot;
+    return next?.botId === bot.botId && next?.channelId === bot.channelId && next?.threadId === bot.threadId ? next : null;
+  });
+  return canSeeSession(current) ? current : id;
+}
+
+function withWorkOwner(row, id) {
+  const bot = id && store.peek(id)?.bot;
+  return isChannelThreadConversation(bot) ? { ...row, workSessionId: screenParent(id), workChannelId: bot.channelId, workThreadId: bot.threadId } : row;
+}
+
+function screenChildren(id, display) {
+  return (agentTasks?.rowsWhere(row => {
+    if (!row.sessionId || row.host) return false;
+    if (row.parentSessionId !== id && (!display || screenParent(row.parentSessionId) !== id)) return false;
+    const d = store.peek(row.sessionId)?.delegation;
+    return d?.taskId === row.taskId && d.parentSessionId === row.parentSessionId;
+  }) ?? []).map(row => ({ ...row, parentSessionId: id }));
+}
+
 function screenWork({ permissions, ...work }) {
-  // 脇の印に必要な所属だけを、画面に届ける作業に添える。会話やスレッドの一覧は読まない。
-  const withChannel = (row, id) => {
-    const bot = id && store.peek(id)?.bot;
-    return isChannelThreadConversation(bot) ? { ...row, workChannelId: bot.channelId, workThreadId: bot.threadId } : row;
-  };
   return { ...work,
-    turns: work.turns.filter(row => canSeeSession(row.sessionId)).map(row => withChannel(row, row.sessionId)),
-    background: work.background.filter(row => canSeeSession(row.sessionId)).map(row => withChannel(row, row.sessionId)),
-    tasks: work.tasks.filter(row => canSeeSession(row.parentSessionId)).map(row => withChannel(row, row.parentSessionId)),
+    turns: work.turns.filter(row => canSeeSession(row.sessionId)).map(row => withWorkOwner(row, row.sessionId)),
+    background: work.background.filter(row => canSeeSession(row.sessionId)).map(row => withWorkOwner(row, row.sessionId)),
+    tasks: work.tasks.filter(row => canSeeSession(row.parentSessionId)).map(row => withWorkOwner(row, row.parentSessionId)),
   };
 }
 
@@ -11120,9 +11139,10 @@ const sendRunning = latestRun({
     const body = JSON.stringify(work);
     if (poll && body === runningSent) return;
     runningSent = body;
-    rowsWork = runningProjection(work);
+    const screen = screenWork(work);
+    rowsWork = runningProjection(screen);
     touchRows();
-    emitGlobal({ type: "running", ...screenWork(work) }); postResident({ work });
+    emitGlobal({ type: "running", ...screen }); postResident({ work });
   },
 });
 async function broadcastRunning(options) {
@@ -13001,7 +13021,11 @@ function makeBotHost() {
     updating: () => updateGate.locked,
     reserveBotStart: () => updateGate.locked ? null : updateGate.enter({ label: 'botStart' }),
     // 置き換えの鎖がつながったとき、古い会話を見て待っている知らせ（pleiad_shell の終わりなど）を起こし、配り先を今の会話へ見直す
-    sessionReplaced: (oldSessionId, newSessionId) => { notifyFree(oldSessionId); notifyFree(newSessionId); },
+    sessionReplaced: (oldSessionId, newSessionId) => {
+      notifyFree(oldSessionId); notifyFree(newSessionId);
+      if (runtime.waiting.size) waitingChanged();
+      void broadcastRunning();
+    },
     // 内部 AI 呼出し（Issue #180。learn・pulse の安いモデルは、会話を作らずここを通る。分離できない印の backend は投げる）
     internalCall: internalCalls.call,
     // スレッドの最初の返事の後に付ける AI の題（✦ ボタンと同じ処理。会話の id から { title } を返す）

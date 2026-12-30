@@ -5,6 +5,7 @@
 import { el, svgEl } from '../dom.mjs';
 import { fmt, t } from '../i18n.mjs';
 import { runMark } from '../arc.mjs';
+import { threadWorkSessions } from '../work-status.mjs';
 import { durationText } from '../chrome-control.mjs';
 import { backendLogo, unreadMark } from '../side.mjs';
 import { paintUserBody, showAttachmentList, attachmentImageSrc, presentOf, attachedBodyHtml } from '../user-message.mjs';
@@ -369,7 +370,7 @@ function stateLine(post, ctx) {
  */
 export function liveBotIds(th, state = {}, kind = th?.state === 'waiting' ? 'waiting' : 'working') {
   const ids = kind === 'waiting' ? state?.waitingIds : state?.runningIds;
-  const fromSessions = Object.entries(th?.sessions ?? {}).filter(([, sessionId]) => ids?.has(sessionId)).map(([botId]) => botId);
+  const fromSessions = Object.entries(threadWorkSessions(th)).filter(([, sessionId]) => ids?.has(sessionId)).map(([botId]) => botId);
   if (fromSessions.length) return [...new Set(fromSessions)];
   return Object.entries(th?.live ?? {}).filter(([, live]) => live === kind).map(([botId]) => botId);
 }

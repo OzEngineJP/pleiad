@@ -1,4 +1,5 @@
 import { ownHostIdOrNull } from './host-ref.mjs';
+import { taskForDisplay } from './work-status.mjs';
 import { runMark, stillMark } from "./arc.mjs";
 import { t } from "./i18n.mjs";
 // 委譲のタスクの行を画面に持つ（docs/specs/host.md）。
@@ -323,6 +324,7 @@ export function createTaskIndex({ taskTree, taskTrees, taskOutlines, taskPage, t
     },
     update(rows = []) {
       if (disposed) return;
+      rows = rows.map(taskForDisplay);
       const previous = live;
       // 終了しても通知を届けるまでは同じ ID が配信に残る。動作中と終了の内訳も見直す。
       const countsChanged = previous.size !== rows.length || rows.some(row =>
