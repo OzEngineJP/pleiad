@@ -2553,7 +2553,8 @@ async function usageEndpoints(b) {
 /** 委譲カードに出すアカウントの見出し（人が付けた名前。メールアドレスは伏せる）。'' はログイン中のアカウント */
 async function accountLabelOf(id, accounts) {
   if (!id) return maskEmail(t('claude.usage.loginAccount'));
-  const row = (accounts ?? await allAccountRows()).find(a => a.id === id);
+  // 名前を引くだけなので台帳だけを読む（使えるかまで調べる一覧は、秘密の置き場を待つ）
+  const row = (accounts ?? await allAccountNames()).find(a => a.id === id);
   if (row) {
     const masked = maskEmail(row.name);
     if (masked) connectionLabels.accounts.set(row.id, masked);
@@ -2741,20 +2742,32 @@ async function allAccountRows() {
 /** アカウントの内部の値 → 委譲カードの見出し（'' はログイン中のアカウント）。タスクの記録の routing に残す */
 async function accountLabelMap() {
   const accounts = await allAccountRows().catch(() => []);
-  for (const a of accounts) { const masked = maskEmail(a.name); if (masked) connectionLabels.accounts.set(a.id, masked); }
   return { '': maskEmail(t('claude.usage.loginAccount')), ...Object.fromEntries(accounts.map(a => [a.id, maskEmail(a.name)])) };
+}
+/** 登録アカウントの id と名前だけ（全部のエージェントの分。台帳のファイルを読み、秘密の置き場には聞かない） */
+async function allAccountNames() {
+  const rows = await Promise.all([claudeAccounts, agentAccounts].map(accounts => accounts.names().catch(() => [])));
+  return rows.flat();
 }
 
 /** 登録したアカウント・互換の接続先の最新名キャッシュ（配るときに同期で id から今の名前を引く） */
 const connectionLabels = { accounts: new Map(), endpoints: new Map() };
+let connectionLabelsLoaded = false;
+/**
+ * 台帳のファイルだけから読む。秘密の置き場は main の接続を待つ起動（PLEIAD_HANDOVER）があり、main はサーバーが起動してからつなぐので、
+ * ここで聞くと起動が終わらない。起動の流れでもこれを待たない（docs/specs/host.md）。投げない
+ */
 async function refreshConnectionLabels() {
-  const [accounts, endpoints] = await Promise.all([
-    allAccountRows().catch(() => []),
-    compatEndpoints.list().then(r => r?.endpoints ?? []).catch(() => []),
-  ]);
-  connectionLabels.accounts = new Map(accounts.map(a => [a.id, maskEmail(a.name)]));
-  connectionLabels.endpoints = new Map(endpoints.map(e => [e.id, maskEmail(e.name)]));
+  // 試験だけ: 名前の読み取りが返ってこないときも起動が終わることを確かめる
+  if (process.env.PLEIAD_TEST_CONNECTION_LABELS_STALL === '1') await new Promise(() => {});
+  const [claude, agent, endpoints] = await Promise.all(
+    [claudeAccounts.names(), agentAccounts.names(), compatEndpoints.rows()].map(read => read.catch(() => null)));
+  connectionLabels.accounts = new Map([...(claude ?? []), ...(agent ?? [])].map(a => [a.id, maskEmail(a.name)]));
+  connectionLabels.endpoints = new Map((endpoints ?? []).map(e => [e.id, maskEmail(e.name)]));
+  if (claude && agent && endpoints) connectionLabelsLoaded = true;
 }
+/** 別の PC への便りのアカウントの項目。名前の一覧を読み終える前の「分からない」は載せない（受け側の記録の名前を「不明」で上書きしないように） */
+const accountWireFields = resolved => !connectionLabelsLoaded && resolved.accountKind === 'unknown' ? {} : taskAccountFields(resolved);
 const serverAccountLookup = {
   accountName: id => connectionLabels.accounts.get(id) ?? null,
   endpointName: id => connectionLabels.endpoints.get(id) ?? null,
@@ -2862,7 +2875,7 @@ function remoteTaskEvent(row) {
     taskId: row.taskId, requesterSessionId: parsed?.sessionId ?? null, title: row.title ?? null,
     status: waiting ? 'waiting' : row.status, rawStatus: row.status, notification: row.notification ?? null,
     backend: row.backend ?? null, model: row.model ?? null, effort: row.effort ?? null, mode: row.mode ?? null, cwd: row.cwd ?? null,
-    ...taskAccountFields(resolvedAccount),
+    ...accountWireFields(resolvedAccount),
     sessionId: row.sessionId ?? null, createdAt: row.createdAt ?? null, updatedAt: row.updatedAt ?? null,
     error: row.error ? beforeCut(String(row.error)).slice(0, 500) : null, instructionRevision: row.instructionRevision ?? 0,
     limit: row.limit ? { resetsAt: row.limit.resetsAt ?? null, window: row.limit.window ?? null, backend: row.limit.backend ?? null, model: row.limit.model ?? null } : null,
@@ -12319,7 +12332,8 @@ const heldShellJobs = await shellJobHolder.adoptable().catch(err => { console.er
 const heldWaitingSessions = new Set(heldShellJobs.filter(item => item.held.unsettled).map(item => item.card.sessionId)
   .filter(id => !interruptedAtStart.has(id) && !adopting.some(a => a.ctx.sessionId === id)));
 let delegatedQueueReady = false;
-await refreshConnectionLabels();
+// 名前の一覧は起動の流れで待たない。届くまでは記録に残っている名前を出し、届いたら配り直す
+const connectionLabelsReady = refreshConnectionLabels();
 agentTasks = await createAgentTasks({
   accountOf: resolveServerTaskAccount,
   resultMasker: secretMasker,
@@ -12866,6 +12880,7 @@ agentTasks = await createAgentTasks({
     return runTurn({ sessionId: owner, prompt: backgroundNotice(lng, task.host ? { ...task, title: delegatedNoticeTitle(task) } : task, notice, reply), ...actorArgs(task.actor) }, () => {}, { internal: true, onAccepted: accepted });
   },
 });
+void connectionLabelsReady.then(() => { remoteTasksChanged(); return broadcastRunning(); }).catch(() => {});
 // 普通の会話の長いコマンドを、その会話自身へ知らせる。委譲の子は上の台帳が親へ知らせる。止めない。
 // 走っているターンへは途中送信で渡し（渡った合図で受け取り）、渡せなければ空いてから新しいターンで渡す。
 // 受け取られないまま（エージェントが自分のシェルのツールの中で固まっている）なら、通知の一覧のあなた待ちに載せる

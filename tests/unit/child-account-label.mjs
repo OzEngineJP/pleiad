@@ -4,6 +4,7 @@
 //   - running() の最小項目と sync() のラベル維持
 //   - ネイティブのサブエージェントが親（タスク・会話）のアカウントを継ぐこと
 //   - 委譲カード: アカウントだけの変化で描き直されること・読み上げ名に名前が入ること
+//   - 名前の一覧の読み取りが返ってこなくても、サーバーが起動すること（fake のサーバー）
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -18,6 +19,8 @@ import { createRemoteDelegation } from '../../core/remote-delegation.mjs';
 import { workItems } from '../../web/background-model.mjs';
 import { createDelegateCards } from '../../web/history/delegate-cards.mjs';
 import { renderToolCall, withReactHistory } from '../lib/history-react.mjs';
+import { startServer } from '../lib/server.mjs';
+import { open } from '../lib/ws-client.mjs';
 import { lang, setLanguage } from '../../web/i18n.mjs';
 
 export const name = 'child-account-label';
@@ -27,6 +30,21 @@ const JA = { cliLabel: 'CLI のログイン', unknownLabel: '不明なアカウ�
 const EN = { cliLabel: 'CLI login', unknownLabel: 'Unknown account' };
 
 export default async function (t) {
+  // ---- 0. 名前の一覧の読み取りが返ってこなくても、サーバーの起動は終わる
+  {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-child-acct-boot-'));
+    let server;
+    try {
+      server = await startServer({ dataDir: dir, timeoutMs: 30_000, env: { PLEIAD_BACKENDS: 'fake', PLEIAD_TEST_CONNECTION_LABELS_STALL: '1' } });
+      const client = await open(server);
+      try { await client.cmd('running'); } finally { client.close(); }
+      t.ok('名前の一覧の読み取りが返らなくても、サーバーは起動して応答する', true);
+    } finally {
+      await server?.stop();
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  }
+
   // ---- 1. 名前の決め方（web/task-account.mjs）
   {
     const accounts = new Map([['acct-work', '仕事用'], ['acct-mail', 'alice@example.com'], ['acct-renamed', '個人用（新）']]);
@@ -270,6 +288,13 @@ export default async function (t) {
       assert.equal(row1.accountKind, 'named');
       assert.equal(row1.accountLabel, '追いつき後アカウント');
 
+      // アカウントに触れない便り（起動した直後で名前の一覧を読み終えていないホスト）は、前に届いた名前を残す
+      const { accountKind: _kind, accountLabel: _label, ...silent } = nextTaskResp;
+      await fireEvent({ t: 'task', task: { ...silent, updatedAt: 5000 } });
+      row1 = tasks.get(tid1);
+      assert.equal(row1.accountLabel, '追いつき後アカウント');
+      assert.equal(resolveTaskAccount(row1).accountLabel, '追いつき後アカウント');
+
       // 3d. 古いホスト（accountKind / accountLabel 無し）→ エラーにならず unknown
       const tidOld = 'pleiad-task-22222222-2222-4222-8222-222222222222';
       nextTaskResp = {
@@ -280,7 +305,7 @@ export default async function (t) {
       };
       await remote.delegate({ owner: 'owner-1', turn: null, args: { host: 'PC-2', kind: 'mechanical', task: 'old' }, lng: 'ja' });
       const rowOld = tasks.get(tidOld);
-      assert.equal(rowOld.accountKind, 'unknown');
+      assert.equal(resolveTaskAccount(rowOld).accountKind, 'unknown');
       assert.equal(rowOld.accountLabel ?? null, null);
       assert.equal(taskAccountDisplay(rowOld, {}, JA), '不明なアカウント');
       assert.equal(taskAccountDisplay(rowOld, {}, EN), 'Unknown account');

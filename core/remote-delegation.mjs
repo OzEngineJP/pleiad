@@ -249,15 +249,16 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
     const telemetry = ev.telemetry?.version === 1 && Number.isFinite(ev.telemetry.lastActivityAt)
       ? ev.telemetry : null;
     // ホスト側で解決したアカウント・接続先の名前。ホストのアカウント id はこの PC に写さず（account: null のまま）、
-    // 名前だけを伏せて上限長で受ける。古いホスト（未送信）は unknown になる
+    // 名前だけを伏せて上限長で受ける。便りがアカウントについて何も言わないとき（名前の一覧を読み終える前のホスト・古いホスト）は
+    // 写さない（前に届いた名前を「不明」で上書きしない。何も届いていなければ読む側で unknown になる）
     const remoteAccount = readRemoteTaskAccount(ev);
+    const toldAccount = ev.accountKind != null || remoteAccount.accountKind !== 'unknown';
     const patch = {
       status: ev.rawStatus ?? ev.status, hostWaiting: ev.status === 'waiting',
-      accountKind: remoteAccount.accountKind,
-      accountLabel: remoteAccount.accountLabel,
+      ...(toldAccount ? { accountKind: remoteAccount.accountKind, accountLabel: remoteAccount.accountLabel } : {}),
       routing: ev.routing ? { mode: 'host', kind: ev.routing.kind ?? null, decidedBy: 'host',
         target: { backend: ev.routing.backend ?? null, model: ev.routing.model ?? null, account: null,
-          accountKind: remoteAccount.accountKind,
+          ...(toldAccount ? { accountKind: remoteAccount.accountKind } : {}),
           ...(remoteAccount.accountLabel ? { accountLabel: remoteAccount.accountLabel } : {}) },
         ...(Array.isArray(ev.routing.limitSwitches) ? { limitSwitches: ev.routing.limitSwitches.filter(target =>
           typeof target?.backend === 'string' && typeof target?.model === 'string').map(({ backend, model, account, accountLabel, reason }) => {
