@@ -299,7 +299,7 @@ export default withReactHistory(async function (t) {
   prompt.value = ''; restoredDraft = null;
   context.loadDraft();
   t.ok('下書き復元は編集APIへ境界情報を渡し2行を保つ', prompt.value === priorText && restoreEditing(prompt.value, restoredDraft.editing).length === 2);
-  drafts.replace('', { text: '古い仮置き', attached: [] });
+  drafts.replace('', { text: '', attached: [] });
   const making = context.startNew();
   t.ok('別の会話から移ったら欄を空にする', prompt.value === '');
   const parked = drafts.get('old');
@@ -850,12 +850,131 @@ export default withReactHistory(async function (t) {
     await context.startNew({ keepDrawer: true, lazy: true });
     t.ok('起動の欄の用意で新しい会話の欄に移る', state.current === null);
     // 再起動の後: 端末には前の回の '' の下書きが残っていて、欄は空から始まる（web/conversation-startup.mjs の openFallback が startNew を呼ぶ）
-    drafts.replace('', { text: '再起動をまたいだ書きかけ', attached: [] });
+    const file = { path: 'note.txt' };
+    await context.persistDraft('', { text: '再起動をまたいだ書きかけ', attached: [file], dirty: true, revision: 'before' });
     prompt.value = '';
+    await context.saveDraft();
+    const saved = () => new Map(JSON.parse(storage.get('pleiad-drafts-v1'))).get('');
+    t.ok('読み込み前に保存しても、端末の本文・添付・版は変わらない',
+      saved()?.revision === 'before' && saved().text === '再起動をまたいだ書きかけ' && saved().attached[0]?.path === file.path);
     await context.startNew({ keepDrawer: true, lazy: true });
     await settle();
     t.ok('起動で欄を整えても、残っていた下書きを空欄で上書きせず、欄に戻す',
-      prompt.value === '再起動をまたいだ書きかけ' && drafts.get('')?.text === '再起動をまたいだ書きかけ', prompt.value);
+      prompt.value === '再起動をまたいだ書きかけ' && state.attached[0]?.path === file.path, prompt.value);
+    await switchTo(a.id);
+    await context.startNew({ lazy: true });
+    t.ok('前の会話から戻っても本文と添付が戻る', prompt.value === '再起動をまたいだ書きかけ' && state.attached[0]?.path === file.path);
+    prompt.value = '';
+    state.attached = [];
+    context.saveDraftSoon();
+    await context.startNew({ lazy: true });
+    t.ok('人が消した本文も添付も戻らない', !prompt.value && !state.attached.length && !saved()?.text && !saved()?.attached.length);
+
+    const local = 'hostlocalzzzzzzzzzzuqtvcue';
+    const remote = 'hostbzzzzzzzzzzzzzzq4kuqxt';
+    const previous = context.mainHostId;
+    let host = local;
+    context.mainHostId = () => host;
+    now += 400;
+    prompt.value = '書き始め';
+    context.saveDraftSoon();
+    host = remote;
+    prompt.value += 'と続き';
+    context.saveDraftSoon();
+    draftTimer.fn();
+    prompt.value = '';
+    const reopened = mountMainConversationDrafts(context);
+    reopened.drafts.selectBlank(host);
+    reopened.loadDraft();
+    t.ok('送り先が自動で替わった後に書き足すと、新しい送り先で読み直して全文が戻る',
+      saved()?.hostId === remote && prompt.value === '書き始めと続き');
+    drafts.discard('');
+    prompt.value = '切り替え前';
+    await context.saveDraft();
+    prompt.value = '切り替え直前';
+    context.saveDraftSoon();
+    host = local;
+    context.flushDraft();
+    await context.saveDraft();
+    t.ok('ワークスペースを切り替える途中の保存では元の送り先を守る',
+      saved()?.hostId === remote && saved().text === '切り替え直前');
+    drafts.discard('');
+    prompt.value = '送り先を選ぶ';
+    state.attached = [file];
+    await context.saveDraft();
+    host = remote;
+    context.selectBlankHost(host);
+    const follows = () => prompt.value === '送り先を選ぶ' && state.attached[0]?.path === file.path
+      && saved()?.hostId === host && saved().text === prompt.value && saved().attached[0]?.path === file.path;
+    t.ok('PC 版で送り先を替えると本文と添付もそのホストへ移る', follows());
+    host = local;
+    await context.startNew({ hostId: host, lazy: true, keepInput: true });
+    t.ok('入力を引き継いで新しいホストを開くと保存先も替わる', follows());
+    context.plusHost = { status: { hosts: [{ id: local }, { id: remote }] } };
+    context.draftHosts = () => context.plusHost.status.hosts ?? [];
+    host = remote;
+    on.mainHost(host);
+    t.ok('ブラウザー版で作業場所を替えても本文と添付を保存先ごと引き継ぐ', follows());
+    await switchTo(a.id);
+    await context.startNew({ lazy: true });
+    t.ok('替えたホストの新規チャットで本文と添付が戻る', follows());
+    context.plusHost.status.tenant = { id: 'team' };
+    await context.startNew({ lazy: true });
+    const book = () => JSON.parse(storage.get('pleiad-blank-drafts-v1'));
+    t.ok('窓が組織なら個人の本文と添付を退避して所属を直す',
+      book().owner === 'team' && book().parked['']?.text === '送り先を選ぶ' && !prompt.value && !state.attached.length);
+    context.plusHost.status.tenant = { id: 'mine', own: true };
+    await context.startNew({ lazy: true });
+    t.ok('個人に戻ったときだけ元の下書きが戻る', follows());
+
+    drafts.discard('');
+    host = 'cloud:new';
+    context.plusHost.status = { freshCloud: true, host: { id: host } };
+    await context.saveDraft();
+    prompt.value = '';
+    state.attached = [];
+    host = local;
+    context.plusHost.status = { hosts: [{ id: host, kind: 'cloud' }] };
+    await context.startNew({ lazy: true });
+    t.ok('初回のクラウドの仮の宛先が本物に替わっても書きかけが戻る', follows());
+    await switchTo(a.id);
+    host = remote;
+    context.plusHost.status = { hosts: [{ id: host, kind: 'cloud' }] };
+    await context.startNew({ lazy: true });
+    t.ok('一覧から消えたクラウドの下書きを作り直したクラウドで開ける', follows());
+    delete context.draftHosts;
+    context.plusHost = null;
+    context.mainHostId = previous;
+    drafts.discard('');
+    prompt.value = 'すぐ作る';
+    state.attached = [file];
+    await context.saveDraft();
+    await switchTo(a.id);
+    const immediate = context.startNew();
+    await reply('newSession', { sessionId: 'immediate' });
+    t.ok('監視の登録を待つ間にも移した下書きが端末に残る',
+      new Map(JSON.parse(storage.get('pleiad-drafts-v1'))).get('immediate')?.text === 'すぐ作る');
+    await reply('watchSession', { empty: true });
+    await immediate;
+    t.ok('既存の会話からすぐ作成した会話に本文と添付を移す',
+      prompt.value === 'すぐ作る' && drafts.get('immediate')?.text === prompt.value && drafts.get('immediate').attached[0]?.path === file.path);
+  }
+
+  {
+    const opening = context.select(b.id);
+    await settle();
+    t.ok('前の会話の履歴を待っている', state.loadingSession === b.id && waiting.some(w => w.command === 'loadSession'));
+    await context.startNew({ lazy: true });
+    type('履歴を待たずに送る');
+    const sending = context.submit();
+    await reply('loadSession', { messages: [{ id: 'late', role: 'user', text: '前の会話' }], presents: [] });
+    await opening;
+    t.ok('前の会話の遅れた履歴を新規チャットに描かない', state.current === null && !state.messages.some(m => m.id === 'late'));
+    await reply('newSession', { sessionId: 'after-loading' });
+    await reply('watchSession', { empty: true });
+    await sending;
+    const sent = sends().filter(c => c.args.sessionId === 'after-loading');
+    t.ok('履歴待ちから新規チャットへ移っても一度で送れる', sent.length === 1 && sent[0].args.prompt === '履歴を待たずに送る');
   }
 
   // ---------------------------------------------------------------- 起動で開く新しい会話の欄（lazy）: 開くだけでは会話を作らない
@@ -877,6 +996,7 @@ export default withReactHistory(async function (t) {
   await reply('newSession', { sessionId: 's_lazy_first' });
   await reply('watchSession', { empty: true });
   await lazySend;
+  t.ok('送信後に新規チャットの下書きが残らない', !drafts.get('')?.text);
   t.ok('最初の送信で初めて会話を作り、その会話へ一度だけ送る',
     calls.filter(c => c.command === 'newSession').length === 1 && sends().length === lazyCount + 1
     && sends().at(-1)?.args.sessionId === 's_lazy_first' && sends().at(-1)?.args.prompt === '最初の字',

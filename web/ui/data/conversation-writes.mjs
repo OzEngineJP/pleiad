@@ -263,12 +263,7 @@ export function createMainConversationSelection(ports) {
     if (!keepDrawer) ports.setDrawer(false);   // keepDrawer: 起動で自動で作るとき（利用者が開いた脇のパネルを閉じない）
     ports.bootHold = null; uiStore.setState({ historyWait: null });
     const source = state.current;
-    // 起動で新しい会話の欄を開くとき、端末に残した下書き（キー ''）を空欄で上書きしない。欄に字も添付も無ければ先に戻す
-    // （再起動の後に戻す道はここだけ。web/conversation-startup.mjs の openFallback が startNew を呼ぶ）
-    if (!source && !$('prompt').value && !state.attached.length) {
-      const blank = ports.drafts.get('');
-      if (blank?.text || blank?.attached?.length) ports.loadDraft();
-    }
+    if (lazy && claim.workspaceId !== undefined) ports.switchBlankDraft?.(claim.workspaceId);
     ports.saveDraft().catch(() => {});
     // 入力欄の作業ディレクトリと、それがどのホストのフォルダーか（chat-attachments の applyCwd が添える。元の会話が手元にあれば手元）
     const composerCwd = keepInput ? '' : state.cwd;
@@ -290,6 +285,12 @@ export function createMainConversationSelection(ports) {
     const sourceRow = changes ? null : sourceListed;
     const shownBackend = state.shownBackend ?? ports.activeBackendId();
     state.current = null;
+    // 前の履歴が届いても、表示先が変わった後は読み込み中の印を消す処理まで進まない。
+    if (lazy && state.loadingSession && state.loadingSession !== ports.freshSessionId) {
+      sessionLoads.cancel(state.displayLoad);
+      state.displayLoad = null;
+      state.loadingSession = null;
+    }
     ports.watchTaskRoot(null);
     // hostId: 脇の絞り込みから引き継ぐメインのホスト（web/new-item-defaults.mjs）。渡されたときだけ下書きの選択を置き換える
     if (hostId !== undefined && !retryRequest) ports.presetDraftHost?.(hostId);
@@ -339,8 +340,13 @@ export function createMainConversationSelection(ports) {
       ports.fitPrompt();
     }
     if (source) ports.drafts.selectBlank?.(null);
-    if (!keepInput && ports.drafts.selectBlank?.(creationHost)) ports.loadDraft();
-    ports.saveDraft().catch(() => {});
+    if (!keepInput) {
+      const switched = ports.drafts.selectBlank?.(creationHost, claim.workspaceId === null ? '' : claim.workspaceId);
+      // 起動直後も、前の会話から新規チャットに戻るときも、宛先を決めてから復元する。
+      const blank = ports.drafts.get('');
+      if (switched || (!$('prompt').value && !state.attached.length && (blank?.text || blank?.attached?.length))) ports.loadDraft();
+    }
+    ports.saveDraft(keepInput ? { moveTo: creationHost } : undefined).catch(() => {});
     clearThread();
     ports.syncTopbar({ list: false });
     ports.settleDrawer();   // 閉じた脇の背後の inert を、入力欄へ置く前に外す（setDrawer は後ろへ回している）
@@ -374,10 +380,12 @@ export function createMainConversationSelection(ports) {
           // 作っている間に書いた字は、終わった時点で欄にあるものがそのまま、この会話の下書きになる
           if (result.session) state.mode = result.session.mode;
           const transferDraft = Boolean($('prompt').value || state.attached.length);
-          opening = select(result.sessionId, { fresh: true, hostId: creationHost }).then(() => {
-            if (transferDraft && state.current === result.sessionId) ports.saveDraft().catch(() => {});
-          }).catch(() => {});
-          if (state.current === result.sessionId) ports.dropBlankDraft();
+          opening = select(result.sessionId, { fresh: true, hostId: creationHost }).catch(() => {});
+          if (state.current === result.sessionId) {
+            // 監視の登録を待つ間に閉じても残るように、移し先に保存してから元を片付ける。
+            if (transferDraft) ports.saveDraft().catch(() => {});
+            ports.dropBlankDraft();
+          }
         } else if (ports.drafts.get("")) {
           // 作っている間に別の会話へ移った。新しい会話の欄に書いてあった分（"" の下書き）は、この会話の下書きへ移す
           const blank = ports.drafts.get("");

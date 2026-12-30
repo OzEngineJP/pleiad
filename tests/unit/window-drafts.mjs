@@ -36,7 +36,7 @@ function rig() {
   app.restart = () => {
     app.channels = parseDrafts(storage.getItem(DRAFT_STORE));
     app.chats = createConversationDrafts({
-      storage, hostOf: () => app.host, changed() {}, generation: () => 1,
+      storage, hostOf: () => app.host, plusHosts: () => app.hosts ?? [], changed() {}, generation: () => 1,
       request: async args => { sent.push(args); },
     });
   };
@@ -120,6 +120,36 @@ export default async function (t) {
   await duplicates.collect();
   t.ok('ホスト付きの会話・新しいチャット・流れ・スレッドは版や時刻が違っても片付ける',
     !duplicates.source.get(A)[0] && !duplicates.source.get(A)[2] && !JSON.parse(duplicates.source.get(A)[1]).parked.w);
+  const screen = rig();
+  const hosts = screen.chats;
+  hosts.replace('', { ...draft('first'), hostId: A });
+  hosts.selectBlank(B, 'one');
+  t.ok('別のホストで新規チャットを開くと前のホストの本文は出ない', !hosts.get(''));
+  hosts.replace('', { ...draft('second'), hostId: B });
+  hosts.selectBlank(A, 'one');
+  t.ok('元のホストに戻すとその本文が残る', hosts.get('')?.text === 'first');
+  hosts.selectBlank(B, 'two');
+  t.ok('同じホストでも別のワークスペースでは出さない', !hosts.get(''));
+  hosts.selectBlank(B, 'one');
+  t.ok('同じホストとワークスペースでだけもう一方の本文が戻る', hosts.get('')?.text === 'second');
+  const cloud = 'c'.repeat(26);
+  screen.hosts = [{ id: A }, { id: B, status: 'offline' }, { id: cloud, kind: 'cloud' }];
+  hosts.selectBlank(cloud, 'one');
+  t.ok('一覧に残るオフラインのホストの分は引き取らない', !hosts.get(''));
+  screen.hosts = screen.hosts.filter(h => h.id !== B);
+  hosts.selectBlank(cloud, 'two');
+  t.ok('作り直したクラウドでも別のワークスペースから引き取らない', !hosts.get(''));
+  hosts.selectBlank(cloud, 'one');
+  t.ok('ホスト別の鍵にある分も作り直したクラウドで戻る', hosts.get('')?.text === 'second' && hosts.get('').hostId === cloud);
+  const moving = hosts.get('');
+  hosts.moveBlank(A, 'one');
+  await hosts.write('', { ...moving, hostId: A });
+  screen.restart();
+  screen.chats.selectBlank(A, 'one');
+  t.ok('ホスト別の欄から送り先を替えて開き直すと編集中の本文が優先される', screen.chats.get('')?.text === 'second');
+  screen.chats.selectBlank(cloud, 'one');
+  t.ok('移す前のホストで新規チャットを開いても移した本文は出ない', !screen.chats.get(''));
+
   const blanks = rig();
   blanks.data.set('pleiad-blank-drafts-v1', json({ owner: '', parked: { w: { ...draft(), dirty: false } } }));
   blanks.chats.replace('', { ...draft(), revision: 'local' });

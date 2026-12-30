@@ -305,6 +305,7 @@ export function wireSession() {
     get creatingSession() { return app.creatingSession; }, set creatingSession(value) { app.creatingSession = value; }, get setDrawer() { return app.setDrawer; },
     get bootHold() { return app.bootHold; }, set bootHold(value) { app.bootHold = value; }, get saveDraft() { return app.saveDraft; },
     get watchTaskRoot() { return app.watchTaskRoot; }, get drafts() { return app.drafts; },
+    switchBlankDraft: id => app.mainConversationDrafts.switchBlankDraft(id),
     get draftRevision() { return app.draftRevision; }, set draftRevision(value) { app.draftRevision = value; }, get renderAttached() { return app.renderAttached; },
     get fitPrompt() { return app.fitPrompt; }, get syncTopbar() { return app.syncTopbar; },
     get settleDrawer() { return app.settleDrawer; }, get applySessionListDelta() { return app.applySessionListDelta; },
