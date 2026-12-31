@@ -71,6 +71,7 @@ export function checkShape(raw, { sessionId } = {}) {
       const x = coord(raw.x), y = coord(raw.y);
       return { ok: true, request: { ...base, ...(hasPath ? { path: raw.path } : {}), ...(viz ? { viz } : {}),
         ...(raw.base != null ? { base: raw.base } : {}), ...(x != null && y != null ? { x, y } : {}),
+        ...(raw.prepareOnly === true ? { prepareOnly: true } : {}),
         ...(raw.missing === true ? { missing: true } : {}) } };
     }
     case 'open-viz': {

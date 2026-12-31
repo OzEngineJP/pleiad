@@ -81,7 +81,7 @@ export function createSideToolOperations({ request, deviceOperating }) {
 
 /** Dispatch requests after the browser layer has verified their source and origin. */
 export function createPageRequestHandler({
-  operations, currentSession, currentRevision = () => 0, hostOfSession = () => null, fileMenu, openVisualization, useFile, useText, jump, worktrees, mermaid,
+  operations, currentSession, currentRevision = () => 0, hostOfSession = () => null, fileMenu, prepareFileMenu, openVisualization, useFile, useText, jump, worktrees, mermaid,
 }) {
   const sent = new Map();
   const hostOf = id => { try { return hostOfSession(id) ?? null; } catch { return null; } };
@@ -96,6 +96,13 @@ export function createPageRequestHandler({
     switch (request.type) {
       case 'file-menu':
         if ((!path && !request.viz?.hash) || !Number.isFinite(request.x) || !Number.isFinite(request.y)) return false;
+        if (request.prepareOnly === true) {
+          prepareFileMenu?.({
+            path, sessionId, kind: request.kind === 'directory' ? 'directory' : 'file',
+            ...(typeof request.base === 'string' ? { base: request.base } : {}),
+          });
+          return true;
+        }
         await fileMenu(request.x, request.y, {
           ...(menu ? { windowMenu: menu, menuError } : {}),
           path, sessionId, kind: request.kind === 'directory' ? 'directory' : 'file',

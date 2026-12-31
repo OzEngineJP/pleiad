@@ -33,6 +33,7 @@ export function pageRequestOf(message, sessionId) {
   if (!hasPath) delete request.path;
   if (viz) request.viz = viz; else delete request.viz;
   request.missing = request.missing === true;
+  if (request.prepareOnly !== true) delete request.prepareOnly;
   return request;
 }
 
