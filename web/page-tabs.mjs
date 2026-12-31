@@ -10,7 +10,7 @@ export function savedVizOf(tab) {
  * Screen-owned pages. Chrome targets are attached only by an explicit display change.
  * origin: 画面の origin。originOf: 会話のページ（/_pleiad/…）の origin。手元の会話は画面と同じ、別ホストの会話はそのホストのページの origin で、聞く間は Promise（web/host-page-frame.mjs）
  */
-export function createPageTabs({ pageOpen, origin:screen, originOf = () => screen, changed = () => {}, touched = null, release = null, onError = null, holdSession = null }) {
+export function createPageTabs({ pageOpen, origin:screen, originOf = () => screen, changed = () => {}, touched = null, release = null, onError = null, holdSession = null, holdWait = () => true }) {
   const sessions = new Map(); let serial = 0;
   const MARK = /^[a-z0-9][a-z0-9-]{0,61}\.localhost$/;
   const list = id => sessions.get(id) ?? [];
@@ -19,7 +19,11 @@ export function createPageTabs({ pageOpen, origin:screen, originOf = () => scree
   /** 「触った」の判定（読み位置・入力を捨てるか）。既定はページが送る活動の印。画面は Chrome の映像の持ち手も足せる */
   const isTouched = tab => (touched ? touched(tab) : false) || tab.touched || tab.dirty;
   const acquireHold = sessionId => typeof sessionId === 'string' && sessionId ? holdSession?.(sessionId) ?? null : null;
-  const holdReady = hold => typeof hold?.ready === 'function' ? hold.ready() : hold?.ready;
+  // 宣言の失敗でファイルを開く操作自体を止めない。開いてよいかは pageOpen を受けたサーバーが決める
+  const holdReady = (hold, wait = true) => {
+    if (!hold || !wait) return Promise.resolve();
+    return Promise.resolve(typeof hold.ready === 'function' ? hold.ready() : hold.ready).catch(() => {});
+  };
   /** 履歴・タブにつけるページの印。可視化は束の場所（hash・entry）、HTML は題も持つ（アドレスバーが出す） */
   const tabPage = page => ({ kind:page.kind, path:page.path,
     ...(page.vizHash ? { vizHash:page.vizHash, entry:page.entry } : {}),
@@ -37,14 +41,9 @@ export function createPageTabs({ pageOpen, origin:screen, originOf = () => scree
     if (tab.history?.length) tab.history[tab.position] = { ...tab.history[tab.position], url:tab.url, origin:tab.origin,
       kind:tab.page?.kind, path:tab.page?.path, vizHash:tab.page?.vizHash, entry:tab.page?.entry, title:tab.page?.title };
   };
-  async function open(input, replace = null) {
+  /** pageOpen（または直接の鍵 URL）から、タブに載せるページの印を作る。開く先の検査はここだけ */
+  async function resolveOpenPage(input, targetId, origin, hold) {
     const { sessionId, kind = 'new', path, vizHash, hash, entry } = input;
-    const targetId = replace?.targetId ?? input.targetId ?? `page:${++serial}`;
-    let page, origin = originOf(sessionId);
-    // 画面がこの会話のページを出している間の宣言。pageOpen より先にサーバーへ届くのを待つ（core/browser-unify-ws.mjs の関所）
-    let openingHold = kind === 'new' ? null : acquireHold(sessionId);
-    try {
-    if (typeof origin !== 'string') origin = await origin;
     if (kind === 'viz' || (kind === 'html' && path && !input.url) || ['file', 'dir'].includes(kind)) {
       // 開く先はサーバーが決める（core/browser-unify-ws.mjs の pageOpen。可視化は hash）。
       // HTML のファイルもほかのファイルと同じファイルのページ（共通のプレビュー）で開く。元の HTML の鍵の URL は kind:'html' で頼んだときだけ
@@ -53,52 +52,63 @@ export function createPageTabs({ pageOpen, origin:screen, originOf = () => scree
         ? { sessionId, kind: 'viz', hash: String(vizHash ?? hash ?? ''), tab: targetId, ...(entry ? { entry } : {}), ...(input.title ? { title: input.title } : {}), ...(input.path ? { path: input.path } : {}) }
         : { sessionId, kind, path, tab: targetId, ...(input.title ? { title: input.title } : {}) };
       if (input.timing) request.panelReturn = input.timing.id;
-      await holdReady(openingHold);
+      await holdReady(hold, holdWait(sessionId));
       const opened = await pageOpen(request);
       if (input.timing) input.timing.opened = performance.now();
       const url = new URL(opened?.suffix || opened?.url || '', origin);
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('invalid-url');
       if (!['viz', 'html', 'file', 'dir', 'git', 'plugins', 'new', 'attachment'].includes(opened?.kind)) throw new Error('invalid-url');
-      page = { url: url.href, origin: url.origin, kind: opened.kind, path: opened.path,
+      return { url: url.href, origin: url.origin, kind: opened.kind, path: opened.path,
         vizHash: opened.hash ?? (kind === 'viz' ? vizHash ?? hash : undefined), entry: opened.entry ?? entry,
         title: opened.title ?? input.title ?? url.searchParams.get('title') ?? '', stamp: opened.stamp };
-    } else {
-      if (kind === 'html') {
-        let url;
-        try { url = new URL(input.url); } catch { throw new Error('invalid-url'); }
-        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password
-          || !(url.hostname === 'localhost' || MARK.test(url.hostname.toLowerCase()))
-          || !/^\/f\/[A-Za-z0-9_-]{40,8192}\//.test(url.pathname)) throw new Error('invalid-url');
-        page = { url:url.href, origin:url.origin, kind:'html', path, title:input.title ?? url.searchParams.get('title') ?? '' };
-      } else {
-        if (!['file', 'dir', 'git', 'plugins', 'new', 'attachment'].includes(kind)) throw new Error('invalid-url');
-        const url = new URL(`/_pleiad/s/${encodeURIComponent(sessionId)}/${kind}`, origin);
-        if (path) url.searchParams.set('path', path);
-        if (input.line) url.searchParams.set('line', input.line);
-        page = { url: url.href, origin, kind, path, title: input.title ?? '' };
+    }
+    if (kind === 'html') {
+      let url;
+      try { url = new URL(input.url); } catch { throw new Error('invalid-url'); }
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password
+        || !(url.hostname === 'localhost' || MARK.test(url.hostname.toLowerCase()))
+        || !/^\/f\/[A-Za-z0-9_-]{40,8192}\//.test(url.pathname)) throw new Error('invalid-url');
+      return { url:url.href, origin:url.origin, kind:'html', path, title:input.title ?? url.searchParams.get('title') ?? '' };
+    }
+    if (!['file', 'dir', 'git', 'plugins', 'new', 'attachment'].includes(kind)) throw new Error('invalid-url');
+    const url = new URL(`/_pleiad/s/${encodeURIComponent(sessionId)}/${kind}`, origin);
+    if (path) url.searchParams.set('path', path);
+    if (input.line) url.searchParams.set('line', input.line);
+    return { url: url.href, origin, kind, path, title: input.title ?? '' };
+  }
+
+  async function open(input, replace = null) {
+    const { sessionId, kind = 'new', path, vizHash, hash, entry } = input;
+    const targetId = replace?.targetId ?? input.targetId ?? `page:${++serial}`;
+    let openingHold = null;
+    try {
+      // 別ホストでは origin を聞く道がホストの口を開ける。宣言は口が開いた後に送り直せるよう、この後で取る
+      let origin = originOf(sessionId);
+      if (typeof origin !== 'string') origin = await origin;
+      // 画面がこの会話のページを出している間の宣言（core/browser-unify-ws.mjs の関所）
+      openingHold = kind === 'new' ? null : acquireHold(sessionId);
+      const page = await resolveOpenPage(input, targetId, origin, openingHold);
+      const tab = replace ?? { targetId, sessionId, local:true, mode:'page', history:[], position:-1, histTrail:[page.url], histPos:0 };
+      if (replace && tab.page?.path && (!page.path || !samePath(tab.page.path, page.path))) release?.(tab);
+      // 元の可視化の記録（hash・入口・題・元のパス）は固定: request.path はページの中の移動で変わるが、この tab をどの可視化から開いたかは変わらない。
+      // 固定の元パスはサーバーが解いた page.path を優先する（記録の綴りと解決後がずれても、表示中のファイルと見比べられる）
+      const rawViz = input.viz ?? ((vizHash ?? hash) ? { hash:vizHash ?? hash, entry, title:input.title, path } : null);
+      const viz = kind !== 'viz' && rawViz?.hash ? { hash:rawViz.hash ?? '', entry:rawViz.entry ?? '', title:rawViz.title ?? '', path:page.path ?? rawViz.path ?? '' } : null;
+      Object.assign(tab, { url:page.url, title:page.title, page:tabPage(page), origin:page.origin,
+        request:{ sessionId, kind, path, ...(viz ? { viz } : {}) }, touched:false, dirty:false, pending:false, stamp:page.stamp, nextStamp:undefined });
+      if (page.kind === 'html') tab.keyIssuedAt = Date.now();
+      tab.history.splice(++tab.position); tab.history.push(page);
+      tab.canGoBack = tab.position > 0; tab.canGoForward = false;
+      if (replace) { tab.histTrail = [page.url]; tab.histPos = 0; }   // 別の文書に替わる: 文書の中の履歴は張り直す（前の文書の場所を残さない）
+      if (!replace) sessions.set(sessionId, [...list(sessionId), tab]);
+      if (openingHold) {
+        const hold = openingHold; openingHold = null;
+        // 置き換え先が既に持っていればそちらを残す（同じ会話を 2 重に数えない）
+        if (replace?.sessionHold) hold.release(); else tab.sessionHold = hold;
       }
-    }
-    const tab = replace ?? { targetId, sessionId, local:true, mode:'page', history:[], position:-1, histTrail:[page.url], histPos:0 };
-    if (replace && tab.page?.path && (!page.path || !samePath(tab.page.path, page.path))) release?.(tab);
-    // 元の可視化の記録（hash・入口・題・元のパス）は固定: request.path はページの中の移動で変わるが、この tab をどの可視化から開いたかは変わらない。
-    // 固定の元パスはサーバーが解いた page.path を優先する（記録の綴りと解決後がずれても、表示中のファイルと見比べられる）
-    const rawViz = input.viz ?? ((vizHash ?? hash) ? { hash:vizHash ?? hash, entry, title:input.title, path } : null);
-    const viz = kind !== 'viz' && rawViz?.hash ? { hash:rawViz.hash ?? '', entry:rawViz.entry ?? '', title:rawViz.title ?? '', path:page.path ?? rawViz.path ?? '' } : null;
-    Object.assign(tab, { url:page.url, title:page.title, page:tabPage(page), origin:page.origin,
-      request:{ sessionId, kind, path, ...(viz ? { viz } : {}) }, touched:false, dirty:false, pending:false, stamp:page.stamp, nextStamp:undefined });
-    if (page.kind === 'html') tab.keyIssuedAt = Date.now();
-    tab.history.splice(++tab.position); tab.history.push(page);
-    tab.canGoBack = tab.position > 0; tab.canGoForward = false;
-    if (replace) { tab.histTrail = [page.url]; tab.histPos = 0; }   // 別の文書に替わる: 文書の中の履歴は張り直す（前の文書の場所を残さない）
-    if (!replace) sessions.set(sessionId, [...list(sessionId), tab]);
-    if (openingHold) {
-      const hold = openingHold; openingHold = null;
-      // 置き換え先が既に持っていればそちらを残す（同じ会話を 2 重に数えない）
-      if (replace?.sessionHold) hold.release(); else tab.sessionHold = hold;
-    }
-    if (input.timing && page.kind === 'file') tab.timing = input.timing;
-    else delete tab.timing;
-    changed(tab); return tab;
+      if (input.timing && page.kind === 'file') tab.timing = input.timing;
+      else delete tab.timing;
+      changed(tab); return tab;
     } catch (error) { openingHold?.release(); throw error; }
   }
   function activity(tab, input = false) { tab.touched = true; if (input) tab.dirty = true; }
@@ -225,7 +235,7 @@ export function createPageTabs({ pageOpen, origin:screen, originOf = () => scree
     if (typeof origin !== 'string') origin = await origin;
     // 開いたときより前に作られたタブ・直接の鍵 URL から始まったタブも、取り直す前に宣言を持つ
     if (!tab.sessionHold && page.kind !== 'new') tab.sessionHold = acquireHold(tab.sessionId);
-    await holdReady(tab.sessionHold);
+    await holdReady(tab.sessionHold, holdWait(tab.sessionId));
     const opened = await pageOpen(request);
     if (!opened?.url) throw Object.assign(new Error('invalid-url'), { code:'invalid-url' });
     if (!list(tab.sessionId).includes(tab) || placeOf(tab) !== asked) return tab;
