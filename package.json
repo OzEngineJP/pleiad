@@ -57,7 +57,7 @@
     "pleiad-agent": "github:OzEngineJP/pleiad-agent#b1be9a9c3f1822538a1dbfb9e2dac3e890f2a70a",
     "sherpa-onnx-node": "2.0.4",
     "smol-toml": "1.9.1",
-    "ws": "^8.23.1",
+    "ws": "^8.23.4",
     "yaml": "2.9.1",
     "yjs": "13.6.33",
     "zod": "^4.6.7"
