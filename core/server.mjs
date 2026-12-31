@@ -155,7 +155,7 @@ import { createSecrets, SecretsError, ENV_NAME as SECRET_ENV_NAME, reservedEnvNa
 import { createSecretMasker, createStreamMasker } from './secret-mask.mjs';
 import { setBeforeCut, beforeCut, beforeCutGeneration } from '../web/before-cut.mjs';
 import { cleanAccountLabel, resolveTaskAccount, taskAccountFields } from '../web/task-account.mjs';
-import { createSecretsReader, readIfChanged, CHANGED_READ_ATTEMPTS } from './secrets-turn.mjs';
+import { createSecretsReader, readIfChanged } from './secrets-turn.mjs';
 import { shellSecretsNotice, turnSecretsPrompt } from './secrets-prompt.mjs';
 import { sweepClaudeEnvFiles } from './claude-env-file.mjs';
 import { sweepClaudeMcpFiles } from './claude-mcp-file.mjs';
@@ -4182,23 +4182,8 @@ async function readTurnSecrets(turn) {
   if (!turn.secretsEnabled) return { vars: {}, unreadable: [], transient: [], failed: null };
   return readScopedSecrets(turn.info.sessionId, turn.info.cwd, false);
 }
-async function readScopedSecrets(sessionId, cwd, withLogins, { cachedOnly = false } = {}) {
-  for (let attempt = 0; attempt < CHANGED_READ_ATTEMPTS; attempt++) {
-    try {
-      const gen = secretsGen;
-      const only = await sharedSecretsOnly(sessionId);
-      if (secretsGen !== gen) throw Object.assign(new Error('SECRETS_CHANGED'), { code: 'SECRETS_CHANGED' });
-      return await secretsReader.read(cwd, { only, withLogins, cachedOnly });
-    } catch (e) {
-      if (e?.code === 'SECRETS_CHANGED') {
-        if (attempt + 1 < CHANGED_READ_ATTEMPTS) continue;
-        console.error('  secrets: NOT_PASSED SECRETS_CHANGED');
-        return { vars: {}, unreadable: [], transient: [], failed: 'SECRETS_CHANGED' };
-      }
-      console.error('  secrets: NOT_PASSED SECRETS_READ_FAILED');
-      return { vars: {}, unreadable: [], transient: [], failed: 'SECRETS_READ_FAILED' };
-    }
-  }
+function readScopedSecrets(sessionId, cwd, withLogins, { cachedOnly = false } = {}) {
+  return secretsReader.readScoped(cwd, () => sharedSecretsOnly(sessionId), { withLogins, cachedOnly });
 }
 
 /**

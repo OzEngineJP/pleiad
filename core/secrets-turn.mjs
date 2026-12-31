@@ -4,12 +4,16 @@
 //     （取り消した・変えた・絞り込みで外れた値は使い続けない）
 //   - 一部の名前だけ読めない・決められないとき（envFor の errored・unplaced）は、同じ条件の前の値でその名前を埋める
 //   - 時間切れの後に終わった読みも覚える（次のコマンドが使える）
+//   - 読んでいる間に設定が変わったら、絞り込み（only）を決める所から読み直す（readScoped）
 //   - それでも渡せなかったものは failed（全部）か unreadable（名前）に入れて返し、記録へ名前と理由だけを残す
 
 const MAX_ENTRIES = 64;
-export const CHANGED_READ_ATTEMPTS = 3;
+/** 読んでいる間に設定が変わったときに読む回数の上限（1 回目を含む） */
+const CHANGED_READ_ATTEMPTS = 3; // wait: 設定の書き込みが続いても、ターンの開始とコマンドを読み直しで止め続けない
 const coded = (code) => Object.assign(new Error(code), { code });
 const codeOf = e => e?.code === 'SECRETS_TIMEOUT' ? e.code : 'SECRETS_READ_FAILED';
+/** 何も渡せないときの返り */
+const none = (failed) => ({ vars: {}, entries: [], unreadable: [], transient: [], failed, logins: [] });
 
 /** 今回の読み（envFor の返り）の読めなかった名前を、同じ条件の前の読み old で埋める */
 function combine(fresh, old) {
@@ -90,7 +94,7 @@ export function createSecretsReader({ secrets, generation, waitMs, log = () => {
    * cwd の会話に渡すもの。{ vars, entries, unreadable（値なし・復号不可）, transient（一時的な失敗）,
    * failed（全部を読めなかったときの理由。そのとき vars は空）, logins }。投げない
    */
-  async function read(cwd, { only = null, withLogins = false, cachedOnly = false, attempt = 0 } = {}) {
+  async function read(cwd, { only = null, withLogins = false, cachedOnly = false } = {}) {
     const gen = generation(), order = ++sequence;
     if (only) only = new Set(only);
     const key = JSON.stringify([cwd, only ? [...only].sort() : null]);
@@ -119,11 +123,7 @@ export function createSecretsReader({ secrets, generation, waitMs, log = () => {
       }) : null;
       const envNow = complete ? Promise.resolve({ value: cached, cached: true }) : within(env);
       const [got, listed] = await Promise.all([envNow, list ? within(list) : { value: [] }]);
-      if (gen !== generation()) {
-        if (attempt + 1 < CHANGED_READ_ATTEMPTS) return read(cwd, { only, withLogins, attempt: attempt + 1 });
-        log('NOT_PASSED SECRETS_CHANGED');
-        return { vars: {}, entries: [], unreadable: [], transient: [], failed: 'SECRETS_CHANGED', logins: [] };
-      }
+      if (gen !== generation()) return none('SECRETS_CHANGED');   // 記録は読み直しを諦めた readScoped が残す
       const shownLogins = listed.value ?? (logins && logins.key === key && logins.gen === generation() ? logins.items : []);
       const listFailed = 'error' in listed && shownLogins !== logins?.items;
       if (listFailed) log('LOGIN_LIST_FAILED');
@@ -144,5 +144,24 @@ export function createSecretsReader({ secrets, generation, waitMs, log = () => {
     } finally { clearTimeout(timer); }
   }
 
-  return { read };
+  /**
+   * 使ってよい秘密情報の id を scope() で決めて read する（絞らないなら null）。決め始めてから読み終わるまでに世代が変わったら、
+   * 絞り込みを決める所から読み直す（同意やワークスペースの登録が変わると絞り込みも変わる。値の読みだけをやり直すと、外した値を渡す）。
+   * cachedOnly は読み直さない。投げない
+   */
+  async function readScoped(cwd, scope, { withLogins = false, cachedOnly = false } = {}) {
+    const notPassed = (reason) => { log('NOT_PASSED ' + reason); return none(reason); };
+    try {
+      for (let attempt = 1; attempt <= (cachedOnly ? 1 : CHANGED_READ_ATTEMPTS); attempt++) {
+        const gen = generation();
+        const only = await scope();
+        if (gen !== generation()) continue;
+        const result = await read(cwd, { only, withLogins, cachedOnly });
+        if (gen === generation()) return result;
+      }
+      return notPassed('SECRETS_CHANGED');
+    } catch { return notPassed('SECRETS_READ_FAILED'); }
+  }
+
+  return { read, readScoped };
 }
