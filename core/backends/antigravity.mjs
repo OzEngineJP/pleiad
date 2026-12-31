@@ -390,7 +390,7 @@ function profileState(key = "default") {
     pendingAuth: null,
     /** 最後に分かったログインの見通し（'unknown'|'in'|'out'。プロセス内だけ） */
     authGuess: "unknown",
-    /** アカウントの確認を求めて断られた（プロセス内だけ）。自動の選択はこの接続先を外す（backend.loginBlocked）。通ったターン・ログイン・ログアウトで外す */
+    /** アカウントの確認を求めて断られた（プロセス内だけ）。自動の選択はこの接続先を外す（backend.loginBlocked）。通ったターン・使用量の読み取り・ログイン・ログアウトで外す */
     verificationRequired: false,
   });
   return profileStates.get(id);
@@ -592,9 +592,13 @@ export const backend = {
       if (profile.guard && !(await hasAgyToken(account, store.dataDir).catch(() => false))) return { windows: [], reason: 'no-login', message: t("antigravity.auth.notLoggedIn") };
       try {
         if (profile.guard) prepareAgyLogs(profile);
+        // 印が付く前に始めた読み取りの成功では、印を外さない
+        const marked = catalog.verificationRequired;
         const result = await (await import('./antigravity-usage.mjs')).readAntigravityUsage({ profile: profile.guard ? profile : null, versionProbe });
         if (result?.attempted === true) {
           catalog.authGuess = 'in';
+          // 確認が要る接続先は使用量の読み取りも 403 で失敗するので、枠の値が取れたら確認は済んでいる
+          if (marked && result.windows.length) catalog.verificationRequired = false;
           // 使用量が読めた＝このプロセスでログイン済みが確かめられた。一覧（メモリにも写しにも）が無ければ裏で 1 回取る
           //（この呼び出しは待たない。間隔の制限は refreshModelsSoon。一覧があるのに定期の読みで起こし続ける形にはしない）
           if (catalog.modelCache === null) {

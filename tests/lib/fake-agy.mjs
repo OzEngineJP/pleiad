@@ -106,8 +106,15 @@ function writeFileMarker() {
   try { fs.appendFileSync(logFile, 'I0923 03:02:52.462073       1 composite_token_storage.go:42] Using file-based token storage because AGY_CLI_FORCE_FILE_TOKEN_STORAGE is set' + NL); } catch {}
 }
 
+// FAKE_AGY_VERIFICATION_FILE: 「アカウントの確認が要る」の印のファイル。確認を求めて断った回が作り、ある間は使用量の読み取りも 403 で落ちる
+// （試験が消すと、人が確認を済ませた後になる）
+const verificationFile = process.env.FAKE_AGY_VERIFICATION_FILE || null;
 if (flag('--print') === '/usage') {
   writeFileMarker();
+  if (verificationFile && fs.existsSync(verificationFile)) {
+    process.stderr.write("Error: 403 PERMISSION_DENIED (reason: VALIDATION_REQUIRED)" + NL);
+    process.exit(1);
+  }
   if (authRequired()) {
     // 公式の headless 保証の形: 端末の無い環境で未認証なら「authentication required」で落ちる（OAuth を始めない）
     process.stderr.write("Error: authentication required. Run agy to sign in." + NL);
@@ -754,6 +761,7 @@ async function runAcp() {
       // verification-mention は、子の返事がその語に触れているだけの対照
       const unverified = wire.split("\n").find(line => ["verification-required", "verification-required-after-tool", "verification-required-hang"].includes(line));
       if (unverified) {
+        if (verificationFile) fs.writeFileSync(verificationFile, "1");
         if (unverified.endsWith("-after-tool")) endTool(startTool("read_file", { path: "x" }), "completed", "x");
         say("\n⚠ Verification Required\n");
         if (unverified.endsWith("-hang")) await hold(token);

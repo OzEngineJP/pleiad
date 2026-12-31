@@ -28,13 +28,14 @@ export default async function (t) {
   const gateDir = path.join(scratch, 'gates');
   await fs.mkdir(repo, { recursive: true });
   await fs.mkdir(gateDir, { recursive: true });
+  const verificationFile = path.join(scratch, 'agy-verification-required');
   sh(repo, 'init', '-q', '-b', 'main');
   await fs.writeFile(path.join(repo, 'base.txt'), 'base\n');
   sh(repo, 'add', '.'); sh(repo, 'commit', '-q', '-m', 'first');
   const server = await startServer({ dataDir: scratch, env: {
     PLEIAD_BACKENDS: 'fake,antigravity', PLEIAD_AGY_BIN: `node "${path.join(ROOT, 'tests/lib/fake-agy.mjs')}"`,
-    PLEIAD_FAKE_GATE_DIR: gateDir, PLEIAD_WORKTREES: 'on', PLEIAD_WORKTREE_GRACE_MS: '0',
-    FAKE_AGY_EXTRA_MODELS: 'gemini-4-neon-high,claude-opus-5-5-high,gemini-3.8-flash-high,gemini-3.8-pro-high,gemini-3.8-mini-high,gemini-3.8-nano-high,gemini-3.8-turbo-high,gemini-3.8-after-reply,claude-opus-4-6-thinking,gemini-3.8-iso-high,gemini-3.8-keep-high,gemini-3.8-text-high,gemini-3.8-linea-high,gemini-3.8-lineb-high',
+    PLEIAD_FAKE_GATE_DIR: gateDir, PLEIAD_WORKTREES: 'on', PLEIAD_WORKTREE_GRACE_MS: '0', FAKE_AGY_VERIFICATION_FILE: verificationFile,
+    FAKE_AGY_EXTRA_MODELS: 'gemini-4-neon-high,claude-opus-5-5-high,gemini-3.8-flash-high,gemini-3.8-pro-high,gemini-3.8-mini-high,gemini-3.8-nano-high,gemini-3.8-turbo-high,gemini-3.8-after-reply,claude-opus-4-6-thinking,gemini-3.8-iso-high,gemini-3.8-keep-high,gemini-3.8-text-high,gemini-3.8-linea-high,gemini-3.8-lineb-high,gemini-3.8-verify-high',
     PLEIAD_ROUTING_USAGE: 'on' } });
   // 承認カード（子の承認の中継・親より強い子の引き上げの確認）が出たら許して進める。引き上げは server-agent-tasks・server-delegation-settings が数える
   const c = await open({ port: server.port, token: server.token, onEvent: async (ev, api) => {
@@ -473,6 +474,29 @@ export default async function (t) {
     t.ok('固定の子は失敗として依頼元へ届き、どの接続先で確認が要るかを 1 文で出す', pinnedUnverifiedRow?.status === 'failed'
       && /接続先「.+」で Antigravity のアカウントの確認が必要/.test(pinnedUnverifiedRow.error ?? '') && pinnedUnverifiedRow.loginExpired?.verification === true,
       JSON.stringify({ s: pinnedUnverifiedRow?.status, error: pinnedUnverifiedRow?.error, le: pinnedUnverifiedRow?.loginExpired }));
+
+    // ---- 使用量が読めたら確認は済んでいる。偽の agy は、確認が要る間は使用量の読み取りも 403 で落ちる
+    // 人の読み直し（間隔を待たずに読む）の後、振り分けが読む値も取り直す
+    const rereadUsage = async () => {
+      const { quota } = await c.cmd('invoke', { op: 'delegation.usageRefresh', args: { backend: 'antigravity' } });
+      await c.cmd('delegationRouting', { refresh: true });
+      return quota;
+    };
+    // 上の節で上限になったモデルは後回しになるので、この節だけで使うモデルを置く
+    await setTiers(['antigravity:gemini-3.8-verify-high', 'fake:fast'], []);
+    const unread = await rereadUsage();
+    const stillSkipped = await delegate(sid, { kind: 'trivial', task: 'echo:still-unverified' });
+    const stillRow = await settle(stillSkipped.data.taskId);
+    t.ok('使用量が読めない間は、確認の要る接続先を選ばないまま', Boolean(unread.reason) && stillSkipped.data?.routing?.target?.backend === 'fake'
+      && (stillRow?.routing?.skipped ?? []).some(x => x.candidate === 'antigravity:gemini-3.8-verify-high' && x.reason === 'login_expired'),
+      JSON.stringify({ reason: unread.reason, skipped: stillRow?.routing?.skipped }));
+    await fs.rm(verificationFile);
+    const reread = await rereadUsage();
+    const back = await delegate(sid, { kind: 'trivial', task: 'echo:verified' });
+    const backRow = await settle(back.data.taskId);
+    t.ok('使用量が読めたら、次の委譲でまた選ぶ', !reread.reason && reread.windows.length > 0
+      && back.data?.routing?.target?.model === 'gemini-3.8-verify-high' && backRow?.status === 'completed' && backRow.backend === 'antigravity',
+      JSON.stringify({ reason: reread.reason, skipped: backRow?.routing?.skipped, target: back.data?.routing?.target, s: backRow?.status }));
 
     // 後片付け: 走っている子を止める
     for (const task of await c.cmd('agentTasks')) if (['queued', 'running'].includes(task.status)) await c.cmd('cancelAgentTask', { taskId: task.taskId }).catch(() => {});
