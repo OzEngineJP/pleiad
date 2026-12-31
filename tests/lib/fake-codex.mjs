@@ -750,6 +750,21 @@ async function runComputerTurn(t, turnId, text, { prefix = "computer:", server =
   notify("turn/completed", { threadId: t.id, turn: { id: turnId, items: [], status: "completed", startedAt: secs(), completedAt: secs() } });
 }
 
+/** "compact-loop": 窓（知らないモデルの 258,400）を知らせてから、1 ターンの中で自動圧縮が 2 回続く（圧縮の空回り） */
+async function runCompactLoopTurn(t, turnId, text) {
+  notify("turn/started", { threadId: t.id, turn: { id: turnId, items: [], status: "inProgress" } });
+  notify("thread/tokenUsage/updated", { threadId: t.id, turnId, tokenUsage: {
+    last: { cachedInputTokens: 0, inputTokens: 130000, outputTokens: 5, reasoningOutputTokens: 0, totalTokens: 130005 }, modelContextWindow: 258400 } });
+  for (let i = 0; i < 2; i++) {
+    const item = { id: `compact_${++seq}`, type: "contextCompaction" };
+    notify("item/started", { threadId: t.id, turnId, startedAtMs: Date.now(), item });
+    await wait(100);
+    notify("item/completed", { threadId: t.id, turnId, completedAtMs: Date.now(), item });
+    await wait(100);
+  }
+  endTurn(t, turnId, text, "compacted twice");
+}
+
 /** 依頼元への要求を 1 つ出し、返事（result か error）を記録へ残す（FAKE_CODEX_LOG の method: "reply"） */
 async function askAndRecord(method, params, extra = {}) {
   record({ method, ...extra });
@@ -923,6 +938,7 @@ async function handle(method, params) {
         : text.startsWith("subagent-slow") ? runSubagentTurn(t, turnId, { slow: true })
         : text.startsWith("subagent") ? runSubagentTurn(t, turnId)
         : text.startsWith("gate:") ? runGateTurn(t, turnId, text)
+        : bareText.startsWith("compact-loop") ? runCompactLoopTurn(t, turnId, bareText)
         : text.startsWith("bgterm") ? runBgTermTurn(t, turnId, text)
         : text.startsWith("reject") ? runRejectTurn(t, turnId, text)
         : text.startsWith("computer:") ? runComputerTurn(t, turnId, text)

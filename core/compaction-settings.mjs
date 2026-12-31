@@ -1,4 +1,5 @@
 import { idleCompactionDefaults } from './backends/agents.mjs';
+import { endpointContextTokens } from './endpoint-context.mjs';
 import {
   COMPACTION_MIN_TOKENS, BOT_REBUILD_TOKENS, DELEGATED_HEADROOM, AUTO_COMPACT_WINDOW_MARGIN, AUTO_COMPACT_WINDOW_MIN, AUTO_COMPACT_WINDOW_MAX,
   DELEGATED_TOKENS_MIN, DEFAULT_CONTEXT_BASE, BOT_COMPACT_MARGIN, CONTEXT_LIMIT_UNKNOWN_CAP, CONTEXT_LIMIT_MAX, COMPACT_IDLE_INTERVAL_MS,
@@ -125,15 +126,19 @@ export function contextLimitWindow(line, modelTokens = null, env = process.env) 
 }
 
 // Claude の一覧は passive で手元の値だけを返す。トークン数の閾値を受け取るエージェントの一覧はここで取得しない。
-export async function turnCompactLimit(backend, line, { meta, endpointRow, readListed }, env = process.env) {
+export async function turnCompactLimit(backend, line, { meta, model, endpointRow, readListed }, env = process.env) {
   const form = backend?.capabilities?.autoCompactWindow;
   if (form === 'percent') return line;
-  const declared = meta?.compatEndpoint ? (await endpointRow(meta.compatEndpoint).catch(() => null))?.options?.contextTokens : null;
+  const endpoint = meta?.compatEndpoint ? await endpointRow(meta.compatEndpoint).catch(() => null) : null;
   const measured = meta?.contextWindow?.windowTokens;
   if (form === 'token') {
-    const tokens = knownModelTokens(declared) ? declared : knownModelTokens(measured) ? measured : CONTEXT_LIMIT_UNKNOWN_CAP;
+    const length = endpoint ? endpointContextTokens(endpoint, model || meta.model) : null;
+    const tokens = length ?? (knownModelTokens(measured) ? measured : CONTEXT_LIMIT_UNKNOWN_CAP);
     return line < tokens ? line : null;
   }
+  // 窓を受け取るエージェントへは、一覧の長さを CLI に渡していない（CLAUDE_CODE_MAX_CONTEXT_TOKENS は人の宣言だけ）。
+  // 一覧の長さで「線は窓以上」と見て窓を付けないと、CLI の既定の窓のまま走るので、ここは宣言だけを見る
+  const declared = endpoint?.options?.contextTokens;
   const tokens = knownModelTokens(declared) ? declared : await readListed();
   return contextLimitWindow(line, knownModelTokens(tokens) ? tokens : measured, env);
 }

@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createCompatEndpoints, checkEndpoint, claudeCompatEnv, claudeCompatVars, codexCompatThread, codexProviderId, isCodexCompatProviderId, writeClaudeFlagSettings,
   sweepClaudeFlagSettings, normalizeUrl, EndpointError, CheckError, NO_KEY, delegatedEndpoint } from '../../core/compat-endpoints.mjs';
+import { endpointContextTokens } from '../../core/endpoint-context.mjs';
 import { thinkingAlwaysOn } from '../../core/backends/claude-models.mjs';
 import { createSecretStore, plainCipher } from '../../core/secret-store.mjs';
 import { startFakeCompatApi } from '../lib/fake-compat-api.mjs';
@@ -264,6 +265,15 @@ export default async function (t) {
     t.ok('Codex は modelProvider と model_providers.<id> を渡す', /^ply_ep_b+_[0-9a-f]{8}$/.test(thread.modelProvider) && def.base_url === cep.baseUrl && def.wire_api === 'responses');
     t.ok('Codex の鍵は experimental_bearer_token（argv に出ない）', def.experimental_bearer_token === KEY && !def.env_key);
     t.ok('Codex のコンテキスト長', thread.config.model_context_window === 32768);
+    {
+      const listed = { ...cep, options: {}, roles: { main: 'a' }, modelInfo: { a: { context: 128_000 }, b: { context: 64_000 } } };
+      t.ok('設定に長さが無ければ、接続先の一覧の長さ（使うモデルの分）が Codex に渡る',
+        codexCompatThread(listed).config.model_context_window === 128_000 && codexCompatThread(listed, { model: 'b' }).config.model_context_window === 64_000);
+      const declared = { ...listed, options: { contextTokens: 32_000 } };
+      t.ok('設定の長さは一覧より先', codexCompatThread(declared, { model: 'b' }).config.model_context_window === 32_000 && endpointContextTokens(declared, 'a') === 32_000);
+      t.ok('設定にも一覧にも無ければ分からない（Codex に渡さない）',
+        endpointContextTokens(listed, 'unknown') === null && !('model_context_window' in codexCompatThread(listed, { model: 'unknown' }).config));
+    }
     t.ok('画像を扱えるか不明なモデルでは view_image を閉じる', thread.config['features.view_image'] === false);
     const seen = { ...cep, modelInfo: { x: { vision: true }, y: { vision: false }, z: { vision: true } } };
     t.ok('vision が真なら view_image を閉じない', !('features.view_image' in codexCompatThread(seen).config));

@@ -23,6 +23,7 @@ import { providerOfEndpoint } from './api-keys.mjs';
 import { hostOf } from '../web/api-keys-model.mjs';
 import { t } from './i18n.mjs';
 import { thinkingAlwaysOn } from './backends/claude-models.mjs';
+import { tokensOf, endpointContextTokens } from './endpoint-context.mjs';
 
 const SECRET_PREFIX = 'compat-endpoint:';
 const ID = /^ep-[a-f0-9]{12}$/;
@@ -211,8 +212,6 @@ async function fetchModels(fetchImpl, url, headers, key) {
   } catch { return null; }
 }
 
-/** コンテキスト長として受け取る値（正の整数） */
-const tokensOf = v => Number.isSafeInteger(Number(v)) && Number(v) > 0 ? Number(v) : undefined;
 const CONTROL = /[\x00-\x1f\x7f]/g;
 
 /**
@@ -884,6 +883,8 @@ export function codexCompatThread(endpoint, { recordedProvider, model } = {}) {
   const providerKey = codexProviderId(endpoint);
   const id = isCodexCompatProviderId(recordedProvider) ? recordedProvider : providerKey;
   const selectedModel = model || endpoint.roles?.main || '';
+  // Codex は知らないモデルの既定の上限より長い値を渡されても、上限までしか使わない（短いモデルは狭められる）
+  const contextTokens = endpointContextTokens(endpoint, selectedModel);
   const provider = {
     name: endpoint.name,
     base_url: endpoint.baseUrl,
@@ -903,7 +904,7 @@ export function codexCompatThread(endpoint, { recordedProvider, model } = {}) {
       // 画像を扱えると分かっていないモデルでは、ローカルの画像を読む道具を出さない。
       // function_call_output の画像の配列を受け付けない互換の先で、1 度画像を読むと以後のターンも全部落ちるため
       ...(endpoint.modelInfo?.[selectedModel]?.vision === true ? {} : { 'features.view_image': false }),
-      ...(endpoint.options?.contextTokens ? { model_context_window: endpoint.options.contextTokens } : {}),
+      ...(contextTokens ? { model_context_window: contextTokens } : {}),
     },
   };
 }
