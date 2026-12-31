@@ -10,7 +10,7 @@ export function savedVizOf(tab) {
  * Screen-owned pages. Chrome targets are attached only by an explicit display change.
  * origin: 画面の origin。originOf: 会話のページ（/_pleiad/…）の origin。手元の会話は画面と同じ、別ホストの会話はそのホストのページの origin で、聞く間は Promise（web/host-page-frame.mjs）
  */
-export function createPageTabs({ pageOpen, origin:screen, originOf = () => screen, changed = () => {}, touched = null, release = null, onError = null }) {
+export function createPageTabs({ pageOpen, origin:screen, originOf = () => screen, changed = () => {}, touched = null, release = null, onError = null, holdSession = null }) {
   const sessions = new Map(); let serial = 0;
   const MARK = /^[a-z0-9][a-z0-9-]{0,61}\.localhost$/;
   const list = id => sessions.get(id) ?? [];
@@ -18,6 +18,8 @@ export function createPageTabs({ pageOpen, origin:screen, originOf = () => scree
   // 画面が自分で作るのは、その会話のページの origin のページ（/_pleiad/…）だけ
   /** 「触った」の判定（読み位置・入力を捨てるか）。既定はページが送る活動の印。画面は Chrome の映像の持ち手も足せる */
   const isTouched = tab => (touched ? touched(tab) : false) || tab.touched || tab.dirty;
+  const acquireHold = sessionId => typeof sessionId === 'string' && sessionId ? holdSession?.(sessionId) ?? null : null;
+  const holdReady = hold => typeof hold?.ready === 'function' ? hold.ready() : hold?.ready;
   /** 履歴・タブにつけるページの印。可視化は束の場所（hash・entry）、HTML は題も持つ（アドレスバーが出す） */
   const tabPage = page => ({ kind:page.kind, path:page.path,
     ...(page.vizHash ? { vizHash:page.vizHash, entry:page.entry } : {}),
@@ -39,6 +41,9 @@ export function createPageTabs({ pageOpen, origin:screen, originOf = () => scree
     const { sessionId, kind = 'new', path, vizHash, hash, entry } = input;
     const targetId = replace?.targetId ?? input.targetId ?? `page:${++serial}`;
     let page, origin = originOf(sessionId);
+    // 画面がこの会話のページを出している間の宣言。pageOpen より先にサーバーへ届くのを待つ（core/browser-unify-ws.mjs の関所）
+    let openingHold = kind === 'new' ? null : acquireHold(sessionId);
+    try {
     if (typeof origin !== 'string') origin = await origin;
     if (kind === 'viz' || (kind === 'html' && path && !input.url) || ['file', 'dir'].includes(kind)) {
       // 開く先はサーバーが決める（core/browser-unify-ws.mjs の pageOpen。可視化は hash）。
@@ -48,6 +53,7 @@ export function createPageTabs({ pageOpen, origin:screen, originOf = () => scree
         ? { sessionId, kind: 'viz', hash: String(vizHash ?? hash ?? ''), tab: targetId, ...(entry ? { entry } : {}), ...(input.title ? { title: input.title } : {}), ...(input.path ? { path: input.path } : {}) }
         : { sessionId, kind, path, tab: targetId, ...(input.title ? { title: input.title } : {}) };
       if (input.timing) request.panelReturn = input.timing.id;
+      await holdReady(openingHold);
       const opened = await pageOpen(request);
       if (input.timing) input.timing.opened = performance.now();
       const url = new URL(opened?.suffix || opened?.url || '', origin);
@@ -85,9 +91,15 @@ export function createPageTabs({ pageOpen, origin:screen, originOf = () => scree
     tab.canGoBack = tab.position > 0; tab.canGoForward = false;
     if (replace) { tab.histTrail = [page.url]; tab.histPos = 0; }   // 別の文書に替わる: 文書の中の履歴は張り直す（前の文書の場所を残さない）
     if (!replace) sessions.set(sessionId, [...list(sessionId), tab]);
+    if (openingHold) {
+      const hold = openingHold; openingHold = null;
+      // 置き換え先が既に持っていればそちらを残す（同じ会話を 2 重に数えない）
+      if (replace?.sessionHold) hold.release(); else tab.sessionHold = hold;
+    }
     if (input.timing && page.kind === 'file') tab.timing = input.timing;
     else delete tab.timing;
     changed(tab); return tab;
+    } catch (error) { openingHold?.release(); throw error; }
   }
   function activity(tab, input = false) { tab.touched = true; if (input) tab.dirty = true; }
   function reload(tab) {
@@ -211,6 +223,9 @@ export function createPageTabs({ pageOpen, origin:screen, originOf = () => scree
           path:page.path ?? tab.request?.path, title:page.title ?? tab.title, line:tab.request?.line, tab:tab.targetId };
     let origin = originOf(tab.sessionId);
     if (typeof origin !== 'string') origin = await origin;
+    // 開いたときより前に作られたタブ・直接の鍵 URL から始まったタブも、取り直す前に宣言を持つ
+    if (!tab.sessionHold && page.kind !== 'new') tab.sessionHold = acquireHold(tab.sessionId);
+    await holdReady(tab.sessionHold);
     const opened = await pageOpen(request);
     if (!opened?.url) throw Object.assign(new Error('invalid-url'), { code:'invalid-url' });
     if (!list(tab.sessionId).includes(tab) || placeOf(tab) !== asked) return tab;
@@ -295,5 +310,11 @@ export function createPageTabs({ pageOpen, origin:screen, originOf = () => scree
     changed(tab);
   }
   return { list, sessionIds: () => [...sessions.keys()], open, activity, reload, refresh, catchUp, event, travel, locate, view, viewSeen, reissue, histGo, histPeek, isTouched, markViz, savedVizOf,
-    close(tab) { release?.(tab); sessions.set(tab.sessionId, list(tab.sessionId).filter(item => item !== tab)); changed(tab); } };
+    close(tab) {
+      // 見張りを外す頼み（pageWatch）を先に出してから宣言を外す。逆だと閉じる頼み自体が関所で断られる
+      try { release?.(tab); } finally {
+        tab.sessionHold?.release(); tab.sessionHold = null;
+        sessions.set(tab.sessionId, list(tab.sessionId).filter(item => item !== tab)); changed(tab);
+      }
+    } };
 }

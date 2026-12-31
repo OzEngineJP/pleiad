@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { windowTab, popupUrl, createWindowPage, createPanelWindows, createPreviewSessionRelay, createWindowSessionWatch, PREVIEW_CHANNEL } from '../../web/panel-windows.mjs';
+import { windowTab, popupUrl, createWindowPage, createPanelWindows, createPreviewSessionRelay, createWindowSessionWatch, holdPreviewSession, PREVIEW_CHANNEL } from '../../web/panel-windows.mjs';
 import { createPageRequestHandler } from '../../web/ui/data/side-tools.mjs';
 import { pageCapsForHost } from '../../web/ui/side-tools/panel-host.mjs';
 import { pageWindowAllowed } from '../../web/page-frame.mjs';
@@ -213,6 +213,89 @@ export default async function(t) {
     const none = createWindowSessionWatch({ bridge: { open() {} }, declare: () => { throw new Error('called'); } });
     none.reconnected(); none.dispose();
     t.ok('窓のタブの会話を windows の枠へ宣言する（増減・つなぎ直し・届かなかったときの送り直し。橋が無ければ何もしない）', true);
+  }
+
+  // ---- 右パネルのページが出している会話も、同じ windows の枠へ宣言する（ブラウザー版は OS の窓の橋が無い） ----
+  {
+    const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+    const calls = [];
+    const watch = createWindowSessionWatch({ bridge: null, declare: (ids, hostId) => {
+      const gate = Promise.withResolvers();
+      calls.push({ hostId, ids: [...ids], gate });
+      return gate.promise;
+    } });
+    const settled = promise => { let done = false; promise.then(() => { done = true; }, () => { done = true; }); return () => done; };
+
+    const hold = holdPreviewSession('a');
+    await tick();
+    assert.deepEqual(calls.map(call => [call.hostId, call.ids]), [[null, ['a']]], '橋が無くても、ページが出している会話を宣言する');
+    const firstReady = settled(hold.ready());
+    await tick();
+    assert.equal(firstReady(), false, '宣言の返事が来るまで ready にならない（pageOpen との競り合いを作らない）');
+    calls.at(-1).gate.resolve();
+    await tick();
+    assert.equal(firstReady(), true, '宣言の返事で ready になる');
+
+    const second = holdPreviewSession('a');
+    const before = calls.length;
+    hold.release();
+    await tick();
+    assert.equal(calls.length, before, '同じ会話を 2 か所で出している間は、片方を閉じても枠を外さない');
+    second.release();
+    await tick();
+    assert.deepEqual(calls.at(-1).ids, [], '両方閉じたら枠を外す');
+    calls.at(-1).gate.resolve();
+
+    const again = holdPreviewSession('a');
+    await tick();
+    calls.at(-1).gate.resolve();
+    await tick();
+    watch.reconnected();
+    await tick();
+    const reconnectedReady = settled(again.ready());
+    await tick();
+    assert.equal(reconnectedReady(), false, 'つなぎ直した後は、新しい接続への宣言の返事を待ち直す');
+    calls.at(-1).gate.resolve();
+    await tick();
+    assert.equal(reconnectedReady(), true, '新しい接続への宣言で再び ready になる');
+    again.release();
+    await tick();
+    calls.at(-1).gate.resolve();
+    watch.dispose();
+    t.ok('右パネルのページの会話を windows の枠へ宣言する（橋なし・二重表示・再接続）', true);
+  }
+
+  // ---- 別ホストの会話のページは、そのホストの口へ宣言する ----
+  {
+    const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+    const H = 'h'.repeat(26);
+    const calls = [];
+    const watch = createWindowSessionWatch({ bridge: null, declare: async (ids, hostId) => { calls.push([hostId, [...ids]]); } });
+    const far = holdPreviewSession('far', H);
+    await tick();
+    assert.deepEqual(calls, [[H, ['far']]], '別ホストの会話は手元へ宣言せず、そのホストの口へ宣言する');
+    far.release();
+    await tick();
+    assert.deepEqual(calls.at(-1), [H, []], '閉じたらそのホストの枠を外す');
+    watch.dispose();
+    t.ok('別ホストのページの会話宣言はホストごと', true);
+  }
+
+  // ---- OS の窓が同じ会話を出している間は、右パネルの宣言を外しても枠は残る ----
+  {
+    const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+    const declared = [];
+    const bridge = { sessions: async () => ['a'], onSessions: () => () => {} };
+    const watch = createWindowSessionWatch({ bridge, declare: async ids => { declared.push([...ids]); } });
+    await tick();
+    const before = declared.length;
+    const hold = holdPreviewSession('a');
+    hold.release();
+    await tick();
+    assert.deepEqual(declared, [['a']], '窓の一覧にある会話は、右パネル側の持ち分を外しても空で宣言し直さない');
+    assert.equal(declared.length, before, '一覧が変わらない宣言は送り直さない');
+    watch.dispose();
+    t.ok('同じ会話を窓と右パネルで出しているとき、片方を閉じても宣言は残る', true);
   }
 
   // ---- 窓から右パネルへ戻している間は、戻す先の会話を windows の枠に残す（先に外すと、戻す開きがサーバーの関所で断られる） ----

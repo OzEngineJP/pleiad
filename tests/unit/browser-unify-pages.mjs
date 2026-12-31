@@ -16,7 +16,7 @@ export const title = '画面内ページのタブ: サーバーが決める開�
 const ORIGIN = 'http://app.test';
 const VIZ_HASH = 'b'.repeat(64);
 
-function setup({ pageOpen, touched } = {}) {
+function setup({ pageOpen, touched, holdSession } = {}) {
   const releases = [], errors = [];
   let generation = 0;
   const tabs = createPageTabs({
@@ -24,6 +24,7 @@ function setup({ pageOpen, touched } = {}) {
     pageOpen: pageOpen ?? (async () => { throw new Error('unexpected pageOpen'); }),
     changed: () => generation++,
     touched,
+    holdSession,
     release: tab => releases.push(tab),
     onError: (error, tab) => errors.push([error?.code ?? error?.message, tab]),
   });
@@ -316,6 +317,44 @@ export default async function(t) {
     t.ok('タブを閉じる操作と画面終了の両方で実際の見張り数が 0 になる', watch.stats().targets === 0);
     tabs.close(second);
     watch.close();
+  }
+
+  // ---- ページを開く頼みの前に、その会話を出している宣言がサーバーへ届いている ----
+  {
+    const events = [];
+    const gate = Promise.withResolvers();
+    let rig = null;
+    const holdSession = sessionId => {
+      events.push(['hold', sessionId]);
+      let released = false;
+      return {
+        ready() { events.push(['ready', sessionId]); return gate.promise.then(() => { events.push(['ready-done', sessionId]); }); },
+        release() { if (!released) { released = true; events.push(['hold-release', sessionId, rig?.releases.length ?? -1]); } },
+      };
+    };
+    rig = setup({ holdSession, pageOpen:async request => {
+      events.push(['pageOpen', request.sessionId]);
+      return { kind:'file', path:request.path, suffix:`/_pleiad/s/s1/file?path=${encodeURIComponent(request.path)}` };
+    } });
+    const pending = rig.tabs.open({ sessionId:'s1', kind:'file', path:'D:/w/a.md' });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(events.some(event => event[0] === 'pageOpen'), false, '宣言の返事を待たずに pageOpen を送らない');
+    gate.resolve();
+    const tab = await pending;
+    assert.deepEqual(events.map(event => event[0]), ['hold', 'ready', 'ready-done', 'pageOpen']);
+    rig.tabs.close(tab);
+    assert.equal(events.at(-1)[0], 'hold-release');
+    assert.equal(events.at(-1)[2], 1, '見張りを外す頼みを出してから宣言を外す（閉じる pageWatch が関所で断られない）');
+    t.ok('ファイルのページは pageOpen の前に会話の宣言を待ち、タブを閉じるまで持つ', true);
+  }
+
+  {
+    const released = [];
+    const holdSession = sessionId => ({ ready:async () => {}, release:() => released.push(sessionId) });
+    const { tabs } = setup({ holdSession, pageOpen:async () => { throw Object.assign(new Error('denied'), { code:'INVALID' }); } });
+    await assert.rejects(tabs.open({ sessionId:'s1', kind:'file', path:'D:/w/a.md' }), /denied/);
+    assert.deepEqual(released, ['s1'], '開けなかったタブの宣言は残さない');
+    t.ok('pageOpen が断られたときは宣言を畳む', true);
   }
 
   {
