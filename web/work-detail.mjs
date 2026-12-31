@@ -935,6 +935,9 @@ export function createClientWorkDetail(dependencies) {
   function loginExpiredTaskRow(item) {
     const le = item.loginExpired;
     const account = le.account ?? '';
+    // アカウントの確認の断り（Antigravity）は、コネクターの行ではなく確認の文の行にする
+    if (le.verification) return dependencies.turnFailedRow({ kind: 'auth', sessionId: item.childId, backend: le.backend,
+      auth: { mode: account ? 'account' : 'cli', accountId: account, name: le.name ?? null, verification: true }, noResend: true, stored: true }, { mount: false });
     return dependencies.turnFailedRow({ kind: 'auth', sessionId: item.childId, backend: le.backend,
       auth: { mode: 'connectorsLogin', accountId: account, name: le.name ?? null },
       connectorsError: { kind: 'ownDirLogin', scope: null, code: 'connectors-ownDirLogin', accountId: account, accountName: le.name ?? '', reauth: true, params: { expired: true } },

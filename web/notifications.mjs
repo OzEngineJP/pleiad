@@ -134,7 +134,7 @@ export function createCompletionNotifications({ host = window, openSession, open
       if (loginSeen.has(key)) return;
       loginSeen.add(key);
       show({ kind: 'failed', sessionId: id, completedAt: at || Date.now(),
-        title: t('inbox.line.loginExpired.title', { name: login.name || '' }), body: t('inbox.line.loginExpired.stopped', { count: login.stopped }) }, source);
+        title: t(login.verification ? 'inbox.line.loginExpired.verificationTitle' : 'inbox.line.loginExpired.title', { name: login.name || '' }), body: t('inbox.line.loginExpired.stopped', { count: login.stopped }) }, source);
     },
     completed(event, session, replay = false, source = hostId) {
       if (replay || event.type !== 'completionReady'

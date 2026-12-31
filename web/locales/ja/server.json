@@ -943,6 +943,7 @@
       "endedWith": "agy が {{status}} で終わった",
       "unknownStatus": "不明な状態",
       "acpTooOld": "agy {{version}} は ACP に対応していません（{{min}} 以上が必要です）。`agy update` で更新してください。",
+      "verificationRequired": "Antigravity のアカウントの確認が必要です。Antigravity で確認を済ませてから、もう一度送ってください。",
       "modeUnavailable": "この agy は選んだ承認モードに切り替えられませんでした。",
       "modelRejected": "agy が選んだモデル・段を受け付けませんでした。",
       "noModels": "agy models が何も返さなかった",

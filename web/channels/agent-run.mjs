@@ -180,13 +180,18 @@ export function noticeParts(notice, { botName = '', modelsOf = () => null, backe
   const expired = auth ? (typeof notice.loginExpired?.name === 'string' && notice.loginExpired.name ? notice.loginExpired.name : t('channels:agentRun.loginAccount')) : '';
   // ログイン切れの切り替えも、同じモデルのままアカウントだけが替わったときは、どちらのアカウントかを添える（Claude Code（private） から Claude Code（仕事））
   const showAccounts = notice.kind === 'limitSwitched' && onlyAccountChanged(notice.from, notice.to);
+  const verify = auth && notice.loginExpired?.verification === true;
   const value = (run, agent = false) => {
     const name = !agent && run.model ? modelDisplayName(modelsOf(run) ?? {}, run.model) : backendLabel(run.backend);
     if (!showAccounts) return traceMark(name, run.backend);
     const account = run.account ? run.accountLabel || accountLabel(run) || t('channels:agentRun.unknownAccount') : t('channels:agentRun.defaultAccount');
     return traceMark(t('channels:agentRun.withAccount', { name, account }), run.backend);
   };
-  const template = notice.kind === 'limitStopped'
+  const template = verify
+    ? (notice.kind === 'limitStopped'
+      ? t('channels:agentRun.limitStoppedVerification', { bot: botName, from: value(notice.from, true), to: value(notice.to), name: expired })
+      : t('channels:agentRun.limitSwitchedVerification', { from: value(notice.from), to: value(notice.to), name: expired }))
+    : notice.kind === 'limitStopped'
     ? (auth ? t('channels:agentRun.limitStoppedAuth', { bot: botName, from: value(notice.from, true), to: value(notice.to), name: expired })
       : t('channels:agentRun.limitStopped', { bot: botName, from: value(notice.from, true), to: value(notice.to) }))
     : (auth ? t('channels:agentRun.limitSwitchedAuth', { from: value(notice.from), to: value(notice.to), name: expired })

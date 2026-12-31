@@ -84,7 +84,7 @@ export function createNotificationSources({ inbox, store, viewing = () => false,
     const row = loginActiveRow(le);
     const prev = row?.data?.login ?? {};
     const when = Number.isFinite(at) ? at : Date.now();
-    const login = { backend: le.backend, account: le.account ?? '', name: le.name || prev.name || '', at: row?.at ?? when, ...prev, ...patch(prev) };
+    const login = { backend: le.backend, account: le.account ?? '', name: le.name || prev.name || '', at: row?.at ?? when, ...prev, ...patch(prev), ...(le.verification ? { verification: true } : {}) };
     if (row) {
       inbox.updateData(row.dedupeKey, loginRowData(row, login));
       scheduleLoginNotice(row.dedupeKey, login);

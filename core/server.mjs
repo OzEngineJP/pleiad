@@ -3397,10 +3397,11 @@ async function routedEffort({ settings, tier, candidate, backend, model, cwd, en
 }
 
 // bot の候補選び・心拍は、断られた枠の記録（recently_limited・retry_waiting）を「後回し」にだけ使う（候補からは外さない）。
-// 記録の無い候補を先に試し、全部に記録があれば段の順の先頭へ送る。委譲・チャットの自動選択は slotBlocked のまま
+// 記録の無い候補を先に試し、全部に記録があれば段の順の先頭へ送る。委譲・チャットの自動選択は slotBlocked のまま。
+// login_expired（確認が要る接続先）は、ログイン切れと同じく候補から外す
 function botSlotBlocked(backend, model, account) {
   const held = slotBlocked(backend, model, account);
-  return held?.reason === 'recently_limited' || held?.reason === 'retry_waiting' ? held : null;
+  return ['recently_limited', 'retry_waiting', 'login_expired'].includes(held?.reason) ? held : null;
 }
 
 async function routeBotSession(bot, meta, { limited = false, channel, cwd, sessionId, loginExpired = null } = {}) {
@@ -5107,7 +5108,7 @@ const toMs = (v) => (Number.isFinite(v) ? v : (v ? Date.parse(v) || null : null)
 const INTERRUPT_REASONS = new Set(["user", "update", "quit", "hostAway", "restart", "limit", "timeout", "settings", "auth", HOST_REMOVED_REASON]);
 /** ログイン切れの中断に添える、何が切れたか（turnResult の auth と同じ形。mode: cli | account | connectorsLogin。token は より前に保存された中断だけ） */
 const authOfInterrupt = (auth) => auth && typeof auth === "object" ? { mode: String(auth.mode ?? ""), accountId: auth.accountId ?? null,
-  name: auth.name ?? null, email: auth.email ?? null } : null;
+  name: auth.name ?? null, email: auth.email ?? null, ...(auth.verification ? { verification: true } : {}) } : null;
 // abort で画面・デスクトップ・ルーティンが渡せる理由。ほかの値（不正・省略）は user として扱う
 const ABORT_REASONS = new Set(["user", "update", "quit", "timeout"]);
 const abortReason = (value) => (ABORT_REASONS.has(value) ? value : "user");
@@ -6809,10 +6810,11 @@ function makeEmit(turn) {
             claudeConnectorsCache.remove(accountId).catch(() => {});
           }
         } else {
-          event = { ...event, backend: turn.backend.id, auth: accountId
+          // verification はログイン切れではなくアカウントの確認の断り（Antigravity）。扱いは同じで、人に見せる文だけ分ける
+          event = { ...event, backend: turn.backend.id, auth: { ...(accountId
             ? { mode: 'account', accountId, name }
-            : { mode: 'cli', email: authAccounts.get(turn.backend.id) ?? null } };
-          if (!accountId && !replay) authExpired.set(turn.backend.id, Date.now());
+            : { mode: 'cli', email: authAccounts.get(turn.backend.id) ?? null }), ...(event.verification ? { verification: true } : {}) } };
+          if (!accountId && !replay && !event.verification) authExpired.set(turn.backend.id, Date.now());
         }
         // ログイン切れで止まった。endTurn がほかの失敗と分けて、会話に中断（reason: auth）として残す（Issue #232）
         turn.authFailure = { backend: turn.backend.id, auth: event.auth };
@@ -6846,7 +6848,7 @@ function makeEmit(turn) {
         // ログイン切れ（Issue #232）。自動で選んだ委譲先なら、上限のときと同じく別の委譲先に切り替えて同じ会話で続ける（agentTasks の run）
         execution.authFailed = event.outcome === 'error' && event.auth ? { backend: turn.backend.id, model: turn.info.model ?? null,
           account: limitAccount(turn.backend, turn.info.account) || null, name: event.auth.name ?? null,
-          ...(event.auth.mode ? { mode: event.auth.mode } : {}), ...(event.auth.email ? { email: event.auth.email } : {}) } : null; }
+          ...(event.auth.mode ? { mode: event.auth.mode } : {}), ...(event.auth.email ? { email: event.auth.email } : {}), ...(event.auth.verification ? { verification: true } : {}) } : null; }
       // 上限で止まった枠は、委譲の振り分けでしばらく飛ばす。同じ枠のターンが通ったら戻す
       // 解除の見込みを過ぎてすぐ同じ枠がまた止まったら、保留を延ばす（core/slot-limits.mjs。Issue #111）。
       // 解除時刻がもう過ぎている（取得元が古い）上限は覚えない。アカウント全体の枠（scope: 'account'。Claude の 5 時間・週）は、モデルを問わず 1 つに記録する
@@ -11762,6 +11764,8 @@ function slotBlocked(backend, model, account) {
     if (slotKey(turn.backend.id, turn.info.endpoint ? turn.slotModel || turn.info.model : turn.info.model, slot) === key)
       return { reason: 'retry_waiting', ...(Number.isFinite(turn.retry.next) ? { until: turn.retry.next } : {}) };
   }
+  // 人が確認を済ませるまで使えない接続先（Antigravity のアカウントの確認）。ログイン切れと同じ理由で候補から外す
+  if (getBackend(backend)?.loginBlocked?.(account)) return { reason: 'login_expired' };
   const limited = limitedSlots.get(backend, model, account);
   if (limited) return { reason: 'recently_limited', until: limited.until };
   const rejected = modelRejects.get(backend, model, account);
@@ -12240,7 +12244,7 @@ async function finishChild(task, signal, execution, outcome, renewed = null) {
     }
     if (!name) name = authFailedRaw.email || agentT(lng, 'channel.turn.loginAccount');
     authFailed = { ...authFailedRaw, name };
-    errorText = agentT(lng, 'delegation.loginExpired', { name });
+    errorText = authFailedRaw.verification ? agentT(lng, 'delegation.verificationRequired', { name }) : agentT(lng, 'delegation.loginExpired', { name });
   }
   const loss = !signal.aborted && execution.toolLoss;
   const toolLossStopsRun = loss && !(ended() === 'ok' && hasQueued());
@@ -12919,7 +12923,7 @@ agentTasks = await createAgentTasks({
     const prompt = target.reason === 'idle'
       // モデルの長さまで線を広げても圧縮が空回りする。切り替えではなく、依頼元が決めるべきこと（線の決め直し・やり方の見直し）を知らせる
       ? agentT(lng, 'delegation.noticeLineStuck', { taskId: task.taskId, title: delegatedNoticeTitle(task), line: target.line, minutes: target.intervalMinutes })
-      : agentT(lng, ['auth', 'login_expired'].includes(target.reason) ? 'delegation.noticeAuthSwitched' : 'delegation.noticeLimitSwitched', { target: name, taskId: task.taskId, title: delegatedNoticeTitle(task) });
+      : agentT(lng, target.verification ? 'delegation.noticeVerificationSwitched' : ['auth', 'login_expired'].includes(target.reason) ? 'delegation.noticeAuthSwitched' : 'delegation.noticeLimitSwitched', { target: name, taskId: task.taskId, title: delegatedNoticeTitle(task) });
     const live = await noticeTarget(owner, task.actor ?? null);
     if (live) return steerNotice(live, owner, prompt, [], null, { redeliver });
     if (await noticeBlocked(owner)) return 'requeue';
@@ -15074,7 +15078,7 @@ async function loginExpiredInfoOf(authFailure, sessionId) {
     if (b) name = (await accountRows(b).catch(() => [])).find((r) => r.id === account)?.name ?? '';
   }
   if (!name) name = (typeof auth.email === 'string' && auth.email) || agentT(await agentLocaleFor(sessionId).catch(() => null), 'channel.turn.loginAccount');
-  return { backend, account, name };
+  return { backend, account, name, ...(auth.verification ? { verification: true } : {}) };
 }
 
 async function endTurn(turn, emit, { record = true } = {}) {

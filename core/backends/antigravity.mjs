@@ -390,8 +390,15 @@ function profileState(key = "default") {
     pendingAuth: null,
     /** 最後に分かったログインの見通し（'unknown'|'in'|'out'。プロセス内だけ） */
     authGuess: "unknown",
+    /** アカウントの確認を求めて断られた（プロセス内だけ）。自動の選択はこの接続先を外す（backend.loginBlocked）。通ったターン・ログイン・ログアウトで外す */
+    verificationRequired: false,
   });
   return profileStates.get(id);
+}
+/** アカウントの確認を求める断り（antigravity-limit.mjs の verification）: 接続先に印を付けて、ターンを失敗にするエラーを返す */
+function verificationError(profileKey) {
+  profileState(profileKey).verificationRequired = true;
+  return Object.assign(new Error(t('antigravity.errors.verificationRequired')), { code: 'AGY_VERIFICATION_REQUIRED' });
 }
 /**
  * 覚えた一覧を古いとみなすまでの ms（`PLEIAD_AGY_MODELS_TTL_MS`。既定 5 分）。
@@ -607,6 +614,9 @@ export const backend = {
     return account || !accounts.length ? read(account) : readAccountQuotas(accounts, skip, read);
   },
 
+  // 人が確認を済ませるまで使えない接続先か（account は接続先の id。1 つ目は空）。server の振り分け（slotBlocked）が login_expired として外す
+  loginBlocked(account = null) { return profileStates.get(String(account || 'default'))?.verificationRequired === true; },
+
   // 能力の印と性質は core/backends/agent-marks.mjs（公開文書も同じデータから作る）
   capabilities: CAPABILITY_STATES.antigravity,
   traits: AGENT_TRAITS.antigravity,
@@ -723,7 +733,7 @@ export const backend = {
     let sawText = false;
     let text = '';
     let replyTextSinceTool = '';
-    let held = '';   // 上限の 1 行かもしれないので、まだ text.delta に流していない本文（antigravity-limit.mjs の mayBeRefusal）
+    let held = '';   // 断りの 1 行かもしれないので、まだ text.delta に流していない本文（antigravity-limit.mjs の mayBeRefusal）
     const flushHeld = () => { if (!held) return; const delta = held; held = ''; out({ type: 'text.delta', text: delta }); };
     const toolCalls = [];
     let failed = null;
@@ -843,14 +853,15 @@ export const backend = {
     let forceReject;
     const stopped = new Promise((_, reject) => { forceReject = reject; }); stopped.catch(() => {});
     let finish;
-    // 上限の 1 行を流したあと agy が session/prompt の応答を返さないとき（antigravity-limit.mjs の createRefusalWatch）: 猶予の後に cancel を送り、
-    // 上限（backendLimit。catch で limited）として締める。止まった agy はプロセスごと落とす（stuckLimit）
-    let stuckLimit = false;
+    // 断りの 1 行を流したあと agy が session/prompt の応答を返さないとき（antigravity-limit.mjs の createRefusalWatch）: 猶予の後に cancel を送り、
+    // 上限（backendLimit。catch で limited）か確認の断り（失敗）として締める。止まった agy はプロセスごと落とす（stuckRefusal）
+    let stuckRefusal = false;
     const refusalWatch = createRefusalWatch((refusal) => {
       if (!prompting || closed || fatal || local.signal.aborted) return;
-      stuckLimit = true;
+      stuckRefusal = true;
       try { if (entry?.client && entry.sessionId) entry.client.notify('session/cancel', { sessionId: entry.sessionId }); } catch {}
-      forceReject(Object.assign(new Error(refusal.message), { backendLimit: { resetsAt: refusal.resetsAt } }));
+      forceReject(refusal.verification ? verificationError(catalog.key)
+        : Object.assign(new Error(refusal.message), { backendLimit: { resetsAt: refusal.resetsAt } }));
     });
 
     const hostSignal = signal?.signal ?? signal;
@@ -1202,7 +1213,7 @@ export const backend = {
         await Promise.race([steered.drain({ alive: () => !local.signal.aborted && !fatal }).catch(() => {}), stopped]);
         if (fatal) throw fatal;
       }
-      // 保留している本文が上限の 1 行だけなら、本文としては流さず捨てて limited にする（下の else if）。違えば、保留分をここでまとめて流す
+      // 保留している本文が断りの 1 行だけなら、本文としては流さず捨てて limited か失敗にする（下の else if）。違えば、保留分をここでまとめて流す
       const heldRefusal = held && stopReason === 'end_turn' && !local.signal.aborted ? antigravityRefusal(replyTextSinceTool) : null;
       if (heldRefusal) {
         text = text.slice(0, text.length - held.length);
@@ -1234,15 +1245,23 @@ export const backend = {
       } else if (local.signal.aborted || stopReason === 'cancelled') outcome = 'aborted';
       else if (['max_tokens', 'max_turn_requests'].includes(stopReason)) outcome = 'limited';
       else if (stopReason !== 'end_turn') { outcome = 'error'; failed = new Error(t('antigravity.errors.endedWith', { status: stopReason ?? t('antigravity.errors.unknownStatus') })); }
-      // 上限の断りが ACP のエラーでなく、最後の道具の後の本文 1 行で届いた（2026-11-29 の実物）: ACP のエラーの上限と同じ limited にする
-      else if ((refusal = antigravityRefusal(replyTextSinceTool))) outcome = 'limited';
+      // 断りが ACP のエラーでなく、最後の道具の後の本文 1 行で届いた: 上限（2026-11-29 の実物）は ACP のエラーの上限と同じ limited に、
+      // アカウントの確認（2027-01-01 の実物）は失敗にする
+      else if ((refusal = antigravityRefusal(replyTextSinceTool))) {
+        if (refusal.verification) { outcome = 'error'; failed = verificationError(catalog.key); refusal = null; }
+        else outcome = 'limited';
+      }
+      if (outcome === 'ok' && !adopt) catalog.verificationRequired = false;
       resultTrace = { source: 'result', status: String(stopReason ?? '').slice(0, 100), outcome, ...(failed ? { error: String(failed.message).slice(0, 1000) } : {}),
         ...(refusal ? { error: refusal.message.slice(0, 1000) } : {}),
         ...(denials.length ? { denied: denials.length } : {}), ...(total && (counted || usageFresh) ? { usage: total } : {}) };
     } catch (e) {
       error = fatal ?? e;
-      if (held) {   // 例外で締めるときも、保留した本文は上限の 1 行なら捨て、違えば流す
-        if (antigravityRefusal(replyTextSinceTool)) { text = text.slice(0, text.length - held.length); held = ''; sawText = text !== ''; } else flushHeld();
+      if (held) {   // 例外で締めるときも、保留した本文は断りの 1 行なら捨て、違えば流す
+        const said = antigravityRefusal(replyTextSinceTool);
+        if (said) { text = text.slice(0, text.length - held.length); held = ''; sawText = text !== ''; } else flushHeld();
+        // 確認の断りの後に接続が切れても、確認の断りとして締める
+        if (said?.verification && !fatal) error = verificationError(catalog.key);
       }
       if (!fatal && (hostSignal?.aborted || error?.aborted)) outcome = 'aborted';
       else if (!fatal && sent2 && error?.backendLimit) outcome = 'limited';
@@ -1283,7 +1302,7 @@ export const backend = {
     } finally {
       // ターンが終わった子は付け直す対象から外す。生きていれば次の発言を待つ（IDLE_MS で止める）。断られた・落ちた・中断を畳めなかった会話は使い回さない
       entry?.held?.endTurn();
-      const dead = !entry?.client?.alive || retracted || stuckLimit || (outcome === 'aborted' && Boolean(fatal)) || outcome === 'error' && ['AGY_GONE', 'AGY_FILE_STORAGE_UNSUPPORTED'].includes(error?.code);
+      const dead = !entry?.client?.alive || retracted || stuckRefusal || (outcome === 'aborted' && Boolean(fatal)) || outcome === 'error' && ['AGY_GONE', 'AGY_FILE_STORAGE_UNSUPPORTED'].includes(error?.code);
       if (entry) {
         if (dead || retracted) { closeEntry(entry); release(conversationId, entry); }
         else {
@@ -1301,6 +1320,8 @@ export const backend = {
     else emit({ type: 'turnResult', outcome, turns: 1, ...(conversationId ? { sessionId: conversationId } : {}),
       ...(outcome === 'error' ? { error: String(failed?.message ?? error?.message ?? t('antigravity.errors.unknownStatus')) } : {}),
       ...(modelRejected ? { kind: 'model', pristine: !sent2 } : {}),
+      // 確認の断りはログイン切れと同じ扱い（kind: 'auth'。server が次の候補へ回す）。verification は人に見せる文を分ける
+      ...(outcome === 'error' && failed?.code === 'AGY_VERIFICATION_REQUIRED' ? { kind: 'auth', verification: true, pristine: !sawText && started.size === 0 } : {}),
       ...(outcome === 'limited' && error?.backendLimit ? { error: String(error.message), resetsAt: error.backendLimit.resetsAt, window: null } : {}),
       ...(outcome === 'limited' && refusal ? { error: refusal.message, resetsAt: refusal.resetsAt, window: null } : {}) });
     if (outcome === 'error') {
@@ -1479,8 +1500,9 @@ export const backend = {
       const result = await Promise.race([client.call("session/prompt", { sessionId, prompt: [{ type: "text", text: "/compact" }] }, { timeoutMs: 0 }), stuck]);
       refusalWatch.clear();
       if (fatal) throw fatal;
-      if (result?.stopReason !== "end_turn") {
-        emit({ type: "compaction", phase: "failed", trigger, ...boundary, reason: result?.refusal ? result.refusal.message : result?.stopReason === "cancelled" ? t("turn.aborted") : t("compaction.noCompletion") });
+      const unverified = (result?.refusal ?? antigravityRefusal(replyText))?.verification ? verificationError(profile.key) : null;
+      if (unverified || result?.stopReason !== "end_turn") {
+        emit({ type: "compaction", phase: "failed", trigger, ...boundary, reason: unverified?.message ?? (result?.refusal ? result.refusal.message : result?.stopReason === "cancelled" ? t("turn.aborted") : t("compaction.noCompletion")) });
         return { sessionId };
       }
       const after = usage?.usedTokens;
@@ -1538,7 +1560,7 @@ export const backend = {
     const refusalWatch = createRefusalWatch((refusal) => {
       if (aborted) return;
       if (sessionId) { try { client?.notify("session/cancel", { sessionId }); } catch {} }
-      stuckReject(Object.assign(new Error(refusal.message), { backendLimit: { resetsAt: refusal.resetsAt } }));
+      stuckReject(refusal.verification ? verificationError(own.key) : Object.assign(new Error(refusal.message), { backendLimit: { resetsAt: refusal.resetsAt } }));
     });
     try {
       client = new AgyAcp({ cwd: work, env: internalEnv(process.env, profile), timeoutMs: AGY_START_TIMEOUT_MS, skipPermissions: false, profile,
@@ -1579,9 +1601,11 @@ export const backend = {
       if (aborted || result?.stopReason === "cancelled") return done({ aborted: true });
       if (fatal) throw fatal;
       if (result?.stopReason !== "end_turn") throw new Error(t("antigravity.errors.endedWith", { status: result?.stopReason ?? t("antigravity.errors.unknownStatus") }));
-      // 上限の断りは ACP のエラーでなく本文 1 行で届くことがある（antigravity-limit.mjs）。候補や題にその文を使わない
+      // 断りは ACP のエラーでなく本文 1 行で届くことがある（antigravity-limit.mjs）。候補や題にその文を使わない
       const refusal = antigravityRefusal(text);
+      if (refusal?.verification) throw verificationError(own.key);
       if (refusal) throw Object.assign(new Error(refusal.message), { backendLimit: { resetsAt: refusal.resetsAt } });
+      catalog.verificationRequired = false;
       return done();
     } catch (error) {
       // 止めた後の失敗（落としたプロセスの切断など）は中断として返す
@@ -1657,7 +1681,7 @@ export const backend = {
     accountLogins.add(account.id);
     try {
       const result = await loginAgyAccount({ account, dataDir: store.dataDir, emit, signal, ...(method ? { method } : {}) });
-      profileState(account.id).authGuess = 'in';
+      Object.assign(profileState(account.id), { authGuess: 'in', verificationRequired: false });
       return result;
     } finally { accountLogins.delete(account.id); }
   },
@@ -1744,6 +1768,7 @@ export const backend = {
         await authenticateInBrowser({ client: run.client, method: DEFAULT_LOGIN_METHOD, timeoutMs: LOGIN_TIMEOUT_MS, emit, check });
         check();
         catalog.authGuess = "in";
+        catalog.verificationRequired = false;
         // 前のアカウントの一覧を引き直す（別の Google アカウントで入り直したかもしれない）
         catalog.modelCacheAt = 0;
         emit?.({ type: "auth", phase: "done", message: t("antigravity.auth.loggedIn") });
@@ -1778,6 +1803,7 @@ export const backend = {
         if (!offersLogout(init)) throw new Error(t("antigravity.auth.logoutInAgy"));
         try { await client.call("logout", {}); } catch { throw new Error(t("antigravity.auth.logoutRefused")); }
         catalog.authGuess = "out";
+        catalog.verificationRequired = false;
         catalog.modelCacheAt = 0;
       } finally { await client.close().catch(() => {}); }
     },

@@ -450,6 +450,30 @@ export default async function (t) {
       && parentContRow.sessionId === parentCont.data.sessionId && (parentContRow.routing?.attempts ?? []).some(a => a.continued) && await lineOf(parentCont.data.sessionId) === 250_000,
       JSON.stringify({ s: parentContRow?.status, m: parentContRow?.model, line: await lineOf(parentCont.data.sessionId), at: parentContRow?.routing?.attempts }));
 
+    // ---- Antigravity がアカウントの確認を求めて本文 1 行で断った子は「完了」にせず、ログイン切れと同じく次の候補で続ける
+    await setTiers(['antigravity:gemini-3.8-nano-high', 'fake:fast'], []);
+    const unverified = await delegate(sid, { kind: 'trivial', task: 'verification-required' });
+    t.ok('（準備）確認の断りの前は agy の候補を選ぶ', unverified.data?.routing?.target?.backend === 'antigravity', unverified.text.slice(0, 300));
+    const unverifiedRow = await settle(unverified.data.taskId);
+    t.ok('確認の断りを子の完了にせず、次の候補（fake:fast）で続ける', unverifiedRow?.status === 'completed' && unverifiedRow.backend === 'fake'
+      && !/Verification Required/.test(unverifiedRow.result ?? '') && unverifiedRow.routing?.attempts?.[0]?.target?.backend === 'antigravity'
+      && unverifiedRow.routing.attempts[0].outcome === 'error', JSON.stringify({ s: unverifiedRow?.status, b: unverifiedRow?.backend, r: unverifiedRow?.result, at: unverifiedRow?.routing?.attempts }));
+    const unverifiedNotice = await noticeOf(sid, unverified.data.taskId);
+    t.ok('切り替えの知らせは、ログイン切れではなくアカウントの確認と書く', unverifiedNotice.split('\n').some(line => line.includes(unverified.data.taskId)
+      && line.includes('Antigravity のアカウントの確認が必要になったため')), unverifiedNotice.slice(-500));
+    await setTiers(['antigravity:gemini-3.8-turbo-high', 'fake:fast'], []);
+    const skippedNext = await delegate(sid, { kind: 'trivial', task: 'echo:after-verification' });
+    // 返り値の routing は件数だけなので、飛ばした候補はタスクの行で見る
+    const skippedRow = await settle(skippedNext.data.taskId);
+    t.ok('確認が済むまで、その接続先は別のモデルでも自動の選択で選ばない', skippedNext.data?.routing?.target?.backend === 'fake'
+      && (skippedRow?.routing?.skipped ?? []).some(x => x.candidate === 'antigravity:gemini-3.8-turbo-high' && x.reason === 'login_expired'),
+      JSON.stringify(skippedRow?.routing?.skipped));
+    const pinnedUnverified = await delegate(sid, { kind: 'trivial', backend: 'antigravity', task: 'verification-required' });
+    const pinnedUnverifiedRow = await settle(pinnedUnverified.data.taskId);
+    t.ok('固定の子は失敗として依頼元へ届き、どの接続先で確認が要るかを 1 文で出す', pinnedUnverifiedRow?.status === 'failed'
+      && /接続先「.+」で Antigravity のアカウントの確認が必要/.test(pinnedUnverifiedRow.error ?? '') && pinnedUnverifiedRow.loginExpired?.verification === true,
+      JSON.stringify({ s: pinnedUnverifiedRow?.status, error: pinnedUnverifiedRow?.error, le: pinnedUnverifiedRow?.loginExpired }));
+
     // 後片付け: 走っている子を止める
     for (const task of await c.cmd('agentTasks')) if (['queued', 'running'].includes(task.status)) await c.cmd('cancelAgentTask', { taskId: task.taskId }).catch(() => {});
   } finally {

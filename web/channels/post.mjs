@@ -351,7 +351,8 @@ function stateLine(post, ctx) {
     reason && (state === 'skipped' || post.routine?.missed) ? `${label} · ${reason}` : label);
   // 返事のない失敗: 理由を同じ行に 1 行で添える（長ければ省く。全文は title）。ログイン切れは接続先の名前か、直した後の案内
   const whyText = loginUi
-    ? (loginUi.phase(post.id) === 'waiting' || loginUi.expired(loginExpired)
+    ? loginExpired.verification ? t('channels:feed.loginExpired.verification', { name: loginExpired.name || t('channels:agentRun.loginAccount') })
+    : (loginUi.phase(post.id) === 'waiting' || loginUi.expired(loginExpired)
       ? t('channels:feed.loginExpired.reason', { name: loginExpired.name || t('channels:agentRun.loginAccount') })
       : t('channels:feed.loginExpired.stopped'))
     : isTurnFailure(post) && post.failure ? post.failure : null;

@@ -947,6 +947,7 @@
       "endedWith": "agy ended with {{status}}.",
       "unknownStatus": "an unknown status",
       "acpTooOld": "agy {{version}} does not support ACP (version {{min}} or later is required). Run `agy update`.",
+      "verificationRequired": "Antigravity requires you to verify your account. Complete the verification in Antigravity, then send again.",
       "modeUnavailable": "This agy could not switch to the selected approval mode.",
       "modelRejected": "agy did not accept the selected model or level.",
       "noModels": "agy models returned nothing.",

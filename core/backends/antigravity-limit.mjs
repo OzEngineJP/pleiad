@@ -5,8 +5,13 @@
 //
 //   antigravityLimit(text, now) → { resetsAt: number|null } | null   … 上限の文でなければ null。解除の時刻は「Resets in 4h14m6s」から（無ければ null）
 //   mayBeRefusal(text) → boolean                                   … 流れている本文が、まだ上限の 1 行になりうるか（なりうる間は text.delta を保留する）
-//   antigravityRefusal(text, now) → { message, resetsAt } | null    … 本文が ⚠ で始まる上限の文 1 行だけのとき（子の返事が上限に触れただけの文とは分ける）
+//   antigravityRefusal(text, now) → { message, resetsAt } | { message, verification: true } | null
+//                                                                  … 本文が ⚠ で始まる断りの 1 行だけのとき（子の返事がその語に触れただけの文とは分ける）
+//
+// アカウントの確認を求める断りも同じ形で届く（2027-01-01 の実物: "\n⚠ Verification Required\n"）。時間がたっても戻らないので上限とは分ける。
 
+// 行の全体がこの文のときだけ（前後に語のある行は返事として扱う）
+const VERIFICATION_RX = /^verification required\.?$/i;
 const LIMIT_RX = /\bquota (?:reached|exceeded|exhausted)\b|\bresource[_ ]exhausted\b|\brate limit(?:ed| reached| exceeded)?\b|\busage limit\b/i;
 const RESETS_RX = /\bresets? in\s+((?:\d+\s*[dhms]\s*)+)/i;
 const UNIT_MS = { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1000 };
@@ -21,7 +26,7 @@ export function antigravityLimit(text, now = Date.now()) {
   return { resetsAt: ms > 0 ? now + ms : null };
 }
 
-// 流れてくる本文が、まだ上限の 1 行（antigravityRefusal の形）になりうるか。空白だけ・⚠ で始まる改行の無い短い 1 行の間は true。
+// 流れてくる本文が、まだ断りの 1 行（antigravityRefusal の形）になりうるか。空白だけ・⚠ で始まる改行の無い短い 1 行の間は true。
 // true の間は text.delta を流さずに保留し、false になった（⚠ 以外で始まる・改行が入る・長すぎる）か、ターンの終わりで上限でなければ、保留分を流す。
 export const REFUSAL_MAX_CHARS = 600;
 export function mayBeRefusal(text) {
@@ -33,8 +38,10 @@ export function mayBeRefusal(text) {
 export function antigravityRefusal(text, now = Date.now()) {
   const line = String(text ?? '').trim();
   if (!line.startsWith('⚠') || line.includes('\n') || line.length > REFUSAL_MAX_CHARS) return null;
+  const message = line.replace(/^⚠️?\s*/, '');
+  if (VERIFICATION_RX.test(message)) return { message, verification: true };
   const limit = antigravityLimit(line, now);
-  return limit && { message: line.replace(/^⚠️?\s*/, ''), resetsAt: limit.resetsAt };
+  return limit && { message, resetsAt: limit.resetsAt };
 }
 
 // 上限の 1 行を流したあと、agy が session/prompt の応答を返さないことがある（2026-12-05 の実物。道具を呼んだ後に上限が来た回）。

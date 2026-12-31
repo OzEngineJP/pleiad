@@ -10,7 +10,9 @@
     "limitSwitched": "Switched from {{from}} to {{to}} because of the usage limit",
     "limitStopped": "{{bot}} stopped this response after {{from}} hit its usage limit. Its next response will use {{to}}.",
     "limitSwitchedAuth": "Switched from {{from}} to {{to}} because the sign-in expired",
-    "limitStoppedAuth": "{{bot}} stopped this response because the login for connection \"{{name}}\" expired. Its next response will use {{to}}."
+    "limitSwitchedVerification": "Switched from {{from}} to {{to}} because your Antigravity account needs to be verified",
+    "limitStoppedAuth": "{{bot}} stopped this response because the login for connection \"{{name}}\" expired. Its next response will use {{to}}.",
+    "limitStoppedVerification": "{{bot}} stopped this response because the Antigravity account on connection \"{{name}}\" needs to be verified. Its next response will use {{to}}."
   },
   "nextActions": {
     "action": "Ask {{name}} to {{action}}",
@@ -173,6 +175,7 @@
     },
     "loginExpired": {
       "reason": "The sign-in for {{name}} has expired",
+      "verification": "{{name}}: your Antigravity account needs to be verified",
       "stopped": "Stopped because the sign-in expired",
       "waiting": "Sign in to claude.ai in your browser",
       "tag": "Login expired",

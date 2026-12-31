@@ -2704,6 +2704,8 @@
       "loginNoEmail": "{{agent}} のログインが切れています。",
       "token": "接続先「{{name}}」の claude.ai のログインが切れています。",
       "account": "接続先「{{name}}」のログインが切れています。",
+      "verification": "接続先「{{name}}」で Antigravity のアカウントの確認が必要です。",
+      "verificationNoName": "Antigravity のアカウントの確認が必要です。",
       "openAccounts": "接続先の設定を開く",
       "tokenUnnamed": "この接続先の claude.ai のログインが切れています。",
       "signInAgain": "ログインし直す",
@@ -4352,6 +4354,7 @@
       },
       "loginExpired": {
         "title": "{{name}} のログインが切れました",
+        "verificationTitle": "{{name}} で Antigravity のアカウントの確認が必要です",
         "stopped_other": "{{count}} 件の返事が止まっています",
         "switched": "{{name}} に切り替えて続けています",
         "reloggedIn": "ログインし直しました"
@@ -5218,6 +5221,7 @@
         "hostAway": "接続が切れて中断",
         "limit": "上限のため中断",
         "auth": "ログイン切れ",
+        "verification": "アカウントの確認が必要",
         "hostRemoved": "ホストが外されて停止"
     },
     "line": {
@@ -5228,6 +5232,7 @@
         "hostAway": "接続が切れたため中断しました",
         "limit": "使用量の上限に達したため中断しました",
         "auth": "ログインが切れたため止まりました",
+        "verification": "Antigravity のアカウントの確認が必要なため止まりました",
         "hostRemoved": "ホストが外されたため止まりました"
     },
       "resume": "再開",

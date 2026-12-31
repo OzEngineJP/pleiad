@@ -13,6 +13,11 @@ import { t } from './i18n.mjs';
 
 /** 「✕ 失敗」に続く一文。agent はエージェントの名前（Claude Code）、accountName は名前が添えられていないときの控え（アカウントの一覧） */
 export function authFailureMessage(auth, { agent = '', accountName = '' } = {}) {
+  // Antigravity のアカウントの確認の断り。ログイン切れと同じ行で、文だけ分ける
+  if (auth?.verification) {
+    const name = auth.mode === 'account' ? auth.name || accountName : '';
+    return name ? t('chat.authExpired.verification', { name }) : t('chat.authExpired.verificationNoName');
+  }
   if (auth?.mode === 'account') return t('chat.authExpired.account', { agent, name: auth.name || accountName });
   if (auth?.mode === 'token') {
     const name = auth.name || accountName;

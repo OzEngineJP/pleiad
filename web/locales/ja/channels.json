@@ -10,7 +10,9 @@
     "limitSwitched": "使用量の上限のため {{from}} から {{to}} に切り替えました",
     "limitStopped": "{{bot}} は {{from}} の使用量の上限に達したため、この応答を止めました。次の応答から {{to}} を使います。",
     "limitSwitchedAuth": "ログインが切れたため {{from}} から {{to}} に切り替えました",
-    "limitStoppedAuth": "{{bot}} は接続先「{{name}}」のログインが切れたため、この応答を止めました。次の応答から {{to}} を使います。"
+    "limitSwitchedVerification": "Antigravity のアカウントの確認が必要なため {{from}} から {{to}} に切り替えました",
+    "limitStoppedAuth": "{{bot}} は接続先「{{name}}」のログインが切れたため、この応答を止めました。次の応答から {{to}} を使います。",
+    "limitStoppedVerification": "{{bot}} は接続先「{{name}}」で Antigravity のアカウントの確認が必要なため、この応答を止めました。次の応答から {{to}} を使います。"
   },
   "nextActions": {
     "action": "{{name}}に{{action}}",
@@ -171,6 +173,7 @@
     },
     "loginExpired": {
       "reason": "{{name}} のログインが切れています",
+      "verification": "{{name}} で Antigravity のアカウントの確認が必要です",
       "stopped": "ログインが切れたため止まりました",
       "waiting": "ブラウザーで claude.ai にログインしてください",
       "tag": "ログイン切れ",
