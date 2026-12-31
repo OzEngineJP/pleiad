@@ -908,6 +908,8 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     // runSessions は回の途中で任せ直した（run.reroute）前の子の会話。消すときにその cwd も元の場所へ戻す（残すと attached で消せない）
     let workspaceSettled = false;
     const runSessions = new Set();
+    // 同じ回の中で続けて次のターンを始めるとき（切り替え・任せ直し）に、前のターンの終わりで付いた印を外す
+    const reopenRun = () => { settlingInstructions.delete(r.taskId); closing.delete(r.taskId); };
     const settleRunWorkspace = async result => {
       if (workspaceSettled || r.host) return result;
       const worktree = result?.worktree ?? r.worktree;
@@ -921,7 +923,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
         // A held turn can finish during update preflight. Leave its next prompt in the queue.
         if (!adopted && !external && !canStart()) break;
         let prompt, instructionIds, continuing = false, triedLimits = [];
-        settlingInstructions.delete(r.taskId); closing.delete(r.taskId);
+        reopenRun();
         wake = external; external = null;
         if (wake) externalRuns.add(r.taskId); else externalRuns.delete(r.taskId);
         if (wake) { instructionIds = []; prompt = null; }
@@ -1001,6 +1003,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
             const rejections = result.rejections ?? [];
             // 上限で裏の作業を止めて閉じた回は、続きの文にそれを添える（次の回へは持ち越さない）
             const backgroundStopped = limited && result.backgroundStopped === true;
+            reopenRun();
             result = await execute(structuredClone(r), prompt || r.task, controller.signal, { ...input, continuing, ...(backgroundStopped ? { backgroundStopped } : {}) });
             result = { ...result, rejections: [...rejections, ...(result?.rejections ?? [])] };
             continue;
@@ -1018,6 +1021,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
           bySession.delete(previous); bySession.set(r.sessionId, r); runSessions.add(previous);
           // 交換で役目を終えた子の実行資材（ブラウザーのデーモンなど）を片付ける。会話そのものは失敗の経緯として残す
           try { ended(previous); } catch (e) { report({ event: 'unexpected', operation: 'reroute.ended', taskId: r.taskId, code: e?.code ?? null }); }
+          reopenRun();
           result = await execute(structuredClone(r), prompt, controller.signal, {});
           if (halted()) return;
         }

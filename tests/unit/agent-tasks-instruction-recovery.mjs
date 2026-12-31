@@ -18,13 +18,19 @@ async function until(fn, ms = 8000) {
   throw new Error('timeout');
 }
 
-async function setup({ execute, steerable = true, steer = async () => 'delivered', instructionMinutes = 0, instructionHold = null, ready } = {}) {
+const limit = { resetsAt: null, window: 'five_hour', backend: 'claude', model: 'opus', account: null };
+const authFailed = { backend: 'claude', model: 'opus', account: 'acct-1', name: 'work' };
+const autoRouting = { mode: 'auto', kind: 'trivial', target: { backend: 'claude', model: 'opus', account: null } };
+const switchedTask = (task, reason = 'limited') => ({ sessionId: task.sessionId, backend: 'codex', model: 'gpt-5.5', effort: null, mode: task.mode,
+  routing: { ...task.routing, target: { backend: 'codex', model: 'gpt-5.5', account: null }, attempts: [...(task.routing.attempts ?? []), { target: task.routing.target, reason, continued: true }] } });
+
+async function setup({ execute, steerable = true, steer = async () => 'delivered', instructionMinutes = 0, instructionHold = null, ready, routing = null, reroute = null, deliverLimitSwitch = null } = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-instruction-recovery-'));
   const runs = [], notices = [];
   let seq = 0, manager;
   manager = await createAgentTasks({
     dataDir: dir, log: () => {}, silenceMinutes: 0, commandMinutes: 0, instructionMinutes,
-    prepare: async () => ({ sessionId: `child-${++seq}`, backend: 'fake' }),
+    prepare: async () => ({ sessionId: `child-${++seq}`, backend: routing?.target?.backend ?? 'fake', ...(routing ? { routing } : {}) }),
     execute: async (task, prompt, signal) => execute(manager, task, prompt, signal, runs),
     deliver: async tasks => {
       notices.push(tasks.map(task => ({ taskId: task.taskId, events: structuredClone(task.events ?? []),
@@ -35,6 +41,8 @@ async function setup({ execute, steerable = true, steer = async () => 'delivered
     childSteerable: async () => steerable,
     steer,
     ...(instructionHold ? { instructionHold } : {}),
+    ...(reroute ? { reroute } : {}),
+    ...(deliverLimitSwitch ? { deliverLimitSwitch } : {}),
   });
   const start = async prompt => {
     const job = await manager.call('p', 'pleiad_delegate', { backend: 'fake', task: prompt });
@@ -228,6 +236,134 @@ export default async function(t) {
       const waits = (env.manager.get(id).events ?? []).filter(e => e.kind === 'instructionWait');
       t.ok('5 分待っても渡らない指示は 1 回だけ出来事にする', waits.length === 1 && waits[0].count === 1, JSON.stringify(waits));
       await env.manager.cancel(id);
+    } finally { await env.close(); }
+  }
+
+  // ---- 上限で切り替えて続けた回でも、動いているターンの途中で追加の指示を渡せる
+  {
+    let release;
+    const steered = [];
+    const env = await setup({
+      steerable: true,
+      steer: async (_task, batch) => { steered.push(batch.text); return 'delivered'; },
+      routing: autoRouting,
+      reroute: async task => switchedTask(task),
+      execute: async (manager, task, prompt, signal, runs) => {
+        runs.push([task.taskId, prompt]);
+        if (task.backend === 'claude') {
+          await new Promise(resolve => { release = resolve; signal.addEventListener('abort', resolve, { once: true }); });
+          await manager.settleSteers(task.sessionId);
+          manager.closeRun(task.taskId);
+          return { outcome: 'limited', text: '', touched: true, limit };
+        }
+        if (runs.length === 2) await manager.call('p', 'pleiad_task_send', { taskId: task.taskId, message: 'mid limit switch' });
+        return { outcome: 'ok', text: 'done' };
+      },
+    });
+    try {
+      const id = await env.start('limit work');
+      release();
+      await until(() => env.manager.get(id)?.status === 'completed');
+      const instruction = env.manager.instructions(id).instructions[0];
+      t.ok('上限で切り替えて続いたターンでも、動いているターンの途中で送った指示が渡る',
+        steered.length === 1 && steered[0] === 'mid limit switch' && instruction?.state === 'delivered' && env.runs.length === 2,
+        JSON.stringify({ steered, runs: env.runs, instruction }));
+    } finally { await env.close(); }
+  }
+
+  // ---- ログイン切れで切り替えて続けた回でも、動いているターンの途中で追加の指示を渡せる
+  {
+    let release;
+    const steered = [];
+    const env = await setup({
+      steerable: true,
+      steer: async (_task, batch) => { steered.push(batch.text); return 'delivered'; },
+      routing: autoRouting,
+      reroute: async task => switchedTask(task, 'login_expired'),
+      execute: async (manager, task, prompt, signal, runs) => {
+        runs.push([task.taskId, prompt]);
+        if (task.backend === 'claude') {
+          await new Promise(resolve => { release = resolve; signal.addEventListener('abort', resolve, { once: true }); });
+          await manager.settleSteers(task.sessionId);
+          manager.closeRun(task.taskId);
+          return { outcome: 'error', text: '', error: 'Failed to authenticate', touched: true, authFailed };
+        }
+        if (runs.length === 2) await manager.call('p', 'pleiad_task_send', { taskId: task.taskId, message: 'mid auth switch' });
+        return { outcome: 'ok', text: 'done' };
+      },
+    });
+    try {
+      const id = await env.start('auth work');
+      release();
+      await until(() => env.manager.get(id)?.status === 'completed');
+      const instruction = env.manager.instructions(id).instructions[0];
+      t.ok('ログイン切れで切り替えて続いたターンでも、動いているターンの途中で送った指示が渡る',
+        steered.length === 1 && steered[0] === 'mid auth switch' && instruction?.state === 'delivered' && env.runs.length === 2,
+        JSON.stringify({ steered, runs: env.runs, instruction }));
+    } finally { await env.close(); }
+  }
+
+  // ---- 切り替えた後のターンでも beginChildTurn がタスクの番号を返す（更新の引き継ぎと外からのターンの合流に使う）
+  {
+    let release;
+    let childTaskId = null;
+    const env = await setup({
+      steerable: true,
+      routing: autoRouting,
+      reroute: async task => switchedTask(task),
+      execute: async (manager, task, prompt, signal, runs) => {
+        runs.push([task.taskId, prompt]);
+        if (task.backend === 'claude') {
+          await new Promise(resolve => { release = resolve; signal.addEventListener('abort', resolve, { once: true }); });
+          await manager.settleSteers(task.sessionId);
+          manager.closeRun(task.taskId);
+          return { outcome: 'limited', text: '', touched: true, limit };
+        }
+        childTaskId = manager.beginChildTurn(task.sessionId);
+        return { outcome: 'ok', text: 'done' };
+      },
+    });
+    try {
+      const id = await env.start('begin turn after switch');
+      release();
+      await until(() => env.manager.get(id)?.status === 'completed');
+      t.ok('切り替えた後のターンで beginChildTurn がタスクの番号を返す', childTaskId === id, JSON.stringify({ childTaskId, id }));
+    } finally { await env.close(); }
+  }
+
+  // ---- 切り替えの最中に送った指示は消えず、切り替えた後のターンで 1 回だけ渡る
+  {
+    let release;
+    const steered = [];
+    const env = await setup({
+      steerable: true,
+      steer: async (_task, batch) => { steered.push(batch.text); return 'delivered'; },
+      routing: autoRouting,
+      reroute: async task => {
+        await env.send(task.taskId, 'during switch');
+        return switchedTask(task);
+      },
+      execute: async (manager, task, prompt, signal, runs) => {
+        runs.push([task.taskId, prompt]);
+        if (task.backend === 'claude') {
+          await new Promise(resolve => { release = resolve; signal.addEventListener('abort', resolve, { once: true }); });
+          await manager.settleSteers(task.sessionId);
+          manager.closeRun(task.taskId);
+          return { outcome: 'limited', text: '', touched: true, limit };
+        }
+        if (runs.length === 2) await manager.sendQueued(task.sessionId);
+        return { outcome: 'ok', text: 'done' };
+      },
+    });
+    try {
+      const id = await env.start('switch window');
+      release();
+      await until(() => env.manager.get(id)?.status === 'completed');
+      const instruction = env.manager.instructions(id).instructions[0];
+      t.ok('切り替えの最中に送った指示は、切り替えた後のターンで 1 回だけ渡る',
+        steered.length === 1 && steered[0] === 'during switch' && instruction?.state === 'delivered'
+        && env.runs.length === 2 && env.runs.every(x => x[1] === 'switch window'),
+        JSON.stringify({ steered, runs: env.runs, instruction }));
     } finally { await env.close(); }
   }
 }
