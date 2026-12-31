@@ -30,6 +30,8 @@
 .text-sheet .head svg.i{width:18px;height:18px}
 .text-sheet-body{margin:4px 8px 10px 14px;cursor:var(--text-cursor,text);-webkit-touch-callout:default;-webkit-user-select:text;user-select:text}
 .text-sheet-body>*+*{margin-top:.8em}
+/* 選んだ字。Android の既定は、ダークで濃い字が暗い地に沈む。地と字は、片方だけ書くともう片方が既定のまま残るので、対で決める */
+.text-sheet-body ::selection{background:var(--fill-primary);color:var(--on-fill)}
 
 /* 長押しの手応え。押している間はゆっくり縮み、開いた後もどの発言かが分かるよう色を残す。会話の発言は余白が無いので、色は影で外へ広げる。
    .pressing は指を置いて 150ms 動かなかったときに付く（web/long-press.mjs の hintDelay。スクロールの指には付かない）。縮みは残りの

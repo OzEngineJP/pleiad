@@ -9,6 +9,7 @@
 //   - 「テキストを選択」はシートのメニューだけにあり、コピーのすぐ下。押すと本文の写しのシートに替わり、OS の「コピー」で ✓ を見せて閉じる
 //   - 写しを開いている間に返信が届いても選択は消えず、シートの中の長押し・スクロールでは何も起きない。外・取っ手・Esc・殻の戻るで閉じる
 //   - コピーは、断られたら execCommand でやり直し、それも駄目なら行に「コピーできませんでした」と出して開いたまま
+//   - 選んだ字と地の対比は、ライト・ダークとも 4.5:1 以上（段落・表・コード）
 //   （headless の Chromium は長押しで OS の選択を始めないので、選択は DOM から作る。つまみと吹き出しは Android のエミュレーターで見る）
 //   測った数（Chromium がスクロールに切り替えた指の距離・見た目とシートの時刻）は標準出力に出す。
 // 実行: node tests/browser/long-press-scroll.mjs（PW_CORE・PW_CHROMIUM でブラウザーを指定できる。先に npm run build:web）
@@ -225,6 +226,30 @@ try {
     return String(getSelection());
   });
   const selected = () => page.evaluate(() => String(getSelection()));
+  // 選んだ所に塗られた色の対比。既定の色は計算値に出ないので、空白（地）と塗りつぶしの字の真ん中の画素で測る（シートは写しなので、字を替えてよい）
+  async function selectionContrast(selector) {
+    const paint = async (char) => {
+      const clip = await page.evaluate(({ selector, char }) => {
+        const node = document.querySelector(`.text-sheet-body ${selector}`);
+        node.textContent = char.repeat(3);
+        node.scrollIntoView({ block: 'center' });
+        getSelection().selectAllChildren(node);
+        const box = getSelection().getRangeAt(0).getBoundingClientRect();
+        return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2), width: 1, height: 1 };
+      }, { selector, char });
+      const png = (await page.screenshot({ clip })).toString('base64');
+      return page.evaluate(async (png) => {
+        const ctx = new OffscreenCanvas(1, 1).getContext('2d');
+        ctx.drawImage(await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob()), 0, 0);
+        return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3);
+      }, png);
+    };
+    const luminance = (rgb) => rgb.map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+      .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const ground = await paint('\u3000'), ink = await paint('█');
+    const [dim, bright] = [luminance(ground), luminance(ink)].sort((a, b) => a - b);
+    return { ground, ink, ratio: Number(((bright + 0.05) / (dim + 0.05)).toFixed(2)) };
+  }
   /** @param {import('playwright-core').Locator} target 発言（投稿） @param {{ copy: string, raw: string, arrive: () => Promise<unknown> }} o arrive は返信が届く・描き直すこと */
   async function textChecks(name, target, { copy, raw, arrive }) {
     await press(target.locator(TABLE).first());
@@ -308,6 +333,20 @@ try {
     await waitUntil(async () => !await textSheet().count(), 'すべて選んで写した後にシートが閉じる', 3_000);
     const words = (s) => s.split(/\s+/).filter(Boolean).join(' ');
     check(words(await clipboard()) === words(body), `${name}: 「すべて選択」で写るのは、シートの本文だけ`, await clipboard());
+    await sleep(700);
+
+    await openText(target);
+    for (const colorScheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme });
+      for (const selector of ['p', 'th', 'td', 'pre code']) {
+        const painted = await selectionContrast(selector);
+        notes.push(`選んだ字の対比 ${colorScheme} ${selector} ${JSON.stringify(painted)}`);
+        check(painted.ratio >= 4.5, `${name}: 選んだ字が読める（${colorScheme} ${selector}）`, painted);
+      }
+    }
+    await page.emulateMedia({ colorScheme: null });
+    await page.keyboard.press('Escape');
+    await waitUntil(async () => !await textSheet().count(), '色を見た後にシートが閉じる', 3_000);
     await sleep(700);
 
     for (const [way, close] of [
