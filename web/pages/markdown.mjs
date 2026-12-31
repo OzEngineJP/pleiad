@@ -27,6 +27,7 @@ export function markdownForFile(file) {
         prepared = globalThis.crypto?.randomUUID?.() ?? `p${Math.random().toString(36).slice(2)}`;
         request('file-menu', { path:menu.dataset.fileMenu, base:file.path, kind:'file', x:event.clientX, y:event.clientY, prepare:prepared, prepareOnly:true });
       });
+      menu.addEventListener('keydown', () => { prepared = null; });
       menu.addEventListener('click', event => {
         request('file-menu', { path:menu.dataset.fileMenu, base:file.path, kind:'file', x:event.clientX, y:event.clientY, ...(prepared ? { prepare:prepared } : {}) });
         prepared = null;

@@ -52,6 +52,7 @@ export default async function (t) {
   const opened = [];
   const fetched = [];
   const resolutions = [];
+  let held = null;
   const pageTabs = [];
   const hostOfSession = id => hostOfSessionOrNull(session => {
     if (session === 'dup') throw new Error('ambiguous-id');
@@ -71,7 +72,7 @@ export default async function (t) {
     ensureBrowser: () => { ensured++; return Promise.resolve(false); },
     showMenu: (x, y, items) => shown.push(items),
     fileOperations: {
-      resolve: async where => { resolutions.push(where.path); return { path: where.path, kind: 'file' }; },
+      resolve: async where => { resolutions.push(where.path); await held; return { path: where.path, kind: where.path.endsWith('/docs') ? 'directory' : 'file' }; },
       open: async (command, target) => { if (openError) throw openError; opened.push({ command, target }); },
     },
     mountPreviewState: () => ({ update() {}, dispose() {} }),
@@ -175,6 +176,29 @@ export default async function (t) {
     t.ok('主画面のクリックで表示する', opened.length === 1);
     globalThis.navigator.userActivation.isActive = false;
     opened.length = 0;
+    // 可視化の OS 操作は元ファイルの返事を待つ。待つ間にクリックの有効期限が切れても実行する
+    const openSlowViz = async path => {
+      let release;
+      held = new Promise(resolve => { release = resolve; });
+      await preview.menu(0, 0, { path, viz, variant:'card', sessionId:'s1' });
+      return { item:items(shown.at(-1)).find(entry => entry.label === tr('browser.openExternal')), release };
+    };
+    const slow = await openSlowViz('D:/work/slow.html');
+    globalThis.navigator.userActivation.isActive = true;
+    const picked = slow.item.onClick();
+    globalThis.navigator.userActivation.isActive = false;
+    slow.release();
+    await picked;
+    t.ok('可視化: 押した後で返事が遅れても「既定のブラウザーで開く」を実行する', opened.length === 1 && opened[0].command === 'openPath', JSON.stringify(opened));
+    opened.length = 0;
+    const unclicked = await openSlowViz('D:/work/unclicked.html');
+    const ignored = unclicked.item.onClick();
+    globalThis.navigator.userActivation.isActive = true;
+    unclicked.release();
+    await ignored;
+    t.ok('可視化: ユーザー操作なしで呼ばれたものは、後から操作があっても実行しない', opened.length === 0, JSON.stringify(opened));
+    globalThis.navigator.userActivation.isActive = false;
+    held = null;
     const preparedPath = 'D:/work/prepared.pdf';
     const countPrepared = () => resolutions.filter(path => path === preparedPath).length;
     await pageRequest({ type:'file-menu', sessionId:'s1', path:preparedPath, kind:'file', x:1, y:2, prepare:'token-1', prepareOnly:true }, scope);
@@ -182,6 +206,14 @@ export default async function (t) {
     const shownBeforePreparedMenu = shown.length;
     await pageRequest({ type:'file-menu', sessionId:'s1', path:preparedPath, kind:'file', x:1, y:2, prepare:'token-1' }, scope);
     t.ok('先読みの印のあるメニューは同じ解決を使い、もう一度解決しない', shown.length === shownBeforePreparedMenu + 1 && countPrepared() === 1, JSON.stringify(resolutions));
+    // 文書の中のリンク（web/pages/markdown.mjs）はフォルダーでも kind:'file' を送る。先読みの答えが間に合えば、そちらを使う
+    const folderLink = { type:'file-menu', sessionId:'s1', path:'D:/work/docs', kind:'file', x:1, y:2, prepare:'token-2' };
+    await pageRequest({ ...folderLink, prepareOnly:true }, scope);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await pageRequest(folderLink, scope);
+    t.ok('文書の中のフォルダーのリンクは、フォルダーのメニューになる',
+      items(shown.at(-1))[0].label === tr('files.menu.revealFolder') && !items(shown.at(-1)).some(item => item.label === tr('files.menu.save')),
+      labels(shown.at(-1)));
     const windowPage = createWindowPage({ pageRequest });
     await windowPage({ kind: 'request', ...scope, request }, 'win', respond);
     await windowPage({ kind: 'menu-pick', menuId: sent.at(-1).menuId, index: 0 }, 'win', respond);

@@ -123,7 +123,8 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   const kindOf = kind => kind === 'directory' || kind === 'dir' ? 'directory' : kind === 'file' ? 'file' : null;
   const resolvedOrigins = new Map();
   const resolvingFiles = new Map();
-  const preparedOrigins = new WeakMap();
+  // 直前の 1 回の押下で先読みした相手。次の押下・キー操作まで有効（持ち越すと聞き直さなくなる）
+  let pressed = null;
   const preparedTokens = new Map();
   const originKey = origin => JSON.stringify(origin);
   const rememberOrigin = (key, answer) => {
@@ -870,11 +871,13 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   const copy = copyPathText;
   // サーバーの実体パスを待てたかで写す字が変わらないよう、ドライブ文字のパスは Windows の区切りへ揃える
   const copyPathValue = path => /^[a-z]:[\\/]/i.test(path) ? String(path).replaceAll('/', '\\') : path;
-  async function run(action, target) {
+  /** OS を開く操作は、人がクリックしたうちのものだけ通す。返事を待つと期限が切れるので、待つ前に確かめる。
+   * 別窓の選択は PreviewWindow がクリックを確認し、createWindowPage が窓と項目を照合済み */
+  const clicked = (action, target) => typeof target.windowMenu === 'function' || !unifiedEnabled(target?.sessionId) ||
+    !['reveal', 'external', 'default'].includes(action) || globalThis.navigator?.userActivation?.isActive === true;
+  async function run(action, target, { checked = false } = {}) {
     try {
-      // 別窓の選択は PreviewWindow がクリックを確認し、createWindowPage が窓と項目を照合済み。
-      if (typeof target.windowMenu !== 'function' && unifiedEnabled(target?.sessionId) && ['reveal', 'external', 'default'].includes(action) &&
-          globalThis.navigator?.userActivation?.isActive !== true) return;
+      if (!checked && !clicked(action, target)) return;
       if (action === 'external') return osAction('openPath', target);
       if (action === 'default') return osAction('openDefault', target);
       if (action === 'panel') return open({ path:target.path, line:target.line ?? null }, target.element, target.base, target.sessionId);
@@ -1057,8 +1060,9 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       return;
     }
     // 元のファイルが消えているものの OS の操作・読み出しは「元のファイルが見つかりません」にする（パスのコピーは残す）
+    if (!clicked(action, target)) return;
     if (['reveal', 'external', 'default', 'save', 'use'].includes(action) && await vizMissing(target)) { notify(t('files.vizNotFound')); return; }
-    return run(action, target);
+    return run(action, target, { checked:true });
   }
   /** 開いているタブ（kind:'viz' は保存した版）からメニューの対象へ */
   const vizTargetOf = tab => ({ path:tab.page?.path, sessionId:tab.sessionId, element:tab.element,
@@ -1086,7 +1090,8 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
         defaultAppAllowed:facts.defaultAppAllowed, canUse:canUseHere(target.element, origin), run:action => run(action, actionTarget) }), title);
       if (!origin) return;
       const key = originKey(origin);
-      let prepared = target.element && preparedOrigins.get(target.element) === key;
+      let prepared = !!target.element && pressed?.element === target.element && pressed.key === key;
+      pressed = null;
       if (!prepared && typeof target.prepare === 'string') {
         prepared = preparedTokens.get(target.prepare) === key;
         preparedTokens.delete(target.prepare);
@@ -1131,13 +1136,15 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     return { path, line:Number(holder.dataset.fileLine) || null, element:holder,
       base:holder.closest('.file-preview-document') ? file?.path : undefined };
   }
+  listen('keydown', () => { pressed = null; }, true);
   listen('pointerdown', event => {
+    pressed = null;
     if (!(event.target instanceof Element)) return;
     const menuButton = event.target.closest('[data-file-menu],[data-file-prepare]');
     if (event.button !== 2 && event.pointerType !== 'touch' && !menuButton) return;
     const target = prepareTargetOf(event.target);
     if (!target?.path) return;
-    preparedOrigins.set(target.element, originKey(whereFrom(target)));
+    pressed = { element:target.element, key:originKey(whereFrom(target)) };
     void prepareMenu(target);
   }, true);
 

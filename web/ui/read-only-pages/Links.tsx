@@ -46,7 +46,8 @@ export function MenuRow({ className, target, children }: { className: string; ta
       x:target.viz ? event.clientX || rect.right - 8 : event.clientX,
       y:target.viz ? event.clientY || rect.top + rect.height / 2 : event.clientY });
   }
-  return <div className={className} onPointerDown={target ? prepare : undefined} onContextMenu={target ? open : undefined}>
+  return <div className={className} onPointerDown={target ? prepare : undefined}
+    onKeyDown={target ? event => { preparedMenus.delete(event.currentTarget); } : undefined} onContextMenu={target ? open : undefined}>
     {children}
     {target && <Button className="more" title={text('fileMenu')} aria-label={text('fileMenu')} onClick={open}>
       <Glyph markup={moreIcon} />

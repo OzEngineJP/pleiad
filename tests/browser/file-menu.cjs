@@ -170,6 +170,31 @@ async () => {
   state.menu.close();
   prepLink.remove();
 
+  // 先読みの印は 1 回の押下だけのもの。pointerdown の無い開き方（Shift+F10）で開き直すときは聞き直す
+  const againLink = document.createElement('a');
+  againLink.dataset.filePath = 'D:/work/again.md';
+  document.querySelector('#log').append(againLink);
+  const againCalls = () => state.calls.filter(([name, args]) => name === 'resolvePath' && args.path === 'D:/work/again.md').length;
+  const keyboardFileMenu = async link => {
+    link.dispatchEvent(new KeyboardEvent('keydown', { key:'F10', shiftKey:true, bubbles:true, cancelable:true }));
+    link.dispatchEvent(new MouseEvent('contextmenu', { bubbles:true, cancelable:true, clientX:330, clientY:120 }));
+    await sleep(30);
+  };
+  await pressFileMenu(againLink);
+  check(againCalls() === 1, 'one press asks once');
+  state.menu.close();
+  await keyboardFileMenu(againLink);
+  check(againCalls() === 2, 'keyboard reopen after a right click asks again');
+  state.menu.close();
+  // メニューにならなかった押下（タッチで開いただけ）の印も、次のキー操作へ持ち越さない
+  againLink.dispatchEvent(new PointerEvent('pointerdown', { bubbles:true, button:0, pointerType:'touch' }));
+  await sleep(30);
+  check(againCalls() === 3, 'touch press asks');
+  await keyboardFileMenu(againLink);
+  check(againCalls() === 4, 'keyboard open after an unused press asks again');
+  state.menu.close();
+  againLink.remove();
+
   // タッチと ⋯ の左ボタンでも、contextmenu/click の前に解決を始める
   const touchLink = document.createElement('a');
   touchLink.dataset.filePath = 'D:/work/touch.md';
@@ -281,5 +306,5 @@ async () => {
     'missing quote host and time are not filled from the visible host');
   state.menu.close();
   noHostDetail.remove();
-  return { ok:true, checks:48 };
+  return { ok:true, checks:52 };
 }
