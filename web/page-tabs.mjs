@@ -236,6 +236,7 @@ export function createPageTabs({ pageOpen, origin:screen, originOf = () => scree
     // 開いたときより前に作られたタブ・直接の鍵 URL から始まったタブも、取り直す前に宣言を持つ
     if (!tab.sessionHold && page.kind !== 'new') tab.sessionHold = acquireHold(tab.sessionId);
     await holdReady(tab.sessionHold, holdWait(tab.sessionId));
+    if (!list(tab.sessionId).includes(tab) || placeOf(tab) !== asked) return tab;
     const opened = await pageOpen(request);
     if (!opened?.url) throw Object.assign(new Error('invalid-url'), { code:'invalid-url' });
     if (!list(tab.sessionId).includes(tab) || placeOf(tab) !== asked) return tab;

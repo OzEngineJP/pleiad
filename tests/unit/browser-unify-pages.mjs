@@ -9,6 +9,7 @@ import { createPageTabs, savedVizOf } from '../../web/page-tabs.mjs';
 import { pleiadPage } from '../../core/chrome/tab-info.mjs';
 import { hasFileViews } from '../../web/address-bar.mjs';
 import { createPageWatch } from '../../core/page-watch.mjs';
+import { createWindowSessionWatch, holdPreviewSession } from '../../web/panel-windows.mjs';
 
 export const name = 'browser-unify-pages';
 export const title = '画面内ページのタブ: サーバーが決める開く先・ページ内移動・更新の扱い・鍵と見張りの取り直し';
@@ -16,11 +17,12 @@ export const title = '画面内ページのタブ: サーバーが決める開�
 const ORIGIN = 'http://app.test';
 const VIZ_HASH = 'b'.repeat(64);
 
-function setup({ pageOpen, touched, holdSession, holdWait } = {}) {
+function setup({ pageOpen, originOf, touched, holdSession, holdWait } = {}) {
   const releases = [], errors = [];
   let generation = 0;
   const tabs = createPageTabs({
     origin: ORIGIN,
+    originOf,
     pageOpen: pageOpen ?? (async () => { throw new Error('unexpected pageOpen'); }),
     changed: () => generation++,
     touched,
@@ -405,6 +407,51 @@ export default async function(t) {
     assert.deepEqual(events, ['pageOpen']);
     assert.equal(elapsed < 200, true, `宣言の返事を待たない開きは ${Math.round(elapsed)}ms`);
     t.ok('今開いている会話のファイルは宣言の返事を待たずに開く', Boolean(tab) && elapsed < 200);
+  }
+
+  // ---- 口がまだ開いていない別ホストの会話: originOf が口を開けた後に宣言し、1 回目の左クリックで開ける ----
+  {
+    const H = 'r'.repeat(26);
+    const openHosts = new Set();
+    const windows = new Map();
+    const events = [];
+    const watch = createWindowSessionWatch({
+      bridge: null,
+      declare: async (sessionIds, hostId) => {
+        events.push(['declare', hostId, [...sessionIds], openHosts.has(hostId)]);
+        if (hostId && !openHosts.has(hostId)) throw Object.assign(new Error('no host'), { code: 'NO_HOST' });
+        windows.set(hostId, new Set(sessionIds));
+      },
+    });
+    try {
+      const { tabs } = setup({
+        originOf: async sessionId => {
+          events.push(['originOf', sessionId]);
+          await new Promise(resolve => setTimeout(resolve, 10));
+          openHosts.add(H);
+          return 'http://remote.test';
+        },
+        holdSession: sessionId => holdPreviewSession(sessionId, H),
+        pageOpen: async request => {
+          events.push(['pageOpen', request.sessionId, windows.get(H)?.has(request.sessionId) === true]);
+          if (!windows.get(H)?.has(request.sessionId)) throw Object.assign(new Error('denied'), { code: 'INVALID' });
+          return { kind: 'file', path: request.path, suffix: `/_pleiad/s/${request.sessionId}/file?path=${encodeURIComponent(request.path)}` };
+        },
+      });
+      const tab = await tabs.open({ sessionId: 'remote-1', kind: 'file', path: '/w/proof.md' });
+      assert.equal(tab.origin, 'http://remote.test');
+      assert.deepEqual(events, [
+        ['originOf', 'remote-1'],
+        ['declare', H, ['remote-1'], true],
+        ['pageOpen', 'remote-1', true],
+      ]);
+      tabs.close(tab);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      assert.equal(windows.get(H)?.size, 0, '閉じたら別ホストの windows の枠からも外れる');
+      t.ok('口がまだ開いていない別ホストの会話でも、originOf で口が開いた後に宣言して 1 回目で開ける', true);
+    } finally {
+      watch.dispose();
+    }
   }
 
   {

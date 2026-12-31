@@ -82,15 +82,23 @@ function noteDeclarationFailure(hostId, list, epoch, error) {
     for (const waiter of waiters) if (waiter.epoch <= epoch) waiter.reject(error);
   }
 }
+function rejectDeclarationWaiters(key, error) {
+  const waiters = declarationWaiters.get(key);
+  if (!waiters) return;
+  declarationWaiters.delete(key);
+  for (const waiter of waiters) waiter.reject(error);
+}
 function waitForPreviewSessionDeclaration(key) {
   const row = declaredSessions.get(key);
-  // 宣言を配る線が無い試験・片付け済みの画面では、開く操作を止めない（実画面は wireHosts が先に線を作る）
-  if (!previewSessionWatches.size) return Promise.resolve();
+  // 宣言を配る線が無い試験・片付け済みの画面・もう外した持ち分では、開く操作を止めない（実画面は wireHosts が先に線を作る）
+  if (!previewSessionWatches.size || !previewSessionHolds.has(key)) return Promise.resolve();
   if (row && row.epoch === declarationEpoch(row.hostId)) return Promise.resolve();
   return new Promise((resolve, reject) => {
     const waiter = { epoch: declarationEpoch(row?.hostId ?? JSON.parse(key)[0]), resolve, reject };
     const waiters = declarationWaiters.get(key) ?? new Set();
     waiters.add(waiter); declarationWaiters.set(key, waiters);
+    // 前の宣言が失敗していたときは、待ち直しで送り直す（送信中なら sendTo が重複を送らない）
+    syncPreviewSessionWatches();
   });
 }
 
@@ -117,7 +125,11 @@ export function holdPreviewSession(sessionId, hostId = null) {
       if (released) return;
       released = true;
       row.count--;
-      if (row.count > 0) previewSessionHolds.set(key, row); else previewSessionHolds.delete(key);
+      if (row.count > 0) previewSessionHolds.set(key, row);
+      else {
+        previewSessionHolds.delete(key);
+        rejectDeclarationWaiters(key, Object.assign(new Error('released'), { code: 'RELEASED' }));
+      }
       syncPreviewSessionWatches();
     },
   };
@@ -175,7 +187,7 @@ export function createWindowSessionWatch({ bridge, declare }) {
     send();
   };
   const off = hasBridge ? bridge.onSessions(receive) : null;
-  const load = () => hasBridge ? Promise.resolve(bridge.sessions()).then(receive, () => {}) : Promise.resolve(send());
+  const load = () => hasBridge ? Promise.resolve(bridge.sessions()).then(receive, () => send()) : Promise.resolve(send());
   void load();
   return {
     /** つなぎ直した接続（手元は null）は枠を持たないので送り直す */
@@ -184,11 +196,17 @@ export function createWindowSessionWatch({ bridge, declare }) {
       declarationEpochs.set(hostId, declarationEpoch(hostId) + 1);
       for (const [key, row] of [...declaredSessions]) if (row.hostId === hostId) declaredSessions.delete(key);
       sent.set(hostId, NONE);
+      // 画面が持っているページの宣言は、橋の返事を待たずに先に送る（口が開いた直後の pageOpen と競り合わない）
+      if (hasBridge && previewHoldIds(hostId).length) sendTo(hostId, []);
       void load();
     },
     dispose() {
       disposed = true; off?.();
       previewSessionWatches.delete(send);
+      if (!previewSessionWatches.size) {
+        const error = Object.assign(new Error('disposed'), { code: 'DISPOSED' });
+        for (const key of [...declarationWaiters.keys()]) rejectDeclarationWaiters(key, error);
+      }
     },
   };
 }
