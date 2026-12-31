@@ -7,6 +7,7 @@
 //   - それでも渡せなかったものは failed（全部）か unreadable（名前）に入れて返し、記録へ名前と理由だけを残す
 
 const MAX_ENTRIES = 64;
+export const CHANGED_READ_ATTEMPTS = 3;
 const coded = (code) => Object.assign(new Error(code), { code });
 const codeOf = e => e?.code === 'SECRETS_TIMEOUT' ? e.code : 'SECRETS_READ_FAILED';
 
@@ -89,7 +90,7 @@ export function createSecretsReader({ secrets, generation, waitMs, log = () => {
    * cwd の会話に渡すもの。{ vars, entries, unreadable（値なし・復号不可）, transient（一時的な失敗）,
    * failed（全部を読めなかったときの理由。そのとき vars は空）, logins }。投げない
    */
-  async function read(cwd, { only = null, withLogins = false, cachedOnly = false } = {}) {
+  async function read(cwd, { only = null, withLogins = false, cachedOnly = false, attempt = 0 } = {}) {
     const gen = generation(), order = ++sequence;
     if (only) only = new Set(only);
     const key = JSON.stringify([cwd, only ? [...only].sort() : null]);
@@ -119,6 +120,7 @@ export function createSecretsReader({ secrets, generation, waitMs, log = () => {
       const envNow = complete ? Promise.resolve({ value: cached, cached: true }) : within(env);
       const [got, listed] = await Promise.all([envNow, list ? within(list) : { value: [] }]);
       if (gen !== generation()) {
+        if (attempt + 1 < CHANGED_READ_ATTEMPTS) return read(cwd, { only, withLogins, attempt: attempt + 1 });
         log('NOT_PASSED SECRETS_CHANGED');
         return { vars: {}, entries: [], unreadable: [], transient: [], failed: 'SECRETS_CHANGED', logins: [] };
       }

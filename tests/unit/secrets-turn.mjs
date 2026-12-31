@@ -92,6 +92,15 @@ export default async function (t) {
     t.ok('削除後は古い値を渡さない', Boolean((await reader.read(cwd)).failed));
     load = async () => { gen++; return { vars: { OLD: 'local' }, entries: [], unreadable: [] }; };
     t.ok('読み取り途中の変更でも古い値を返さない', !(await reader.read(cwd)).vars.OLD);
+    let rereads = 0;
+    load = async () => {
+      rereads++;
+      if (rereads === 1) { gen++; return { vars: { STALE: 'dummy' }, entries: [{ name: 'STALE' }], unreadable: [] }; }
+      return { vars: { REREAD: 'dummy' }, entries: [{ name: 'REREAD' }], unreadable: [] };
+    };
+    const reread = await reader.read(cwd);
+    t.ok('世代が変わっただけなら読み直して新しい値を返す', reread.vars.REREAD === 'dummy' &&
+      !Object.hasOwn(reread.vars, 'STALE') && !reread.failed && rereads === 2);
     t.ok('ログに例外の本文や値を含めない', logs.length > 0 && !/private-detail|local|global/.test(logs.join()));
     root = () => main;
     load = (...args) => store.envFor(...args);
