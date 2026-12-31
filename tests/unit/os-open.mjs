@@ -1,5 +1,5 @@
-// 既定のアプリで開く: 許す拡張子の一覧が 1 つだけで、サーバー（core/os-open.mjs・WS の openDefault）と
-// デスクトップ版の本体（desktop/file-bridge.cjs）の両方がそれで検査すること。リンク・ジャンクションは実体の名前で決めること。
+// 既定のアプリで開く: 許す拡張子の一覧が 1 つだけで、画面（web/file-preview.mjs）とサーバー（core/os-open.mjs・WS の openDefault）と
+// デスクトップ版の本体（desktop/file-bridge.cjs）がそれで判断・検査すること。リンク・ジャンクションは実体の名前で決めること。
 // OS の窓は開かない（起動は組み立てと偽の起動器で確かめ、サーバーは PLEIAD_OS_OPEN=dry で起動する）。
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -9,6 +9,7 @@ import { EventEmitter } from 'node:events';
 import { createRequire } from 'node:module';
 import WebSocket from 'ws';
 import { DEFAULT_APP_EXTENSIONS, defaultAppAllowed, launchPlan, defaultOpener, parentPortOpener, bridgeError } from '../../core/os-open.mjs';
+import { DEFAULT_APP_EXTENSIONS as WEB_DEFAULT_APP_EXTENSIONS, defaultAppAllowed as webDefaultAppAllowed } from '../../web/default-app.mjs';
 import { startServer } from '../lib/server.mjs';
 import { open as openWs } from '../lib/ws-client.mjs';
 import { writeSessions } from '../lib/data-store.mjs';
@@ -32,6 +33,8 @@ const DANGEROUS = ['.exe', '.bat', '.cmd', '.com', '.lnk', '.ps1', '.psm1', '.ms
 export default async function (t) {
   // ---- 一覧
   assert.deepEqual([...DEFAULT_APP_EXTENSIONS].sort(), [...ADR_LIST].sort());
+  assert.equal(DEFAULT_APP_EXTENSIONS, WEB_DEFAULT_APP_EXTENSIONS);
+  assert.equal(defaultAppAllowed, webDefaultAppAllowed);
   assert(Object.isFrozen(DEFAULT_APP_EXTENSIONS));
   assert(DEFAULT_APP_EXTENSIONS.every(ext => /^\.[a-z0-9]+$/.test(ext)), '小文字の . 付きだけ');
   t.ok('一覧は の文書・文字のデータ・画像・音・動画の 38 種と同じで、凍らせてある', true, `${DEFAULT_APP_EXTENSIONS.length} 種`);
