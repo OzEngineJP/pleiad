@@ -338,7 +338,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   // closing: 走っている回が結果の確定に入った（server の finishChild が closeRun を呼んだ）taskId。この後に来たターンは、回が終わるのを待って次の回で受ける
   // waking: 止まった子を起こそうとしている数（taskId -> 数）。起きるか分かるまで、前の回の完了通知を送らない（止まるたびに 1 回の通知にする）
   // runEnds: 回（run）が終わるのを待っている関数（taskId -> 関数の配列）
-  const joiners = new Map(), closing = new Set(), waking = new Map(), runEnds = new Map();
+  const joiners = new Map(), closing = new Set(), externalRuns = new Set(), waking = new Map(), runEnds = new Map();
   const bump = (map, id, by) => { const n = (map.get(id) ?? 0) + by; if (n > 0) map.set(id, n); else map.delete(id); };
   const runEnded = id => new Promise(resolve => { const list = runEnds.get(id) ?? []; list.push(resolve); runEnds.set(id, list); });
   // 止まった子が起きた（依頼元の追加の指示・外から起きたターン）。次の回の終わりの出来事に載せる「再び動いたきっかけ」を行に残す。
@@ -882,7 +882,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   // 実行の開始（running）は、そのターンが本当に始まった時に external.began が書く。始まらなかったら行は変えずに終わる
   function run(r, controller, adopted = null, adoptedPrompt, external = null) {
     return runTask(r, controller, adopted, adoptedPrompt, external).finally(() => {
-      closing.delete(r.taskId); noticedDuring.delete(r.taskId);
+      closing.delete(r.taskId); noticedDuring.delete(r.taskId); externalRuns.delete(r.taskId);
       const resolvers = runEnds.get(r.taskId) ?? [];
       runEnds.delete(r.taskId);
       for (const resolve of resolvers) resolve();
@@ -916,6 +916,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
         let prompt, instructionIds, continuing = false, triedLimits = [];
         settlingInstructions.delete(r.taskId); closing.delete(r.taskId);
         wake = external; external = null;
+        if (wake) externalRuns.add(r.taskId); else externalRuns.delete(r.taskId);
         if (wake) { instructionIds = []; prompt = null; }
         else if (adopted) {
           // この回の指示は、旧サーバーが実行の開始で sending にしたもの。途中送信で渡している最中の分（steers の claim）は含めない
@@ -2013,6 +2014,8 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     joining(taskId) { return joiners.has(taskId); },
     /** 走っている子の次のターンを待っている追加指示があるか（server の finishChild が、裏の作業や孫の終わりを待たずに次のターンへ進む判定） */
     hasQueued(taskId) { return Boolean(records[taskId]?.queue?.length); },
+    /** この回が上限・ログイン切れで止まったら、自動の振り分けが委譲先を切り替えるか（runTask の切り替えと同じ条件） */
+    switchesTarget(taskId) { const r = records[taskId]; return Boolean(r && !r.host && !externalRuns.has(taskId) && autoTarget(r)); },
     /**
      * 走っている回の結果を確定してよいか（server の finishChild が、子のターン・孫・裏の作業を待ち終えた時に呼ぶ）。
      * 合流したターンが残っていれば false（もう一度待つ）。true を返したら、この後に来た外からのターンは回が終わるのを待つ

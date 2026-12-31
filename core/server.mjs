@@ -12187,8 +12187,11 @@ async function finishChild(task, signal, execution, outcome, renewed = null) {
   // 待ち終えたら closeRun で回を締める（この後に来たターンは次の回として走り、もう 1 回知らせる）
   // pleiad_shell のジョブは start / 裏へ移った run のどちらでも待つ。終わりの知らせで子がもう一度動き、ジョブを止めるか結果を受け取って返答を終えるまで完了にしない
   const free = () => !sessionBusy(task.sessionId) && !agentTasks.joining(task.taskId) && !outbox.busySessions().includes(task.sessionId);
-  // 返答を終えて裏の作業や孫だけを待っている間に追加の指示（pleiad_task_send）が積まれたら、裏の終わりを待たずに次のターンへ進む
-  const hasQueued = () => !signal.aborted && agentTasks.hasQueued(task.taskId);
+  // 返答を終えて裏の作業や孫だけを待っている間に追加の指示（pleiad_task_send）が積まれたら、裏の終わりを待たずに次のターンへ進む。
+  // 失敗・上限で終わった回も同じ。止められた回（aborted）は指示で先へ進まない。自動の振り分けが委譲先を切り替える回は、裏の終わりを待ってから切り替える
+  const ended = () => execution.outcome ?? outcome;
+  const switches = () => (ended() === 'limited' || (ended() === 'error' && Boolean(execution.authFailed))) && agentTasks.switchesTarget(task.taskId);
+  const hasQueued = () => !signal.aborted && ended() !== 'aborted' && !switches() && agentTasks.hasQueued(task.taskId);
   const backgroundPending = () => childBackgroundPending(task.sessionId);
   for (;;) {
     while (!signal.aborted && (!free() || (!hasQueued() && backgroundPending()))) await waitFree(task.sessionId, 250);
@@ -12248,8 +12251,8 @@ async function finishChild(task, signal, execution, outcome, renewed = null) {
     errorText = agentT(lng, 'delegation.loginExpired', { name });
   }
   const loss = !signal.aborted && execution.toolLoss;
-  const toolLossStopsRun = loss && !hasQueued();
-  // 追加指示が積まれていると、この回の完了通知は出ない。指示を残したまま切断だけを知らせる。
+  const toolLossStopsRun = loss && !(ended() === 'ok' && hasQueued());
+  // 追加指示が積まれていると、この回の完了通知は出ない。指示を残したまま切断だけを知らせる。失敗した回は失敗の知らせに切断を含める
   if (loss && !toolLossStopsRun) await agentTasks.noteToolLoss(task.sessionId, loss.key, loss.calls, []);
   if (toolLossStopsRun) {
     const lng = await agentLocaleFor(task.parentSessionId);
