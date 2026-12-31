@@ -30,7 +30,11 @@ async page => {
       const cmd = async (name, args) => {
         state.calls.push([name, args]);
         if (state.pendingResolve) await new Promise(resolve => { state.finishResolve = resolve; });
-        return { path:args.path, cwd:'D:/work', kind:args.path.endsWith('/docs') ? 'directory' : 'file', defaultAppAllowed:args.path.endsWith('.md') };
+        if (state.missingPath && args?.path === state.missingPath && ['resolvePath', 'revealPath', 'openPath', 'openDefault'].includes(name)) {
+          throw Object.assign(new Error('ファイルが見つかりません'), { code:'not-found' });
+        }
+        const path = /^[a-z]:[\\/]/i.test(args.path) ? args.path : `D:/work/${args.path.replace(/^\.\//, '')}`;
+        return { path, cwd:'D:/work', kind:state.resolveKind ?? (args.path.endsWith('/docs') ? 'directory' : 'file'), defaultAppAllowed:state.resolveDefaultApp ?? args.path.endsWith('.md') };
       };
       const mountVisualization = (host, props) => {
         const frame = document.createElement('iframe');
@@ -43,7 +47,7 @@ async page => {
       const preview = setupFilePreview({ mountVisualization, createFileTreePresentation, mountPane:mountFilePreviewPane, mountPreviewState:mountFilePreviewState, getContext:() => ({ sessionId:state.sessionId, hostId:'host-current', at:'2025-12-31T00:00:00.000Z' }), fileOperations: createSideToolOperations({ request: cmd }).files, useFile:() => {}, osActions:() => state.host,
         showMenu:(...args) => menu.open(...args) });
       preview.configureBrowserUnify({ pageOpen:args => cmd('pageOpen', args), resolvePath:args => cmd('resolvePath', args),
-        caps:() => ({ pages:8124 }), connected:() => state.connected, tabs:() => state.tabs,
+        caps:() => ({ pages:state.pages === false ? 0 : 8124 }), connected:() => state.connected, tabs:() => state.tabs,
         openTab:args => { state.calls.push(['openTab', args]); if (args.path) state.tabs.push({ id:'tab'+state.tabs.length, local:true, page:{path:args.path} }); },
         focusTab:tab => state.calls.push(['focus', tab]), flashTab:tab => state.calls.push(['flash', tab]) });
       state.preview = preview; state.menu = menu;
@@ -94,7 +98,8 @@ async page => {
       const staleMenu = preview.menu(200, 100, { path:'D:/work/docs/file-preview.md' });
       await tick(); state.sessionId = 'other'; preview.sessionChanged('other');
       state.pendingResolve = false; state.finishResolve(); await staleMenu;
-      check(!document.querySelector('.pop.menu'), 'late menu does not open in another conversation');
+      check(!!document.querySelector('.pop.menu'), 'menu opened before resolve stays when the conversation changes');
+      menu.close();
       state.sessionId = 'b3'; preview.sessionChanged('b3'); link.click(); await tick();
       return { ok:true, checks:16 };
     });

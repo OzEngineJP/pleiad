@@ -11,6 +11,7 @@ import { createFilePageRouter, pageWindowAllowed } from './page-frame.mjs';
 import { savedVizOf } from './page-tabs.mjs';
 import { folderIcon, fileIcon, moreIcon, historyIcon, openInBrowserIcon, downloadIcon, copyIcon } from './icons.mjs';
 import { fileMenuItems, copyPathText, relativeTo, samePath, notify, download } from './file-actions.mjs';
+import { defaultAppAllowed as defaultAppAllowedName } from './default-app.mjs';
 import { applySlots, setPanelBody, fileSlots, customSlots, gitSlots, chromeSlots, subtitleFor } from './side-panel.mjs';
 import { copyText } from './code-copy.mjs';
 import { createTree } from './tree.mjs';
@@ -105,6 +106,65 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     if (resolvedFiles.size >= 100) resolvedFiles.delete(resolvedFiles.keys().next().value);
     resolvedFiles.set(where.path, where);
   };
+  const rememberedFile = path => {
+    if (!path) return null;
+    const direct = resolvedFiles.get(path);
+    if (direct) return direct;
+    for (const [key, value] of resolvedFiles) if (samePath(key, path)) return value;
+    return null;
+  };
+  // 字だけの手がかり: 末尾の区切りはフォルダー。拡張子があればファイル、無ければフォルダーとみなす
+  const kindFromPath = path => {
+    const text = String(path ?? '');
+    if (/[\\/]$/.test(text)) return 'directory';
+    const name = text.split(/[\\/]/).pop() ?? '';
+    return /\.[^./\\]+$/.test(name) ? 'file' : 'directory';
+  };
+  const kindOf = kind => kind === 'directory' || kind === 'dir' ? 'directory' : kind === 'file' ? 'file' : null;
+  const resolvedOrigins = new Map();
+  const resolvingFiles = new Map();
+  const originKey = origin => JSON.stringify(origin);
+  const rememberOrigin = (key, answer) => {
+    const previous = resolvedOrigins.get(key);
+    if (previous?.where) for (const [path, value] of resolvedFiles) if (value === previous.where) resolvedFiles.delete(path);
+    if (previous) resolvedOrigins.delete(key);
+    else if (resolvedOrigins.size >= 100) resolvedOrigins.delete(resolvedOrigins.keys().next().value);
+    resolvedOrigins.set(key, answer);
+  };
+  const resolvedOrigin = origin => resolvedOrigins.get(originKey(origin)) ?? null;
+  /** メニューを開く瞬間に画面が分かっている種類。サーバーの答え → 呼び出し元の種類 → パスの字の順 */
+  const menuFactsOf = (target, origin = whereFrom(target)) => {
+    const answer = target.path ? resolvedOrigin(origin) : null;
+    const known = answer?.where ?? (target.path ? rememberedFile(target.path) : null);
+    const kind = kindOf(known?.kind) ?? kindOf(target.kind) ?? kindFromPath(target.path);
+    const defaultAppAllowed = typeof known?.defaultAppAllowed === 'boolean' ? known.defaultAppAllowed
+      : typeof target.defaultAppAllowed === 'boolean' ? target.defaultAppAllowed
+      : kind === 'file' && defaultAppAllowedName(known?.path ?? target.path);
+    return { kind, defaultAppAllowed, answer };
+  };
+  /** 返事を待っている間は、先読み・メニューの裏の照会・押した操作が同じ問い合わせを使う。答えは頼みの中身ごとに入れ替える */
+  function resolveRemote(origin) {
+    const key = originKey(origin);
+    let pending = resolvingFiles.get(key);
+    if (!pending) {
+      pending = Promise.resolve().then(() => fileOperations.resolve(origin));
+      resolvingFiles.set(key, pending);
+      pending.then(where => {
+        if (resolvingFiles.get(key) === pending) resolvingFiles.delete(key);
+        rememberOrigin(key, { where });
+        if (where?.path) rememberFile(where);
+      }, error => {
+        if (resolvingFiles.get(key) === pending) resolvingFiles.delete(key);
+        rememberOrigin(key, { error });
+      });
+    }
+    return pending;
+  }
+  /** 右ボタン・⋯・タッチの pointerdown から、contextmenu/click より先に実体の解決を始める */
+  function prepareMenu(target) {
+    if (!fileOperations || !target?.path) return null;
+    return resolveRemote(whereFrom(target));
+  }
   const unifiedEnabled = sessionId => !!unified?.caps?.(sessionId)?.pages;
   /** プレビューの窓で開けるか。右パネルに埋め込めないホストの会話でも、窓なら開ける */
   const windowEnabled = sessionId => pageWindowAllowed(unified?.caps?.(sessionId)) && typeof unified.openWindow === 'function' && previewWindowAvailable();
@@ -771,9 +831,10 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   function tabMenu(tab) {
     if (tab?.page?.kind === 'viz') return vizMenuItems(vizTargetOf(tab), { variant:'saved' });
     if (!tab?.page?.path) return [];
-    const where = resolvedFiles.get(tab.page.path) ?? tab.page;
+    const where = rememberedFile(tab.page.path) ?? tab.page;
     const target = { ...where, sessionId:tab.sessionId ?? where.sessionId, element:tab.element };
-    const items = fileMenuItems(where, { osActions:osAllowed(target), defaultAppAllowed:where.defaultAppAllowed === true,
+    const facts = menuFactsOf(where);
+    const items = fileMenuItems({ ...where, kind:facts.kind }, { osActions:osAllowed(target), defaultAppAllowed:facts.defaultAppAllowed,
       canUse:canUseHere(tab.element, whereFrom(target)), run:action => run(action, target) });
     const viz = savedVizOf(tab);
     if (viz) {
@@ -796,19 +857,24 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   /** 完全なパスと作業ディレクトリ。分かっていればそのまま、相対なら発言の時点の作業ディレクトリでサーバーが解く */
   async function resolve(target) {
     if (/^(?:[a-z]:[\\/]|\/)/i.test(target.path) && target.cwd) return { path:target.path, cwd:target.cwd };
-    return fileOperations.resolve(whereFrom(target));
+    if (target.resolvePromise) return target.resolvePromise;
+    return resolveRemote(whereFrom(target));
   }
   const copy = copyPathText;
-  async function run(action, target) {
+  // サーバーの実体パスを待てたかで写す字が変わらないよう、ドライブ文字のパスは Windows の区切りへ揃える
+  const copyPathValue = path => /^[a-z]:[\\/]/i.test(path) ? String(path).replaceAll('/', '\\') : path;
+  /** OS を開く操作は、人がクリックしたうちのものだけ通す。返事を待つと期限が切れるので、待つ前に確かめる。
+   * 別窓の選択は PreviewWindow がクリックを確認し、createWindowPage が窓と項目を照合済み */
+  const clicked = (action, target) => typeof target.windowMenu === 'function' || !unifiedEnabled(target?.sessionId) ||
+    !['reveal', 'external', 'default'].includes(action) || globalThis.navigator?.userActivation?.isActive === true;
+  async function run(action, target, { checked = false } = {}) {
     try {
-      // 別窓の選択は PreviewWindow がクリックを確認し、createWindowPage が窓と項目を照合済み。
-      if (typeof target.windowMenu !== 'function' && unifiedEnabled(target?.sessionId) && ['reveal', 'external', 'default'].includes(action) &&
-          globalThis.navigator?.userActivation?.isActive !== true) return;
+      if (!checked && !clicked(action, target)) return;
       if (action === 'external') return osAction('openPath', target);
       if (action === 'default') return osAction('openDefault', target);
       if (action === 'panel') return open({ path:target.path, line:target.line ?? null }, target.element, target.base, target.sessionId);
       if (action === 'reveal') return osAction('revealPath', target);
-      if (action === 'copy') return copy(/^(?:[a-z]:[\\/]|\/)/i.test(target.path) ? target.path : (await resolve(target)).path);
+      if (action === 'copy') return copy(copyPathValue(/^(?:[a-z]:[\\/]|\/)/i.test(target.path) ? target.path : (await resolve(target)).path));
       if (action === 'copyRelative') {
         // 書かれたとおりの相対パスは、そのまま発言の時点の作業ディレクトリからの相対
         if (!/^(?:[a-z]:[\\/]|\/)/i.test(target.path) && !target.base) return copy(target.path.replace(/^\.[\\/]/, ''), true);
@@ -922,6 +988,42 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     }
     return groups.flatMap((group, i) => i ? [{ sep:true }, ...group] : group);
   }
+  /** 可視化の OS 操作を選んだ時点の消失。メニューの表示は待たせず、ここでは進行中の解決の終わりを見る */
+  async function vizMissing(target) {
+    if (target.missing === true || !target.path) return target.missing === true;
+    const origin = whereFrom(target);
+    const key = originKey(origin);
+    const missingError = error => VIZ_NOT_FOUND.has(error?.code ?? error?.message);
+    const useWhere = where => {
+      if (!where?.path) return false;
+      delete target.missing;
+      Object.assign(target, where);
+      return false;
+    };
+    // 聞き直しが進んでいるときは、古い答えではなくその終わりを見る
+    const pending = resolvingFiles.get(key);
+    if (pending) {
+      try { return useWhere(await pending); }
+      catch (error) {
+        if (!missingError(error)) return false;
+        target.missing = true;
+        return true;
+      }
+    }
+    const cached = resolvedOrigin(origin);
+    if (cached?.where?.path) return useWhere(cached.where);
+    if (cached?.error && missingError(cached.error)) {
+      target.missing = true;
+      return true;
+    }
+    try {
+      return useWhere(await resolveRemote(origin));
+    } catch (error) {
+      if (!missingError(error)) return false;
+      target.missing = true;
+      return true;
+    }
+  }
   async function runViz(action, target) {
     const viz = target.viz ?? {};
     const sessionId = target.sessionId ?? getContext(target.element)?.sessionId;
@@ -949,9 +1051,10 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       catch { notify(t('timeline.code.copyFailed')); }
       return;
     }
-    // 元のファイルが消えていると分かっているものの OS の操作・読み出しは「元のファイルが見つかりません」にする（パスのコピーは残す）
-    if (target.missing === true && ['reveal', 'external', 'default', 'save', 'use'].includes(action)) { notify(t('files.vizNotFound')); return; }
-    return run(action, target);
+    // 元のファイルが消えているものの OS の操作・読み出しは「元のファイルが見つかりません」にする（パスのコピーは残す）
+    if (!clicked(action, target)) return;
+    if (['reveal', 'external', 'default', 'save', 'use'].includes(action) && await vizMissing(target)) { notify(t('files.vizNotFound')); return; }
+    return run(action, target, { checked:true });
   }
   /** 開いているタブ（kind:'viz' は保存した版）からメニューの対象へ */
   const vizTargetOf = tab => ({ path:tab.page?.path, sessionId:tab.sessionId, element:tab.element,
@@ -965,22 +1068,30 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     const present = target?.windowMenu ?? showMenu;
     if (!present || !fileOperations || (!target?.path && !target?.viz)) return;
     try {
-      const generation = sessionGeneration;
-      const where = target.path ? await fileOperations.resolve(whereFrom(target)).catch(error => {
-        if (!target.viz) throw error;
-        // 消えた元のファイルだけ missing を立てる。権限など消失以外の失敗は missing にせずメニューは残す
-        // （保存版・HTML の保存・パスのコピーは元ファイルの読み取り権限と無関係。OS の操作は押した先の検査で断られる）
-        if (VIZ_NOT_FOUND.has(error?.code ?? error?.message)) target = { ...target, missing:true };
-        return {};
-      }) : {};
-      if (generation !== sessionGeneration) return;
-      if (where.path) { rememberFile(where); target = { ...target, ...where }; }
-      if (target.viz) {
-        present(x, y, vizMenuItems(target, { variant:target.variant ?? 'row' }), target.path ?? target.viz.title);
-        return;
+      const title = target.path ?? target.viz?.title;
+      const origin = target.path ? whereFrom(target) : null;
+      const facts = origin ? menuFactsOf(target, origin) : { answer:null };
+      const actionTarget = { ...target };
+      if (facts.answer?.where?.path) {
+        delete actionTarget.missing;
+        Object.assign(actionTarget, facts.answer.where);
       }
-      present(x, y, fileMenuItems(target, { osActions:osAllowed(target),
-        defaultAppAllowed:where.defaultAppAllowed === true, canUse:canUseHere(target.element, whereFrom(target)), run:action => run(action, target) }), target.path);
+      if (target.missing === true || (facts.answer?.error && VIZ_NOT_FOUND.has(facts.answer.error?.code ?? facts.answer.error?.message))) actionTarget.missing = true;
+      if (target.viz) present(x, y, vizMenuItems(actionTarget, { variant:target.variant ?? 'row' }), title);
+      else present(x, y, fileMenuItems({ ...actionTarget, kind:facts.kind }, { osActions:osAllowed(target),
+        defaultAppAllowed:facts.defaultAppAllowed, canUse:canUseHere(target.element, origin), run:action => run(action, actionTarget) }), title);
+      if (!origin) return;
+      const pending = resolveRemote(origin);
+      actionTarget.resolvePromise = pending;
+      // 表示は待たない。実体の解決は写す・開く操作のために裏で進め、終わったらそのメニューの操作へも反映する（項目・題・位置は変えない）
+      pending.then(where => {
+        if (!where?.path) return;
+        delete actionTarget.missing;
+        Object.assign(actionTarget, where);
+      }, error => {
+        if (actionTarget.resolvePromise === pending) delete actionTarget.resolvePromise;
+        if (target.viz && VIZ_NOT_FOUND.has(error?.code ?? error?.message)) actionTarget.missing = true;
+      });
     } catch (error) { menuFailed(target, error); }
   }
   /** マウスなら押した位置、キーボード（ContextMenu キー・Shift+F10）なら要素の左下 */
@@ -999,6 +1110,24 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     if (!path) return null;
     return { path, line:Number(holder.dataset.fileLine) || null, element:holder, base:holder.closest('.file-preview-document') ? file?.path : undefined };
   }
+  /** ⋯ だけでなく可視化メニュー（data-file-prepare）も、先読みの対象としてパスを拾う */
+  function prepareTargetOf(node) {
+    if (!(node instanceof Element)) return null;
+    const holder = node.closest('[data-file-path],[data-file-menu],[data-file-prepare]');
+    if (!holder || !inFileSurface(holder)) return null;
+    const path = holder.dataset.filePrepare ?? holder.dataset.filePath ?? holder.dataset.fileMenu;
+    if (!path) return null;
+    return { path, line:Number(holder.dataset.fileLine) || null, element:holder,
+      base:holder.closest('.file-preview-document') ? file?.path : undefined };
+  }
+  listen('pointerdown', event => {
+    if (!(event.target instanceof Element)) return;
+    const menuButton = event.target.closest('[data-file-menu],[data-file-prepare]');
+    if (event.button !== 2 && event.pointerType !== 'touch' && !menuButton) return;
+    const target = prepareTargetOf(event.target);
+    if (target) void prepareMenu(target);
+  }, true);
+
   listen('contextmenu', event => {
     if (event.defaultPrevented) return;
     const target = targetOf(event.target);
@@ -1144,7 +1273,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
      *  リンクの要素が無い呼び出し（ToDo の成果物）は、開く会話を options.sessionId で渡す（無ければ今の画面の会話） */
     open: (ref, element, options) => activate(ref, element, undefined, options?.sessionId, options),
     /** ファイルの操作メニュー（拡大表示・会話の画像・ページの行の ⋯） */
-    menu, reveal: (target) => osAction('revealPath', target),
+    menu, prepareMenu, reveal: (target) => osAction('revealPath', target),
     /** 元の HTML を既定のブラウザーで開く（可視化のページ・タブの外で開く印） */
     openExternal: (target) => run('external', target),
     /** 可視化を開く（新しいタブの行・カード。元の HTML・保存した版・消失の切り替えはここ） */

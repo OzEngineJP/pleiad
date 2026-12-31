@@ -2,13 +2,14 @@ import '../lib/source-read-guard.cjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { openMain, waitUntil } from '../lib/child-modal-rig.mjs';
+import { makeRoot, openMain, waitUntil } from '../lib/child-modal-rig.mjs';
 import { browserExpression, runBrowserCase } from '../lib/run-browser-case.mjs';
 
 await runBrowserCase('file-menu.cjs', {
   evaluate: true,
   viewport: { width: 1360, height: 860 },
   async beforeOpen(rig) {
+    await makeRoot(rig);
     const dirA = path.join(rig.base, 'work-a');
     const dirB = path.join(rig.base, 'work-b');
     fs.mkdirSync(dirA, { recursive: true });
@@ -60,6 +61,13 @@ await runBrowserCase('file-menu.cjs', {
     await waitPreviewText('updated-a-proof', 'preview follows updates after opening from B');
     const close = page.locator('.bu-tab:visible .bu-tab-close').first();
     if (await close.count()) await close.click();
+
+    // 上の試験で開いたタブ・詳細・表示中の会話を持ち越さず、画面を開き直してから右クリックのメニューの試験へ進む
+    await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(rig.url);
+    await page.waitForSelector('#groups .row[data-session]');
+    await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
 
     const prepare = browserExpression('browser-unify-nochrome.cjs');
     await prepare(page);

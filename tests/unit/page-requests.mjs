@@ -174,6 +174,9 @@ export default async function (t) {
     const menu = ok({ type: 'file-menu', sessionId: 'one', path: 'a.txt', kind: 'directory', x: 10.4, y: -3, action: 'open-external', url: 'https://evil.example/' });
     t.ok('file-menu は path・base・座標だけを写す（ページの言う kind・知らない欄は落とす。座標は丸めて 0 以上）', menu.ok && JSON.stringify(menu.request) === JSON.stringify({ type: 'file-menu', sessionId: 'one', path: 'a.txt', x: 10, y: 0 }), JSON.stringify(menu));
     t.ok('file-menu の座標が片方だけなら座標を持たない', ok({ type: 'file-menu', sessionId: 'one', path: 'a', x: 1 }).request.x === undefined);
+    t.ok('file-menu の先読みの合図は真偽値の true だけを写す',
+      ok({ type: 'file-menu', sessionId: 'one', path: 'a.txt', x: 1, y: 2, prepareOnly: true }).request.prepareOnly === true
+      && !('prepareOnly' in ok({ type: 'file-menu', sessionId: 'one', path: 'a.txt', x: 1, y: 2, prepareOnly: 'yes' }).request));
     t.ok('パスが空・長すぎ・NUL を含むなら捨てる', !ok({ type: 'use-file', sessionId: 'one', path: '' }).ok && !ok({ type: 'use-file', sessionId: 'one', path: 'a'.repeat(40000) }).ok && !ok({ type: 'use-file', sessionId: 'one', path: 'a\0b' }).ok);
     t.ok('use-text は上限まで', ok({ type: 'use-text', sessionId: 'one', text: 'a'.repeat(TEXT_LIMIT) }).ok && !ok({ type: 'use-text', sessionId: 'one', text: 'a'.repeat(TEXT_LIMIT + 1) }).ok && !ok({ type: 'use-text', sessionId: 'one', text: 5 }).ok);
     const jump = ok({ type: 'jump', sessionId: 'one', event: { kind: 'commit', hash: 'abc1234', uuid: 'u-1', toolId: 'tool-1', at: '2026-11-06T00:00:00Z', url: 'https://x.example/', command: 'rm -rf /' } });

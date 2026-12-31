@@ -200,6 +200,7 @@ function VisualizationTools({ event, open, panel, label, copy, comment }: { even
         emit(click.currentTarget, 'pleiad-visualize-external', { path });
       }}><Icon html={openInBrowserIcon} /></Button>}
     <Button className="btn btn-icon visualize-menu" title={t('files.currentActions')} aria-label={t('files.currentActions')}
+      data-file-prepare={path}
       onClick={click => {
         click.stopPropagation();
         const button = click.currentTarget;

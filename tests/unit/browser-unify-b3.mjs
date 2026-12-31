@@ -17,6 +17,9 @@ export default async function(t) {
   t.ok('ページの要求は会話と種類を検査し、座標を親の画面へ移す', true);
   const mermaid = { type:'mermaid', sessionId:'s1', source:'graph TD; A-->B', requestId:'r1' };
   const of = request => pageRequestOf({ type:'pleiad:page-request', request }, 's1');
+  assert.equal(of({ ...request, prepareOnly:true })?.prepareOnly, true);
+  assert.equal(of({ ...request, prepareOnly:'yes' })?.prepareOnly, undefined);
+  t.ok('file-menu の先読みの合図は真偽値の true だけ通す', true);
   assert.equal(of(mermaid)?.source, 'graph TD; A-->B');
   assert.equal(of({ ...mermaid, source:'x'.repeat(MERMAID_SOURCE_MAX + 1) }), null);
   assert.equal(of({ ...mermaid, source:{ text:'graph' } }), null);

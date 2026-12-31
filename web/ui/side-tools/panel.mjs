@@ -96,7 +96,7 @@ export function mountConversationSideTools({
   const dispatchPageRequest = createPageRequestHandler({
     operations, currentSession: () => child?.sessionId ?? currentSession(), currentRevision: () => revision,
     hostOfSession, useFile, useText, jump, worktrees: worktreeActions,
-    fileMenu: preview.menu, openVisualization, mermaid: renderMermaidSource,
+    fileMenu: preview.menu, prepareFileMenu: preview.prepareMenu, openVisualization, mermaid: renderMermaidSource,
   });
   const handlePageRequest = (message, scope) => signal.aborted ? false : dispatchPageRequest(message, scope);
   const fail = error => notify(error?.message || t('tabs:address.failed'));
