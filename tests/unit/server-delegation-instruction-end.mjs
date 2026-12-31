@@ -2,6 +2,7 @@
 //   - 人が子を止めたら、指示で勝手に再開しない
 //   - 失敗した回に接続の切断があれば、失敗の知らせに含めて、指示は次の回で渡す。成功した回は切断だけを知らせる
 //   - 自動の振り分けが上限で委譲先を切り替える回は、裏のジョブが終わってから切り替える
+//   - 上限で終わった回に接続先を替えた指示は、裏のジョブを待たずに渡る。ジョブの終わりで再開した後の指示も渡る
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,11 +16,11 @@ const ply = (name, args) => 'ply:' + JSON.stringify({ name, arguments: args });
 const steps = list => 'steps:' + JSON.stringify({ steps: list });
 const lost = { tool: 'mcp__pleiad_shell__run', result: 'ECONNRESET', error: true, ms: 1 };
 const node = JSON.stringify(process.execPath.replace(/\\/g, '/'));
-// ゲートのファイルができたら終わる pleiad_shell のジョブ。最後に出す行は終わりの知らせに載り、その知らせのターンも上限にする
-// （fake は本文の「LIMIT_TURN:<時刻>」で断る。依頼文に同じ並びが出ないよう 2 つに分けて組み立てる）
-const gatedJob = (gate, limit) => {
+// ゲートのファイルができたら終わる pleiad_shell のジョブ。最後に出す行（mark を '_' でつないだもの）は終わりの知らせに載り、
+// その知らせのターンの fake の動きを決める（LIMIT_TURN:<時刻> は上限、HOLD_TURN:<ゲート> は待つ）。依頼文に同じ並びが出ないよう分けて渡す
+const gatedJob = (gate, mark) => {
   // wait: ジョブのプロセスがゲートのファイルを見に行く間隔
-  const code = JSON.stringify(`const f = require('node:fs'); const timer = setInterval(() => { if (f.existsSync(${JSON.stringify(gate.replace(/\\/g, '/'))})) { clearInterval(timer); console.log(['LIMIT', 'TURN:${limit}'].join('_')); } }, 50);`);
+  const code = JSON.stringify(`const f = require('node:fs'); const timer = setInterval(() => { if (f.existsSync(${JSON.stringify(gate.replace(/\\/g, '/'))})) { clearInterval(timer); console.log(${JSON.stringify(mark)}.join('_')); } }, 50);`);
   return { shell: { name: 'start', arguments: { command: `${node} -e ${code}` } } };
 };
 // 起きないことの観察
@@ -88,7 +89,7 @@ export default async function (t) {
       const jobGate = path.join(scratch, 'job-done');
       const limit = Date.now() + 3_600_000;
       const { parent, task, from } = await delegate({ kind: 'trivial',
-        task: steps([gatedJob(jobGate, limit), { gate: 'switch' }, { limit }]) });
+        task: steps([gatedJob(jobGate, ['LIMIT', `TURN:${limit}`]), { gate: 'switch' }, { limit }]) });
       t.ok('（準備）自動の振り分けは先頭の候補を選ぶ', task.routing?.mode === 'auto' && task.model === 'fast', JSON.stringify(task.routing));
       await send(parent, task, 'echo:SWITCHED DECLINE_STEER');
       await gates.open('switch');
@@ -104,6 +105,35 @@ export default async function (t) {
         && row.routing.attempts?.[0]?.outcome === 'limited' && await stateOf(task) === 'delivered'
         && texts.filter(x => x === 'echo:SWITCHED DECLINE_STEER').length === 1 && row.result === 'SWITCHED DECLINE_STEER',
         `${row.status} ${row.model} ${await stateOf(task)} ${JSON.stringify(texts.map(x => x.slice(0, 80)))} ${row.result}`);
+    }
+
+    // ---- 4. 上限で終わった回 → 接続先を替えた指示 → ジョブの終わりで再開 → 次の指示
+    {
+      const jobGate = path.join(scratch, 'job-resume');
+      const { parent, task, from } = await delegate({ kind: 'mechanical', backend: 'fake', model: 'fast',
+        task: steps([gatedJob(jobGate, ['HOLD', 'TURN:resume']), { gate: 'limit' }, { limit: Date.now() + 3_600_000 }]) });
+      await gates.open('limit');
+      await until(async () => turnEnds(task.sessionId, from).length >= 1, 'limited turn');
+      await c.runTurn({ sessionId: parent, prompt: ply('pleiad_task_send', { taskId: task.taskId, model: 'smart', message: 'echo:RETARGET' }) });
+      // 直す前はジョブが終わるまで待つので、ここで失敗にして先へ進む
+      const early = await until(async () => await stateOf(task) === 'delivered', 'delivery before job end', 10_000).catch(() => false);
+      t.ok('上限で終わった回に接続先を替えた指示を送ると、裏のジョブを待たずに次の回で渡る', early && (await rowOf(task.taskId)).status === 'running',
+        `${await stateOf(task)} ${(await rowOf(task.taskId)).status}`);
+      if (early) {
+        await until(async () => (await notices(parent)).length >= 1 && (await rowOf(task.taskId)).notification === 'none'
+          && !(await c.cmd('running')).turns.some(r => r.sessionId === parent), 'parent idle after limit notice');
+      }
+      const beforeResume = c.mark();
+      await fs.writeFile(jobGate, '');
+      await until(async () => (await userTexts(task.sessionId)).some(x => x.includes('HOLD_TURN:resume')), 'resumed by job end');
+      await send(parent, task, 'echo:NEXT');
+      await gates.open('resume');
+      const row = await settled(task.taskId);
+      const texts = await userTexts(task.sessionId);
+      const at = text => texts.findIndex(x => x === text);
+      t.ok('ジョブの終わりで再開した後の指示も渡り、どちらも 1 回だけ・送った順', row.status === 'completed' && await stateOf(task) === 'delivered,delivered'
+        && texts.filter(x => x === 'echo:RETARGET').length === 1 && texts.filter(x => x === 'echo:NEXT').length === 1 && at('echo:RETARGET') < at('echo:NEXT'),
+        `${row.status} ${await stateOf(task)} ${JSON.stringify(texts.map(x => x.slice(0, 80)))} ${turnEnds(task.sessionId, beforeResume).length}`);
     }
   } finally {
     c.close();
