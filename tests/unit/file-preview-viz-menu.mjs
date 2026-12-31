@@ -201,13 +201,17 @@ export default async function (t) {
     held = null;
     const preparedPath = 'D:/work/prepared.pdf';
     const countPrepared = () => resolutions.filter(path => path === preparedPath).length;
-    await pageRequest({ type:'file-menu', sessionId:'s1', path:preparedPath, kind:'file', x:1, y:2, prepare:'token-1', prepareOnly:true }, scope);
+    let answerPrepared;
+    held = new Promise(resolve => { answerPrepared = resolve; });
+    await pageRequest({ type:'file-menu', sessionId:'s1', path:preparedPath, kind:'file', x:1, y:2, prepareOnly:true }, scope);
     t.ok('ページの ⋯ の pointerdown はメニューを開かず実体の解決だけ始める', countPrepared() === 1, JSON.stringify(resolutions));
     const shownBeforePreparedMenu = shown.length;
-    await pageRequest({ type:'file-menu', sessionId:'s1', path:preparedPath, kind:'file', x:1, y:2, prepare:'token-1' }, scope);
-    t.ok('先読みの印のあるメニューは同じ解決を使い、もう一度解決しない', shown.length === shownBeforePreparedMenu + 1 && countPrepared() === 1, JSON.stringify(resolutions));
+    await pageRequest({ type:'file-menu', sessionId:'s1', path:preparedPath, kind:'file', x:1, y:2 }, scope);
+    t.ok('先読みの返事がまだなら、メニューは同じ問い合わせを使う', shown.length === shownBeforePreparedMenu + 1 && countPrepared() === 1, JSON.stringify(resolutions));
+    answerPrepared();
+    held = null;
     // 文書の中のリンク（web/pages/markdown.mjs）はフォルダーでも kind:'file' を送る。先読みの答えが間に合えば、そちらを使う
-    const folderLink = { type:'file-menu', sessionId:'s1', path:'D:/work/docs', kind:'file', x:1, y:2, prepare:'token-2' };
+    const folderLink = { type:'file-menu', sessionId:'s1', path:'D:/work/docs', kind:'file', x:1, y:2 };
     await pageRequest({ ...folderLink, prepareOnly:true }, scope);
     await new Promise(resolve => setTimeout(resolve, 0));
     await pageRequest(folderLink, scope);

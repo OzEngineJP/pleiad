@@ -98,7 +98,7 @@ export function createPageRequestHandler({
         if ((!path && !request.viz?.hash) || !Number.isFinite(request.x) || !Number.isFinite(request.y)) return false;
         if (request.prepareOnly === true) {
           prepareFileMenu?.({
-            path, sessionId, kind: request.kind === 'directory' ? 'directory' : 'file', prepare: request.prepare,
+            path, sessionId, kind: request.kind === 'directory' ? 'directory' : 'file',
             ...(typeof request.base === 'string' ? { base: request.base } : {}),
           });
           return true;
@@ -107,7 +107,6 @@ export function createPageRequestHandler({
           ...(menu ? { windowMenu: menu, menuError } : {}),
           path, sessionId, kind: request.kind === 'directory' ? 'directory' : 'file',
           ...(request.viz ? { viz: request.viz } : {}), missing: request.missing === true,
-          ...(typeof request.prepare === 'string' ? { prepare: request.prepare } : {}),
           ...(typeof request.base === 'string' ? { base: request.base } : {}),
         });
         return true;

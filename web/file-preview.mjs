@@ -123,9 +123,6 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   const kindOf = kind => kind === 'directory' || kind === 'dir' ? 'directory' : kind === 'file' ? 'file' : null;
   const resolvedOrigins = new Map();
   const resolvingFiles = new Map();
-  // 直前の 1 回の押下で先読みした相手。次の押下・キー操作まで有効（持ち越すと聞き直さなくなる）
-  let pressed = null;
-  const preparedTokens = new Map();
   const originKey = origin => JSON.stringify(origin);
   const rememberOrigin = (key, answer) => {
     const previous = resolvedOrigins.get(key);
@@ -145,7 +142,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       : kind === 'file' && defaultAppAllowedName(known?.path ?? target.path);
     return { kind, defaultAppAllowed, answer };
   };
-  /** 同じ場所の実体解決は、先読み・メニューの裏の照会・押した操作で重ねて送らない。答えは頼みの中身ごとに入れ替える */
+  /** 返事を待っている間は、先読み・メニューの裏の照会・押した操作が同じ問い合わせを使う。答えは頼みの中身ごとに入れ替える */
   function resolveRemote(origin) {
     const key = originKey(origin);
     let pending = resolvingFiles.get(key);
@@ -166,12 +163,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   /** 右ボタン・⋯・タッチの pointerdown から、contextmenu/click より先に実体の解決を始める */
   function prepareMenu(target) {
     if (!fileOperations || !target?.path) return null;
-    const origin = whereFrom(target);
-    if (typeof target.prepare === 'string') {
-      if (preparedTokens.size >= 100) preparedTokens.delete(preparedTokens.keys().next().value);
-      preparedTokens.set(target.prepare, originKey(origin));
-    }
-    return resolveRemote(origin);
+    return resolveRemote(whereFrom(target));
   }
   const unifiedEnabled = sessionId => !!unified?.caps?.(sessionId)?.pages;
   /** プレビューの窓で開けるか。右パネルに埋め込めないホストの会話でも、窓なら開ける */
@@ -1089,15 +1081,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       else present(x, y, fileMenuItems({ ...actionTarget, kind:facts.kind }, { osActions:osAllowed(target),
         defaultAppAllowed:facts.defaultAppAllowed, canUse:canUseHere(target.element, origin), run:action => run(action, actionTarget) }), title);
       if (!origin) return;
-      const key = originKey(origin);
-      let prepared = !!target.element && pressed?.element === target.element && pressed.key === key;
-      pressed = null;
-      if (!prepared && typeof target.prepare === 'string') {
-        prepared = preparedTokens.get(target.prepare) === key;
-        preparedTokens.delete(target.prepare);
-      }
-      const pending = prepared ? resolvingFiles.get(key) : resolveRemote(origin);
-      if (!pending) return;
+      const pending = resolveRemote(origin);
       actionTarget.resolvePromise = pending;
       // 表示は待たない。実体の解決は写す・開く操作のために裏で進め、終わったらそのメニューの操作へも反映する（項目・題・位置は変えない）
       pending.then(where => {
@@ -1136,16 +1120,12 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     return { path, line:Number(holder.dataset.fileLine) || null, element:holder,
       base:holder.closest('.file-preview-document') ? file?.path : undefined };
   }
-  listen('keydown', () => { pressed = null; }, true);
   listen('pointerdown', event => {
-    pressed = null;
     if (!(event.target instanceof Element)) return;
     const menuButton = event.target.closest('[data-file-menu],[data-file-prepare]');
     if (event.button !== 2 && event.pointerType !== 'touch' && !menuButton) return;
     const target = prepareTargetOf(event.target);
-    if (!target?.path) return;
-    pressed = { element:target.element, key:originKey(whereFrom(target)) };
-    void prepareMenu(target);
+    if (target) void prepareMenu(target);
   }, true);
 
   listen('contextmenu', event => {

@@ -33,12 +33,7 @@ export function pageRequestOf(message, sessionId) {
   if (!hasPath) delete request.path;
   if (viz) request.viz = viz; else delete request.viz;
   request.missing = request.missing === true;
-  if ('prepare' in request) {
-    const token = typeof request.prepare === 'string' && request.prepare.length <= 128;
-    if (!token) delete request.prepare;
-  }
-  if (request.prepareOnly === true && typeof request.prepare === 'string') request.prepareOnly = true;
-  else delete request.prepareOnly;
+  if (request.prepareOnly !== true) delete request.prepareOnly;
   return request;
 }
 
