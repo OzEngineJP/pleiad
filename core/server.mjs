@@ -4182,16 +4182,8 @@ async function readTurnSecrets(turn) {
   if (!turn.secretsEnabled) return { vars: {}, unreadable: [], transient: [], failed: null };
   return readScopedSecrets(turn.info.sessionId, turn.info.cwd, false);
 }
-async function readScopedSecrets(sessionId, cwd, withLogins, { cachedOnly = false } = {}) {
-  try {
-    const gen = secretsGen;
-    const only = await sharedSecretsOnly(sessionId);
-    if (secretsGen !== gen) throw new Error('SECRETS_CHANGED');
-    return await secretsReader.read(cwd, { only, withLogins, cachedOnly });
-  } catch {
-    console.error('  secrets: NOT_PASSED SECRETS_READ_FAILED');
-    return { vars: {}, unreadable: [], transient: [], failed: 'SECRETS_READ_FAILED' };
-  }
+function readScopedSecrets(sessionId, cwd, withLogins, { cachedOnly = false } = {}) {
+  return secretsReader.readScoped(cwd, () => sharedSecretsOnly(sessionId), { withLogins, cachedOnly });
 }
 
 /**

@@ -222,4 +222,43 @@ export default async function (t) {
   lateRead.resolve(fresh('LATE'));
   t.ok('時間切れ後も未完了の読みを共有する', timedOut.failed === 'SECRETS_TIMEOUT' &&
     Object.hasOwn((await next).vars, 'LATE') && attempts === 1);
+
+  // readScoped: 読んでいる間に設定が変わったら、絞り込みを決める所から読み直す
+  const ids = { KEPT: 'kept', DROPPED: 'dropped' };
+  let scopedGen = 0, scopedReads = 0, allowed = null, onRead = null;
+  const scopedLogs = [];
+  const scopedReader = createSecretsReader({ generation: () => scopedGen, waitMs: 1000, log: s => scopedLogs.push(s), secrets: {
+    envFor: async (_cwd, { only }) => {
+      scopedReads++;
+      onRead?.();
+      const names = Object.keys(ids).filter(n => !only || only.has(ids[n]));
+      return { vars: Object.fromEntries(names.map(n => [n, 'dummy'])), entries: names.map(n => ({ name: n })), unreadable: [] };
+    },
+  } });
+  const readScoped = () => scopedReader.readScoped(cwd, async () => allowed && new Set(allowed));
+  // 最初の読みの最中に、共有の登録が next へ変わる（保存で世代が進む）
+  const changeOnFirstRead = (next) => { scopedGen++; onRead = () => { onRead = null; allowed = next; scopedGen++; }; };
+
+  allowed = [ids.KEPT, ids.DROPPED];
+  changeOnFirstRead([ids.KEPT]);
+  t.ok('読んでいる間に絞り込みから外れた値は渡さない', Object.keys((await readScoped()).vars).join() === 'KEPT');
+
+  allowed = null;
+  changeOnFirstRead([ids.KEPT]);
+  t.ok('読んでいる間に絞り込みが決まったら、決まった id だけを返す', Object.keys((await readScoped()).vars).join() === 'KEPT');
+
+  allowed = null;
+  changeOnFirstRead(null);
+  scopedReads = 0;
+  scopedLogs.length = 0;
+  const settled = await readScoped();
+  t.ok('世代が変わっただけなら読み直して返し、渡せなかった記録を残さない', !settled.failed &&
+    Object.keys(settled.vars).join() === 'KEPT,DROPPED' && scopedReads === 2 && !scopedLogs.length);
+
+  scopedGen++;
+  onRead = () => { scopedGen++; };
+  scopedReads = 0;
+  const unsettled = await readScoped();
+  t.ok('読むたびに変わるなら上限で止まり、値は空', unsettled.failed === 'SECRETS_CHANGED' &&
+    !Object.keys(unsettled.vars).length && scopedReads === 3 && scopedLogs.join() === 'NOT_PASSED SECRETS_CHANGED');
 }
