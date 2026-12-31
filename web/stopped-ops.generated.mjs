@@ -240,7 +240,7 @@ export const STOPPED_OPS = {
   'routines.create': 'wake',
   'routines.delete': 'wake',
   'routines.get': 'unavailable',
-  'routines.list': 'unavailable',
+  'routines.list': 'read',
   'routines.pause': 'wake',
   'routines.resume': 'wake',
   'routines.rotateSecret': 'wake',

@@ -32,11 +32,13 @@ export function invokeRoutineHost(host, hostId, op, args = {}) {
   return Promise.reject(new Error(`No remote transport for host "${at}"`));
 }
 
+const connectionState = (host, at) => host.hostStateOf?.(at) ?? host.hostConnections?.hostStateIfOpen?.(at);
+
 /** ホストの口の状態（手元は画面全体の接続が持つので、ここでは ready とみなす） */
 export function routineHostState(host, hostId) {
   const at = normalizeRoutineHost(host, hostId);
   if (isOwnHost(at)) return 'ready';
-  const state = host.hostStateOf?.(at) ?? host.hostConnections?.hostStateIfOpen?.(at);
+  const state = connectionState(host, at);
   if (state) return state;
   // 状態を読む口の無い呼び出し側（テスト・古い部品）は、届くかどうかを操作の応答に任せる
   return host.hostStateOf || host.hostConnections?.hostStateIfOpen ? 'offline' : 'ready';
@@ -75,14 +77,14 @@ export function routineStoreEvent(host, ev) {
 export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS, hostId } = {}) {
   const at = normalizeRoutineHost(host, hostId);
   let rows = [];
+  // 控えには編集に必要な指示文やトリガがない。再接続しても一覧の差し替えまでは開かない。
+  let snapshotIds = new Set();
   let failed = false, fromPlace = false, stale = true, loading = null, timer = 0, ticker = 0;
   let fails = 0, lastTry = 0;
   // 再接続・ワークスペース切り替えの前に始めた読みの答えは当てない。
   let generation = 0;
   // 所属の判定には一覧を取得できた代を使う。
   let listedGeneration = null;
-  // 今の一覧が、読んだものではなく、書き込みのない組織を 0 件と見なしたもの。
-  let assumedEmpty = false;
   const listeners = new Set();
   const emit = (reason) => { for (const fn of [...listeners]) fn(rows, reason); };
   const clearReloadTimer = () => {
@@ -98,6 +100,11 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
     }, wait);
   };
 
+  async function readHost() {
+    try { return await invokeRoutineHost(host, at, 'routines.list', {}); }
+    catch { return null; }
+  }
+
   async function refresh() {
     clearReloadTimer();
     if (loading) { stale = true; return loading; }
@@ -105,32 +112,27 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
     lastTry = now();
     const asked = generation;
     loading = (async () => {
-      let got, assumed = false;
-      try {
-        got = listOf(await invokeRoutineHost(host, at, 'routines.list', {}));
-        if (asked !== generation) return;
+      // 停止中、個人のクラウドは画面の保存先を使う。組織のクラウドはそこに書かないので控えだけを使う。
+      const stopped = connectionState(host, at) === 'cloud-stopped';
+      const workspace = host.items?.workspaceId?.();
+      const snapshotOnly = stopped && Boolean(workspace);
+      const answer = await (stopped && workspace === null ? null : readHost());
+      if (asked !== generation) return;
+      loading = null;
+      let got = answer ? listOf(answer) : null;
+      if (got) {
         fromPlace = false;
         fails = 0;
-      } catch {
-        if (asked !== generation) return;
+      } else {
         stale = true;
-        try { got = storedRoutines(host.items, at, now()); } catch { got = null; }
-        // 保存先が一度も書かれていない組織は写しが有効にならない。ホストが使えず、何も読めていない間だけ 0 件と見なす。
-        const ready = routineHostState(host, at) === 'ready';
-        if (!got && !ready && (listedGeneration === null || assumedEmpty) && host.items?.unwrittenWorkspace?.()) {
-          got = [];
-          assumed = true;
+        if (!snapshotOnly) {
+          try { got = storedRoutines(host.items, at, now()); } catch { got = null; }
         }
         if (fails < backoff.length) scheduleReload(backoff[fails]);
         fails += 1;
         if (!got) {
-          // 0 件と見なした後にホストが動いて失敗したら、まだ読めていない扱いに戻す。
-          if (assumedEmpty && ready) {
-            assumedEmpty = fromPlace = false;
-            listedGeneration = null;
-          }
           // 読み直しの失敗では行も所属判定用の世代も変えない。
-          if (listedGeneration === null && !failed && host.items?.pending?.() !== 'loading') {
+          if (listedGeneration === null && !failed && (snapshotOnly || host.items?.pending?.() !== 'loading')) {
             failed = true;
             emit('load');
           }
@@ -142,13 +144,11 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
           if (last) row.last = last;
         }
         fromPlace = true;
-      } finally {
-        if (asked === generation) loading = null;
       }
       failed = false;
       rows = got;
+      snapshotIds = new Set(answer?.fromSnapshot ? rows.map(r => r.id) : []);
       listedGeneration = asked;
-      assumedEmpty = assumed;
       emit('load');
     })();
     return loading;
@@ -164,6 +164,7 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
     if (reset) {
       clearReloadTimer();
       rows = [];
+      snapshotIds.clear();
       stale = true;
       failed = fromPlace = false;
       listedGeneration = null;
@@ -205,6 +206,8 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
   const store = {
     /** 今の一覧（読み取り専用の写し） */
     list: () => rows,
+    get stopped() { return connectionState(host, at) === 'cloud-stopped'; },
+    snapshotReason: id => snapshotIds.has(id) ? hostStatusText('cloud-stopped') : '',
     get: (id) => rows.find((r) => r.id === id) ?? null,
     forChannel: (channelId) => rows.filter((r) => r.channelId === channelId),
     forBot: (botId) => rows.filter((r) => r.botId === botId),

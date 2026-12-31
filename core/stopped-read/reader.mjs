@@ -10,6 +10,7 @@ import { storedWorkspace } from '../../web/workspace-key.mjs';
 import { channelFilter } from '../ops/channels.mjs';
 import { createChannelService, summariesOf } from '../channels/service.mjs';
 import { createBotService } from '../bots/service.mjs';
+import { createRoutineService } from '../routines/service.mjs';
 import { openDataReadOnly } from '../data-schema.mjs';
 import { conversationScope } from '../conversations.mjs';
 import { conversationTable, ON_DEMAND_FIELDS, sessionTable } from '../db.mjs';
@@ -28,7 +29,7 @@ import {
   copyFileSafeSync, readBufferOptionalSync, readTextSafe, readTextSafeSync,
 } from './safe-fs.mjs';
 import {
-  sanitizeBotRow, sanitizeChannelRow, sanitizePeopleAnswer, sanitizePost,
+  sanitizeBotRow, sanitizeChannelRow, sanitizePeopleAnswer, sanitizePost, sanitizeRoutineRow,
 } from './sanitize.mjs';
 import {
   READ_ID, READ_LIMIT, paged, readSessionHistory, readSessionsList, mayReadWorkspace,
@@ -39,7 +40,7 @@ import { stoppedSettingKey } from '../../web/stopped-settings-key.mjs';
 export const ALLOWED_COMMANDS = Object.freeze(['listSessions', 'loadSession']);
 const ALLOWED_KINDS = new Set(['lists', 'chat', 'channel', 'people', 'settings']);
 // 一覧・チャットの読み出しが使う op。ほかの停止中に読める op は、設定の読み出し（settings.mjs）が答える
-const LIST_OPS = /^(bots|channels|statuses)\./;
+const LIST_OPS = /^(bots|channels|statuses|routines)\./;
 const HUMAN_PRINCIPAL = Object.freeze({ by: 'human', via: 'ui' });
 
 /**
@@ -245,7 +246,7 @@ export function createStoppedReader({
       places,
     });
 
-    let bots, entries, scope;
+    let bots, routines, entries, scope;
     try {
       const thisHost = await safeDataReadFile(path.join(dataDir, THIS_HOST_FILE)).catch((e) => { if (e?.code === 'ENOENT') return null; throw e; });
       bots = botsRef.service = createBotService({
@@ -267,6 +268,18 @@ export function createStoppedReader({
       scope = conversationScope(entries, chats && ((record, id) => chats.ownsChats(chatOrigin(record, holds.get(id)))));
       await channels.start();
       await bots.start();
+      // start は実行の復旧・予約を始めるため呼ばない。
+      let gate;
+      const service = createRoutineService({ dataDir, places, ...thisHostIn(thisHost), channels, bots, now,
+        host: { botEnablement: { enabled: () => gate.enabled, since: () => gate.since } } });
+      routines = {
+        workspaceOf: service.workspaceOf,
+        async list() {
+          gate = await settings.botEnablement(() => botExisting({ bots, channels }));
+          await service.loadSnapshot(safeDataReadFile);
+          return service.list();
+        },
+      };
     } catch (e) {
       await channels.close().catch(() => {});
       places.release();
@@ -280,6 +293,7 @@ export function createStoppedReader({
     const { workspaceOf: workspaceOfSession, access: sessionAccess } = scope;
 
     const belongings = {
+      routineWorkspace: routines.workspaceOf,
       bot: async (id) => (await bots.get({ botId: id })) ?? null,
       bots: async () => bots.list(),
       channel: async (id) => {
@@ -326,7 +340,7 @@ export function createStoppedReader({
       rename: async () => { throw new Error('statuses store is read-only'); },
     });
 
-    state = { ok: true, opened, before, places, entries, db, channels, bots, belongings, sessionAccess, statusesFor };
+    state = { ok: true, opened, before, places, entries, db, channels, bots, routines, belongings, sessionAccess, statusesFor };
     return state;
   }
 
@@ -346,6 +360,7 @@ export function createStoppedReader({
       locale: who.locale,
       channels: st.channels,
       bots: st.bots,
+      routines: st.routines,
       botEnablement: enablement,
       // 動いているホスト（core/server.mjs opsDeps）と同じ: オーナーの actorUid は null（ownerUid が持つ）
       actorUid: who.owner ? null : who.uid,
@@ -364,6 +379,7 @@ export function createStoppedReader({
   }
 
   function sanitizeOpResult(opId, result) {
+    if (opId === 'routines.list') return { routines: result.routines.map(sanitizeRoutineRow) };
     if (opId === 'bots.list' && result && Array.isArray(result.bots)) {
       return { bots: result.bots.map(sanitizeBotRow).filter(Boolean) };
     }
@@ -421,6 +437,7 @@ export function createStoppedReader({
     const { part, channelId, after } = parseListPart(request);
     const own = part === 'channels' || part === 'channelSummary';
     const empty = { state: 'ready', bots: [], sessions: [], moreSessions: 0, channels: [], moreChannels: 0 };
+    if (part === null) empty.routines = [];
     const answer = (extra = {}) => own ? { ...empty, part, ...extra } : { ...empty, ...extra };
     if (!mayReadWorkspace(who)) return part === 'channelSummary' && channelId ? answer({ included: false }) : answer();
 
@@ -464,8 +481,11 @@ export function createStoppedReader({
       }
       return answer({ channels: channels.slice(offset, offset + limit), moreChannels: Math.max(0, channels.length - offset - limit) });
     }
+    // ルーティンにはページ送りがない。全件を返し、応答全体のサイズ制限に任せる。
+    const routines = part === null ? await handleOp(st, who, { op: 'routines.list' }) : null;
     return {
       state: 'ready',
+      ...(routines?.ok && routines.result),
       bots: bots.slice(0, READ_LIMIT),
       sessions: sessions.slice(offset, offset + limit),
       moreSessions: Math.max(0, sessions.length - offset - limit),
@@ -545,12 +565,11 @@ export function createStoppedReader({
   }
 
   /** 設定の読み出し。ボットの機能の入り切りを一度も保存していないホストは、起きている時と同じく、ボットの有無で決める */
-  const readSettings = (st, who) => settings.read(who, {
-    botExisting: async () => {
-      const all = await st.bots.list();
-      return all.some(bot => !bot.plain) || await st.channels.hasBotHistory(all.filter(bot => bot.plain).map(bot => bot.id));
-    },
-  });
+  async function botExisting({ bots, channels }) {
+    const all = await bots.list();
+    return all.some(bot => !bot.plain) || await channels.hasBotHistory(all.filter(bot => bot.plain).map(bot => bot.id));
+  }
+  const readSettings = (st, who) => settings.read(who, { botExisting: () => botExisting(st) });
 
   async function handleOp(st, who, request) {
     const opId = request.op;
@@ -567,6 +586,7 @@ export function createStoppedReader({
     }
     if (!mayReadWorkspace(who)) {
       if (opId === 'bots.list') return { state: 'ready', ok: true, result: { bots: [] } };
+      if (opId === 'routines.list') return { state: 'ready', ok: true, result: { routines: [] } };
       if (opId === 'channels.list') return { state: 'ready', ok: true, result: { channels: [] } };
       if (opId === 'statuses.list') return { state: 'ready', ok: true, result: [] };
       return { state: 'ready', ok: false, code: 'CHANNEL_NOT_FOUND', error: 'channel not found' };
@@ -574,11 +594,19 @@ export function createStoppedReader({
     if (args.channelId && !await resolveVisibleChannel(st, who, args.channelId)) {
       return { state: 'ready', ok: false, code: 'CHANNEL_NOT_FOUND' };
     }
-    const res = await runOpRaw(st, who, opId, args);
-    if (!res.ok) {
-      return { state: 'ready', ok: false, code: res.code, error: res.error };
+    try {
+      const res = await runOpRaw(st, who, opId, args);
+      if (!res.ok) {
+        if (opId === 'routines.list') console.error('stopped-read: routines.list failed', res.code);
+        return { state: 'ready', ok: false, code: res.code, error: res.error };
+      }
+      return { state: 'ready', ok: true, result: sanitizeOpResult(opId, res.result) };
+    } catch (e) {
+      if (opId !== 'routines.list') throw e;
+      // 一覧のまとめ読みではこの欄だけ省く。ファイルの内容やパスは記録しない。
+      console.error('stopped-read: routines.list failed', e?.code ?? e?.name);
+      return { state: 'ready', ok: false, code: 'UNAVAILABLE' };
     }
-    return { state: 'ready', ok: true, result: sanitizeOpResult(opId, res.result) };
   }
 
   async function handleCommand(st, who, request) {

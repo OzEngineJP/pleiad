@@ -402,6 +402,7 @@ export function createRoutineService({ dataDir = '', places, hostId, isThisHost,
     },
 
     workspaceOf,
+    loadSnapshot: store.loadSnapshot,
 
     async list() { return store.list().map(withNext); },
     async get({ routineId }) { const r = store.get(routineId); return r ? withNext(r) : null; },

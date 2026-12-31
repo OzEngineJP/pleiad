@@ -78,7 +78,7 @@ export const routineOps = [
   }),
 
   defineOp({
-    whenStopped: 'unavailable',
+    whenStopped: 'read',
     id: 'routines.list', summary: D('list', 'summary'), risk: 'read', input: z.object({}),
     output: z.object({ routines: z.array(routineRow) }),
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['routines', 'list'] } },

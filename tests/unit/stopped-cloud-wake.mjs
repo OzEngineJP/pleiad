@@ -18,7 +18,7 @@ import { registry } from '../../core/ops/index.mjs';
 export const name = 'stopped-cloud-wake';
 export const title = '止まったクラウドへの人の操作: 起こして届ける・使えないは文言つきで失敗・読み取りは起こさない';
 
-const stoppedLists = { read: async () => ({ state: 'ready', sessions: [], channels: [{ id: 'c1' }], bots: [], statuses: [] }) };
+const stoppedLists = { read: async () => ({ state: 'ready', sessions: [], channels: [{ id: 'c1' }], bots: [], routines: [], statuses: [] }) };
 
 /** 止まったクラウド 1 つと、それを開いたルーター。起こせるか（wakes）・口の最初の状態・人が今操作したか（userActive）を選べる */
 function setup({ wakes, state = 'cloud-stopped', userActive }) {
@@ -139,7 +139,7 @@ export default async function (t) {
       const s = setup({ wakes: true });
       const error = await fail(s.router.requestHost('invoke', { hostId: 'cloudzzzzzzzzzzzzzzsuqzjlw', op, args: { channelId: 'c1' } }));
       // 一覧の読み以外は設定のまとめ読みから引く。この試験の読み手は答えを持たないので、文言の鍵つきで失敗する
-      const listed = /^(channels|bots|rows|statuses)\.|^agents\.list$/.test(op);
+      const listed = /^(channels|bots|rows|statuses)\.|^(agents|routines)\.list$/.test(op);
       const noValue = error?.code === 'stopped-unavailable' && error.state === 'cloud-stopped' && Boolean(error.messageKey);
       if (!(s.woke === 0 && s.sent.length === 0 && (listed ? error === null || error.code !== 'stopped-unavailable' : noValue))) bad.push(op);
       s.hosts.closeAll();

@@ -1,4 +1,6 @@
 import { createRoutineSheet } from '../../web/channels/routine-sheet.mjs';
+import { headingButton, botBlock } from '../../web/channels/routine-entry.mjs';
+import { createStoppedCloudAccess } from '../../web/stopped-cloud-read.mjs';
 import { withPage } from '../lib/channels-page.mjs';
 // ルーティンの編集のシート・脇・見出しの決まりごと（web/channels/routine-model.mjs・routine-store.mjs。DOM に触れない）と、入口の配線。
 // 画面の打鍵は tests/browser/routine-sheet.cjs。
@@ -236,6 +238,46 @@ export default async function (t) {
       },
     };
     const sheet = createRoutineSheet(service, { onClose() {} });
+    const savedRow = { id: 'r1', name: 'Daily', botId: 'b_owl', channelId: 'c_daily' };
+    const access = createStoppedCloudAccess({ read: async () => ({ state: 'ready', channels: [], sessions: [], routines: [savedRow] }) });
+    let menu, opened;
+    const stopped = { ...service, hostStateOf: () => 'cloud-stopped',
+      showChannelMenu: (_, entries) => { menu = entries; }, openRoutine: d => { opened = d; },
+      invoke: async (op, args) => op === 'routines.list' ? access.request('hostownzzzzzzzzzzzzl56od73', op) : service.invoke(op, args) };
+    const store = getRoutineStore(stopped);
+    await store.refresh();
+    const heading = headingButton(stopped, { id: savedRow.channelId });
+    heading.click();
+    menu?.[0].onClick?.();
+    t.ok('見出しで控えの行は開かず追加は使える', menu?.[0].disabled && menu[0].title && !opened && !menu[1].disabled);
+    const block = botBlock(stopped);
+    block.setBot(savedRow.botId);
+    const row = block.el.querySelector('.bp-rt');
+    row.click();
+    t.ok('bot のページで控えの行は開かず追加は使える', row.disabled && row.title && !opened && !block.el.querySelector('.bp-rt-add').disabled);
+    const coldSheet = createRoutineSheet(stopped, { onClose() {} });
+    stopped.hostStateOf = () => 'ready';
+    await coldSheet.open({ routineId: savedRow.id });
+    t.ok('接続しても一覧の更新までは控えの行から直接編集を開けない', !document.getElementById('rsName'));
+    stopped.hostStateOf = () => 'cloud-stopped';
+    await coldSheet.open();
+    t.ok('組織の停止中も作成を開ける', Boolean(document.getElementById('rsName')));
+    coldSheet.dismiss();
+    const old = { ...stopped, invoke: async () => { throw new Error('offline'); } };
+    const oldHeading = headingButton(old, { id: savedRow.channelId });
+    await getRoutineStore(old).waitForCurrentList();
+    menu = null;
+    oldHeading.click();
+    menu?.[1].onClick();
+    t.ok('控えが読めないときも見出しから追加できる', opened?.channelId === savedRow.channelId);
+    const personal = { ...stopped, items: { workspaceId: () => null,
+      list: kind => kind === 'routine' ? [{ ...base(), id: 'r1' }] : null },
+      invoke: async (op, args) => op === 'routines.get' ? null : service.invoke(op, args) };
+    await getRoutineStore(personal).refresh();
+    const personalSheet = createRoutineSheet(personal, { onClose() {} });
+    await personalSheet.open({ routineId: 'r1' });
+    t.ok('個人の停止中も保存先から編集を開ける', document.getElementById('rsName')?.value === base().name);
+    personalSheet.dismiss();
     await sheet.open({ routineId: 'r1' });
     const name = document.getElementById('rsName');
     t.ok('編集を開くと保存済みの名前が出る', name.value === base().name);

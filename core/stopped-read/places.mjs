@@ -1,19 +1,20 @@
-// 止まったホストの正本（bot・チャンネル・状態の見出し）を読む。元のデータ置き場には書かない。
+// 止まったホストの正本（bot・チャンネル・ルーティン・状態の見出し）を読む。元のデータ置き場には書かない。
 // 正本が移った後の形は、PC の中の置き場（place.db）と写し（place-mirror.db）を、本体と同じ core/place/index.mjs で、読むだけで開く。
 // 置き場が中継側なら、手元に残した写しの中身が返る。
 // 正本が移る前の形のまま止まったホストは、返事に出る種類だけを前のファイルから読んで、今の形にする（変換は起動の時の作り変えと同じ
-// core/place/first-run.mjs）。置き場は作らず、記憶・ToDo・ルーティンは読まない（止まっているホストの返事に出ず、記憶は大きいことがある）。
+// core/place/first-run.mjs）。置き場は作らず、記憶・ToDoは読まない（止まっているホストの返事に出ず、記憶は大きいことがある）。
 import fs from 'node:fs';
 import path from 'node:path';
 import { readOldItems } from '../place/first-run.mjs';
 import { openPlaces } from '../place/index.mjs';
 import * as bot from '../place/kinds/bot.mjs';
+import * as routine from '../place/kinds/routine.mjs';
 import * as heading from '../place/kinds/heading.mjs';
 
-// 返事に出る種類。記憶・ToDo・ルーティンは出ないので読み込まない（記憶は大きいことがある）
-const KINDS = ['channel', 'bot', 'bot_host', 'heading'];
+// 返事に出る種類。記憶・ToDoは出ないので読み込まない（記憶は大きいことがある）
+const KINDS = ['channel', 'bot', 'bot_host', 'heading', 'routine'];
 // チャンネル・bot・見出しの前の形のファイル。形式 6 の版には、組織の物を分けるファイル（*.workspaces.json）がまだ無い
-const OLD = ['channels/index.json', 'bots.json', 'bots.workspaces.json', 'bots.memory-seeded', 'statuses.json', 'statuses.workspaces.json'];
+const OLD = ['channels/index.json', 'bots.json', 'bots.workspaces.json', 'bots.memory-seeded', 'routines.json', 'statuses.json', 'statuses.workspaces.json'];
 // 持ち主が分からない形式の id。停止中の返事は、物がどのホストの物かを出さない
 const SOME_HOST = 'a'.repeat(26);
 
@@ -61,7 +62,7 @@ export async function openStoppedPlaces(dataDir, { openDb, before = null }) {
       fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
       copyFile(path.join(dataDir, name), path.join(dir, name));
     }
-    const { fitted } = await readOldItems(dir, { hostId: SOME_HOST, ownerUid, kinds: [heading, bot], sets: false });
+    const { fitted } = await readOldItems(dir, { hostId: SOME_HOST, ownerUid, kinds: [heading, bot, routine], sets: false });
     return heldPlaces(fitted);
   } finally {
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 掃除だけ */ }

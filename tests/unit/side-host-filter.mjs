@@ -11,6 +11,7 @@ import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
 import { createScreenItems } from '../../web/ui/data/screen-items.mjs';
 import { createSidebar as createChannelsSidebar } from '../../web/channels/sidebar.mjs';
 import { channelSettingsArgs, saveChannelSettings } from '../../web/channels/channel-settings-model.mjs';
+import { createStoppedCloudAccess } from '../../web/stopped-cloud-read.mjs';
 import { createRoutineStore, getRoutineStore } from '../../web/channels/routine-store.mjs';
 import { createSidebarMenus } from '../../web/sidebar-menus.mjs';
 import { createClientWorkStatus } from '../../web/work-status.mjs';
@@ -929,6 +930,25 @@ export default async function (t) {
     await local.loadFresh();
     t.ok('この PC の間は同じ人のもう 1 台には聞かない', asked.includes(OWN) && !asked.includes(STUDIO), JSON.stringify(asked));
     local.dispose();
+    // 個人の保存先には停止後の変更も届く。
+    {
+      const items = { workspaceId: () => null, current: () => null, onChange: () => () => {},
+        list: kind => kind === 'routine' ? [{ id: 'r_new', hostId: OWN, paused: true }] : null };
+      let opened, menu;
+      const host = { ...sidebarHost, items, hostStateOf: () => 'cloud-stopped',
+        openRoutine: d => { opened = d; }, showMenu: () => { menu = true; } };
+      const sidebar = createChannelsSidebar(host, () => ({ tab: 'channels', setDot() {} }));
+      try {
+        sidebar.openRoutines();
+        const store = getRoutineStore(host, OWN);
+        await store.waitForCurrentList();
+        const row = find(secRt, n => n.dataset?.id === 'r_new');
+        row?.treeOpen();
+        row?.treeMenu(0, 0);
+        t.ok('個人の停止中は保存先の行を開いてメニューも使える', store.fromPlace && opened?.routineId === 'r_new' && menu);
+        t.ok('個人の停止中も追加できる', find(secRt, n => n.classList.contains('grp-add'))?.disabled === false);
+      } finally { sidebar.dispose(); }
+    }
     const unwatch = watchCurrentWorkspace({ getState: () => ({ status: 'ready', current: 'org' }) });
     try {
       // ホストがなく、保存先を初めて読む組織。書き込みがまだないときは写しも有効にならない。
@@ -967,33 +987,49 @@ export default async function (t) {
           items.close();
         }
       }
-      // 止まっている組織のクラウドだけがある。保存先を読み終えて 0 件なら失敗にしない。保存先の失敗は隠さない。
-      for (const fail of [false, true]) {
-        const page = { epoch: 'test', seq: 0, items: [], removed: [] };
-        const place = { watch: () => () => {}, read: async () => {
-          if (fail) throw new Error('offline');
-          return page;
-        } };
+      // クラウドが別のホストでも、ブラウザー版の土台（OWN）でも、控えの失敗は隠さない。
+      for (const hostId of [CLOUD, OWN]) for (const reply of ['rows', 'empty', 'old', 'error', 'old-with-place']) {
+        const page = { epoch: 'test', seq: reply === 'old-with-place' ? 1 : 0, items: [], removed: [] };
+        const place = { watch: () => () => {}, read: async () => page };
         const items = createScreenItems({ workspaceId: () => 'org', places: async () => [{ via: 'plus', key: 'test', place }] });
         await items.sync();
-        const rows = [{ id: CLOUD, kind: 'cloud', name: 'Agent', status: 'stopped', workspaces: [{ tenantId: 'org' }] }];
+        const rows = [{ id: hostId, kind: 'cloud', name: 'Agent', status: 'stopped', workspaces: [{ tenantId: 'org' }] }];
         let failure;
+        let stopped = true;
+        const access = createStoppedCloudAccess({ read: async () => {
+          if (reply === 'error') throw new Error('offline');
+          const routines = reply === 'rows' ? [{ id: 'r_saved', name: 'Saved' }] : [];
+          return { state: 'ready', sessions: [], channels: [], ...(reply.startsWith('old') ? {} : { routines }) };
+        } });
+        const list = () => stopped ? access.request(hostId, 'routines.list') : { routines: [{ id: 'r_live', name: 'Live' }] };
+        const listeners = new Set();
+        const connection = { get state() { return stopped ? 'cloud-stopped' : 'ready'; },
+          onState(fn) { listeners.add(fn); return () => listeners.delete(fn); } };
         const host = { ...sidebarHost, items, remoteHosts: () => ({}),
+          hostConnections: { hostConnection: () => connection },
           workspace: () => workspaceHostsFromPlus({ workspaceId: 'org', hosts: rows, localId: OWN }),
-          defaultHost: () => CLOUD,
-          hostStateOf: id => id === CLOUD ? 'cloud-stopped' : 'ready',
-          invokeOn: async () => { throw new Error('stopped'); },
-          invokeBase: async () => { throw new Error('stopped'); },
+          defaultHost: () => hostId,
+          hostStateOf: id => stopped && id === hostId ? 'cloud-stopped' : 'ready',
+          invokeOn: list, invokeBase: list,
         };
         const sidebar = createChannelsSidebar(host, () => ({ tab: 'channels', setDot() {} }), props => { failure = props; return new N('div'); });
         try {
           sidebar.openRoutines();
           for (let i = 0; i < 20 && items.pending() === 'loading'; i++) await new Promise(resolve => setImmediate(resolve));
-          const store = getRoutineStore(host, CLOUD);
+          const store = getRoutineStore(host, hostId);
           await store.refresh();
           const shown = key => find(secRt, n => n.textContent === translate('channels:side.' + key));
-          if (fail) {
-            t.ok('止まっているクラウドで保存先も読めなければ失敗と再試行を出す', failure?.message === translate('ui:settings.plus.loadFailed')
+          if (reply === 'rows') {
+            const row = find(secRt, n => n.dataset?.id === 'r_saved');
+            t.ok('停止中の行は見えるが操作できない', row?.getAttribute('aria-disabled') === 'true' && !shown('routinesEmpty'));
+            stopped = false;
+            if (hostId === OWN) sidebar.reconnected();
+            else for (const fn of [...listeners]) fn();
+            await store.waitForCurrentList();
+            t.ok('起動後は本物の一覧に置き換わる', store.get('r_live') && !store.get('r_saved'));
+            t.ok('起動後の行は押せる', find(secRt, n => n.dataset?.id === 'r_live')?.getAttribute('aria-disabled') === 'false');
+          } else if (reply !== 'empty') {
+            t.ok('古い控え・読み取り失敗なら失敗と再試行を出す', failure?.message === translate('ui:settings.plus.loadFailed')
               && failure.retryLabel === translate('channels:feed.retry') && !shown('routinesEmpty') && store.failed,
               JSON.stringify({ failure, pending: items.pending(), failed: store.failed }));
           } else {
@@ -1006,23 +1042,20 @@ export default async function (t) {
         }
       }
       // 書き込みのない組織でも、一度ホストから読めた行は、あとの一時的な失敗で消さない。
-      {
+      for (const hostId of [CLOUD, OWN]) {
         const page = { epoch: 'test', seq: 0, items: [], removed: [] };
         const place = { watch: () => () => {}, read: async () => page };
         const items = createScreenItems({ workspaceId: () => 'org', places: async () => [{ via: 'plus', key: 'test', place }] });
         await items.sync();
         for (let i = 0; i < 20 && items.pending() === 'loading'; i++) await new Promise(resolve => setImmediate(resolve));
         let failList = false;
-        const host = { items,
-          hostStateOf: () => 'ready',
-          invokeOn: async () => {
-            if (failList) throw new Error('offline');
-            return { routines: [{ id: 'r_live', name: 'Live' }] };
-          },
-          invokeBase: async () => ({}),
+        const list = async () => {
+          if (failList) throw new Error('offline');
+          return { routines: [{ id: 'r_live', name: 'Live' }] };
         };
+        const host = { items, hostStateOf: () => 'ready', invokeOn: list, invokeBase: list };
         try {
-          const store = createRoutineStore(host, { hostId: CLOUD });
+          const store = createRoutineStore(host, { hostId });
           await store.refresh();
           failList = true;
           await store.refresh();
@@ -1032,18 +1065,18 @@ export default async function (t) {
           items.close();
         }
       }
-      // 動いているホストの初回の失敗は、書き込みのない組織でも空の表示に隠さない。
-      {
+      // 動いているクラウドや接続中の手元の PC の初回の失敗は、空の表示に隠さない。
+      for (const [hostId, kind] of [[CLOUD, 'cloud'], [OWN, 'cloud'], [OWN, 'pc']]) {
         const page = { epoch: 'test', seq: 0, items: [], removed: [] };
         const place = { watch: () => () => {}, read: async () => page };
         const items = createScreenItems({ workspaceId: () => 'org', places: async () => [{ via: 'plus', key: 'test', place }] });
         await items.sync();
-        const rows = [{ id: CLOUD, kind: 'cloud', name: 'Agent', status: 'online', workspaces: [{ tenantId: 'org' }] }];
+        const rows = [{ id: hostId, kind, name: 'Agent', status: 'online', workspaces: [{ tenantId: 'org', shared: true }] }];
         let failure;
         const host = { ...sidebarHost, items, remoteHosts: () => ({}),
           workspace: () => workspaceHostsFromPlus({ workspaceId: 'org', hosts: rows, localId: OWN }),
-          defaultHost: () => CLOUD,
-          hostStateOf: () => 'ready',
+          defaultHost: () => hostId,
+          hostStateOf: () => kind === 'pc' ? 'connecting' : 'ready',
           invokeOn: async () => { throw new Error('offline'); },
           invokeBase: async () => { throw new Error('offline'); },
         };
@@ -1051,39 +1084,14 @@ export default async function (t) {
         try {
           sidebar.openRoutines();
           for (let i = 0; i < 20 && items.pending() === 'loading'; i++) await new Promise(resolve => setImmediate(resolve));
-          const store = getRoutineStore(host, CLOUD);
+          const store = getRoutineStore(host, hostId);
           await store.refresh();
           const empty = find(secRt, n => n.textContent === translate('channels:side.routinesEmpty'));
-          t.ok('動いているホストの初回の失敗は失敗と再試行を出す', failure?.message === translate('ui:settings.plus.loadFailed')
+          t.ok('初回の失敗は失敗と再試行を出す（' + kind + '）', failure?.message === translate('ui:settings.plus.loadFailed')
             && failure.retryLabel === translate('channels:feed.retry') && !empty && store.failed,
             JSON.stringify({ failure, failed: store.failed, empty: Boolean(empty) }));
         } finally {
           sidebar.dispose();
-          items.close();
-        }
-      }
-      // 止まっている間に 0 件と出した後、ホストが動いて失敗したら、失敗に切り替える。
-      {
-        const page = { epoch: 'test', seq: 0, items: [], removed: [] };
-        const place = { watch: () => () => {}, read: async () => page };
-        const items = createScreenItems({ workspaceId: () => 'org', places: async () => [{ via: 'plus', key: 'test', place }] });
-        await items.sync();
-        for (let i = 0; i < 20 && items.pending() === 'loading'; i++) await new Promise(resolve => setImmediate(resolve));
-        let state = 'cloud-stopped';
-        const host = { items,
-          hostStateOf: () => state,
-          invokeOn: async () => { throw new Error('offline'); },
-          invokeBase: async () => ({}),
-        };
-        try {
-          const store = createRoutineStore(host, { hostId: CLOUD });
-          await store.refresh();
-          const stoppedEmpty = store.loaded && !store.failed;
-          state = 'ready';
-          await store.invalidate();
-          t.ok('0 件と出した後に動いたホストが失敗したら失敗に切り替わる', stoppedEmpty && store.failed && !store.loaded && !store.fromPlace,
-            JSON.stringify({ stoppedEmpty, failed: store.failed, loaded: store.loaded, fromPlace: store.fromPlace }));
-        } finally {
           items.close();
         }
       }

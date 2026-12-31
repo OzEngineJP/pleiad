@@ -77,11 +77,11 @@ export function normalizeRoutine(raw, now = Date.now()) {
   };
 }
 
-async function readRows(file) {
+async function readRows(file, readFile = fs.readFile) {
   const name = path.basename(file);
   let text;
   for (let attempt = 0; ; attempt++) {
-    try { text = await fs.readFile(file, 'utf8'); break; }
+    try { text = await readFile(file, 'utf8'); break; }
     catch (e) {
       if (e.code === 'ENOENT') return null;
       if (TRANSIENT_READ.has(e.code) && attempt < READ_RETRIES.length) { await wait(READ_RETRIES[attempt]); continue; }
@@ -167,6 +167,10 @@ export function createRoutineStore({ dataDir, places, hostId, isThisHost = (id) 
     file,
     get problem() { return broken; },
     load: () => serial(load),
+    // 控えは実行履歴だけを読む。起動時の移行・書き戻しは行わない。
+    async loadSnapshot(readFile) {
+      local = (await readRows(file, readFile))?.routines ?? {};
+    },
     list: () => items().map(view).filter(Boolean),
     get,
     isOwn,

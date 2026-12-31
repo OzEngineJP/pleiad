@@ -612,7 +612,8 @@ export function createSidebar(host, getTabs, renderError = loadErrorRow) {
     const nodes = all.map((r) => {
       const at = r.hostId;
       const detail = isOwnHost(at) ? {} : { hostId: at };
-      const unavailableReason = placeOnly ? t('channels:bot.hostUnavailable') : routineHostUnavailable(host, at);
+      const unavailableReason = placeOnly ? t('channels:bot.hostUnavailable')
+        : routineStores.get(at)?.store.snapshotReason(r.id) || routineHostUnavailable(host, at);
       const unavailable = Boolean(unavailableReason);
       const where = cached(at, r.channelId)?.name;
       const working = r.last?.state === 'working';
