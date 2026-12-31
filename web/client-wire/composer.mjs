@@ -155,6 +155,7 @@ export function wireComposer() {
     get markDelivery() { return app.markDelivery; },
     get messageAttachments() { return app.messageAttachments; },
     get messageCopyText() { return app.messageCopyText; },
+    get copiedMessages() { return app.copiedMessages; },
     get showMessageSource() { return app.showMessageSource; },
     get messageRow() { return app.messageRow; },
     get modalChild() { return app.modalChild; },

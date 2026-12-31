@@ -11,7 +11,8 @@
 //   ほかの PC の個人のページはその PC で開く。会話だけの接続では、その会話の権限で読む。
 import { t } from './i18n.mjs';
 import { isHostId, isOwnHost, noHost, ownHostIdOrNull } from './host-ref.mjs';
-import { announce, writeClipboard } from './message-actions.mjs';
+import { announce } from './message-actions.mjs';
+import { writeClipboard } from './clipboard.mjs';
 import { MAX_REF_CARDS, PLUS_APP_URL, absoluteAppLink, buildMessageLink, isAppLink, lookupKey, messageOnHost, linkOrigin, readMessageLink, shortAddress } from './message-link.mjs';
 import { setRefHostSource } from './md-render.mjs';
 import { readFrameRoute } from './frame-routes.mjs';
@@ -106,11 +107,10 @@ export function messageLink(target, loc = globalThis.location) {
   return buildMessageLink(target, loc, workspace, { hostId });
 }
 
-/** リンクをコピーして知らせる。リンクにできなければ false */
+/** リンクをコピーして知らせる。リンクにできない・写せなければ false */
 export async function copyMessageLink(target) {
   const link = messageLink(target);
-  if (!link) return false;
-  await writeClipboard(link);
+  if (!link || !(await writeClipboard(link))) return false;
   announce(t('chat.message.linkCopied'));
   return true;
 }

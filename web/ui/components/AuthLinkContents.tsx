@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { isLoginUrl } from '../../auth-link-utils.mjs';
 import { t } from '../../i18n.mjs';
+import { writeClipboard } from '../../clipboard.mjs';
 import { Button } from './Button';
 
 export function AuthLinkContents({ value, className = 'btn', copyLabel, copy, copyOnly = false }: {
@@ -14,12 +15,8 @@ export function AuthLinkContents({ value, className = 'btn', copyLabel, copy, co
   useEffect(() => () => clearTimeout(timer.current), []);
   async function copyValue() {
     if (copy) { copy(value); return; }
-    let label = t('timeline.code.copyFailed');
-    try {
-      await navigator.clipboard.writeText(value);
-      label = link ? t('settings.agents.linkCopied') : t('settings.agents.commandCopied');
-    } catch { /* Show the copy failure on the button. */ }
-    setFeedback(label);
+    const copied = await writeClipboard(value);
+    setFeedback(!copied ? t('timeline.code.copyFailed') : link ? t('settings.agents.linkCopied') : t('settings.agents.commandCopied'));
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setFeedback(''), 1600);
   }

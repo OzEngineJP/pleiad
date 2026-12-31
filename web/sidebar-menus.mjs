@@ -1,4 +1,5 @@
 import { t } from './i18n.mjs';
+import { writeClipboard } from './clipboard.mjs';
 import { branchLabel } from './git-view.mjs';
 import { resolvedModel, modelRowIds } from './composer-labels.mjs';
 import { compatModelText } from './compat-models.mjs';
@@ -23,10 +24,9 @@ export function createSidebarMenus({
   }
 
   /** クリップボードへ写し、結果を脇の帯に出す（脇の行のメニューの操作）。done / failed は出す文 */
-  const copy = (text, done, failed) => {
-    navigator.clipboard?.writeText(String(text ?? ""))
-      .then(() => sideNote(done, { failed: false }))
-      .catch(() => sideNote(failed));
+  const copy = async (text, done, failed) => {
+    if (await writeClipboard(text)) sideNote(done, { failed: false });
+    else sideNote(failed);
   };
 
   function setStatusOf(sessionId, status) {

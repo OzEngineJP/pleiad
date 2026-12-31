@@ -208,10 +208,10 @@ export function PageTree({ store, path, open, onDelete, personalCleanup = false,
     void store.rename(renaming.id, renaming.draft.trim());
     setRenaming(null);
   }
-  function copyLink(page: Page) {
-    void copyPageLink(page.id, onPlus ? switched.current : undefined, store.client.pageHost?.id).then(copied => {
-      if (copied) notify?.(t('chat.message.linkCopied'));
-    }).catch(() => {});
+  async function copyLink(page: Page) {
+    const copied = await copyPageLink(page.id, onPlus ? switched.current : undefined, store.client.pageHost?.id);
+    notify?.(copied ? t('chat.message.linkCopied') : t('timeline.code.copyFailed'));
+    return copied;
   }
   function loadTrash() {
     setTrashFailed(false);

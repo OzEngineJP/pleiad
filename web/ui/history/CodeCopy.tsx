@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MountRoot } from '../entry';
-import { writeClipboard } from '../../code-copy.mjs';
+import { writeClipboard } from '../../clipboard.mjs';
 import { setCommentEntry } from '../../chat-ref.mjs';
 import { Button } from '../components/Button';
 import { CopyGlyph } from '../components/CopyGlyph';
@@ -22,8 +22,7 @@ function CodeCopy({ host, quiet }: { host: HTMLElement; quiet: boolean }) {
     if (pre?.tagName !== 'PRE' || code?.tagName !== 'CODE') return;
     const current = ++attempt.current;
     let next: 'copied' | 'selected' = 'copied';
-    try { await writeClipboard(code.textContent ?? ''); }
-    catch {
+    if (!await writeClipboard(code.textContent)) {
       if (quiet || current !== attempt.current || !code.isConnected) return;
       const selection = code.ownerDocument.getSelection();
       if (!selection) return;

@@ -1,6 +1,7 @@
 import { desktopBridge, remoteBridge } from './shell-bridge.mjs';
 import { isOtherHost, isOwnHost } from './host-ref.mjs';
 import { t } from './i18n.mjs';
+import { writeClipboard } from './clipboard.mjs';
 import { el } from './dom.mjs';
 import { show } from './motion.mjs';
 import { approvalTarget } from './approval-summary.mjs';
@@ -486,12 +487,11 @@ export function createHistoryApprovalCards({
       }
     }
     async function copy(address) {
-      try {
-        await navigator.clipboard.writeText(address);
+      if (await writeClipboard(address)) {
         copied = true;
         clearTimeout(copyTimer);
         copyTimer = setTimeout(() => { copied = false; if (m.isConnected && !settled) paint(); }, 2000);
-      } catch { status = { error: t('settings.browser.agentBrowser.setup.copyFailed') }; }
+      } else status = { error: t('settings.browser.agentBrowser.setup.copyFailed') };
       if (m.isConnected && !settled) paint();
     }
     placeCard(m, ev, into);

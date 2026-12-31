@@ -2,6 +2,10 @@
 export const COPY_PATHS = ['M10 8h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z', 'M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2'];
 export const copyIcon = `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${COPY_PATHS.map(d => `<path d="${d}"/>`).join('')}</svg>`;
 export const checkIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>';
+/** うまくいかなかった印（コピーできなかったメニューの行） */
+export const warnIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 8v5M12 16v.01"/></svg>';
+/** 文字を選ぶ（四隅の枠と I の形のカーソル） */
+export const selectTextIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H6a2 2 0 0 0-2 2v2M16 4h2a2 2 0 0 1 2 2v2M8 20H6a2 2 0 0 1-2-2v-2M16 20h2a2 2 0 0 0 2-2v-2"/><path d="M12 8.5v7M10 8.5h4M10 15.5h4"/></svg>';
 export const downloadIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M8 12l4 4 4-4M5 19h14"/></svg>';
 export const trashIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/></svg>';
 export const closeIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';

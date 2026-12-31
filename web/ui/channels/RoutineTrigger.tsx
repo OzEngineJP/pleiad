@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
+import { t as translate } from '../../i18n.mjs';
+import { writeClipboard } from '../../clipboard.mjs';
 import { EVENT_ONS, isHHMM, minutesText, WEEK_ORDER } from '../../channels/routine-model.mjs';
 
 // i18n-dynamic: channels:routines.day.
@@ -67,12 +69,10 @@ function WebhookTrigger({ webhook, t }: { webhook: Webhook | null; t: Translate 
   }, [secret]);
 
   async function copy(text: string, field: 'url' | 'secret') {
-    try {
-      await navigator.clipboard.writeText(text);
-      if (root.current) setCopied(field);
-    } catch (failure) {
-      if (root.current) webhook?.reportError(failure);
-    }
+    const done = await writeClipboard(text);
+    if (!root.current) return;
+    if (done) setCopied(field);
+    else webhook?.reportError(new Error(translate('timeline.code.copyFailed')));
   }
   async function rotate() {
     if (!webhook || pending) return;

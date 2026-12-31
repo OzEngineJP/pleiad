@@ -7,6 +7,7 @@ import { Input } from '../components/Input';
 import { ConnCard, ConnConfirm } from './ConnCard';
 import { mergeRefs, useShownMotion } from '../components/useShownMotion';
 import { t } from '../../i18n.mjs';
+import { copyOrNotify } from '../../file-actions.mjs';
 
 type Account = { id: string; name: string; hasCredential?: boolean; label?: string };
 type Flow = {
@@ -104,7 +105,7 @@ export function AgentAccountsPanel({ store, agentId, canLogin = true, onAddEnd =
           {flow.message ? <p className="mp-note">{flow.message}</p> : null}
           <div className="mp-actions">
             {cancel}
-            <Button type="button" className="btn" onClick={() => { navigator.clipboard?.writeText(flow.command ?? '').catch(() => {}); }}>{t('agentAccounts.flow.copy')}</Button>
+            <Button type="button" className="btn" onClick={() => void copyOrNotify(flow.command)}>{t('agentAccounts.flow.copy')}</Button>
           </div>
         </>;
       case 'done':

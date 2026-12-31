@@ -8,6 +8,7 @@
 import { messageMenuPlan, copyToClipboard, setupMessageMenu, reportAiContent, reactionTools, messageMenuTitle, menuAsSheet } from '../message-actions.mjs';
 import { messageLink, copyMessageLink } from '../message-refs.mjs';
 import { rememberEmoji } from '../emoji-picker.mjs';
+import { selectableText } from '../text-copy.mjs';
 import { whoIs } from './channel-people.mjs';
 
 /**
@@ -29,14 +30,16 @@ import { whoIs } from './channel-people.mjs';
  * @param {(() => void)|null} [o.resend] 再送信（同じ）
  * @param {(() => void)|null} [o.editPost] 編集（その場で本文を直す。あなたの投稿だけ）
  * @param {(() => void)|null} [o.remove] 削除（あなたの投稿と、個人のチャンネルの bot の投稿。最後に赤で置く）
+ * @param {ReturnType<typeof selectableText>} [o.text] 「テキストを選択」に出す本文（シートのときだけ置く）
  * @param {{ head?: object[], tail?: object[] }|null} [o.thread] スレッドの根の項目（head は絵文字の後、tail はコピーの後）
  * @returns {{ items: object[], title: string|undefined, opts: { sheet: boolean, className: string } }}
  */
-export function postMenu({ post, t, name, time, copyButton = null, react, pick = null, channelId = null, reply = null, replyLabel = null, source = null, fork = null, edit = null, resend = null, editPost = null, remove = null, thread = null }) {
+export function postMenu({ post, t, name, time, copyButton = null, react, pick = null, channelId = null, reply = null, replyLabel = null, source = null, fork = null, edit = null, resend = null, editPost = null, remove = null, text = null, thread = null }) {
   const kind = post.author?.kind === 'human' ? 'user' : post.author?.kind === 'bot' ? 'ai' : 'cmd';
   const target = { channelId: post.channelId ?? channelId, threadId: post.threadId ?? null, postId: post.id };
   const link = target.channelId ? messageLink(target) : null;
-  const plan = messageMenuPlan({ kind, canFork: Boolean(fork), editable: Boolean(edit && resend), source: kind === 'user' && Boolean(source),
+  const sheet = menuAsSheet();
+  const plan = messageMenuPlan({ kind, select: sheet && Boolean(text), canFork: Boolean(fork), editable: Boolean(edit && resend), source: kind === 'user' && Boolean(source),
     link: true, reply: reply ? replyLabel ?? t('channels:feed.reply') : '', inline: kind === 'user' && Boolean(editPost), remove: kind !== 'cmd' && Boolean(remove) });
   const run = { reply: () => reply?.(), linkCopy: () => copyMessageLink(target), copy: () => copyToClipboard(post.text ?? '', copyButton),
     source: () => source?.(), fork: () => fork?.(), edit: () => edit?.(), resend: () => resend?.(), report: reportAiContent,
@@ -52,13 +55,14 @@ export function postMenu({ post, t, name, time, copyButton = null, react, pick =
       if (p.key === 'reply' && replyLabel) row.key = 'thread-reply';
       // ほかの PC・中継の先の投稿はリンクにできない。隠さずに無効にする
       if (p.key === 'linkCopy' && !link) Object.assign(row, { disabled: true, title: t('chat.message.linkUnavailable') });
-      // スレッドの根: 作業ディレクトリ・セッション ID のコピーは、コピーの後へ
-      return p.key === 'copy' && thread?.tail?.length ? [row, ...thread.tail] : [row];
+      if (p.key === 'selectText') row.text = () => text;
+      // スレッドの根: 作業ディレクトリ・セッション ID のコピーは、コピー（とテキストを選択）の後へ
+      return p.key === (sheet && text ? 'selectText' : 'copy') && thread?.tail?.length ? [row, ...thread.tail] : [row];
     }),
   ];
   // シート・タッチは「時刻 · 送った人」（時刻を出す手段が押すことしか無いので）。マウスの浮きメニューは送った人
   const title = messageMenuTitle({ time, name, pointer: name });
-  return { items, title, opts: { sheet: menuAsSheet(), className: 'msg-menu' } };
+  return { items, title, opts: { sheet, className: 'msg-menu' } };
 }
 
 /**
@@ -98,6 +102,9 @@ export function setupPostMenu(log, open) {
     open: ({ m }, at) => open(m, at),
   });
 }
+
+/** 投稿の本文（書きかけの続きも）。「テキストを選択」のシートに出す。y は押した位置 */
+export const postText = (node, y) => selectableText(node ? [node] : [], '.post-main > :is(.post-body, .post-tail)', y);
 
 /** メニューを出す位置: 押した位置。キーボード・位置の無いときは ⋯ の下（右を揃える） */
 export function menuPoint(node, at = {}) {

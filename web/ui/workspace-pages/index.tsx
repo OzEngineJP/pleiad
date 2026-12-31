@@ -114,9 +114,11 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
   // Everyone who can open the page can open the dialog: with full access it changes the sharing, otherwise it shows their own permission
   const onShare = sharing && !onPc && !expiredPersonal && (page.access ?? 0) >= 1 ? () => setShare(true) : undefined;
   // A row is a page kept in the place of its database
-  const copyLink = (pageId: string) => void copyPageLink(pageId, onPc ? undefined : workspace?.current, client.pageHost?.id).then(copied => {
-    if (copied) options.notify?.(t('chat.message.linkCopied'));
-  }).catch(() => {});
+  const copyLink = async (pageId: string) => {
+    const copied = await copyPageLink(pageId, onPc ? undefined : workspace?.current, client.pageHost?.id);
+    options.notify?.(copied ? t('chat.message.linkCopied') : t('timeline.code.copyFailed'));
+    return copied;
+  };
   const dialog = share && onShare && <ShareDialog page={page} client={client} openPolicy={options.openPolicy} onClose={() => setShare(false)} />;
   if (!row && page.kind === 'database' && Database) {
     return <><Database onShare={onShare} client={client} databaseId={id} viewId={routeBlock}

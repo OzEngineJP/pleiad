@@ -235,13 +235,13 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   const compactCrumbs = !expandCrumbs && crumbs.length > 5
     ? [crumbs[0], { id: 'more', label: '…', icon: null }, ...crumbs.slice(-2)] : crumbs;
 
-  function copyLinkOf(pageId: string) {
-    void copyPageLink(pageId, place === 'pc' ? undefined : workspace?.current, store.client.pageHost?.id).then(copied => {
-      if (copied) options.notify?.(t('chat.message.linkCopied'));
-    }).catch(() => {});
+  async function copyLinkOf(pageId: string) {
+    const copied = await copyPageLink(pageId, place === 'pc' ? undefined : workspace?.current, store.client.pageHost?.id);
+    options.notify?.(copied ? t('chat.message.linkCopied') : t('timeline.code.copyFailed'));
+    return copied;
   }
   function copyLink() {
-    copyLinkOf(id);
+    return copyLinkOf(id);
   }
   // A row of an embedded database is a page kept in this page's place
   const copyRowLink = copyLinkOf;

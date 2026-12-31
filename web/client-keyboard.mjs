@@ -25,7 +25,7 @@ export function watchConversationSearch({ getWorkDialog, hasWorkThread, getCurre
 
 /**
  * モバイル版の殻の戻る（戻るボタン・画面端のスワイプ）。開いている面を手前から 1 つ閉じる:
- * ダイアログ → メニュー・浮く面 → ファイルのプレビュー・設定 → 引き出し。どれも Esc と同じ閉じ方にする。
+ * メニュー・浮く面（ダイアログの上に出したものも） → ダイアログ → ファイルのプレビュー・設定 → 引き出し。どれも Esc と同じ閉じ方にする。
  * 閉じるものが無く画面の履歴も戻れなければ何もしない。画面が応答している間は常に取り消し、殻にはアプリを背面へ回させない
  * （ホスト一覧へは戻らない。戻るのはタイトルの下のホスト名から）
  * @param {{ isPreviewOpen: () => boolean, isSettingsOpen: () => boolean, isDrawerOpen: () => boolean,
@@ -36,17 +36,18 @@ export function watchShellBack({ isPreviewOpen, isSettingsOpen, isDrawerOpen, cl
   function onBack(e) {
     e.preventDefault();
     const dialog = [...document.querySelectorAll("dialog[open]")].at(-1);
-    if (dialog) {
-      if (typeof dialog.requestClose === "function") dialog.requestClose();
-      else if (dialog.dispatchEvent(new Event("cancel", { cancelable: true }))) closeDialog(dialog);
-      return;
-    }
-    const pop = document.querySelector(".pop.menu, .pop:not([hidden])");
+    // ダイアログの上に出したメニュー・シートは、ダイアログより先に閉じる
+    const pop = (dialog ?? document).querySelector(".pop.menu, .pop:not([hidden])");
     if (pop) {
       const focus = document.activeElement;
       escape(pop.contains(focus) ? focus : pop);
       // Esc で閉じなければ、ここで止めずに次の面・戻るの判定へ進む
       if (!pop.isConnected || pop.hidden) return;
+    }
+    if (dialog) {
+      if (typeof dialog.requestClose === "function") dialog.requestClose();
+      else if (dialog.dispatchEvent(new Event("cancel", { cancelable: true }))) closeDialog(dialog);
+      return;
     }
     if (isPreviewOpen() || isSettingsOpen()) { escape(document); return; }
     if (isDrawerOpen()) { closeDrawer(); return; }

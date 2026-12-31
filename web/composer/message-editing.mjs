@@ -1,11 +1,13 @@
 import { t, lang as uiLang } from '../i18n.mjs';
 import { tailInfo, penGlyph } from '../resend-band.mjs';
-import { messageMenuPlan, CHILD_MENU, copyToClipboard, reportAiContent, setupMessageMenu, announce, writeClipboard,
+import { messageMenuPlan, CHILD_MENU, copyToClipboard, reportAiContent, setupMessageMenu, announce,
   messageMenuTitle, menuAsSheet } from '../message-actions.mjs';
 import { messageLink, copyMessageLink } from '../message-refs.mjs';
 import { ATTACHMENT_LINE, normalizeAttachmentPath, attachmentLine } from '../timeline.mjs';
 import { randomId, el } from '../dom.mjs';
 import { notify } from '../file-actions.mjs';
+import { writeClipboard } from '../clipboard.mjs';
+import { selectableText } from '../text-copy.mjs';
 
 // 「引用して返信」で入力欄に入れる、発言の頭の字数（長い返答は … で切る）
 const QUOTE_CHARS = 280;
@@ -50,7 +52,9 @@ export function createMessageEditing(ports) {
     // 子の会話（作業のダイアログ）の行は data-uuid を持たず、この会話の入力欄とも別なので、引用は置かずリンクは無効
     const linkTarget = !child && m.dataset.uuid ? { sessionId: ports.current, uuid: m.dataset.uuid } : null;
     const link = linkTarget ? messageLink(linkTarget) : null;
-    const plan = messageMenuPlan({ kind, part, canFork, shell: Boolean(command), source: kind === 'user', editable: Boolean(m.dataset.uuid),
+    const sheet = menuAsSheet();
+    const text = sheet ? selectableText(ports.copiedMessages(m), ':scope > .body', at.y) : null;
+    const plan = messageMenuPlan({ kind, part, select: Boolean(text), canFork, shell: Boolean(command), source: kind === 'user', editable: Boolean(m.dataset.uuid),
       link: true, reply: child ? '' : t('chat.message.replyQuote'), ...(child ? CHILD_MENU : {}) });
     const busy = ports.busy || Boolean(ports.retiredHere());
     const run = {
@@ -69,6 +73,7 @@ export function createMessageEditing(ports) {
     const items = plan.map(p => {
       if (p.sep) return { sep: true };
       const row = { label: p.label, icon: p.icon, disabled: busy && ['fork', 'edit', 'resend'].includes(p.key), onClick: run[p.key], ...(p.confirm ? { confirm: true } : {}) };
+      if (p.key === 'selectText') row.text = () => text;
       if (p.key === 'linkCopy' && !link) Object.assign(row, { disabled: true, title: t('chat.message.linkUnavailable') });
       return row;
     });
@@ -85,7 +90,7 @@ export function createMessageEditing(ports) {
     owner.classList.add('menu-open');
     more?.setAttribute('aria-expanded', 'true');
     // シートに隠れるなら、押した発言を上へ送る（reveal）
-    ports.showMenu(x, y, items, title, { alignRight, opener: more, sheet: menuAsSheet(), reveal: owner, className: 'msg-menu', onClose: () => {
+    ports.showMenu(x, y, items, title, { alignRight, opener: more, sheet, reveal: owner, className: 'msg-menu', onClose: () => {
       owner.classList.remove('menu-open');
       more?.setAttribute('aria-expanded', 'false');
     } });

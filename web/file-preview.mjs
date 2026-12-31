@@ -13,6 +13,7 @@ import { folderIcon, fileIcon, moreIcon, historyIcon, openInBrowserIcon, downloa
 import { fileMenuItems, copyPathText, relativeTo, samePath, notify, download } from './file-actions.mjs';
 import { applySlots, setPanelBody, fileSlots, customSlots, gitSlots, chromeSlots, subtitleFor } from './side-panel.mjs';
 import { copyText } from './code-copy.mjs';
+import { writeClipboard } from './clipboard.mjs';
 import { createTree } from './tree.mjs';
 import { createSpring, reducedMotion } from './motion.mjs';
 import { announceSettled } from './panel-moving.mjs';
@@ -945,8 +946,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       return;
     }
     if (action === 'copyTitle') {
-      try { await panel.ownerDocument.defaultView.navigator.clipboard.writeText(viz.title ?? target.title ?? ''); notify(t('timeline.code.copied')); }
-      catch { notify(t('timeline.code.copyFailed')); }
+      notify((await writeClipboard(viz.title ?? target.title, panel.ownerDocument)) ? t('timeline.code.copied') : t('timeline.code.copyFailed'));
       return;
     }
     // 元のファイルが消えていると分かっているものの OS の操作・読み出しは「元のファイルが見つかりません」にする（パスのコピーは残す）

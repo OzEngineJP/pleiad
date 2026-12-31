@@ -8,6 +8,7 @@ import { agentLabel as hostLabel } from './agent-brands.mjs';
 import { t } from './i18n.mjs';
 import { codeBlock } from './render.mjs';
 import { copyIcon } from './icons.mjs';
+import { copyOrNotify } from './file-actions.mjs';
 import { lineDiff, diffView } from './line-diff.mjs';
 import { loadReactEntry } from './react-entry.mjs';
 import { openDialog, closeDialog } from './motion.mjs';
@@ -62,7 +63,7 @@ export function peekHook(e, { short = p => p, onEdit = null, onDelete = null, on
   line.append(el('span', 'cx-path', short(e.path)));
   const copy = button('', 'btn btn-icon');
   copy.innerHTML = copyIcon; copy.title = t('context.copyPath'); copy.setAttribute('aria-label', t('context.copyPath'));
-  copy.onclick = () => navigator.clipboard?.writeText(e.path).then(() => { copy.title = t('context.copied'); }).catch(() => {});
+  copy.onclick = async () => { if (await copyOrNotify(e.path)) copy.title = t('context.copied'); };
   line.append(copy);
   box.append(line);
   const facts = el('div', 'fm facts');

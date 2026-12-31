@@ -1,14 +1,15 @@
 import { createMenuPresentation, createMessageOverlays } from './generated/react.mjs';
 import { t } from './i18n.mjs';
-import { copyToClipboard, COPIED_MS } from './message-actions.mjs';
+import { copyFromButton, COPIED_MS } from './message-actions.mjs';
 
 /** @param {{ closeSidebarPops: () => void }} options */
 export function createClientOverlays({ closeSidebarPops }) {
-  const contextMenu = createMenuPresentation({ loading: t('pending.loading'), input: t('common.input') });
+  const contextMenu = createMenuPresentation({ loading: t('pending.loading'), input: t('common.input'),
+    copied: t('chat.message.copied'), copyFailed: t('timeline.code.copyFailed') });
   const messageOverlays = createMessageOverlays();
   function showMessageSource(source) {
     messageOverlays.source({
-      ...source, copyText: copyToClipboard, copiedDuration: COPIED_MS,
+      ...source, copyText: copyFromButton, copiedDuration: COPIED_MS,
       labels: {
         title: t('chat.message.sourceTitle'), close: t('dialog.close'), closeHint: t('dialog.closeWithEscape'),
         copy: t('chat.message.copy'), copied: t('chat.message.copied'), sourceFor: t('chat.message.sourceFor'),
