@@ -876,6 +876,14 @@ export const backend = {
             signal?.signal?.removeEventListener?.("abort", onAbort);
             continue;
           }
+          // shell は pleiad_shell を本当に呼ぶ。limit（解ける時刻の Unix ミリ秒）は上限で、fail は失敗でターンを終える
+          if (step.shell) { await runtimeReply(`shell:${JSON.stringify(step.shell)}`); continue; }
+          if (step.fail) throw new Error(String(step.fail));
+          if (step.limit) {
+            emit({ type: 'turnResult', outcome: 'limited', resetsAt: step.limit, window: 'five_hour' });
+            if (control) { control.handle = null; control.steer = null; control.steerConfirms = false; control.updateSecrets = null; }
+            return { sessionId: id };
+          }
           if (step.newMessage) {
             // Claude は本文の無い（ツールだけの）発言ごとに text.end を出す。履歴は連続するツールだけの発言を 1 つに合成するので、calls は続ける
             emit({ type: "text.end", uuid: crypto.randomUUID() });

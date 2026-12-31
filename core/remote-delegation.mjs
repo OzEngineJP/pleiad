@@ -255,6 +255,8 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
     const toldAccount = ev.accountKind != null || remoteAccount.accountKind !== 'unknown';
     const patch = {
       status: ev.rawStatus ?? ev.status, hostWaiting: ev.status === 'waiting',
+      // 追加指示の出来事は写しの項目ではない。agent-tasks の mirror・adopt が ID ごとに 1 回だけ取り込む（古いホストは載せない）
+      ...(Array.isArray(ev.events) ? { hostEvents: ev.events } : {}),
       ...(toldAccount ? { accountKind: remoteAccount.accountKind, accountLabel: remoteAccount.accountLabel } : {}),
       routing: ev.routing ? { mode: 'host', kind: ev.routing.kind ?? null, decidedBy: 'host',
         target: { backend: ev.routing.backend ?? null, model: ev.routing.model ?? null, account: null,
@@ -709,7 +711,7 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
       }
       // 止めるは、つながっていなくても約束する: 端末の写しを止めた状態にして「止める予定」を残し、つながり直したらホストへ送る（catchUp）
       if (op === 'cancel') {
-        await t.cancel(row.taskId);
+        await t.cancel(row.taskId, { by: 'parent' });
         return { ...present(t.get(row.taskId) ?? row, hostName), hostOffline: true };
       }
       throw new DelegationError(agentT(lng, 'delegation.remote.hostOffline', { host: hostName }), 'HOST_OFFLINE');

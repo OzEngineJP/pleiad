@@ -166,6 +166,7 @@ export default async function(t) {
     await manager.call('parent', 'pleiad_task_send', { taskId: stoppedSending.taskId, message: 'hold' });
     const firstRelease = release; release = null; firstRelease();
     await until(() => manager.instructions(stoppedSending.taskId).instructions[0]?.state === 'sending' && release);
+    await manager.promptAccepted(stoppedSending.taskId);
     await manager.call('parent', 'pleiad_task_cancel', { taskId: stoppedSending.taskId });
     await until(() => manager.get(stoppedSending.taskId).status === 'cancelled');
     t.ok('送信中に停止しても履歴へ渡った指示は配送済みのまま', manager.instructions(stoppedSending.taskId).instructions[0]?.state === 'delivered');
@@ -174,9 +175,10 @@ export default async function(t) {
     await until(() => release);
     await manager.call('parent', 'pleiad_task_send', { taskId: failing.taskId, message: 'failure pending' });
     release();
-    await until(() => manager.get(failing.taskId).status === 'failed');
-    t.ok('失敗時も後続の指示を未配送で残す', manager.instructions(failing.taskId).instructions[0]?.state === 'dropped'
-      && manager.instructions(failing.taskId).instructions[0]?.text === 'failure pending');
+    await until(() => manager.get(failing.taskId).status === 'completed');
+    t.ok('failed run carries a queued follow-up into the next run', manager.instructions(failing.taskId).instructions[0]?.state === 'delivered'
+      && manager.instructions(failing.taskId).instructions[0]?.text === 'failure pending'
+      && calls.some(([taskId, prompt]) => taskId === failing.taskId && prompt === 'failure pending'));
     release = null;
     const throwing = await manager.call('parent', 'pleiad_delegate', { backend: 'codex', task: 'hold' });
     await until(() => release);

@@ -60,6 +60,8 @@ export const REMOTE_TASK_FIELDS = Object.freeze([
   { wire: 'result', mirror: 'result' }, { wire: 'resultLength', mirror: 'resultLength' },   // 終わったものだけ
   { wire: 'instructionRevision', plain: true },   // 追加の指示の記録の変化の番号（端末の強制再読みに使う）
   { wire: 'pendingMessages', mirror: 'hostPendingMessages', plain: true },   // ホストで待機中の追加指示の件数
+  { wire: 'pendingInstructions', mirror: 'hostPendingInstructions', plain: true },   // 待機中の追加指示ごとの受付時刻と今の理由
+  { wire: 'events' },   // 追加指示の結末と待ちの知らせ（instructions・instructionWait）。受ける側が ID ごとに 1 回だけ取り込む
   { wire: 'childHosts', plain: true },            // 子を任されたときの、依頼元の会話の「子にも許可」のホスト（hostId の配列。無ければ null = 一覧の制限なし）
   { wire: 'telemetry', optional: true, mirror: ['hostTelemetry', 'hostLockWaiting', 'hostBackground', 'lastActivityAt', 'lastOutputAt', 'activeCommands'] },
 ]);

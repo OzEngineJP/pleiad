@@ -2899,6 +2899,9 @@ function remoteTaskEvent(row) {
     // 完了通知（deliver）には記録の行そのもの（結果の全文・instructions）が来て、一覧（agentTasks.list）には view（結果の最初のページ・pendingMessages）が来る。どちらも同じ形にする。
     // 中継点の写しの行は件数を hostPendingMessages に持つので、入れ子（A→B→C）でも末端の待機件数が届く
     pendingMessages: row.pendingMessages ?? row.hostPendingMessages ?? (row.instructions ?? []).filter(x => x.state === 'queued').length,
+    pendingInstructions: agentTasks?.pendingForWire(row.taskId) ?? [],
+    // 子の回の終わりは状態の変化から端末が知るので、追加指示の出来事と、次の回へ続いた失敗（状態に出ない）だけを運ぶ
+    events: (row.events ?? []).filter(e => e.kind === 'instructions' || e.kind === 'instructionWait' || (e.kind === 'run' && e.continued)),
     // 結果は終わったときだけ最初のページを載せる。続きは端末が status の offset で読む
     result: REMOTE_ACTIVE.has(row.status) ? '' : shown.slice(0, RESULT_PAGE), resultLength: shown === result ? row.resultLength ?? result.length : shown.length,
     worktree: row.worktree ? { id: row.worktree.id, branch: row.worktree.branch, path: row.worktree.path, origin: row.worktree.origin } : null,
@@ -2929,7 +2932,7 @@ function remoteTasksChanged(activeOnly = false) {
         if (!parsed) continue;
         const event = remoteTaskEvent(row);
         if (REMOTE_ACTIVE.has(row.status)) { const n = counts.get(parsed.deviceId) ?? [0, 0]; n[0]++; if (event.status === 'waiting') n[1]++; counts.set(parsed.deviceId, n); }
-        const signature = JSON.stringify([event.status, event.updatedAt, event.instructionRevision, event.resultLength, event.error, event.pendingMessages, event.telemetry, event.accountKind, event.accountLabel]);
+        const signature = JSON.stringify([event.status, event.updatedAt, event.instructionRevision, event.resultLength, event.error, event.pendingMessages, event.pendingInstructions, event.events, event.telemetry, event.accountKind, event.accountLabel]);
         if (remotePushed.get(row.taskId) !== signature && remoteAgentPort.pushTask(parsed.deviceId, event)) remotePushed.set(row.taskId, signature);
       }
       // 設定 › リモートの端末の行の「任された作業 N・承認待ち M」。数が変わったときだけ配り直す
@@ -12067,11 +12070,13 @@ function noticeEntry(owner, prompt, items, settingNotices = null, hooks = null) 
  */
 async function childTarget(sessionId, instruction = null) {
   const turn = taskExecutions.has(sessionId) ? runtime.turns.get(sessionId) : null;
-  if (!turn || turn.ac?.signal?.aborted || turn.outcome || typeof turn.control?.steer !== 'function') return { block: 'requeue' };
+  if (!turn || turn.ac?.signal?.aborted || turn.outcome) return { block: 'requeue', reason: 'turn_unavailable' };
+  if (typeof turn.control?.steer !== 'function') return { block: 'requeue', reason: 'steer_unsupported' };
   const unsent = (await outbox.list(sessionId)).some(m => !['sent', 'cancelled'].includes(m.status));
-  if (unsent || turn.compactTrigger) return { block: 'wait' };
+  if (unsent) return { block: 'wait', reason: 'outbox' };
+  if (turn.compactTrigger) return { block: 'wait', reason: 'compacting' };
   const nextSettings = (await store.get(sessionId)).nextSettings;
-  if (nextSettings && instruction?.nextTurn) return { block: 'wait' };
+  if (nextSettings && instruction?.nextTurn) return { block: 'wait', reason: 'settings_next_turn' };
   return { turn };
 }
 
@@ -12182,8 +12187,11 @@ async function finishChild(task, signal, execution, outcome, renewed = null) {
   // 待ち終えたら closeRun で回を締める（この後に来たターンは次の回として走り、もう 1 回知らせる）
   // pleiad_shell のジョブは start / 裏へ移った run のどちらでも待つ。終わりの知らせで子がもう一度動き、ジョブを止めるか結果を受け取って返答を終えるまで完了にしない
   const free = () => !sessionBusy(task.sessionId) && !agentTasks.joining(task.taskId) && !outbox.busySessions().includes(task.sessionId);
-  // 返答を終えて裏の作業や孫だけを待っている間に追加の指示（pleiad_task_send）が積まれたら、裏の終わりを待たずに次のターンへ進む
-  const hasQueued = () => !signal.aborted && (execution.outcome ?? outcome) === 'ok' && agentTasks.hasQueued(task.taskId);
+  // 返答を終えて裏の作業や孫だけを待っている間に追加の指示（pleiad_task_send）が積まれたら、裏の終わりを待たずに次のターンへ進む。
+  // 失敗・上限で終わった回も同じ。止められた回（aborted）は指示で先へ進まない。自動の振り分けが委譲先を切り替える回は、裏の終わりを待ってから切り替える
+  const ended = () => execution.outcome ?? outcome;
+  const switches = () => (ended() === 'limited' || (ended() === 'error' && Boolean(execution.authFailed))) && agentTasks.switchesTarget(task.taskId);
+  const hasQueued = () => !signal.aborted && ended() !== 'aborted' && !switches() && agentTasks.hasQueued(task.taskId);
   const backgroundPending = () => childBackgroundPending(task.sessionId);
   for (;;) {
     while (!signal.aborted && (!free() || (!hasQueued() && backgroundPending()))) await waitFree(task.sessionId, 250);
@@ -12243,8 +12251,8 @@ async function finishChild(task, signal, execution, outcome, renewed = null) {
     errorText = agentT(lng, 'delegation.loginExpired', { name });
   }
   const loss = !signal.aborted && execution.toolLoss;
-  const toolLossStopsRun = loss && !hasQueued();
-  // 追加指示が積まれていると、この回の完了通知は出ない。指示を残したまま切断だけを知らせる。
+  const toolLossStopsRun = loss && !(ended() === 'ok' && hasQueued());
+  // 追加指示が積まれていると、この回の完了通知は出ない。指示を残したまま切断だけを知らせる。失敗した回は失敗の知らせに切断を含める
   if (loss && !toolLossStopsRun) await agentTasks.noteToolLoss(task.sessionId, loss.key, loss.calls, []);
   if (toolLossStopsRun) {
     const lng = await agentLocaleFor(task.parentSessionId);
@@ -12851,6 +12859,10 @@ agentTasks = await createAgentTasks({
   },
   // 走っている子のターンへ、追加指示を今すぐ途中送信で渡せるか。instruction は先頭の指示（{ nextTurn }）
   childSteerable: async (task, instruction) => Boolean((await childTarget(task.sessionId, instruction)).turn),
+  instructionHold: async (task, instruction) => {
+    const target = await childTarget(task.sessionId, instruction);
+    return target.turn ? null : { code: target.reason ?? target.block, block: target.block };
+  },
   steer: steerInstruction,
   // 同じ依頼元への完了通知をまとめて 1 つ届ける。走っているターンへ渡せれば途中送信で（noticeTarget）、
   // 渡せなければ（requeue）空いてから新しいターンで

@@ -11,6 +11,16 @@ const WAKE_NOTICE_KEYS = { parent: 'delegation.wakeParent', human: 'delegation.w
 const EVENT_END_KEYS = { completed: 'delegation.eventEndCompleted', failed: 'delegation.eventEndFailed', human: 'delegation.eventEndHuman', parent: 'delegation.eventEndParent', owner: 'delegation.eventEndOwner', cancelled: 'delegation.eventEndCancelled' };
 const TASK_ACTIVE = new Set(['queued', 'running', 'cancelling']);
 const STOPPERS = new Set(['human', 'parent', 'owner']);
+// 待機中の追加指示が今渡れない理由の文の鍵。前半は server の判定（childTarget）、後半は agent-tasks の事情
+// i18n-dynamic: agent:tasks.hold
+const HOLD_KEYS = { turn_unavailable: 'tasks.hold.turnUnavailable', steer_unsupported: 'tasks.hold.steerUnsupported', outbox: 'tasks.hold.outbox',
+  compacting: 'tasks.hold.compacting', settings_next_turn: 'tasks.hold.settingsNextTurn', stopping: 'tasks.hold.stopping', queued: 'tasks.hold.queued',
+  turn_settling: 'tasks.hold.turnSettling', next_turn: 'tasks.hold.nextTurn', behind: 'tasks.hold.behind', turn_busy: 'tasks.hold.turnBusy',
+  sending_soon: 'tasks.hold.sendingSoon' };
+/** 理由のコードの形か（ホストの便りの値を取り込むときの検査。知らないコードは文だけ「その他」にする） */
+export const isHoldCode = code => typeof code === 'string' && /^[a-z_]{1,40}$/.test(code);
+/** 理由のコードを、AI が読む短い文にする */
+export const holdReasonText = (lng, code) => agentT(lng, Object.hasOwn(HOLD_KEYS, code) ? HOLD_KEYS[code] : 'tasks.hold.other');
 
 /**
  * 通知に載せる出来事。出来事を持たない古い行（版を上げる前に積まれた通知）は、状態と止めた側から回の終わりを 1 つ組み立てる（legacy）
@@ -18,8 +28,10 @@ const STOPPERS = new Set(['human', 'parent', 'owner']);
 export function noticeEvents(task) {
   const active = TASK_ACTIVE.has(task.status);
   const events = Array.isArray(task.events) ? task.events : [];
-  if (!active && !events.some(e => e.kind === 'run') && ['completed', 'failed', 'cancelled'].includes(task.status)) {
-    return { active, legacy: true, events: [{ kind: 'run', status: task.status, stoppedBy: task.stoppedBy, cause: task.wake?.kinds ?? [], result: '' }, ...events] };
+  // 次の回へ続いた失敗（continued）は、今の状態の回の終わりではない
+  if (!active && !events.some(e => e.kind === 'run' && !e.continued) && ['completed', 'failed', 'cancelled'].includes(task.status)) {
+    const run = { kind: 'run', status: task.status, stoppedBy: task.stoppedBy, cause: task.wake?.kinds ?? [], result: '' };
+    return { active, legacy: true, events: events.some(e => e.kind === 'run') ? [...events, run] : [run, ...events] };
   }
   return { active, legacy: false, events };
 }
@@ -51,6 +63,20 @@ export function eventsNotice(lng, task) {
   if (task.eventsDropped > 0) lines.push(agentT(lng, 'delegation.eventsDropped', { count: task.eventsDropped }));
   events.forEach((e, i) => {
     const then = i ? agentT(lng, 'delegation.eventThen') : '';
+    if (e.kind === 'instructions' || e.kind === 'instructionWait') {
+      // i18n-dynamic: agent:delegation.eventInstruction
+      const keys = e.kind === 'instructionWait' ? { wait: 'delegation.eventInstructionWait' } : {
+        cancelled: 'delegation.eventInstructionsCancelled', unknown: 'delegation.eventInstructionsUnknown',
+        error: 'delegation.eventInstructionsError', interrupted: 'delegation.eventInstructionsInterrupted' };
+      const key = e.kind === 'instructionWait' ? keys.wait : keys[e.reason] ?? keys.error;
+      const texts = (e.texts ?? []).filter(Boolean).join(agentT(lng, 'delegation.wakeSeparator'));
+      const more = Math.max(0, (e.count ?? 0) - (e.texts ?? []).length);
+      const why = (e.reasons ?? []).map(code => holdReasonText(lng, code)).join(agentT(lng, 'delegation.wakeSeparator'));
+      lines.push(agentT(lng, key, { then, count: e.count ?? 0, minutes: e.minutes ?? 0,
+        texts, more: more ? agentT(lng, 'delegation.eventInstructionsMore', { count: more }) : '',
+        why: why ? agentT(lng, 'delegation.eventInstructionWhy', { why }) : '' }));
+      return;
+    }
     if (e.kind === 'human') {
       lines.push(agentT(lng, 'delegation.eventHuman', { then, text: e.text ?? '',
         attachments: e.attachments > 0 ? agentT(lng, 'delegation.eventAttachments', { count: e.attachments }) : '' }));
@@ -79,7 +105,8 @@ export function eventsNotice(lng, task) {
       how: EVENT_END_KEYS[how] ? agentT(lng, EVENT_END_KEYS[how]) : how,
       cause: causes.length ? agentT(lng, 'delegation.eventCause', { causes: causes.join(agentT(lng, 'delegation.wakeSeparator')) }) : '',
       reply: shown && e.result ? agentT(lng, e.status === 'cancelled' ? 'delegation.eventPartial' : 'delegation.eventReply', { text: e.result }) : '',
-      error: shown && e.error ? agentT(lng, 'delegation.eventError', { text: e.error }) : '' }));
+      // 上限の段落（task.limit）が無くなった後に届ける失敗は、行に枠の戻る時刻を添える
+      error: (shown && e.error ? agentT(lng, 'delegation.eventError', { text: e.error }) : '') + (e.limit && !task.limit ? limitNotice(lng, e.limit).trimEnd() : '') }));
   });
   const hint = (events.some(e => e.kind === 'run' && e.status === 'cancelled') ? agentT(lng, 'delegation.eventStopHint') : '')
     + (events.some(e => e.kind === 'human') ? agentT(lng, 'delegation.eventHumanHint') : '');
