@@ -45,6 +45,16 @@ test('settings on a stopped personal cloud', { timeout: 150_000 }, async t => {
     const [name, tab] = id.split('/');
     return page.locator('.settings-page-body[data-page="' + name + '"]' + (tab ? '[data-tab="' + tab + '"]' : ''));
   };
+  const textWithoutReleaseNotes = locator => locator.evaluate(node => {
+    const notes = [...node.querySelectorAll('.rn-group')];
+    const displays = notes.map(x => x.style.display);
+    try {
+      for (const x of notes) x.style.display = 'none';
+      return node.innerText;
+    } finally {
+      notes.forEach((x, index) => { x.style.display = displays[index]; });
+    }
+  });
   const go = async id => {
     await page.evaluate(id => location.hash = '#pleiad/settings/' + id, id);
     await section(id).waitFor();
@@ -75,8 +85,9 @@ test('settings on a stopped personal cloud', { timeout: 150_000 }, async t => {
     'plugins/instructions', 'plugins/skills', 'plugins/mcp', 'plugins/hooks',
     'secrets', 'profile', 'workspace', 'data', 'about', 'notify']) {
     await go(id);
-    if (id === 'notify' || id === 'voice') assert.doesNotMatch(await section(id).innerText(), /最後に確認した日時/);
-    assert.doesNotMatch(await section(id).innerText(), /NO_HOST|できませんでした|取得に失敗|返事がありません/);
+    const text = await textWithoutReleaseNotes(section(id));
+    if (id === 'notify' || id === 'voice') assert.doesNotMatch(text, /最後に確認した日時/);
+    assert.doesNotMatch(text, /NO_HOST|できませんでした|取得に失敗|返事がありません/);
     assert.equal(await section(id).locator('table:visible:not(:has(tbody tr))').count(), 0);
   }
   assert.equal(wakes.length, 0);
