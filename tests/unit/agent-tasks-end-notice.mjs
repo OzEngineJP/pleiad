@@ -68,7 +68,7 @@ export default async function(t) {
   const of = taskId => delivered.filter(x => x[1] === taskId);
   let manager = await createAgentTasks(options);
   // 出来事の並び（種類と要点だけ）
-  const shape = events => events.map(e => e.kind === 'run' ? `run:${e.status}:${e.stoppedBy ?? '-'}:${e.result ?? ''}` : `human:${e.text}:${e.attachments}`);
+  const shape = events => events.map(e => e.kind === 'run' ? `run:${e.status}:${e.stoppedBy ?? '-'}:${e.result ?? ''}` : e.kind === 'instructions' ? `instructions:${e.reason}:${e.count}:${(e.texts ?? []).join('/')}` : `human:${e.text}:${e.attachments}`);
   try {
     // ---- 終わっていて通知が届いていない子の pleiad_task_cancel: その通知をそのまま 1 回届ける
     notReady.add('parent');
@@ -126,7 +126,7 @@ export default async function(t) {
     const limitedNotice = of(limited.taskId)[1];
     t.ok('積まれた子を人が止めると、人が止めた回の終わりを終了通知で届け、前の回の上限（limit）を外す',
       queuedSend.status === 'queued' && queuedBefore === 'queued' && limitedNotice[2] === 'cancelled' && limitedNotice[3] === 'human'
-      && shape(limitedNotice[5]).join('|') === 'run:cancelled:human:' && !limitedNotice[6].limit && !manager.get(limited.taskId).limit,
+      && shape(limitedNotice[5]).join('|') === 'instructions:cancelled:1:つづき|run:cancelled:human:' && !limitedNotice[6].limit && !manager.get(limited.taskId).limit,
       JSON.stringify({ queuedSend: queuedSend.status, queuedBefore, notice: limitedNotice.slice(0, 6), limit: limitedNotice[6].limit ?? null }));
     t.ok('人が止めた子は取り消しの戻り値で返さない（依頼元の「止めたもの」に重ねて残さない）', limitedStop === null, JSON.stringify(limitedStop));
 
@@ -284,7 +284,7 @@ export default async function(t) {
     const staleRow = of(stale.taskId)[1][6];
     const staleParts = noticeResultParts('ja', staleRow, 16000);
     t.ok('結果を書かずに止まった回の通知に、前の回の結果を「結果」として出さない', staleRow.status === 'cancelled' && staleRow.stoppedBy === 'parent'
-      && staleRow.result === 'result:quick-6' && shape(staleRow.events).join('|') === 'run:cancelled:parent:' && staleParts.result === '',
+      && staleRow.result === 'result:quick-6' && shape(staleRow.events).join('|') === 'run:cancelled:parent:|instructions:cancelled:1:hold-requeue' && staleParts.result === '',
       JSON.stringify({ status: staleRow.status, result: staleRow.result, events: shape(staleRow.events), staleParts }));
     t.ok('前の回（結果を書いた回）の通知には「結果」の段落が出る', noticeResultParts('ja', of(stale.taskId)[0][6], 16000).result.includes('result:quick-6'));
 

@@ -51,6 +51,17 @@ export function eventsNotice(lng, task) {
   if (task.eventsDropped > 0) lines.push(agentT(lng, 'delegation.eventsDropped', { count: task.eventsDropped }));
   events.forEach((e, i) => {
     const then = i ? agentT(lng, 'delegation.eventThen') : '';
+    if (e.kind === 'instructions' || e.kind === 'instructionWait') {
+      const keys = e.kind === 'instructionWait' ? { wait: 'delegation.eventInstructionWait' } : {
+        cancelled: 'delegation.eventInstructionsCancelled', unknown: 'delegation.eventInstructionsUnknown',
+        error: 'delegation.eventInstructionsError', interrupted: 'delegation.eventInstructionsInterrupted' };
+      const key = e.kind === 'instructionWait' ? keys.wait : keys[e.reason] ?? keys.error;
+      const texts = (e.texts ?? []).filter(Boolean).join(agentT(lng, 'delegation.wakeSeparator'));
+      const more = Math.max(0, (e.count ?? 0) - (e.texts ?? []).length);
+      lines.push(agentT(lng, key, { then, count: e.count ?? 0, minutes: e.minutes ?? 0,
+        texts, more: more ? agentT(lng, 'delegation.eventInstructionsMore', { count: more }) : '' }));
+      return;
+    }
     if (e.kind === 'human') {
       lines.push(agentT(lng, 'delegation.eventHuman', { then, text: e.text ?? '',
         attachments: e.attachments > 0 ? agentT(lng, 'delegation.eventAttachments', { count: e.attachments }) : '' }));
