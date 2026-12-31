@@ -14,6 +14,12 @@ import { paintRepliedBody, paintUserBody, presentOf } from './user-message.mjs';
  * @param {{ hostId?: string|null, sessionId?: string|null }} [media] 画像を読むホスト（引用元の会話。web/host-media.mjs。無ければ今開いている会話のホスト）
  */
 export function paintQuoteBody(node, value, media = {}) {
+  // 引用した発言の本文を、会話の外の浮く面（あなた待ちの詳細など）へ出しても、ファイルのリンクを元の発言の会話・ホスト・時刻で解く。
+  // web/file-preview.mjs はこの印を読む（引用カードが会話の中にあるときも、同じ決め方で上書きしない）
+  node.dataset.fileContext = '';
+  if (media.sessionId) node.dataset.fileSession = media.sessionId; else delete node.dataset.fileSession;
+  if (media.hostId) node.dataset.fileHost = media.hostId; else delete node.dataset.fileHost;
+  if (Number.isFinite(value.at)) node.dataset.fileAt = new Date(value.at).toISOString(); else delete node.dataset.fileAt;
   const text = value.text ?? '';
   const attachments = value.attachments ?? [];
   if (value.human) {

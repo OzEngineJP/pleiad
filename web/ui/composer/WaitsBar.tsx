@@ -241,6 +241,7 @@ function WaitsList({ id, open, place, strip, items, outcomes, listRef, mains, on
 
 function DetailBody({ href, row, outcome, host, onClose }: { href: string | null; row: Row | null; outcome: string | null; host: Host; onClose: () => void }) {
   const { ref, value, failed: refFailed } = useMessageRef(href);
+  const bodySessionId = ref?.sessionId ?? row?.target?.sessionId ?? null;
   const closeButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (document.activeElement?.closest('.waits-list')) closeButton.current?.focus({ preventScroll: true });
@@ -271,7 +272,7 @@ function DetailBody({ href, row, outcome, host, onClose }: { href: string | null
       </Button>
     </div>
     {said ? <div className="wd-t"><span className="mk" aria-hidden="true">{outcome ? '◇' : '◆'}</span><span>{said.line}</span></div> : null}
-    <div className="wd-b">{value ? <RefFullText value={value} sessionId={ref?.sessionId} />
+    <div className="wd-b">{value ? <RefFullText value={value} sessionId={bodySessionId} />
       : fallback ? <WaitTodoBody key={detail?.todoRev} row={fallback} /> : null}</div>
     {row ? <div className="wd-f">
       {outcome
