@@ -230,6 +230,9 @@ jobs:
       # 後の electron-builder の beforePack が Swift の増分キャッシュを使えるようにする。ヘルパーを持たない古いタグでは先行作成を省く
       - name: Release environment smoke and Swift helper
         timeout-minutes: 15
+        env:
+          # backend-common はこの検査で 123〜137 秒かかり、遅い Intel 実行機では既定の 180 秒を越えることがあるため実測の約 2 倍にする
+          PLEIAD_TEST_SUITE_TIMEOUT_MS: '300000'
         run: |
           set -e
           export TMPDIR="$(cd "$RUNNER_TEMP" && pwd -P)"
