@@ -85,6 +85,14 @@ async function setup(t, role = 'owner') {
     setUnreadable(value) { unreadable = value; }, setDir(dir) { markDir = dir; } };
 }
 
+test('Empty organization shows no routines on a stopped cloud', async t => {
+  const { page, open } = await setup(t);
+  await open(true);
+  await page.locator('#faceChannels').click();
+  await page.locator('#csRoutinesHead .grp-name').click();
+  await page.locator('#csRoutinesHead + .rows').getByText('ルーティンはまだありません', { exact: true }).waitFor();
+});
+
 test('New chat respects folder and host approval settings on a stopped / running cloud', { timeout: 240_000 }, async t => {
   const { page, cloud, until, open, mode, choose, check, settings, folder, scope, setUnreadable } = await setup(t);
   await settings('reset', { key: 'backend', scope: 'host' });

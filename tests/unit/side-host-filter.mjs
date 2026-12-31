@@ -967,8 +967,8 @@ export default async function (t) {
           items.close();
         }
       }
-      // 止まっている組織のクラウドだけがある。保存先を読み終えて 0 件なら失敗にしない。保存先の失敗は隠さない。
-      for (const fail of [false, true]) {
+      // クラウドが別のホストでも、ブラウザー版の土台（OWN）でも、保存先の失敗は隠さない。
+      for (const hostId of [CLOUD, OWN]) for (const fail of [false, true]) {
         const page = { epoch: 'test', seq: 0, items: [], removed: [] };
         const place = { watch: () => () => {}, read: async () => {
           if (fail) throw new Error('offline');
@@ -976,12 +976,12 @@ export default async function (t) {
         } };
         const items = createScreenItems({ workspaceId: () => 'org', places: async () => [{ via: 'plus', key: 'test', place }] });
         await items.sync();
-        const rows = [{ id: CLOUD, kind: 'cloud', name: 'Agent', status: 'stopped', workspaces: [{ tenantId: 'org' }] }];
+        const rows = [{ id: hostId, kind: 'cloud', name: 'Agent', status: 'stopped', workspaces: [{ tenantId: 'org' }] }];
         let failure;
         const host = { ...sidebarHost, items, remoteHosts: () => ({}),
           workspace: () => workspaceHostsFromPlus({ workspaceId: 'org', hosts: rows, localId: OWN }),
-          defaultHost: () => CLOUD,
-          hostStateOf: id => id === CLOUD ? 'cloud-stopped' : 'ready',
+          defaultHost: () => hostId,
+          hostStateOf: id => id === hostId ? 'cloud-stopped' : 'ready',
           invokeOn: async () => { throw new Error('stopped'); },
           invokeBase: async () => { throw new Error('stopped'); },
         };
@@ -989,7 +989,7 @@ export default async function (t) {
         try {
           sidebar.openRoutines();
           for (let i = 0; i < 20 && items.pending() === 'loading'; i++) await new Promise(resolve => setImmediate(resolve));
-          const store = getRoutineStore(host, CLOUD);
+          const store = getRoutineStore(host, hostId);
           await store.refresh();
           const shown = key => find(secRt, n => n.textContent === translate('channels:side.' + key));
           if (fail) {
@@ -1006,23 +1006,20 @@ export default async function (t) {
         }
       }
       // 書き込みのない組織でも、一度ホストから読めた行は、あとの一時的な失敗で消さない。
-      {
+      for (const hostId of [CLOUD, OWN]) {
         const page = { epoch: 'test', seq: 0, items: [], removed: [] };
         const place = { watch: () => () => {}, read: async () => page };
         const items = createScreenItems({ workspaceId: () => 'org', places: async () => [{ via: 'plus', key: 'test', place }] });
         await items.sync();
         for (let i = 0; i < 20 && items.pending() === 'loading'; i++) await new Promise(resolve => setImmediate(resolve));
         let failList = false;
-        const host = { items,
-          hostStateOf: () => 'ready',
-          invokeOn: async () => {
-            if (failList) throw new Error('offline');
-            return { routines: [{ id: 'r_live', name: 'Live' }] };
-          },
-          invokeBase: async () => ({}),
+        const list = async () => {
+          if (failList) throw new Error('offline');
+          return { routines: [{ id: 'r_live', name: 'Live' }] };
         };
+        const host = { items, hostStateOf: () => 'ready', invokeOn: list, invokeBase: list };
         try {
-          const store = createRoutineStore(host, { hostId: CLOUD });
+          const store = createRoutineStore(host, { hostId });
           await store.refresh();
           failList = true;
           await store.refresh();
@@ -1032,18 +1029,18 @@ export default async function (t) {
           items.close();
         }
       }
-      // 動いているホストの初回の失敗は、書き込みのない組織でも空の表示に隠さない。
-      {
+      // 動いているクラウドや接続中の手元の PC の初回の失敗は、空の表示に隠さない。
+      for (const [hostId, kind] of [[CLOUD, 'cloud'], [OWN, 'cloud'], [OWN, 'pc']]) {
         const page = { epoch: 'test', seq: 0, items: [], removed: [] };
         const place = { watch: () => () => {}, read: async () => page };
         const items = createScreenItems({ workspaceId: () => 'org', places: async () => [{ via: 'plus', key: 'test', place }] });
         await items.sync();
-        const rows = [{ id: CLOUD, kind: 'cloud', name: 'Agent', status: 'online', workspaces: [{ tenantId: 'org' }] }];
+        const rows = [{ id: hostId, kind, name: 'Agent', status: 'online', workspaces: [{ tenantId: 'org', shared: true }] }];
         let failure;
         const host = { ...sidebarHost, items, remoteHosts: () => ({}),
           workspace: () => workspaceHostsFromPlus({ workspaceId: 'org', hosts: rows, localId: OWN }),
-          defaultHost: () => CLOUD,
-          hostStateOf: () => 'ready',
+          defaultHost: () => hostId,
+          hostStateOf: () => kind === 'pc' ? 'connecting' : 'ready',
           invokeOn: async () => { throw new Error('offline'); },
           invokeBase: async () => { throw new Error('offline'); },
         };
@@ -1051,10 +1048,10 @@ export default async function (t) {
         try {
           sidebar.openRoutines();
           for (let i = 0; i < 20 && items.pending() === 'loading'; i++) await new Promise(resolve => setImmediate(resolve));
-          const store = getRoutineStore(host, CLOUD);
+          const store = getRoutineStore(host, hostId);
           await store.refresh();
           const empty = find(secRt, n => n.textContent === translate('channels:side.routinesEmpty'));
-          t.ok('動いているホストの初回の失敗は失敗と再試行を出す', failure?.message === translate('ui:settings.plus.loadFailed')
+          t.ok('初回の失敗は失敗と再試行を出す（' + kind + '）', failure?.message === translate('ui:settings.plus.loadFailed')
             && failure.retryLabel === translate('channels:feed.retry') && !empty && store.failed,
             JSON.stringify({ failure, failed: store.failed, empty: Boolean(empty) }));
         } finally {
@@ -1063,7 +1060,7 @@ export default async function (t) {
         }
       }
       // 止まっている間に 0 件と出した後、ホストが動いて失敗したら、失敗に切り替える。
-      {
+      for (const hostId of [CLOUD, OWN]) {
         const page = { epoch: 'test', seq: 0, items: [], removed: [] };
         const place = { watch: () => () => {}, read: async () => page };
         const items = createScreenItems({ workspaceId: () => 'org', places: async () => [{ via: 'plus', key: 'test', place }] });
@@ -1073,10 +1070,10 @@ export default async function (t) {
         const host = { items,
           hostStateOf: () => state,
           invokeOn: async () => { throw new Error('offline'); },
-          invokeBase: async () => ({}),
+          invokeBase: async () => { throw new Error('offline'); },
         };
         try {
-          const store = createRoutineStore(host, { hostId: CLOUD });
+          const store = createRoutineStore(host, { hostId });
           await store.refresh();
           const stoppedEmpty = store.loaded && !store.failed;
           state = 'ready';

@@ -32,11 +32,13 @@ export function invokeRoutineHost(host, hostId, op, args = {}) {
   return Promise.reject(new Error(`No remote transport for host "${at}"`));
 }
 
+const connectionState = (host, at) => host.hostStateOf?.(at) ?? host.hostConnections?.hostStateIfOpen?.(at);
+
 /** ホストの口の状態（手元は画面全体の接続が持つので、ここでは ready とみなす） */
 export function routineHostState(host, hostId) {
   const at = normalizeRoutineHost(host, hostId);
   if (isOwnHost(at)) return 'ready';
-  const state = host.hostStateOf?.(at) ?? host.hostConnections?.hostStateIfOpen?.(at);
+  const state = connectionState(host, at);
   if (state) return state;
   // 状態を読む口の無い呼び出し側（テスト・古い部品）は、届くかどうかを操作の応答に任せる
   return host.hostStateOf || host.hostConnections?.hostStateIfOpen ? 'offline' : 'ready';
@@ -116,7 +118,8 @@ export function createRoutineStore(host, { now = Date.now, backoff = BACKOFF_MS,
         stale = true;
         try { got = storedRoutines(host.items, at, now()); } catch { got = null; }
         // 保存先が一度も書かれていない組織は写しが有効にならない。ホストが使えず、何も読めていない間だけ 0 件と見なす。
-        const ready = routineHostState(host, at) === 'ready';
+        // ブラウザー版では、画面の土台（自分のホスト）が停止中のクラウドのこともある。
+        const ready = isOwnHost(at) ? connectionState(host, at) !== 'cloud-stopped' : routineHostState(host, at) === 'ready';
         if (!got && !ready && (listedGeneration === null || assumedEmpty) && host.items?.unwrittenWorkspace?.()) {
           got = [];
           assumed = true;
