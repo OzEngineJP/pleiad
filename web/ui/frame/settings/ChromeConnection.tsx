@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { chevRightIcon } from '../../../icons.mjs';
+import { writeClipboard } from '../../../clipboard.mjs';
 import { Button } from '../../components/Button';
 import { Glyph } from '../../components/Glyph';
 import { SettingRow } from '../../patterns/SettingRow';
@@ -26,11 +27,10 @@ function ManualSteps({ t }: { t: Translate }) {
     <ol className="oa-steps">
       <li><code className="oa-path">{chromeAddress}</code> <Button className="btn" onClick={async () => {
         clearTimeout(timer.current);
-        try {
-          await navigator.clipboard.writeText(chromeAddress);
+        if (await writeClipboard(chromeAddress)) {
           setCopy('copied');
           timer.current = setTimeout(() => setCopy('ready'), 2000);
-        } catch { setCopy('failed'); }
+        } else setCopy('failed');
       }}>{t(K + (copy === 'copied' ? 'setup.copied' : 'setup.copy'))}</Button></li>
       <li>{t(K + 'setup.step2')}</li>
     </ol>

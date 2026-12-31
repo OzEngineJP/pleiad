@@ -8,6 +8,7 @@ import {
   plusRelayAdded, plusRemoteLine, plusRemoteShown, plusRemoteToggleMode, qrPath, relayHost, remaining,
 } from '../../../remote-state.mjs';
 import { fmt } from '../../../i18n.mjs';
+import { writeClipboard } from '../../../clipboard.mjs';
 import { openExternalLink } from '../../../link-open.mjs';
 import { inMobileShell } from '../../../remote-shell.mjs';
 import { Button } from '../../components/Button';
@@ -434,8 +435,7 @@ function AddDevice({ source, state, t, which, onClose }: {
   const ended = offerEnd === 'expired' || offerEnd === 'cancelled' || (offer && !offerEnd && Date.parse(offer.expiresAt) <= now);
 
   async function copy() {
-    try { await navigator.clipboard.writeText(offer?.payload ?? ''); setCopied(t('settings.remote.pair.copied')); }
-    catch { setCopied(t('settings.remote.pair.copyFailed')); }
+    setCopied(await writeClipboard(offer?.payload) ? t('settings.remote.pair.copied') : t('settings.remote.pair.copyFailed'));
   }
 
   let body: ReactNode;

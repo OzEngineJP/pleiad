@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { copyOrNotify } from '../../../file-actions.mjs';
 import { Button } from '../../components/Button';
 import { Input } from '../../components/Input';
 import type { MenuItem } from '../../components/Menu';
@@ -55,7 +56,7 @@ export function CopyButton({ text, copied, onCopy, t }: { text: string; copied?:
     const timer = setTimeout(() => setOwn(false), COPIED_MS);
     return () => clearTimeout(timer);
   }, [own]);
-  const copy = onCopy ?? (() => { void navigator.clipboard.writeText(text).then(() => setOwn(true), () => {}); });
+  const copy = onCopy ?? (async () => { if (await copyOrNotify(text)) setOwn(true); });
   return <Button className="btn" data-act="copy" onClick={event => { event.stopPropagation(); copy(); }}>
     {(onCopy ? copied : own) ? t('settings.agents.commandCopied') : t('settings.agents.copyCommand')}
   </Button>;

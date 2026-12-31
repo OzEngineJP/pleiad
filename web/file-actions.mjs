@@ -5,6 +5,7 @@
 // 出さないだけでなく、サーバーも断る（core/server.mjs の revealPath / openPath）。
 import { el } from './dom.mjs';
 import { t } from './i18n.mjs';
+import { writeClipboard } from './clipboard.mjs';
 import { setShownOnChange } from './ui/shown-state.mjs';
 import { hide } from './motion.mjs';
 import { folderIcon, openInBrowserIcon, copyIcon, downloadIcon, fileIcon, closeIcon } from './icons.mjs';
@@ -42,8 +43,15 @@ export function fileMenuItems(target, { osActions, canUse = true, run, defaultAp
  * 右パネルの ⋯・会話の可視化のカードが同じものを使う（挙動と文言をそろえる）
  */
 export async function copyPathText(text, relative = false) {
-  try { await navigator.clipboard.writeText(text); notify(relative ? t('files.copiedRelative') : t('files.copiedPath')); }
-  catch { notify(relative ? t('files.copyRelativeFailed') : t('files.copyPathFailed')); }
+  if (await writeClipboard(text)) notify(relative ? t('files.copiedRelative') : t('files.copiedPath'));
+  else notify(relative ? t('files.copyRelativeFailed') : t('files.copyPathFailed'));
+}
+
+/** 写せたときの印は呼び手がボタンに出し、写せなかったときだけここで知らせる。写せたら true */
+export async function copyOrNotify(text) {
+  const copied = await writeClipboard(text);
+  if (!copied) notify(t('timeline.code.copyFailed'));
+  return copied;
 }
 
 /** 作業ディレクトリからの相対パス。外にあれば null */

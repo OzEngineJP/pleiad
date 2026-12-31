@@ -5,6 +5,7 @@ import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, 
   type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref } from 'react';
 import { whereDetail } from '../../comment-text.mjs';
 import { notify } from '../../file-actions.mjs';
+import { writeClipboard } from '../../clipboard.mjs';
 import { sourceWindow } from '../../file-preview-content.mjs';
 import { lang, t } from '../../i18n.mjs';
 import { isMac } from '../../keyboard.mjs';
@@ -481,7 +482,7 @@ export function Preview({ file, where, scope, comments = true, initialTool, view
     } catch { say(t('preview.toast.failed')); }
   };
   const copyText = async (text: string, done: string) => {
-    try { await navigator.clipboard.writeText(text); flash(); say(done); } catch { say(t('preview.toast.failed')); }
+    if (await writeClipboard(text)) { flash(); say(done); } else say(t('preview.toast.failed'));
   };
   const copy = () => {
     if (none) return;

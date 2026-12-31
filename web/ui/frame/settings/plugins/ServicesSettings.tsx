@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { t } from '../../../../i18n.mjs';
+import { writeClipboard } from '../../../../clipboard.mjs';
 import { Button } from '../../../components/Button';
 import { CopyGlyph } from '../../../components/CopyGlyph';
 import { SettingRow } from '../../../patterns/SettingRow';
@@ -24,12 +25,8 @@ export function ExternalCli({ source }: { source: PluginsSource }) {
   }, []);
   if (!setup) return <LoadState error={error} loading />;
   async function copy(action: CopyAction, text: string | undefined) {
-    let ok = false;
-    try {
-      if (!text || !navigator.clipboard?.writeText) throw new Error();
-      await navigator.clipboard.writeText(text);
-      ok = true;
-    } catch { /* コピーできないときも、同じ場所に失敗と出す */ }
+    // コピーできないときも、同じ場所に失敗と出す
+    const ok = Boolean(text) && await writeClipboard(text);
     if (!active.current) return;
     setResult({ action, ok });
     clearTimeout(timer.current);

@@ -23,7 +23,7 @@
   "workspace-switch-isolation.mjs": 21,
   "workspace-plus-switch.mjs": 18,
   "workspace-delete.mjs": 14,
-  "long-press-scroll.mjs": 28,
+  "long-press-scroll.mjs": 70,
   "message-ref-preview.mjs": 12,
   "composer-link-chip.mjs": 8,
   "remote-visible-history.mjs": 18,

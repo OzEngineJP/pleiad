@@ -3,6 +3,7 @@ import { t } from './i18n.mjs';
 import { agentLevel, canPick } from './agent-usable.mjs';
 import { openExternalLink } from './link-open.mjs';
 import { formatBytes } from './folder-upload.mjs';
+import { copyOrNotify } from './file-actions.mjs';
 
 /** 本体の段: noinst | waiting-install | nologin | expired | pending | unconfirmed | checkFailed | unknown | ok */
 export function bodyKey(agent, st, { waiting = false, endpointConfirmed = false, endpointsKnown = true } = {}) {
@@ -87,7 +88,7 @@ export function createRowKit({ getAuth, getEndpoints, isRemote, termsUrl, action
     install: (a) => { if (a.installUrl) openExternalLink(a.installUrl); waiting.add(a.id); onChange?.(); },
     reopen: (a) => { if (a.installUrl) openExternalLink(a.installUrl); },
     copy: async (a) => {
-      try { await navigator.clipboard.writeText(a.installCommand); } catch { return; }
+      if (!(await copyOrNotify(a.installCommand))) return;
       copied.add(a.id); onChange?.();
       setTimeout(() => { copied.delete(a.id); onChange?.(); }, 2000);
     },

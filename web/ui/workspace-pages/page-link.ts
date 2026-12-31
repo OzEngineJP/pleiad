@@ -1,3 +1,4 @@
+import { writeClipboard } from '../../clipboard.mjs';
 import { frameHash, pageRoutePath } from '../../frame-routes.mjs';
 import { PLUS_APP_URL } from '../../message-link.mjs';
 
@@ -12,8 +13,6 @@ export function pageLink(pageId: string, workspaceId?: string, location: Pick<Lo
 }
 
 /** Copies the page link and answers whether the clipboard accepted it. */
-export async function copyPageLink(pageId: string, workspaceId?: string, hostId?: string) {
-  if (!navigator.clipboard?.writeText) return false;
-  await navigator.clipboard.writeText(pageLink(pageId, workspaceId, window.location, hostId));
-  return true;
+export function copyPageLink(pageId: string, workspaceId?: string, hostId?: string): Promise<boolean> {
+  return writeClipboard(pageLink(pageId, workspaceId, window.location, hostId));
 }

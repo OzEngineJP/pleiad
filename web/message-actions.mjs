@@ -3,9 +3,11 @@
 // 「エージェントに渡した原文を見る」は、添付の一覧と同じ作りの <dialog> のモーダルで見せる。
 import { el, svgEl } from './dom.mjs';
 import { t } from './i18n.mjs';
+import { writeClipboard } from './clipboard.mjs';
+import { copyOrNotify } from './file-actions.mjs';
 import { isComposingKey } from './keyboard.mjs';
 import { openExternalLink } from './link-open.mjs';
-import { copyIcon, jumpIcon, forkIcon, editIcon, editTextIcon, resendIcon, fileIcon, reportIcon, linkIcon, reactIcon, replyIcon, trashIcon } from './icons.mjs';
+import { copyIcon, selectTextIcon, jumpIcon, forkIcon, editIcon, editTextIcon, resendIcon, fileIcon, reportIcon, linkIcon, reactIcon, replyIcon, trashIcon } from './icons.mjs';
 import { recentEmoji } from './emoji-picker.mjs';
 import { attachmentMessageIndex } from './timeline.mjs';
 import { PRESS_HINT, PRESS_HINT_END } from './long-press.mjs';
@@ -49,11 +51,6 @@ export function announce(text) {
   requestAnimationFrame(() => { live.textContent = text; });
 }
 
-/** 字をクリップボードへ写す。写せたら true */
-export async function writeClipboard(text) {
-  try { await navigator.clipboard.writeText(String(text ?? '')); return true; } catch { return false; }
-}
-
 /** コピーできた印（1.2 秒の ✓）と読み上げ。button が無ければ読み上げだけ */
 export function flashCopied(button, message = t('chat.message.copied')) {
   announce(message);
@@ -63,9 +60,16 @@ export function flashCopied(button, message = t('chat.message.copied')) {
   button.doneTimer = setTimeout(() => button.classList.remove('done'), COPIED_MS);
 }
 
-/** 写して印を出す。button は ⋯ から開いたメニューの項目では null（読み上げだけ）、発言者の行のコピーではそのボタン */
+/** 写して印を出す。メニューの項目が使い、写せなければ false（その項目の行に「コピーできませんでした」と出る） */
 export async function copyToClipboard(text, button = null) {
   if (!(await writeClipboard(text))) return false;
+  flashCopied(button);
+  return true;
+}
+
+/** 道具のボタン（発言者の行・投稿の道具・原文の面）のコピー。写せなければ知らせを出す */
+export async function copyFromButton(text, button = null) {
+  if (!(await copyOrNotify(text))) return false;
   flashCopied(button);
   return true;
 }
@@ -80,15 +84,17 @@ export async function copyToClipboard(text, button = null) {
  * icon は項目の左の絵（<svg> の字。メニューが描く）。メニューに出す側は項目へ icon を写す
  * link: 「リンクをコピー」を置く（コピーの上。使えるかは呼び手が disabled で決める）。confirm は ✓ を見せてから閉じる項目
  * reply: 返信の項目の字（先頭。チャンネル「スレッドで返信」・スレッド「この投稿に返信」・チャット「引用して返信」）。空なら置かない
+ * select: 「テキストを選択」をコピーのすぐ下に置く（シートで出すメニューだけ。マウスでは本文をそのまま選べる）
  * inline: 「編集」（その場で本文を直す。Channels の自分の投稿）を、直す・送り直すの組の先頭に置く
  * remove: 「削除」を最後に置く（danger。自分の発言は区切りの後、返答は報告と同じ組）。チャットは置かない（既定 false）
  * @returns {{ key: string, label: string, icon?: string, sep?: boolean, confirm?: boolean, danger?: boolean }[]}
  */
-export function messageMenuPlan({ kind = 'user', part = false, canFork = true, shell = false, source = false, editable = true, link = false, reply = '', inline = false, remove = false } = {}) {
+export function messageMenuPlan({ kind = 'user', part = false, canFork = true, shell = false, source = false, editable = true, link = false, reply = '', select = false, inline = false, remove = false } = {}) {
   const items = [];
   if (reply) items.push({ key: 'reply', label: reply, icon: replyIcon });
   if (link) items.push({ key: 'linkCopy', label: t('chat.message.copyLink'), icon: linkIcon, confirm: true });
   items.push({ key: 'copy', label: kind === 'ai' ? t('chat.message.copyReply') : t('chat.message.copy'), icon: copyIcon, ...(link ? { confirm: true } : {}) });
+  if (select) items.push({ key: 'selectText', label: t('chat.message.selectText'), icon: selectTextIcon });
   if (shell) items.push({ key: 'toComposer', label: t('chat.system.copyToComposer'), icon: jumpIcon });
   if (canFork) items.push({ key: 'fork', label: part ? t('chat.message.forkPart') : t('chat.message.fork'), icon: forkIcon });
   if (kind === 'user') {
@@ -141,7 +147,9 @@ export function reactionTools({ pick, more }) {
 
 // 今までのメニュー（ブラウザーの、リンク・ファイル・コードなどの）を優先する場所。引用カードの本文（.ref-body）は字を選べるので、
 // 長押し・右クリックはブラウザーのメニュー（投稿のメニューは、本文の外と ⋮ から出す）
-const OWN_MENU = 'a, [data-file-path], [data-file-menu], pre, code, .code-block, img, input, textarea, select, summary, .tc-details, .table-wrap, .ref-body';
+const OWN_MENU = 'a, [data-file-path], [data-file-menu], pre, code, .code-block, img, input, textarea, select, summary, .tc-details, .ref-body';
+// 表は、マウスではブラウザーのメニュー（選んだ字のコピー）、指の長押しでは本文と同じ発言のメニュー
+const TABLE = '.table-wrap';
 // 押しても縮めない所（道具・リアクション・発言のカード。押せば別のことが起きる）
 const PRESS_SKIP = 'button, .more-btn, .msg-ref, .reactions, [contenteditable="true"]';
 
@@ -151,9 +159,11 @@ const PRESS_SKIP = 'button, .more-btn, .msg-ref, .reactions, [contenteditable="t
  * at は { x, y } と、キーボードなら key: true（⋯ の位置に出す）
  */
 export function setupMessageMenu(root, { resolve, open }) {
-  const own = (target) => Boolean(target?.closest?.(OWN_MENU)) && !target.closest('.who-btn');
+  const own = (target, finger = false) => Boolean(target?.closest?.(finger ? OWN_MENU : `${OWN_MENU}, ${TABLE}`)) && !target.closest('.who-btn');
+  // 長押しの contextmenu は web/long-press.mjs が起こしたものか、Android の OS のもの
+  const byFinger = (e) => !e.isTrusted || e.pointerType === 'touch';
   root.addEventListener('contextmenu', (e) => {
-    if (e.defaultPrevented || own(e.target)) return;
+    if (e.defaultPrevented || own(e.target, byFinger(e))) return;
     // 字を選んでいるとき（マウス）はブラウザーのメニュー。長押し（合成の contextmenu）は OS が語を選ぶことがあるので見ない
     if (e.isTrusted && String(getSelection?.() ?? '').trim()) return;
     const hit = resolve(e.target);
@@ -172,7 +182,7 @@ export function setupMessageMenu(root, { resolve, open }) {
   };
   root.addEventListener(PRESS_HINT, (e) => {
     release();
-    if (own(e.target) || e.target?.closest?.(PRESS_SKIP)) return;
+    if (own(e.target, true) || e.target?.closest?.(PRESS_SKIP)) return;
     const node = resolve(e.target)?.m;
     if (!node?.classList) return;
     pressed = node;
@@ -210,7 +220,7 @@ export function createHistoryMessageActions(dependencies) {
     const labels = { copy: t('chat.message.copy'), more: t('chat.message.more') };
     paint({
       time, labels,
-      onCopy: (button) => copyToClipboard(messageCopyText(m), button),
+      onCopy: (button) => copyFromButton(messageCopyText(m), button),
       onMore: (button) => openMessageMenu({ m, part: false }, { via: button }),
     });
     who.classList.add('acts');
@@ -250,10 +260,13 @@ export function createHistoryMessageActions(dependencies) {
     return out;
   }
 
+  /** コピーする範囲の発言。自分の発言は 1 つ、返答は頭から終わりまで */
+  const copiedMessages = (m) => (m.dataset.role === 'user' ? [m] : replyMessages(replyHead(m)));
+
   /** コピーする字。自分の発言は原文、返答は本文の Markdown をつなげたもの（ツール・考え中は含めない） */
   function messageCopyText(m) {
     if (m.dataset.role === 'user') return m.classList.contains('cmd') ? (m.commandText?.() ?? '') : dependencies.userRaw(m);
-    return replyMessages(replyHead(m))
+    return copiedMessages(m)
       .flatMap(x => [...x.querySelectorAll(':scope > .body')].map(b => b.dataset.raw ?? b.textContent ?? ''))
       .filter(Boolean).join('\n\n');
   }
@@ -274,6 +287,6 @@ export function createHistoryMessageActions(dependencies) {
   }
 
   return {
-    spine, messageHeader, stripActions, replyHead, messageCopyText, forkAtReplyEnd, messageAttachments,
+    spine, messageHeader, stripActions, replyHead, copiedMessages, messageCopyText, forkAtReplyEnd, messageAttachments,
   };
 }

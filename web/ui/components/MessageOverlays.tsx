@@ -5,13 +5,14 @@ import { Button } from './Button';
 import { CopyGlyph } from './CopyGlyph';
 import { Dialog } from './Dialog';
 import { Menu, type MenuItem, type MenuLabels, type MenuTitle } from './Menu';
+import { TextSheet, type TextSource } from './TextSheet';
 import type { OverlayOpener } from './useOverlay';
 
 export type SurfaceRoot = { render: (children: ReactNode) => void; unmount: () => void };
 
 export function createMenuPresentation(createSurfaceRoot: () => SurfaceRoot,
   findDialog: () => HTMLElement | undefined = () => undefined, labels?: MenuLabels) {
-  let active: { root: SurfaceRoot; opener: OverlayOpener; onClose?: () => void } | undefined;
+  let active: { root: SurfaceRoot; opener: OverlayOpener; text?: boolean; onClose?: () => void } | undefined;
   function close() {
     const current = active;
     active = undefined;
@@ -29,13 +30,20 @@ export function createMenuPresentation(createSurfaceRoot: () => SurfaceRoot,
       const container = opts.container ?? target?.closest<HTMLElement>('dialog[open]') ?? findDialog();
       const root = createSurfaceRoot();
       active = { root, opener, onClose: opts.onClose };
+      // The text sheet takes the place of the menu: same surface, so what the menu marked stays marked until it closes.
+      const showText = (heading: string, source: TextSource) => {
+        if (active?.root !== root) return;
+        active.text = true;
+        flushSync(() => root.render(<TextSheet title={heading} copied={labels?.copied ?? ''} source={source}
+          opener={opts.opener} container={container} onClose={close} />));
+      };
       const paint = (next: MenuItem[], heading: MenuTitle | undefined) => flushSync(() => root.render(<Menu
         label={target?.getAttribute('aria-label') ?? undefined} anchor={{ x, y, alignRight: opts.alignRight }}
-        items={next} title={heading} opener={opts.opener} container={container} onClose={close} labels={labels}
+        items={next} title={heading} opener={opts.opener} container={container} onClose={close} labels={labels} onText={showText}
         variant={opts.sheet ? 'sheet' : undefined} reveal={opts.reveal} className={opts.className} />));
       paint(items, title);
       return (next: MenuItem[], heading = title) => {
-        if (active?.root === root && !document.activeElement?.matches('.pop.menu :is(input, textarea, [contenteditable])')) paint(next, heading);
+        if (active?.root === root && !active.text && !document.activeElement?.matches('.pop.menu :is(input, textarea, [contenteditable])')) paint(next, heading);
       };
     },
   };

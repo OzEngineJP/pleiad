@@ -6,6 +6,12 @@
     "web/pages/bridge.mjs dom getElementById": "別ホストのページをプレビューの窓から右パネルに戻すとき、本文などを再取得せずに表示するため、サーバーがページの HTML に初期データを埋め込む。画面のデータ層が起動する前に bridge.mjs が #panel-return の JSON を一度だけ読み、要素を取り除く",
     "web/chat-ref.mjs dom querySelectorAll": "#log の本文は文字列の HTML で描かれ React が持っていないので、「どの発言の何番目か」を数えるには DOM を読むしかない。読む口は web/chat-ref.mjs の select() の 1 か所",
     "web/channels/deck-ratio.mjs dom document.documentElement": "境目を掴んでいる間のカーソルと選択の止めは、左サイドバーの幅と同じ :root.side-resizing の印で出す。印を付ける先の既定が <html> で、呼び出し側（試験）は root を渡して差し替える",
-    "web/channels/deck.mjs dom el": "デッキは React の外で el で組み立てていて、投稿一覧とスレッドの境目（幅の配分を変える取っ手）はその 2 枚と同じ .deck の子として作るしかない"
+    "web/channels/deck.mjs dom el": "デッキは React の外で el で組み立てていて、投稿一覧とスレッドの境目（幅の配分を変える取っ手）はその 2 枚と同じ .deck の子として作るしかない",
+    "web/clipboard.mjs control textarea": "画面に見えない欄。navigator.clipboard が断られたとき execCommand('copy') に選ばせるためだけに置いてすぐ外す。人が触る入力欄ではないので共通の Input は使えない",
+    "web/clipboard.mjs dom createElement": "execCommand('copy') は文書の中で選ばれている字しか写せないので、写す字を入れた欄を一瞬だけ文書に置くしかない",
+    "web/clipboard.mjs dom querySelectorAll": "モーダルの <dialog> が開いている間は外の欄がフォーカスを受けない。開いているダイアログの中へ置くために探す",
+    "web/text-copy.mjs dom createElement": "「テキストを選択」の写し。発言の本文は文字列の HTML で描かれ React が持っていないので、描かれた DOM を写して、リンクや独自の要素をただの字に替える",
+    "web/text-copy.mjs dom querySelector": "長押しした所が本文の上から何割かを、畳まれて切れている分も足した高さで測るために、本文の中の畳み（fold.mjs が React の外で付ける）を探す",
+    "web/text-copy.mjs dom querySelectorAll": "同じ写しで、発言の中の本文と、写しから外すもの（操作・添付・引用カード）を探す"
   }
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { fmt } from '../../i18n.mjs';
 import { fetchPresentBlob, fetchPresentBody, fetchPresentText, isLazy, needsPress, presentBodyUrl, presentFileInfo, presentFileUrl, presentSession, savePresentFile } from '../../present-lazy.mjs';
 import { copyPathText, notify } from '../../file-actions.mjs';
+import { writeClipboard } from '../../clipboard.mjs';
 import { closeIcon, copyIcon, downloadIcon, shareIcon, fileIcon, imageIcon, visualizeIcon, tableIcon } from '../../icons.mjs';
 import { codeBlock, langFromPath, mountRenderedMarkdown, presentImg, renderMarkdown, withCsp } from '../../render.mjs';
 import { Button } from '../components/Button';
@@ -222,12 +223,12 @@ async function copyPresent(event: PresentEvent, text?: string) {
   const file = presentFileInfo(event);
   try {
     if (event.path) return await copyPathText(event.path);
-    if (text !== undefined) await navigator.clipboard.writeText(text);
-    else if (typeof ClipboardItem !== 'undefined' && file?.type === 'image' && presentFileUrl(event)) {
+    if (text !== undefined) {
+      if (!await writeClipboard(text)) throw new Error('copy');
+    } else if (typeof ClipboardItem !== 'undefined' && file?.type === 'image' && presentFileUrl(event)) {
       const blob = await fetchPresentBlob(presentFileUrl(event)!, scopeOf(event));
       await navigator.clipboard.write([new ClipboardItem({ [blob.type || file.mime || 'image/png']: blob })]);
-    } else if (event.path) await navigator.clipboard.writeText(event.path);
-    else throw new Error('copy');
+    } else throw new Error('copy');
     notify(t('timeline.present.copied'));
   } catch {
     notify(t('timeline.present.copyFailed'));

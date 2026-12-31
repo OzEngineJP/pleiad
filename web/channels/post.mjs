@@ -18,7 +18,8 @@ import { hasText, isTurnFailure } from './reply-excerpt.mjs';
 import { mentionedPerson } from './mention-keys.mjs';
 import { showsRequester, viewSides, whoIs } from './channel-people.mjs';
 import { highlightMentions, paintChecklist as paintMarkdownChecklist, setHostHtml } from '../md-decorations.mjs';
-import { copyGlyphs, copyToClipboard } from '../message-actions.mjs';
+import { copyGlyphs, copyFromButton } from '../message-actions.mjs';
+import { copyPathText } from '../file-actions.mjs';
 import { REPLY_PATH } from '../icons.mjs';
 import { postRun, runVocab, runModelLabel, postModelLabel, backendLabelOf, openBotRun, postNoticeParts, noticeNodes, viewRows } from './agent-run.mjs';
 import { loginExpiredOf } from './login-expired.mjs';
@@ -574,7 +575,7 @@ export function fillPost(root, post, ctx, keep = null) {
         if (src) ctx.host.openImage?.(src, item.name, item.path, body);
         else if (item.path) ctx.host.filePreview?.open({ path: item.path, line: null }, null);
       },
-      copyPath: (path) => { navigator.clipboard?.writeText(path).catch(() => {}); },
+      copyPath: (path) => copyPathText(path),
     };
     ctx.host.projectTool.attachmentControl(main, body, {
       attachments: presents,
@@ -654,7 +655,7 @@ function mountPost(root, post, ctx, av, main, keep, body) {
       // コピー（Chats の発言のコピーと同じ ✓ と「コピーしました」）。bot の返事は投稿の本文だけ（作業ログ・進捗の一覧は入れない）
       const copy = iconButton('copy', post.author?.kind === 'human' ? t('chat.message.copy') : t('chat.message.copyReply'), document.createDocumentFragment());
       copy.append(...copyGlyphs());
-      copy.onclick = () => copyToClipboard(post.text ?? '', copy);
+      copy.onclick = () => copyFromButton(post.text ?? '', copy);
       tools.append(quick, add, copy, reply);
     }
     tools.append(moreButton(post, ctx));

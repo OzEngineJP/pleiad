@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { t } from '../../../../i18n.mjs';
+import { copyOrNotify } from '../../../../file-actions.mjs';
 import { Button } from '../../../components/Button';
 import { MarkdownContent } from '../../../components/MarkdownContent';
 
@@ -28,7 +29,7 @@ export function shortPath(path: string) {
 export function DocPeek({ kind, path, content, nested }: { kind: string; path: string; content?: string | null; nested?: boolean }) {
   const [copied, setCopied] = useState(false);
   const { meta, body } = kind === 'skill' ? frontmatter(content) : { meta: [], body: String(content ?? '') };
-  const copy = () => { navigator.clipboard?.writeText(path).then(() => setCopied(true)).catch(() => {}); };
+  const copy = async () => { if (await copyOrNotify(path)) setCopied(true); };
   const label = t(copied ? 'context.copied' : 'context.copyPath');
   return <div className={`cx-peek${nested ? ' kid' : ''}`}>
     <div className="row-line">

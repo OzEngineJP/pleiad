@@ -6,6 +6,7 @@
 import { t } from './i18n.mjs';
 import { appLinkOf, openExternalLink, desktopHost } from './link-open.mjs';
 import { notify } from './file-actions.mjs';
+import { writeClipboard } from './clipboard.mjs';
 import { bodyLinkAddress } from './message-refs.mjs';
 
 /** 行き先の一行の字。[行き先, URL（スキームを省く）] */
@@ -87,7 +88,7 @@ export function setupLinkMenu({ showMenu, mountStatus, doc = document, statusLin
     const href = bodyLinkAddress(link);
     const items = linkMenuItems({ act: {
       openExternal: () => openExternalLink(href),
-      copy: () => (doc.defaultView?.navigator ?? navigator).clipboard.writeText(href).then(() => notify(t('timeline.link.copied')), () => notify(t('timeline.link.copyFailed'))),
+      copy: async () => notify((await writeClipboard(href, doc)) ? t('timeline.link.copied') : t('timeline.link.copyFailed')),
     } });
     e.preventDefault();
     hide();

@@ -4,13 +4,24 @@
 //   - 同じ場所に置くと 150ms ほどで見た目が付き、500ms ほどでシートが開く
 //   - 数 px の手ぶれでは取り消されない
 //   - はじいたスクロールの直後に置いた指（惰性を止める指）は、そのまま置いても長押しにしない
+//   長押しのメニューから文字を選ぶ・写す（「テキストを選択」のシート）を、同じ指で確かめる:
+//   - 表の長押しでも発言（投稿）のメニューが開く。マウスの右クリックは、表では今までどおりブラウザーのメニュー
+//   - 「テキストを選択」はシートのメニューだけにあり、コピーのすぐ下。押すと本文の写しのシートに替わり、OS の「コピー」で ✓ を見せて閉じる
+//   - 写しを開いている間に返信が届いても選択は消えず、シートの中の長押し・スクロールでは何も起きない。外・取っ手・Esc・殻の戻るで閉じる
+//   - コピーは、断られたら execCommand でやり直し、それも駄目なら行に「コピーできませんでした」と出して開いたまま
+//   - 選んだ字と地の対比は、ライト・ダークとも 4.5:1 以上（段落・表・コード）
+//   （headless の Chromium は長押しで OS の選択を始めないので、選択は DOM から作る。つまみと吹き出しは Android のエミュレーターで見る）
 //   測った数（Chromium がスクロールに切り替えた指の距離・見た目とシートの時刻）は標準出力に出す。
 // 実行: node tests/browser/long-press-scroll.mjs（PW_CORE・PW_CHROMIUM でブラウザーを指定できる。先に npm run build:web）
-import { startRig, makeRoot, waitUntil, sleep } from '../lib/child-modal-rig.mjs';
+import { startRig, makeRoot, waitUntil, sleep, delegateChild, waitChildDone, openChildModal } from '../lib/child-modal-rig.mjs';
 
 const results = [];
 const notes = [];
 const check = (ok, label, detail) => { if (!ok) throw new Error(`${label} ${JSON.stringify(detail ?? '')}`); results.push(label); };
+
+// 選ぶシートで見る本文（リンク・コード・表・段落）
+const RICH = ['手順は [送り直しの仕様](https://example.com/spec) の `retry` に書いてあります。', '',
+  '| 項目 | 今の値 |', '|---|---|', '| 送り直し | 3 回 |', '', '```js', 'const retries = 3;', '```', '', '表の後ろの段落です。'].join('\n');
 
 const rig = await startRig({ tag: 'long-press-scroll' });
 let page;
@@ -18,6 +29,7 @@ try {
   // 会話: 長い返答を何往復か（縦にスクロールできる長さ）
   const sessionId = await makeRoot(rig, `echo:${'長押しとスクロールを確かめる本文です。'.repeat(12)}`);
   for (let i = 0; i < 8; i++) await rig.client.runTurn({ sessionId, prompt: `echo:${i} 回目の返答。${'スクロールの指では縮まない。'.repeat(14)}` });
+  await rig.client.runTurn({ sessionId, prompt: `echo:${RICH}` });
   // チャンネルのスレッド: 根と返信 30 件
   const invoke = (op, args) => rig.client.cmd('invoke', { op, args });
   await invoke('settings.set', { key: 'botEnabled', value: true });   // チャンネルは bot の設定が入っているときだけ使える
@@ -25,7 +37,9 @@ try {
   const root = await invoke('channels.post', { channelId: channel.id, text: 'スレッドの根の投稿です。' });
   for (let i = 0; i < 30; i++) await invoke('channels.post', { channelId: channel.id, threadId: root.id, text: `${i} 件目の返信です。${'長押しとスクロールを分けます。'.repeat(4)}` });
 
-  page = await rig.browser.newPage({ viewport: { width: 360, height: 760 }, hasTouch: true, isMobile: true, locale: 'ja-JP' });
+  const phone = await rig.browser.newContext({ viewport: { width: 360, height: 760 }, hasTouch: true, isMobile: true, locale: 'ja-JP',
+    permissions: ['clipboard-read', 'clipboard-write'] });
+  page = await phone.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const cdp = await page.context().newCDPSession(page);
@@ -185,6 +199,171 @@ try {
     await closeSheet();
   }
 
+  // ---- 文字を選ぶ・写す
+  const TABLE = '.table-wrap td';
+  const sheet = () => page.locator('.pop.menu.menu-sheet:not(.text-sheet)');
+  const textSheet = () => page.getByRole('dialog', { name: 'テキストを選択', exact: true });
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText()).then((s) => s.replace(/\r\n/g, '\n'));
+  // 押した所の真ん中に指を置いて離す。長押しの前に、スクロールの惰性が無いことを待つ
+  async function press(locator, ms = 750) {
+    await locator.scrollIntoViewIfNeeded();
+    await sleep(400);
+    const box = await locator.boundingBox();
+    await hold(Math.round(box.x + Math.min(box.width / 2, 60)), Math.round(box.y + box.height / 2), ms);
+    await touch('touchEnd');
+    await sleep(150);
+  }
+  async function openText(target) {
+    await press(target.locator(TABLE).first());
+    await sheet().getByRole('menuitem', { name: 'テキストを選択', exact: true }).tap();
+    await textSheet().waitFor();
+    await sleep(300);   // 出てくる動きが終わるまで
+  }
+  // シートの表の後ろの段落を選ぶ（人がつまみで選んだ状態）
+  const selectInSheet = () => page.evaluate(() => {
+    const p = [...document.querySelectorAll('.text-sheet-body p')].find((n) => n.textContent.includes('表の後ろの段落'));
+    getSelection().setBaseAndExtent(p.firstChild, 0, p.firstChild, 5);
+    return String(getSelection());
+  });
+  const selected = () => page.evaluate(() => String(getSelection()));
+  // 選んだ所に塗られた色の対比。既定の色は計算値に出ないので、空白（地）と塗りつぶしの字の真ん中の画素で測る（シートは写しなので、字を替えてよい）
+  async function selectionContrast(selector) {
+    const paint = async (char) => {
+      const clip = await page.evaluate(({ selector, char }) => {
+        const node = document.querySelector(`.text-sheet-body ${selector}`);
+        node.textContent = char.repeat(3);
+        node.scrollIntoView({ block: 'center' });
+        getSelection().selectAllChildren(node);
+        const box = getSelection().getRangeAt(0).getBoundingClientRect();
+        return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2), width: 1, height: 1 };
+      }, { selector, char });
+      const png = (await page.screenshot({ clip })).toString('base64');
+      return page.evaluate(async (png) => {
+        const ctx = new OffscreenCanvas(1, 1).getContext('2d');
+        ctx.drawImage(await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob()), 0, 0);
+        return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3);
+      }, png);
+    };
+    const luminance = (rgb) => rgb.map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+      .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const ground = await paint('\u3000'), ink = await paint('█');
+    const [dim, bright] = [luminance(ground), luminance(ink)].sort((a, b) => a - b);
+    return { ground, ink, ratio: Number(((bright + 0.05) / (dim + 0.05)).toFixed(2)) };
+  }
+  /** @param {import('playwright-core').Locator} target 発言（投稿） @param {{ copy: string, raw: string, arrive: () => Promise<unknown> }} o arrive は返信が届く・描き直すこと */
+  async function textChecks(name, target, { copy, raw, arrive }) {
+    await press(target.locator(TABLE).first());
+    check(await sheet().count() === 1, `${name}: 表の長押しでもメニューが開く`);
+    const labels = (await sheet().locator('.li .lbl').allInnerTexts()).map((s) => s.trim());
+    check(labels[labels.indexOf(copy) + 1] === 'テキストを選択', `${name}: 「テキストを選択」は「${copy}」のすぐ下`, labels);
+    await sheet().getByRole('menuitem', { name: copy, exact: true }).tap();
+    await waitUntil(async () => !await sheet().count(), 'コピーでメニューが閉じる', 3_000);
+    check(await clipboard() === raw, `${name}: コピーで原文が写り、✓ の後に閉じる`, await clipboard());
+
+    await openText(target);
+    const seen = await page.evaluate(() => {
+      const panel = document.querySelector('.text-sheet'), body = panel.querySelector('.text-sheet-body');
+      const all = [...body.querySelectorAll('*')], html = all.filter((n) => n.namespaceURI.endsWith('xhtml'));
+      const cell = body.querySelector('td').getBoundingClientRect(), box = panel.getBoundingClientRect();
+      return {
+        attributes: [...new Set(html.flatMap((n) => [...n.attributes].map((a) => a.name)))].filter((a) => a !== 'class' && a !== 'style'),
+        active: all.filter((n) => n.localName.includes('-') || n.matches('a, button')).map((n) => n.localName),
+        unselectable: html.filter((n) => getComputedStyle(n).userSelect !== 'text').map((n) => n.localName),
+        cellInView: cell.top >= box.top && cell.bottom <= box.bottom,
+        text: body.innerText,
+      };
+    });
+    check(!seen.attributes.length && !seen.active.length, `${name}: 写しに id・data 属性・リンク・ボタンが無い`, seen);
+    check(!seen.unselectable.length, `${name}: 写しの字はどこも選べる`, seen.unselectable);
+    check(['送り直しの仕様', 'retry', '3 回', 'const retries = 3;', '表の後ろの段落です。'].every((s) => seen.text.includes(s)), `${name}: リンク・コード・表・段落の字が写しにある`, seen.text);
+    check(seen.cellInView, `${name}: 長押しした表がシートの中に見えている`);
+    check(await target.evaluate((n) => n.classList.contains('menu-open')), `${name}: シートを開いている間、元の発言に色が残る`);
+
+    // 開いている間に描き直しが起きても、選択はそのまま。中の長押し・スクロールで、メニューは出ず、シートも閉じない
+    check(await selectInSheet() === '表の後ろの', `${name}: シートの中の字を選べる`);
+    await arrive();
+    check(await selected() === '表の後ろの' && await textSheet().count() === 1, `${name}: 返信が届いて描き直しても選択は消えない`, await selected());
+    const area = await page.locator('.text-sheet-body').boundingBox();
+    const top = Math.round(Math.max(area.y, 300)) + 20;
+    await drag(120, top + 160, -120);
+    await sleep(300);
+    await drag(120, top, 160);
+    await sleep(300);
+    check(await textSheet().count() === 1 && await selected() === '表の後ろの', `${name}: 選択中に上下へ引いても、シートは閉じず選択も残る`, await selected());
+    await sleep(300);
+    await clear();
+    await hold(120, top + 40, 750);
+    await touch('touchEnd');
+    log = await entries();
+    check(await sheet().count() === 0 && !log.some((e) => e.kind === 'hint' || (e.kind === 'contextmenu' && !e.trusted)), `${name}: シートの中の長押しでは、発言のメニューも長押しの処理も走らない`, log.filter((e) => e.kind !== 'move'));
+
+    // OS の「コピー」は copy の出来事を起こす（headless では Ctrl+C が同じ出来事になる）
+    await selectInSheet();
+    await page.keyboard.press('Control+C');
+    await textSheet().getByRole('status').filter({ hasText: 'コピーしました' }).waitFor();
+    check(await clipboard() === '表の後ろの', `${name}: 選んだ字だけが写り、「コピーしました」と出る`, await clipboard());
+    await waitUntil(async () => !await textSheet().count(), 'コピーの後にシートが閉じる', 3_000);
+    check(await selected() === '' && !await target.evaluate((n) => n.classList.contains('menu-open')), `${name}: 閉じたら選択も元の発言の色も残らない`);
+  }
+  // 部品の動き（コピーが断られたとき・閉じ方）は、チャットの発言だけで見る。スレッドも同じ部品
+  async function partChecks(name, target, { copy, raw }) {
+    // 断られたら execCommand でやり直す。それも駄目なら行に出して開いたまま
+    await page.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new DOMException('Write permission denied.', 'NotAllowedError')); });
+    await page.evaluate(() => navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob(['前の中身'], { type: 'text/plain' }) })]));
+    await press(target.locator(TABLE).first());
+    await sheet().getByRole('menuitem', { name: copy, exact: true }).tap();
+    await waitUntil(async () => !await sheet().count(), 'やり直したコピーでメニューが閉じる', 3_000);
+    check(await clipboard() === raw, `${name}: writeText が断られても、やり直して原文が写る`, await clipboard());
+    await page.evaluate(() => { window.__exec = document.execCommand; document.execCommand = () => false; });
+    await press(target.locator(TABLE).first());
+    await sheet().getByRole('menuitem', { name: copy, exact: true }).tap();
+    const failed = sheet().getByRole('menuitem', { name: 'コピーできませんでした', exact: true });
+    await failed.waitFor();
+    await sleep(900);
+    check(await failed.count() === 1 && await sheet().locator('.li.done').count() === 0, `${name}: 写せなければ行に「コピーできませんでした」と出し、✓ は出さず開いたまま`);
+    await page.evaluate(() => { document.execCommand = window.__exec; delete navigator.clipboard.writeText; });
+    await failed.tap();
+    await waitUntil(async () => !await sheet().count(), 'もう一度押すと写せて閉じる', 3_000);
+
+    // OS の「すべて選択」はページ全体を選ぶ（headless では Ctrl+A が同じ命令になる）。写るのはシートの本文だけ
+    await openText(target);
+    const body = await page.locator('.text-sheet-body').innerText();
+    await page.keyboard.press('Control+A');
+    await page.keyboard.press('Control+C');
+    await waitUntil(async () => !await textSheet().count(), 'すべて選んで写した後にシートが閉じる', 3_000);
+    const words = (s) => s.split(/\s+/).filter(Boolean).join(' ');
+    check(words(await clipboard()) === words(body), `${name}: 「すべて選択」で写るのは、シートの本文だけ`, await clipboard());
+    await sleep(700);
+
+    await openText(target);
+    for (const colorScheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme });
+      for (const selector of ['p', 'th', 'td', 'pre code']) {
+        const painted = await selectionContrast(selector);
+        notes.push(`選んだ字の対比 ${colorScheme} ${selector} ${JSON.stringify(painted)}`);
+        check(painted.ratio >= 4.5, `${name}: 選んだ字が読める（${colorScheme} ${selector}）`, painted);
+      }
+    }
+    await page.emulateMedia({ colorScheme: null });
+    await page.keyboard.press('Escape');
+    await waitUntil(async () => !await textSheet().count(), '色を見た後にシートが閉じる', 3_000);
+    await sleep(700);
+
+    for (const [way, close] of [
+      ['シートの外', () => page.touchscreen.tap(180, 20)],
+      ['取っ手を下へ', async () => { const box = await page.locator('.text-sheet .sheet-grab').boundingBox(); await drag(Math.round(box.x + box.width / 2), Math.round(box.y + 2), 160); }],
+      ['Esc', () => page.keyboard.press('Escape')],
+      ['殻の戻る', () => page.evaluate(() => window.dispatchEvent(new Event('plyremote:back', { cancelable: true })))],
+    ]) {
+      await openText(target);
+      await close();
+      await waitUntil(async () => !await textSheet().count(), `${way}でシートが閉じる`, 3_000);
+      check(await target.count() === 1, `${name}: ${way}でシートだけが閉じる`);
+      await sleep(700);   // 閉じた指の後の click を捨てる間
+    }
+  }
+  let log;
+
   // ---- チャットの会話
   await page.goto(rig.url, { waitUntil: 'load' });
   await page.waitForSelector('html[data-agent-gate=off]');
@@ -199,6 +378,14 @@ try {
   });
   await sleep(500);
   await surface('チャット', '#log .m[data-role]');
+  const chatAnswer = page.locator('#log .m.ai').filter({ has: page.locator('.table-wrap') }).last();
+  await partChecks('チャット', chatAnswer, { copy: '返答をコピー', raw: RICH });
+  await textChecks('チャット', chatAnswer, {
+    copy: '返答をコピー', raw: RICH, arrive: async () => {
+      await rig.client.runTurn({ sessionId, prompt: 'echo:開いている間に届いた返答。' });
+      await page.locator('#log .m.ai', { hasText: '開いている間に届いた返答。' }).first().waitFor({ state: 'attached' });
+    },
+  });
 
   // ---- チャンネルのスレッド
   await page.goto(`${rig.url}#pleiad/channels/channel/${encodeURIComponent(channel.id)}/${encodeURIComponent(root.id)}`, { waitUntil: 'load' });
@@ -211,6 +398,43 @@ try {
   });
   await sleep(500);
   await surface('スレッド', '#chThread .post');
+  const rich = await invoke('channels.post', { channelId: channel.id, threadId: root.id, text: RICH });
+  await textChecks('スレッド', page.locator(`#chThread .post[data-post-id="${rich.id}"]`), {
+    copy: 'コピー', raw: RICH, arrive: async () => {
+      await invoke('channels.edit', { channelId: channel.id, postId: rich.id, text: `${RICH}\n\n書き足し` });
+      const next = await invoke('channels.post', { channelId: channel.id, threadId: root.id, text: '開いている間に届いた返信。' });
+      await page.locator(`#chThread .post[data-post-id="${next.id}"]`).waitFor({ state: 'attached' });
+      await page.locator(`#chThread .post[data-post-id="${rich.id}"]`, { hasText: '書き足し' }).waitFor({ state: 'attached' });
+      await invoke('channels.edit', { channelId: channel.id, postId: rich.id, text: RICH });
+      await page.locator(`#chThread .post[data-post-id="${rich.id}"]`).filter({ hasNotText: '書き足し' }).waitFor({ state: 'attached' });
+    },
+  });
+
+  // ---- マウス: 表の右クリックはブラウザーのメニューのまま。発言のメニューに「テキストを選択」は無い
+  const pc = rig.page;
+  await pc.goto(rig.url, { waitUntil: 'load' });
+  await pc.waitForSelector('html[data-agent-gate=off]');
+  await pc.evaluate(() => document.getElementById('onboardingDialog')?.close());
+  await pc.locator(`#groups .row[data-session="${sessionId}"]`).click();
+  const answer = pc.locator('#log .m.ai').filter({ has: pc.locator('.table-wrap') }).last();
+  await answer.locator('td').first().click({ button: 'right' });
+  check(await pc.locator('.pop.msg-menu').count() === 0, 'マウス: 表の右クリックでは発言のメニューを出さない');
+  await answer.locator('p').last().click({ button: 'right' });
+  await pc.locator('.pop.msg-menu').waitFor();
+  check(await pc.getByRole('menuitem', { name: '返答をコピー' }).count() === 1 && await pc.getByRole('menuitem', { name: 'テキストを選択' }).count() === 0, 'マウス: 発言のメニューに「テキストを選択」は無い');
+  await pc.keyboard.press('Escape');
+
+  // ---- 作業のダイアログの子の会話: シートはダイアログの上に出て、殻の戻るはシートから閉じる
+  const child = await delegateChild(rig, sessionId, { title: '子の会話', task: `echo:${RICH}` });
+  await waitChildDone(rig, child.taskId);
+  await openChildModal(rig, sessionId, child.taskId);
+  await pc.setViewportSize({ width: 390, height: 760 });
+  await pc.locator('#workBody .m.ai').filter({ has: pc.locator('.table-wrap') }).last().locator('p').last().click({ button: 'right' });
+  await pc.getByRole('menuitem', { name: 'テキストを選択' }).click();
+  await pc.locator('#workDialog .text-sheet').waitFor();
+  check((await pc.locator('.text-sheet-body').innerText()).includes('const retries = 3;'), '子の会話: ダイアログの上に「テキストを選択」のシートが出る');
+  const back = () => pc.evaluate(() => { window.dispatchEvent(new Event('plyremote:back', { cancelable: true })); return document.getElementById('workDialog').open; });
+  check(await back() && await pc.locator('.text-sheet').count() === 0, '子の会話: 殻の戻るは、ダイアログを残してシートを閉じる');
 
   check(errors.length === 0, '画面の例外なし', errors);
   console.log(results.map((r) => `  OK  ${r}`).join('\n'));

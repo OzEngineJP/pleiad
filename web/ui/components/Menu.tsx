@@ -1,12 +1,14 @@
 import { HostPickerList, type HostPickerListProps } from '../patterns/HostPickerList';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { isComposingKey } from '../../keyboard.mjs';
-import { checkIcon } from '../../icons.mjs';
+import { checkIcon, warnIcon } from '../../icons.mjs';
 import { Button } from './Button';
 import { Glyph } from './Glyph';
 import { Input } from './Input';
 import { Popover, type OverlayAnchor } from './Popover';
 import { RunningMark } from './RunningMark';
+import { SheetGrab } from './SheetGrab';
+import type { TextSource } from './TextSheet';
 import type { OverlayOpener } from './useOverlay';
 
 type Content = ReactNode | Node;
@@ -14,8 +16,11 @@ type Action = { label: string; icon?: Content; disabled?: boolean; onClick?: () 
 type Row = Action & {
   key?: string;
   danger?: boolean;
-  /** Shows a ✓ in place of the icon for a moment before the menu closes (copy, copy link). */
+  /** Shows a ✓ in place of the icon for a moment before the menu closes (copy, copy link). When onClick answers a promise
+      of false, or one that rejects, the row says that it could not copy and the menu stays open. */
   confirm?: boolean;
+  /** Turns the menu into a sheet with this text, for selecting part of it (createMenuPresentation). */
+  text?: () => TextSource;
   checked?: boolean;
   radio?: boolean;
   pending?: boolean;
@@ -31,7 +36,7 @@ type Row = Action & {
 export type MenuItem = Row | { sep: true } | { head: string; wrap?: boolean }
   | { tools: Action[] } | { input: { placeholder?: string; value?: string; onCommit: (value: string) => void } };
 export type MenuTitle = ReactNode | { text: string; wrap?: boolean };
-export type MenuLabels = { loading: string; input: string };
+export type MenuLabels = { loading: string; input: string; copied?: string; copyFailed?: string };
 
 type Props = {
   label?: string;
@@ -42,6 +47,7 @@ type Props = {
   opener?: OverlayOpener;
   container?: HTMLElement | null;
   labels?: MenuLabels;
+  onText?: (title: string, source: TextSource) => void;
   /** 'sheet' docks the menu to the bottom edge with a grab handle (touch and narrow screens). Off by default. */
   variant?: 'sheet';
   /** With the sheet: when the sheet covers this element as it opens, scroll it up just above the sheet. Off by default. */
@@ -50,7 +56,6 @@ type Props = {
 };
 
 const CONFIRM_MS = 520;
-const SHEET_CLOSE_PX = 70;
 const SHEET_GAP_PX = 12;
 
 // Scroll the nearest scrolling ancestor of `node` so that it ends just above `panel`.
@@ -89,7 +94,7 @@ export function Menu(props: Props) {
 
 type Submenu = { key: string | number; trigger: HTMLButtonElement; focusRequest: number };
 
-function MenuLevel({ label, title, items, anchor, onClose, opener, container, onChoose, focusRequest, variant, reveal, className,
+function MenuLevel({ label, title, items, anchor, onClose, opener, container, onChoose, onText, focusRequest, variant, reveal, className,
   labels = { loading: '', input: 'Input' } }: Props & {
   onChoose: () => void;
   focusRequest?: number;
@@ -97,11 +102,17 @@ function MenuLevel({ label, title, items, anchor, onClose, opener, container, on
   const [submenu, setSubmenu] = useState<Submenu | null>(null);
   const [picker, setPicker] = useState<ReturnType<NonNullable<Row['picker']>>>();
   const [confirmed, setConfirmed] = useState<string | number | null>(null);
+  const [failed, setFailed] = useState<string | number | null>(null);
+  const confirming = useRef(false);
+  const mounted = useRef(false);
   const first = useRef<HTMLElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const confirmTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const cancel = () => clearTimeout(timer.current);
-  useEffect(() => () => { clearTimeout(timer.current); clearTimeout(confirmTimer.current); }, []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; clearTimeout(timer.current); clearTimeout(confirmTimer.current); };
+  }, []);
   const sheet = variant === 'sheet' && !anchor.beside;
   const grabZone = useRef<HTMLDivElement>(null);
   // Measure on the next frame, once the sheet has its place.
@@ -157,33 +168,20 @@ function MenuLevel({ label, title, items, anchor, onClose, opener, container, on
     if (!item.keepOpen) onChoose();
     item.onClick?.();
   }
-  function confirmThenChoose(item: Row, key: string | number) {
-    if (confirmed !== null) return;
-    setConfirmed(key);
-    item.onClick?.();
-    confirmTimer.current = setTimeout(onChoose, CONFIRM_MS);
-  }
-  // Pull the sheet down by its handle to close it; a short pull snaps back.
-  function dragSheet(event: React.PointerEvent<HTMLDivElement>) {
-    const panel = event.currentTarget.closest<HTMLElement>('.pop.menu');
-    if (!panel || event.button !== 0) return;
-    const grab = event.currentTarget;
-    const startY = event.clientY;
-    let dy = 0;
-    grab.setPointerCapture?.(event.pointerId);
-    panel.classList.add('dragging');
-    const move = (e: PointerEvent) => { dy = Math.max(0, e.clientY - startY); panel.style.transform = `translateY(${dy}px)`; };
-    const end = () => {
-      grab.removeEventListener('pointermove', move);
-      grab.removeEventListener('pointerup', end);
-      grab.removeEventListener('pointercancel', end);
-      panel.classList.remove('dragging');
-      if (dy > SHEET_CLOSE_PX) { onClose(); return; }
-      panel.style.transform = '';
-    };
-    grab.addEventListener('pointermove', move);
-    grab.addEventListener('pointerup', end);
-    grab.addEventListener('pointercancel', end);
+  async function confirmThenChoose(item: Row, key: string | number) {
+    if (confirming.current) return;
+    confirming.current = true;
+    setFailed(null);
+    const result: unknown = item.onClick?.();
+    const done = !(result instanceof Promise) || await result.then(value => value !== false, () => false);
+    if (!mounted.current) return;   // closed while it was copying
+    if (done) {
+      setConfirmed(key);
+      confirmTimer.current = setTimeout(onChoose, CONFIRM_MS);
+    } else {
+      confirming.current = false;
+      setFailed(key);
+    }
   }
   function renderRow(item: Row, key: string | number) {
     const hasSubmenu = Boolean(item.action ?? item.sub);
@@ -211,13 +209,14 @@ function MenuLevel({ label, title, items, anchor, onClose, opener, container, on
     const row = <Button ref={focusRef(!item.disabled)} role={item.radio || item.checked !== undefined ? 'menuitemradio' : 'menuitem'}
       aria-checked={item.radio || item.checked !== undefined ? Boolean(item.checked) : undefined}
       aria-disabled={item.disabled || undefined} disabled={item.disabled} data-menu-key={item.key} title={item.disabled ? item.title : undefined}
-      className={`li${item.danger ? ' danger' : ''}${item.checked ? ' on' : ''}${item.note ? ' has-note' : ''}${confirmed === key ? ' done' : ''}`}
+      className={`li${item.danger ? ' danger' : ''}${item.checked ? ' on' : ''}${item.note ? ' has-note' : ''}${confirmed === key ? ' done' : ''}${failed === key ? ' failed' : ''}`}
       {...(hasSubmenu && !item.action ? triggerProps : {
         'aria-haspopup': item.dialog ? 'dialog' : undefined,
-        onClick: () => item.picker ? setPicker(item.picker()) : (item.confirm ? confirmThenChoose(item, key) : choose(item)),
+        onClick: () => item.picker ? setPicker(item.picker()) : item.text ? onText?.(item.label, item.text()) : item.confirm ? void confirmThenChoose(item, key) : choose(item),
         onPointerEnter: () => delay(() => setSubmenu(null), 250),
       })}>
-      <Icon value={confirmed === key ? checkIcon : item.icon} /><span className="lbl">{item.label}</span>
+      <Icon value={confirmed === key ? checkIcon : failed === key ? warnIcon : item.icon} />
+      <span className="lbl" aria-live={item.confirm ? 'polite' : undefined}>{failed === key ? labels.copyFailed ?? item.label : item.label}</span>
       {item.pending ? <span className="hint pending-label"><RunningMark />{labels.loading ? <span className="visually-hidden">{labels.loading}</span> : null}<span className="rm-skel" aria-hidden="true" /></span>
         : typeof item.hint === 'function' ? <Decoration value={item.hint()} /> : item.hint && <span className={item.hintTitle ? "hint shared-menu-path" : "hint"} title={item.hintTitle}>{item.hint}</span>}
       {item.note && <span className="note">{item.note}</span>}
@@ -238,7 +237,7 @@ function MenuLevel({ label, title, items, anchor, onClose, opener, container, on
           delay(anchor.beside ? onClose : () => setSubmenu(null), 250);
         }
       }}>
-      {sheet && <div ref={grabZone} className="sheet-grab-zone" aria-hidden="true" onPointerDown={dragSheet}><div className="sheet-grab" /></div>}
+      {sheet && <SheetGrab ref={grabZone} onClose={onClose} />}
       {titleText && <div className={wraps ? 'head wrap' : 'head'}>{titleText}</div>}
       {picker ? <HostPickerList {...picker} actionMenu mainHostId="" childHostIds={[]} open
         onOpenChange={() => setPicker(undefined)} onSelectMain={id => { onChoose(); picker.onSelectMain?.(id); }} /> : items.map((item, index) => {

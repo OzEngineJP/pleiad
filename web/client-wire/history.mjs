@@ -33,7 +33,7 @@ export function wireHistory() {
     showComposerError: text => { app.$("settingsError").textContent = text; },
   }));
   ({
-    spine: app.spine, messageHeader: app.messageHeader, stripActions: app.stripActions, replyHead: app.replyHead, messageCopyText: app.messageCopyText, forkAtReplyEnd: app.forkAtReplyEnd, messageAttachments: app.messageAttachments,
+    spine: app.spine, messageHeader: app.messageHeader, stripActions: app.stripActions, replyHead: app.replyHead, copiedMessages: app.copiedMessages, messageCopyText: app.messageCopyText, forkAtReplyEnd: app.forkAtReplyEnd, messageAttachments: app.messageAttachments,
   } = createHistoryMessageActions({
     openMessageMenu: app.openMessageMenu, historyBodies: app.historyBodies, get userRaw() { return app.userRaw; },
   }));

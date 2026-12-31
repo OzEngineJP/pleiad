@@ -31,8 +31,9 @@ import { openEmojiPicker } from '../emoji-picker.mjs';
 import { headingButton } from './routine-entry.mjs';
 import { botFromDm, shownBot } from './plain-bot.mjs';
 import { notify } from '../file-actions.mjs';
+import { writeClipboard } from '../clipboard.mjs';
 import { creationDefaults } from '../new-item-defaults.mjs';
-import { postMenu, postFixes, setupPostMenu, menuPoint } from './post-menu.mjs';
+import { postMenu, postFixes, postText, setupPostMenu, menuPoint } from './post-menu.mjs';
 import { PEOPLE_OFF, loadChannelPeople, peopleKey, personLookup, blockPeopleOf, mentionCandidates, viewSides } from './channel-people.mjs';
 import { findPost, flashPost, pageSize, scrollPageSize } from './post-navigation.mjs';
 import { announce } from '../message-actions.mjs';
@@ -1432,7 +1433,7 @@ export function createFeed(services) {
 
   const awayItems = (p) => [
     { label: t('session.menu.open'), onClick: () => openThread(p) },
-    { label: t('session.menu.copyId'), onClick: () => navigator.clipboard?.writeText(p.id).then(() => notify(t('session.menu.idCopied')), () => notify(t('session.menu.idCopyFailed'))) },
+    { label: t('session.menu.copyId'), onClick: async () => notify((await writeClipboard(p.id)) ? t('session.menu.idCopied') : t('session.menu.idCopyFailed')) },
   ];
   function openMenu(p, x, y, anchor, alignRight = false) {
     const node = postEls.get(p.id);
@@ -1447,7 +1448,7 @@ export function createFeed(services) {
     const fix = postFixes({ post: p, channel: S.channel, ...viewSides(S.people, getSelfPerson().uid) });
     const { items, title, opts } = postMenu({
       post: p, t, name: authorInfo(p.author, ctx).name, time: node?.querySelector('.post-when')?.textContent ?? '',
-      copyButton: node?.querySelector('.post-tool.copy') ?? null, channelId: S.id,
+      copyButton: node?.querySelector('.post-tool.copy') ?? null, channelId: S.id, text: postText(node, alignRight ? 0 : y),
       ...(fix.edit ? { editPost: () => beginEdit(p) } : {}),
       ...(fix.remove ? { remove: () => removePost({ invoke: hostOf(p).invoke, channelId: S.id, post: p }) } : {}),
       reply: () => openThread(p),

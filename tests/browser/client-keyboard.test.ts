@@ -58,3 +58,21 @@ test('the drawer closes before going back and the event is cancelled', () => {
   expect(controls.closeDrawer).toHaveBeenCalledOnce();
   expect(controls.goBack).not.toHaveBeenCalled();
 });
+
+test('a menu on top of a dialog closes first, and the dialog on the next back', () => {
+  start();
+  const dialog = document.createElement('dialog');
+  dialog.open = true;
+  const requestClose = vi.fn();
+  Object.defineProperty(dialog, 'requestClose', { value: requestClose });
+  const pop = document.createElement('div');
+  pop.className = 'pop menu';
+  pop.addEventListener('keydown', event => { if (event.key === 'Escape') pop.remove(); });
+  dialog.append(pop);
+  document.body.append(dialog);
+  expect(backEvent().defaultPrevented).toBe(true);
+  expect(pop.isConnected).toBe(false);
+  expect(requestClose).not.toHaveBeenCalled();
+  backEvent();
+  expect(requestClose).toHaveBeenCalledOnce();
+});

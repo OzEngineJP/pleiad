@@ -29,7 +29,7 @@ import { threadMenuItems, threadWrites, threadActs } from './thread-menu.mjs';
 import { threadDraftKey } from './ch-attach-model.mjs';
 import { ARCHIVE_STATUS } from './thread-statuses.mjs';
 import { openEmojiPicker } from '../emoji-picker.mjs';
-import { postMenu, postFixes, setupPostMenu, menuPoint } from './post-menu.mjs';
+import { postMenu, postFixes, postText, setupPostMenu, menuPoint } from './post-menu.mjs';
 import { PEOPLE_OFF, loadChannelPeople, peopleKey, personLookup, blockPeopleOf, mentionCandidates, viewSides } from './channel-people.mjs';
 import { announce } from '../message-actions.mjs';
 import { replyExcerpt } from './reply-excerpt.mjs';
@@ -1537,7 +1537,7 @@ export function createThread(host) {
     const fix = postFixes({ post: p, channel: S.channel, readOnly: threadReadOnly(), ...viewSides(S.people, getSelfPerson().uid) });
     const { items, title, opts } = postMenu({
       post: p, t, name: authorInfo(p.author, ctx).name, time: node?.querySelector('.post-when')?.textContent ?? '',
-      copyButton: postTool(node, 'copy') ?? null, channelId: S.channelId,
+      copyButton: postTool(node, 'copy') ?? null, channelId: S.channelId, text: postText(node, alignRight ? 0 : y),
       ...(fix.edit ? { editPost: () => beginEdit(p) } : {}),
       ...(fix.remove ? { remove: () => removePost({ invoke: (op, args) => host.invoke(op, args), channelId: S.channelId, post: p }) } : {}),
       pick: (emoji) => react(p, emoji, true, had(emoji)),

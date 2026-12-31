@@ -196,6 +196,7 @@
   {"ja": "続きを表示", "en": "Show more", "context": "長い発言"},
   {"ja": "折りたたむ", "en": "Show less", "context": "長い発言"},
   {"ja": "返答をコピー", "en": "Copy reply", "context": "発言の操作"},
+  {"ja": "テキストを選択", "en": "Select text", "context": "発言の操作。一部を選んでコピーするシートを開く"},
   {"ja": "ここから分岐", "en": "Branch from here", "context": "発言のメニュー"},
   {"ja": "この発言から分岐", "en": "Branch from this message", "context": "発言のメニュー"},
   {"ja": "この発言の操作", "en": "Message actions", "context": "⋮ の名前"},

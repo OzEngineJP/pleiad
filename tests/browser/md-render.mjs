@@ -71,7 +71,10 @@ try {
   await chat.getByRole('button', { name: labels.copied, exact: true }).waitFor();
   assert.equal(await page.locator('html').getAttribute('data-copied-code'), graph);
   await page.evaluate(() => {
+    // writeText が断られると execCommand でやり直すので、両方を失敗させる
     navigator.clipboard.writeText = async () => { throw new Error('clipboard blocked in fixture'); };
+    window.__exec = document.execCommand;
+    document.execCommand = () => false;
   });
   await sourceCopy.click();
   await chat.getByRole('button', { name: labels.selected, exact: true }).waitFor();
@@ -79,6 +82,8 @@ try {
     const selection = window.getSelection();
     const text = selection.toString();
     selection.removeAllRanges();
+    document.execCommand = window.__exec;
+    delete window.__exec;
     delete navigator.clipboard;
     delete document.documentElement.dataset.copiedCode;
     return text;

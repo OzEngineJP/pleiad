@@ -7,6 +7,7 @@ import { containRect, pageMetadata, toPageCoords, toPageDelta } from './page-coo
 import { createPhoneInput } from './phone-input.mjs';
 import { ensureBrowserControlStyles } from './chrome-control.mjs';
 import { t } from './i18n.mjs';
+import { writeClipboard } from './clipboard.mjs';
 import { menuTitle } from './link-menu.mjs';
 
 /** 直近の時刻の列から fps（3 秒の窓） */
@@ -116,21 +117,18 @@ export function createScreencastInput({ surface, img, mountSheet, getFrame, send
     transmit({ type: 'menu', ...point }).then(result => pageMenu(event, result?.info)).catch(onError);
   });
   // 手元のクリップボードへ書く。失敗（権限・対応の無い端末）は押した人へだけ知らせる
-  const writeClipboard = text => {
-    const clipboard = (surface.ownerDocument?.defaultView?.navigator ?? navigator).clipboard;
-    return clipboard?.writeText ? clipboard.writeText(text).then(() => true, () => false) : Promise.resolve(false);
-  };
+  const toClipboard = text => writeClipboard(text, surface.ownerDocument);
   const copyFailed = () => onError(new Error(t('browser.chromeWindow.menu.copyFailed')));
   /** 右クリックのメニュー。点の下のもの（選択・リンク・編集できるか）はページから読んだ結果で決める */
   function pageMenu(event, info) {
     if (!showMenu) return;
     const accel = /mac/i.test(navigator.platform ?? '') ? '⌘' : 'Ctrl+';
-    const copyText = () => { if (info?.text) writeClipboard(info.text).then(ok => { if (!ok) copyFailed(); }); };
-    const copyLink = () => writeClipboard(info.link).then(ok => { if (!ok) copyFailed(); });
+    const copyText = () => { if (info?.text) toClipboard(info.text).then(ok => { if (!ok) copyFailed(); }); };
+    const copyLink = () => toClipboard(info.link).then(ok => { if (!ok) copyFailed(); });
     const items = [
       { label: t('browser.chromeWindow.menu.copy'), hint: `${accel}C`, disabled: !info?.text, onClick: copyText },
       // 切り取りは、コピーが通ってから消す（消せるのは編集できる欄の選択だけ）
-      ...(info?.editable && info?.text ? [{ label: t('browser.chromeWindow.menu.cut'), hint: `${accel}X`, onClick: () => writeClipboard(info.text).then(ok => ok ? dispatch({ type: 'key', key: 'Backspace' }) : copyFailed()) }] : []),
+      ...(info?.editable && info?.text ? [{ label: t('browser.chromeWindow.menu.cut'), hint: `${accel}X`, onClick: () => toClipboard(info.text).then(ok => ok ? dispatch({ type: 'key', key: 'Backspace' }) : copyFailed()) }] : []),
       ...(info?.link ? [{ sep: true },
         { label: t('browser.chromeWindow.menu.copyLink'), onClick: copyLink },
         { label: t('browser.chromeWindow.menu.openLink'), onClick: () => openLink?.(info.link) }] : []),
@@ -144,7 +142,7 @@ export function createScreencastInput({ surface, img, mountSheet, getFrame, send
     transmit({ type: 'copy' }).then(result => {
       const info = result?.info;
       if (!info?.text || (cut && !info.editable)) return;
-      writeClipboard(info.text).then(ok => {
+      toClipboard(info.text).then(ok => {
         if (!ok) { copyFailed(); return; }
         if (cut) dispatch({ type: 'key', key: 'Backspace' });
       });

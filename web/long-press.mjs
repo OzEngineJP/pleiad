@@ -22,7 +22,8 @@ export const PRESS_HINT = 'longpress-hint';
 /** 合図を出した押下が終わった（離した・動かした・スクロールした・開いた） */
 export const PRESS_HINT_END = 'longpress-hint-end';
 
-const SKIP = 'input, textarea, select, [contenteditable=""], [contenteditable="true"], .more-btn';
+// .text-sheet-body は「テキストを選択」のシートの本文。長押しは OS が字を選ぶ
+const SKIP = 'input, textarea, select, [contenteditable=""], [contenteditable="true"], .more-btn, .text-sheet-body';
 const DRAGGABLE = '[draggable="true"]';
 
 /**
