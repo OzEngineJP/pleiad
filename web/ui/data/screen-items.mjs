@@ -182,8 +182,6 @@ export function createScreenItems({ places, status, hostId = () => null, account
     },
     workspaceId,
     pending,
-    /** 組織の保存先を最後まで読み、まだ一度も書かれていないと分かったか。ホストの答えを使う間も、読み切った空と失敗を分ける */
-    unwrittenWorkspace: () => Boolean(matches() && entry.workspace && !entry.stopped && entry.mirror.initialized && !entry.mirror.seq),
     /** 今の画面の保存先を調べ終えたか。false の間は、保存先が無いとはまだ言えない */
     settled: () => isShown(settled),
     rowTarget: () => matches() ? entry.target : null,

@@ -49,7 +49,7 @@ export function createRoutineSheet(host, { onClose }) {
     const at = detailHost(detail);
     if (host.blockedHost?.(at)) return;
     if (sheet?.isOpen() && routineId === targetId && sheetHostId === at) { sheet.focus(); return; }
-    if (!isOwnHost(at) && routineHostState(host, at) !== 'ready') return;
+    if (routineHostState(host, at) !== 'ready') return;
     const ticket = ++opening;
     const oldSheet = sheet;
     sheet = null;

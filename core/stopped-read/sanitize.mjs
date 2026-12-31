@@ -15,6 +15,11 @@ export const CHANNEL_SHOWN_KEYS = Object.freeze([
   'id', 'kind', 'name', 'purpose', 'home', 'botId', 'workspaceId', 'createdAt', 'archivedAt', 'lastPostAt', 'notify',
 ]);
 
+/** 停止中の一覧には指示・トリガ・実行先の情報を渡さない。 */
+export function sanitizeRoutineRow({ id, name, botId, channelId, paused, nextAt, last }) {
+  return { id, name, botId, channelId, paused, nextAt, ...(last && { last: { state: last.state, at: last.at } }) };
+}
+
 export function clipped(value, max) {
   return typeof value === 'string' && value.length > max ? value.slice(0, max) : value;
 }

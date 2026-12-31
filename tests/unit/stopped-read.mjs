@@ -20,6 +20,8 @@ import { registry } from '../../core/ops/index.mjs';
 import { createFixedScopeNarrow } from '../../core/ops/workspace-scope.mjs';
 import { createChannelService } from '../../core/channels/service.mjs';
 import { createBotService } from '../../core/bots/service.mjs';
+import { createRoutineService } from '../../core/routines/service.mjs';
+import { READ_LIMIT } from '../../core/stopped-read/sessions.mjs';
 import { openPlaces } from '../../core/place/index.mjs';
 import { openItemStore } from '../../relay/items/sqlite.mjs';
 import { firstRun, PLACE_SCHEMA } from '../../core/place/first-run.mjs';
@@ -113,9 +115,19 @@ async function withStoppedReadWorld(check) {
     alias((await channels.ensureHome()).id, 'c_home');                                                          // 一時チャット
 
     const channelIds = (await channels.list({})).map((c) => c.id);
+    const routines = createRoutineService({ dataDir, places, hostId: () => 'stopped-host', channels, bots, now });
+    const seed = (ws, botId, channelId, count) => places.of(ws).write(mirror =>
+      Array.from({ length: count }, (_, i) => mirror.change('routine', 'r_' + botId + i, {
+        name: 'Daily', botId, channelId, hostId: 'stopped-host', prompt: 'private',
+        trigger: i ? { kind: 'daily', at: '03:00' } : { kind: 'webhook', hookId: 'h_test' },
+        mode: '', approvalTimeoutMin: 5, notify: 'all', paused: true, createdBy: { kind: 'human' }, createdAt: now(),
+      })));
+    await seed(ORG_A, owl.id, owl.dmChannelId, READ_LIMIT + 1);
+    await seed(ORG_B, (await bots.list()).find(b => b.name === 'Bee').id, hub.id, 1);
 
     // ---- 読む人ごとの答え（本物の関所 createFixedScopeNarrow を通す。Plus が動いているホストを呼ぶときと同じ作り）
     const belongings = {
+      routineWorkspace: routines.workspaceOf,
       bot: async (id) => (await bots.get({ botId: id })) ?? null,
       bots: async () => bots.list(),
       channel: async (id) => {
@@ -137,14 +149,14 @@ async function withStoppedReadWorld(check) {
         const op = registry.get(opId);
         // 動いているホストの画面の呼び出し（core/server.mjs opsDeps）と同じ: オーナーの actorUid は null（ホストのオーナーの uid は ownerUid が持つ）
         const ctx = ctxOf({ uid: reader.owner ? null : reader.uid, workspaceId: reader.workspaceId });
-        try { return await op.handler({ ...ctx, ...(await narrow(human, args, op)) }, args); }
+        try { return await op.handler({ ...ctx, routines, ...(await narrow(human, args, op)) }, args); }
         catch (e) { return { error: e?.code ?? String(e) }; }
       };
       const listed = await ask('bots.list', {});
       const chans = await ask('channels.list', {});
       const people = {};
       for (const id of channelIds) people[id] = await ask('channels.people', { channelId: id });
-      answers.push({ ...reader, bots: listed.bots ?? listed, channels: chans.channels ?? chans, people });
+      answers.push({ ...reader, bots: listed.bots ?? listed, channels: chans.channels ?? chans, people, routines: (await ask('routines.list', {})).routines });
     }
 
     await check({ tmp, dataDir, answers, channelIds, aliases, owner: OWNER, rosters: ROSTERS, channels, places, ctxOf, belongings });
@@ -266,7 +278,7 @@ async function checkBeforePlace(t) {
     const opened = await openStoppedPlaces(stocked, { openDb: stoppedDbs(stocked, scratchDir).open });
     const loaded = ['channel', 'bot', 'bot_host', 'heading', 'memory', 'memory_log', 'memory_use', 'todo', 'routine'].filter(kind => opened.all(kind).length);
     opened.release();
-    t.ok('今の形も、記憶・ToDo・ルーティンは読み込まない', loaded.join() === 'channel,bot,bot_host,heading', loaded.join());
+    t.ok('今の形も、記憶・ToDoは読み込まない', loaded.join() === 'channel,bot,bot_host,heading,routine', loaded.join());
 
     // 読むのは、返事に出る物の前のファイルだけ。記憶や会話の DB は写さず、置き場も作らない
     const dataDir = path.join(tmp, `data${PLACE_SCHEMA - 1}`), copied = [];
@@ -280,9 +292,9 @@ async function checkBeforePlace(t) {
     const kept = await fs.readdir(scratchDir);
     const kinds = ['channel', 'bot', 'heading', 'memory', 'todo', 'routine'].filter(kind => places.all(kind).length);
     places.release();
-    t.ok('前の形は、チャンネル・bot・見出しのファイルだけを読み、置き場を作らない',
-      copied.sort().join() === 'bots.json,bots.memory-seeded,bots.workspaces.json,channels/index.json,statuses.json,statuses.workspaces.json'
-      && !kept.length && kinds.join() === 'channel,bot,heading', `${copied.join()} | ${kept.join()} | ${kinds.join()}`);
+    t.ok('前の形は、チャンネル・bot・見出し・ルーティンのファイルだけを読み、置き場を作らない',
+      copied.sort().join() === 'bots.json,bots.memory-seeded,bots.workspaces.json,channels/index.json,routines.json,statuses.json,statuses.workspaces.json'
+      && !kept.length && kinds.join() === 'channel,bot,heading,routine', `${copied.join()} | ${kept.join()} | ${kinds.join()}`);
   } finally {
     await fs.rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
@@ -477,12 +489,17 @@ export default async function (t) {
         assert.deepEqual((await reader.handle({ ...ownerA, workspaceId, kind: 'chat', sessionId: 'personal' })).messages, [saved]);
       }
       t.ok('個人の指定がどちらの形式でも、所有者だけが個人の会話を読める', true);
-      for (const { uid, workspaceId, owner: isOwner, bots, channels: listed, people } of answers) {
+      for (const { uid, workspaceId, owner: isOwner, bots, channels: listed, people, routines } of answers) {
         const who = { uid, workspaceId, owner: isOwner, hostOwnerUid: owner };
         const ask = q => reader.handle({ ...who, ...q });
         const live = { ...ctxOf({ uid: isOwner ? null : uid, workspaceId }),
           narrow: createFixedScopeNarrow({ workspaceId, access, belongings, nonOwner: !isOwner, actorUid: uid, locale: 'ja' }) };
         const lists = await ask({ kind: 'lists' });
+        assert.ok(Array.isArray(lists.routines));
+        assert.deepEqual(ids(lists.routines), ids(routines));
+        if (workspaceId === ORG_A) assert.equal(lists.routines.length, READ_LIMIT + 1);
+        for (const row of lists.routines) assert.deepEqual(extraKeys(row, new Set(['id', 'name', 'botId', 'channelId', 'paused', 'nextAt', 'last'])), []);
+        assert.deepEqual((await ask({ op: 'routines.list' })).result.routines, lists.routines);
         assert.deepEqual(lists.bots, bots.map(sanitizeBotRow));
         assert.deepEqual(ids(lists.channels), ids(listed));
         assert.deepEqual((await ask({ kind: 'lists', offset: 1 })).channels, lists.channels.slice(1));
@@ -508,6 +525,7 @@ export default async function (t) {
         const summary = await part('channelSummary');
         assert.deepEqual([summary.part, summary.channels, summary.moreChannels], ['channelSummary', home, lists.channels.length - home.length]);
         const sessionsOnly = await part('sessions');
+        assert.ok(!('routines' in sessionsOnly));
         assert.deepEqual([sessionsOnly.sessions, sessionsOnly.bots, sessionsOnly.channels], [lists.sessions, [], []]);
         const botsOnly = await part('bots');
         assert.deepEqual([botsOnly.sessions, botsOnly.channels, botsOnly.moreChannels], [[], [], 0]);

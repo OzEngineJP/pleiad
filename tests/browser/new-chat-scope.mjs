@@ -20,7 +20,7 @@ async function setup(t, role = 'owner') {
   const { app, browser, cloud, plus, tenant, scratch, until } = await startPlusBrowser(t, { locale: 'ja', reply, organization: true, role });
   markDir = path.join(scratch, 'Cloud Host-data');
   let stopped = false, unreadable = false;
-  installFakePlusStoppedRead(plus, { cloud: () => cloud.client, dataDir: () => scratch + '/Cloud Host-data', stopped: () => stopped });
+  const reads = installFakePlusStoppedRead(plus, { cloud: () => cloud.client, dataDir: () => scratch + '/Cloud Host-data', stopped: () => stopped });
   const page = await browser.newPage({ locale: 'ja-JP', viewport: { width: 1280, height: 900 } });
   page.setDefaultTimeout(15000);
   const base = '/session/cloud-host/' + tenant.id;
@@ -81,16 +81,26 @@ async function setup(t, role = 'owner') {
   const settings = (op, args) => cloud.client.cmd('invoke', { op: 'settings.' + op, args });
   const folder = path.join(scratch, 'Cloud Host-data');
   const scope = { key: 'mode', backend: 'pleiad-agent', scope: 'folder', folder };
-  return { page, cloud, until, open, mode, choose, check, settings, folder, scope,
+  return { page, cloud, until, open, mode, choose, check, settings, folder, scope, reads, isStopped: () => stopped,
     setUnreadable(value) { unreadable = value; }, setDir(dir) { markDir = dir; } };
 }
 
-test('Empty organization shows no routines on a stopped cloud', async t => {
-  const { page, open } = await setup(t);
+test('Stopped cloud shows the saved routine list without waking', async t => {
+  const { page, open, reads, isStopped } = await setup(t);
+  const routines = [{ id: 'r_daily', name: 'Daily', paused: true }];
+  reads.override = kind => kind === 'lists' ? { state: 'ready', sessions: [], channels: [], bots: [], routines } : undefined;
   await open(true);
   await page.locator('#faceChannels').click();
   await page.locator('#csRoutinesHead .grp-name').click();
+  const row = page.locator('#csRoutinesHead + .rows [data-id="r_daily"]');
+  await row.getByText('Daily', { exact: true }).waitFor();
+  assert.equal(await row.getAttribute('aria-disabled'), 'true');
+  assert.ok(isStopped());
+  routines.length = 0;
+  await open(true);
+  await page.locator('#faceChannels').click();
   await page.locator('#csRoutinesHead + .rows').getByText('ルーティンはまだありません', { exact: true }).waitFor();
+  assert.ok(isStopped());
 });
 
 test('New chat respects folder and host approval settings on a stopped / running cloud', { timeout: 240_000 }, async t => {
