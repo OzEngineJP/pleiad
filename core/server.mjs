@@ -14621,7 +14621,7 @@ async function restoreTurn(card, source) {
   const taskId = meta.delegation ? (meta.delegation.taskId ?? null) : null;
   if (meta.delegation && (!taskId || (fields.taskId && fields.taskId !== taskId))) throw new Error('not adoptable');
   if (!Number.isInteger(source?.state?.marks?.[ADOPT_TURN_MARK])) throw new Error('no turn mark');
-  if (source.state.truncated) throw new Error('record truncated');
+  if (source.state.truncated && !source.canRecoverTruncated) throw new Error('record truncated');
   if (!source.attachable) throw new Error('child cannot be attached');
 
   // ターンの前の履歴（T1）。付け直しの時点の履歴にはこのターンの途中の発言が入っているので、札の切り口で切る。

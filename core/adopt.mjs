@@ -90,7 +90,7 @@ export function holderSource(client, state, { spawned = false, redelivered = fal
     async *replayPages(from, to) {
       for (let next = from; next <= to;) {
         const { lines, truncated } = await client.replay(id, next, to, { maxBytes: REPLAY_PAGE_BYTES });
-        if (truncated) throw new Error('adopt: the record was truncated');
+        if (truncated) throw Object.assign(new Error('adopt: the record was truncated'), { code: 'RECORD_TRUNCATED' });
         if (!lines.length) return;
         yield lines.map(({ seq, line }) => [seq, line]);
         next = lines[lines.length - 1].seq + 1;

@@ -1671,6 +1671,7 @@ const backend = {
     const completedMessages = new Set();
     let turnId = null;
     let settleTurn = null;
+    let completing = false;
     // 新規スレッドの最初のリクエストの入力トークン数（固定の部分の重さ。委譲の子の自動圧縮の閾値の見積もりに使う）
     let toldBase = Boolean(sessionId || adopt);
     // 実行前の拒否を拾う rollout（thread.path）と、turn/start の直前の長さ（ここから後がこのターンの分）。ephemeral では持たない
@@ -1841,6 +1842,8 @@ const backend = {
         }
 
         case "turn/completed": {
+          if (completing || (adopt?.source.state.truncated && params?.turn?.id !== turnId)) return;
+          completing = true;
           const status = params?.turn?.status ?? "completed";
           const err = params?.turn?.error;
           if (sawText) emit({ type: "text.end" });
@@ -2085,6 +2088,17 @@ const backend = {
         try { detach = rpc.adoptThread(threadId, handlers, { lines, pendingKeys: adopt.source.pendingKeys }); }
         finally { replaying = false; }
         bindHeld(false);
+        if (adopt.source.state.truncated && turnId && !completing) {
+          // 受け口を先に付ける。入れ替え中に終わりの通知まで落ちた場合だけ、同じターンの終了時刻で補う。
+          // 照会の失敗・履歴に無いこと・別のターンの終了は、停止の根拠にしない。
+          const page = await rpc.request('thread/turns/list', {
+            threadId, sortDirection: 'desc', limit: 1, itemsView: 'notLoaded',
+          }, 5000).catch(() => null);
+          const last = page?.data?.[0];
+          if (last?.id === turnId && Number.isFinite(last.completedAt) && ['completed', 'failed', 'interrupted'].includes(last.status)) {
+            onNotification('turn/completed', { threadId, turn: last });
+          }
+        }
       } else if (threadId) {
         // 接続先が変わった（互換 ↔ 公式、別の互換、キーや URL の変更）ロード済みのスレッドは、いったん外してから読み直す。
         // 外さずに resume すると前の接続先のまま走る（スパイクで確認）
@@ -2215,7 +2229,8 @@ const backend = {
       }
       // 「渡った」合図（userMessage.delivered）を後から出せる。server は渡るまでを pending として画面に出す
       if (control) control.steerConfirms = true;
-      if (control) control.steer = async (item) => {
+      // 開始からの記録を復元できなかったターンへの追加指示は、終了後の次のターンに回す。
+      if (control && !adopt?.source.state.truncated) control.steer = async (item) => {
         if (!turnId || signal?.signal?.aborted) return false;
         const messageId = item?.id ?? null;
         if (messageId) steered.add(messageId);
