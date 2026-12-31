@@ -69,7 +69,7 @@ function describeOwn(n, t, titleOf) {
     line = t(`inbox.line.${what}.${who ? 'named' : 'plain'}.${open ? 'open' : 'closed'}`, { name: who });
   } else if (n.kind === 'failed' && n.login) {
     // 接続先のログイン切れ（1 接続先に 1 行）。1 行目は「〇〇 のログインが切れました」、2 行目に止まった件数・切り替えた先・ログインし直したか
-    line = t('inbox.line.loginExpired.title', { name: n.login.name || '' });
+    line = t(n.login.verification ? 'inbox.line.loginExpired.verificationTitle' : 'inbox.line.loginExpired.title', { name: n.login.name || '' });
     const sub = n.login.reloggedIn ? t('inbox.line.loginExpired.reloggedIn')
       : n.login.stopped > 0 ? t('inbox.line.loginExpired.stopped', { count: n.login.stopped })
       : n.login.switchedTo ? t('inbox.line.loginExpired.switched', { name: n.login.switchedTo }) : '';

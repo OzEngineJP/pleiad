@@ -1706,7 +1706,7 @@ ${text}`;
       name = rows.find(row => row.id === account)?.name ?? '';
     }
     if (!name) name = (typeof auth.email === 'string' && auth.email) || agentT(lng, 'channel.turn.loginAccount');
-    return { backend, account, name };
+    return { backend, account, name, ...(auth.verification ? { verification: true } : {}) };
   }
 
   // ------------------------------------------------------------ 表示・失敗の文
@@ -2445,7 +2445,7 @@ ${text}`;
       }
       // ログイン切れの失敗の文面: どの接続先のログインが切れたかと、設定のどこからログインし直せるかを人にも読める言葉にする
       // （切り替えて続けられた回は失敗の投稿を出さない。候補が無いときの失敗にだけ使う）
-      if (authInfo) rec.error = agentT(lng, 'channel.turn.loginExpired', { name: authInfo.name });
+      if (authInfo) rec.error = authInfo.verification ? agentT(lng, 'channel.turn.verificationRequired', { name: authInfo.name }) : agentT(lng, 'channel.turn.loginExpired', { name: authInfo.name });
       // 上限の 1 文だけが途中経過として投稿に出ていても、それは bot の発言ではない（#329）。見せたものに数えず、投稿は下で取り下げる
       const allParts = [...rec.parts, rec.cur].filter((part) => String(part ?? '').trim());
       const quotaOnly = limited && !rec.botControlled && !rec.presents.length && allParts.length > 0
@@ -2565,12 +2565,12 @@ ${text}`;
         }) : runLabel(run);
         if (retry) {
           if (authInfo) {
-            await systemPost(rec.channelId, rec.threadId, agentT(lng, 'channel.turn.switchedLineAuth', { name: authInfo.name, from: label(from), to: label(to) }), undefined, undefined, { kind: 'limitSwitched', botId: rec.botId, from, to, ...authRecord });
+            await systemPost(rec.channelId, rec.threadId, authInfo.verification ? agentT(lng, 'channel.turn.switchedLineVerification', { from: label(from), to: label(to) }) : agentT(lng, 'channel.turn.switchedLineAuth', { name: authInfo.name, from: label(from), to: label(to) }), undefined, undefined, { kind: 'limitSwitched', botId: rec.botId, from, to, ...authRecord });
           } else {
             await systemPost(rec.channelId, rec.threadId, agentT(lng, 'channel.turn.switchedLine', { from: label(from), to: label(to) }), undefined, undefined, { kind: 'limitSwitched', botId: rec.botId, from, to });
           }
         } else if (authInfo) {
-          await systemPost(rec.channelId, rec.threadId, agentT(lng, 'channel.turn.switchedAuth', { bot: botLabel(await getBot(rec.botId)), name: authInfo.name, to: runLabel(to) }), undefined, undefined, { kind: 'limitStopped', botId: rec.botId, from, to, ...authRecord });
+          await systemPost(rec.channelId, rec.threadId, authInfo.verification ? agentT(lng, 'channel.turn.switchedVerification', { bot: botLabel(await getBot(rec.botId)), name: authInfo.name, to: runLabel(to) }) : agentT(lng, 'channel.turn.switchedAuth', { bot: botLabel(await getBot(rec.botId)), name: authInfo.name, to: runLabel(to) }), undefined, undefined, { kind: 'limitStopped', botId: rec.botId, from, to, ...authRecord });
         } else await systemPost(rec.channelId, rec.threadId, agentT(lng, 'channel.turn.switched', { bot: botLabel(await getBot(rec.botId)), from: runLabel(from, { agent: true }), to: runLabel(to) }), undefined, undefined, { kind: 'limitStopped', botId: rec.botId, from, to });
       }
       await movePending(sessionId, nextSession);

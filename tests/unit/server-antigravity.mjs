@@ -353,6 +353,24 @@ export default async function (t) {
       t.ok(`応答が返らなかった回の後も、次のターンは起こし直して返る（${prompt}）`, next.outcome === "ok", String(next.outcome));
     }
 
+    // アカウントの確認を求める断り（2027-01-01 の実物）も本文の 1 行と end_turn で届く。成功にせず、ログイン切れと同じ kind: 'auth' の失敗にする
+    for (const prompt of ["verification-required", "verification-required-after-tool", "verification-required-hang"]) {
+      const refused = await c.runTurn({ prompt, sessionId: bodySid, cwd: ROOT }, { ms: 20_000 });
+      const ended = refused.events.filter((e) => e.type === "turnResult").at(-1);
+      const record = JSON.parse(await fs.readFile(path.join(dataDir, "antigravity", `${bodySid}.json`), "utf8"));
+      const replies = record.messages.filter((m) => m.role === "assistant").map((m) => m.text);
+      t.ok(`確認の断りだけの回は成功にせず、認証の失敗にする（${prompt}）`, refused.outcome === "error" && ended?.kind === "auth"
+        && ended.auth?.verification === true && /Antigravity.*(確認|verify)/.test(ended.error ?? "") && !ended.resetsAt
+        && record.turnResults.at(-1).outcome === "error", JSON.stringify({ outcome: refused.outcome, ended, trace: record.turnResults.at(-1) }));
+      t.ok(`確認の断りの 1 行は本文に流れず残らない（${prompt}）`, !/Verification Required/.test(textOf(refused))
+        && !refused.events.some((e) => e.type === "text.delta" && /⚠|Verification/.test(e.text ?? ""))
+        && !replies.some((text) => /Verification Required/.test(text ?? "")),
+        JSON.stringify(refused.events.filter((e) => /^text\./.test(e.type))));
+    }
+    const verificationMention = await c.runTurn({ prompt: "verification-mention", sessionId: bodySid, cwd: ROOT }, { ms: 60_000 });
+    t.ok("確認の語に触れただけの返事は ok で、欠けずに流れる", verificationMention.outcome === "ok"
+      && textOf(verificationMention) === "⚠ Verification Required と返した子の続きを仕上げた。", JSON.stringify([verificationMention.outcome, textOf(verificationMention)]));
+
     // ---- 段。agy の --effort は段違いの id を選ぶことと同じ。--model と同時に渡さず、段違いの id に解決する
     const beforeEffort = (await acpFrames()).length;
     const low = await c.runTurn({ prompt: "段", sessionId: null, cwd: ROOT, backend: "antigravity", mode: "yolo", effort: "low" }, { ms: 60_000 });

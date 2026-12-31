@@ -158,10 +158,12 @@ export function interruptReadPoint(session) {
 
 /** 行の 2 行目に理由の字を出すか */
 export const showsReasonInMeta = (interrupted) => META_REASONS.has(reasonOf(interrupted));
+/** 文のキー。アカウントの確認の断り（Antigravity）は、中断の理由はログイン切れと同じで、文だけ分ける */
+const textKey = (interrupted) => interrupted?.auth?.verification ? 'verification' : reasonOf(interrupted);
 /** 短い理由（三角の title・行の 2 行目）。「中断」「更新のため中断」 */
-export const interruptLabel = (interrupted) => t(`interrupt.label.${reasonOf(interrupted)}`);
+export const interruptLabel = (interrupted) => t(`interrupt.label.${textKey(interrupted)}`);
 /** 会話の末尾の一行の文。「中断しました」「Pleiad の更新のため中断しました」 */
-export const interruptLineText = (interrupted) => t(`interrupt.line.${reasonOf(interrupted)}`);
+export const interruptLineText = (interrupted) => t(`interrupt.line.${textKey(interrupted)}`);
 
 /**
  * 注意の三角（14px・線 1.6・角丸・「!」）。未読は --ink、既読は --ink-weak（.read）。

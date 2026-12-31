@@ -2754,6 +2754,8 @@
       "loginNoEmail": "Your {{agent}} sign-in has expired.",
       "token": "The claude.ai login for connection “{{name}}” has expired.",
       "account": "The sign-in for connection \"{{name}}\" has expired.",
+      "verification": "The Antigravity account on connection \"{{name}}\" needs to be verified.",
+      "verificationNoName": "Your Antigravity account needs to be verified.",
       "openAccounts": "Open connection settings",
       "tokenUnnamed": "The claude.ai login for this connection has expired.",
       "signInAgain": "Sign in again",
@@ -4459,6 +4461,7 @@
       },
       "loginExpired": {
         "title": "The sign-in for {{name}} has expired",
+        "verificationTitle": "{{name}}: verify your Antigravity account",
         "stopped_one": "{{count}} reply has stopped",
         "stopped_other": "{{count}} replies have stopped",
         "switched": "Continuing with {{name}}",
@@ -5339,6 +5342,7 @@
       "hostAway": "Stopped on disconnect",
       "limit": "Stopped at usage limit",
       "auth": "Login expired",
+      "verification": "Verification required",
       "hostRemoved": "Stopped: host removed"
     },
     "line": {
@@ -5349,6 +5353,7 @@
       "hostAway": "Stopped because the connection was lost",
       "limit": "Stopped at the usage limit",
       "auth": "Stopped because the login expired",
+      "verification": "Stopped because your Antigravity account needs to be verified",
       "hostRemoved": "Stopped because the host was removed"
     },
     "resume": "Resume",

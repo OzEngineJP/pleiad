@@ -106,8 +106,15 @@ function writeFileMarker() {
   try { fs.appendFileSync(logFile, 'I0923 03:02:52.462073       1 composite_token_storage.go:42] Using file-based token storage because AGY_CLI_FORCE_FILE_TOKEN_STORAGE is set' + NL); } catch {}
 }
 
+// FAKE_AGY_VERIFICATION_FILE: 「アカウントの確認が要る」の印のファイル。確認を求めて断った回が作り、ある間は使用量の読み取りも 403 で落ちる
+// （試験が消すと、人が確認を済ませた後になる）
+const verificationFile = process.env.FAKE_AGY_VERIFICATION_FILE || null;
 if (flag('--print') === '/usage') {
   writeFileMarker();
+  if (verificationFile && fs.existsSync(verificationFile)) {
+    process.stderr.write("Error: 403 PERMISSION_DENIED (reason: VALIDATION_REQUIRED)" + NL);
+    process.exit(1);
+  }
   if (authRequired()) {
     // 公式の headless 保証の形: 端末の無い環境で未認証なら「authentication required」で落ちる（OAuth を始めない）
     process.stderr.write("Error: authentication required. Run agy to sign in." + NL);
@@ -750,6 +757,17 @@ async function runAcp() {
         return finish();
       }
       if (text === "quota-mention") { say("前の子は ⚠ Third-party quota reached. Resets in 1h. で止まっていた。\n続きを仕上げた。"); return finish(); }
+      // アカウントの確認を求める断り。上限と同じく本文の 1 行と end_turn で届く（2027-01-01 の実物: "\n⚠ Verification Required\n"）。
+      // verification-mention は、子の返事がその語に触れているだけの対照
+      const unverified = wire.split("\n").find(line => ["verification-required", "verification-required-after-tool", "verification-required-hang"].includes(line));
+      if (unverified) {
+        if (verificationFile) fs.writeFileSync(verificationFile, "1");
+        if (unverified.endsWith("-after-tool")) endTool(startTool("read_file", { path: "x" }), "completed", "x");
+        say("\n⚠ Verification Required\n");
+        if (unverified.endsWith("-hang")) await hold(token);
+        return finish();
+      }
+      if (text === "verification-mention") { say("⚠ Verification Required と返した子の続きを仕上げた。"); return finish(); }
 
       // 組織の管理ポリシーで確認の要るコマンドを、ヘッドレスの agy が黙って拒否したターン（ツールは失敗で終わり、拒否は _meta に載る）
       if (text === "admin-denied" || text === "admin-denied-reply") {
