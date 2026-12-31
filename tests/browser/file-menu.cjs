@@ -14,6 +14,11 @@ async () => {
     return `${Math.round(r.left)},${Math.round(r.top)}`;
   };
   const target = { path:'D:/work/docs/file-preview.md', kind:'file', defaultAppAllowed:true };
+  const clickLabel = label => {
+    const button = [...document.querySelectorAll('.pop.menu > button')].find(entry => entry.textContent.includes(label));
+    check(button, `menu item: ${label}`);
+    button.click();
+  };
   await preview.menu(320, 100, target);
   check(JSON.stringify(rows()) === JSON.stringify(expected), 'conversation file menu');
   check(document.querySelector('.pop .head').textContent === target.path, 'menu title is path');
@@ -57,6 +62,152 @@ async () => {
   // 相対パスも、題は開いた瞬間に書かれていた字のまま（サーバーのフルパスへ替えない）
   await preview.menu(320, 100, { path:'sub/file-preview.md' });
   check(menuTitle() === 'sub/file-preview.md', 'relative menu title stays as written');
+  state.menu.close();
+
+  // 答えが間に合うとき: 拡張子の無いファイル・名前に . のあるフォルダー・相対パスは、1 回目から正しい項目になる
+  const pressFileMenu = async link => {
+    link.dispatchEvent(new PointerEvent('pointerdown', { bubbles:true, cancelable:true, button:2, pointerType:'mouse', clientX:330, clientY:120 }));
+    await sleep(30);
+    link.dispatchEvent(new MouseEvent('contextmenu', { bubbles:true, cancelable:true, clientX:330, clientY:120 }));
+    await sleep(30);
+  };
+  const timely = [];
+  for (const path of ['D:/work/Dockerfile', 'D:/work/app.old', 'sub/timely.md']) {
+    const link = document.createElement('a');
+    link.dataset.filePath = path;
+    document.querySelector('#log').append(link);
+    timely.push(link);
+  }
+  state.resolveKind = 'file';
+  await pressFileMenu(timely[0]);
+  check(rows()[0] === 'エクスプローラーで表示' && rows().includes('保存'), 'timely answer makes an extensionless file a file menu');
+  state.menu.close();
+  state.resolveKind = 'directory';
+  await pressFileMenu(timely[1]);
+  check(rows()[0] === 'エクスプローラーで開く' && !rows().includes('保存'), 'timely answer makes a dotted folder a folder menu');
+  state.menu.close();
+  state.resolveKind = 'file';
+  await pressFileMenu(timely[2]);
+  check(rows()[0] === 'エクスプローラーで表示' && rows().includes('保存'), 'timely answer makes a relative file link a file menu');
+  state.menu.close();
+  state.resolveKind = null;
+  for (const link of timely) link.remove();
+
+  // サーバーの答え → 画面の言う種類 → パスの字。答えがキャッシュに入った後は、画面の言う種類よりサーバーの答えを使う
+  state.resolveKind = 'directory';
+  await preview.menu(320, 100, { path:'D:/work/kind-target', kind:'file' });
+  check(rows()[0] === 'エクスプローラーで表示' && rows().includes('保存'), 'explicit file kind wins before the server answer');
+  state.menu.close();
+  await sleep(30);
+  await preview.menu(320, 100, { path:'D:/work/kind-target', kind:'file' });
+  check(rows()[0] === 'エクスプローラーで開く' && !rows().includes('保存'), 'cached server kind wins over the explicit kind');
+  state.menu.close();
+
+  // 「既定のアプリで開く」も同じ順: 答えが無い間は画面の言う可否、答えが来たらサーバーの可否
+  state.resolveDefaultApp = false;
+  await preview.menu(320, 100, { path:'D:/work/app.xyz', kind:'file', defaultAppAllowed:true });
+  check(rows().includes('既定のアプリで開く'), 'explicit default-app permission wins before the server answer');
+  state.menu.close();
+  await sleep(30);
+  await preview.menu(320, 100, { path:'D:/work/app.xyz', kind:'file', defaultAppAllowed:true });
+  check(!rows().includes('既定のアプリで開く'), 'server default-app answer wins over the explicit permission');
+  state.menu.close();
+  state.resolveDefaultApp = null;
+
+  // 押すたびに聞き直す。聞き直している間は前の答えを使い、新しい答えで入れ替わる
+  state.resolveKind = 'file';
+  await preview.menu(320, 100, { path:'D:/work/reask' });
+  await sleep(30);
+  state.menu.close();
+  state.resolveKind = 'directory';
+  await preview.menu(320, 100, { path:'D:/work/reask' });
+  check(rows()[0] === 'エクスプローラーで表示', 'menu uses the previous answer while asking again');
+  await sleep(30);
+  state.menu.close();
+  await preview.menu(320, 100, { path:'D:/work/reask' });
+  check(rows()[0] === 'エクスプローラーで開く', 'the fresh answer replaces the cached answer');
+  state.menu.close();
+  state.resolveKind = null;
+
+  // 右ボタンの pointerdown で先読みし、menu() と「パスをコピー」は同じ解決を使う。写す字は Windows の区切りへ揃える
+  const prepLink = document.createElement('a');
+  prepLink.dataset.filePath = 'sub/prepared.md';
+  prepLink.textContent = 'prepared';
+  document.querySelector('#log').append(prepLink);
+  const clipboardWrites = [];
+  const originalClipboard = navigator.clipboard;
+  Object.defineProperty(navigator, 'clipboard', { value:{ writeText:async text => { clipboardWrites.push(text); } }, configurable:true });
+  state.pendingResolve = true;
+  const beforePrepare = state.calls.filter(([name]) => name === 'resolvePath').length;
+  prepLink.dispatchEvent(new PointerEvent('pointerdown', { bubbles:true, cancelable:true, button:2, pointerType:'mouse', clientX:330, clientY:120 }));
+  await sleep(30);
+  check(state.calls.filter(([name]) => name === 'resolvePath').length === beforePrepare + 1, 'pointerdown starts resolving before contextmenu');
+  prepLink.dispatchEvent(new MouseEvent('contextmenu', { bubbles:true, cancelable:true, clientX:330, clientY:120 }));
+  await sleep(30);
+  check(state.calls.filter(([name]) => name === 'resolvePath').length === beforePrepare + 1, 'menu reuses the pointerdown resolution');
+  state.pendingResolve = false;
+  state.finishResolve?.();
+  await sleep(30);
+  clickLabel('パスをコピー');
+  await sleep(30);
+  check(state.calls.filter(([name]) => name === 'resolvePath').length === beforePrepare + 1, 'copy reuses the same resolution');
+  check(clipboardWrites.at(-1) === 'D:\\work\\sub\\prepared.md', 'copied path uses Windows separators before or after resolution');
+  state.pendingResolve = true;
+  await preview.menu(320, 100, { path:'D:/work/direct.md' });
+  clickLabel('パスをコピー');
+  await sleep(30);
+  check(clipboardWrites.at(-1) === 'D:\\work\\direct.md', 'unresolved drive-letter copy still uses Windows separators');
+  const copiedBeforeAnswer = clipboardWrites.at(-1);
+  state.pendingResolve = false;
+  state.finishResolve?.();
+  await sleep(30);
+  state.menu.close();
+  await preview.menu(320, 100, { path:'D:/work/direct.md' });
+  clickLabel('パスをコピー');
+  await sleep(30);
+  check(clipboardWrites.at(-1) === copiedBeforeAnswer, 'copy text is the same before and after the answer');
+  Object.defineProperty(navigator, 'clipboard', { value:originalClipboard, configurable:true });
+  state.menu.close();
+  prepLink.remove();
+
+  // タッチと ⋯ の左ボタンでも、contextmenu/click の前に解決を始める
+  const touchLink = document.createElement('a');
+  touchLink.dataset.filePath = 'D:/work/touch.md';
+  document.querySelector('#log').append(touchLink);
+  touchLink.dispatchEvent(new PointerEvent('pointerdown', { bubbles:true, button:0, pointerType:'touch' }));
+  await sleep(30);
+  check(state.calls.some(([name, args]) => name === 'resolvePath' && args.path === 'D:/work/touch.md'), 'touch pointerdown starts resolving');
+  touchLink.remove();
+  const more = document.createElement('button');
+  more.dataset.fileMenu = 'D:/work/more.md';
+  document.querySelector('#log').append(more);
+  more.dispatchEvent(new PointerEvent('pointerdown', { bubbles:true, button:0, pointerType:'mouse' }));
+  await sleep(30);
+  check(state.calls.some(([name, args]) => name === 'resolvePath' && args.path === 'D:/work/more.md'), 'ellipsis pointerdown starts resolving');
+  more.remove();
+
+  // 可視化のメニューも resolvePath を待たずに開き、返事が来ても項目・題・位置は変えない
+  const vizHash = 'b'.repeat(64);
+  state.pendingResolve = true;
+  await preview.menu(330, 130, { path:'D:/work/docs/chart.html', viz:{ hash:vizHash, entry:'index.html', title:'グラフ' }, variant:'card' });
+  check(!!menuBox() && rows().length > 0, 'visualization menu opens before resolvePath answers');
+  const vizRows = JSON.stringify(rows()), vizTitle = menuTitle(), vizPosition = menuPosition();
+  state.pendingResolve = false;
+  state.finishResolve?.();
+  await sleep(30);
+  check(JSON.stringify(rows()) === vizRows, 'resolvePath answer does not change visualization menu rows');
+  check(menuTitle() === vizTitle, 'resolvePath answer does not change visualization menu title');
+  check(menuPosition() === vizPosition, 'resolvePath answer does not move the visualization menu');
+  state.menu.close();
+
+  // 分からない間は「ある」として出し、押したときに消えていれば可視化の「元のファイルが見つかりません」を出す
+  state.missingPath = 'D:/work/docs/gone.html';
+  await preview.menu(330, 130, { path:state.missingPath, viz:{ hash:vizHash, entry:'index.html', title:'グラフ' }, variant:'card' });
+  clickLabel('エクスプローラーで表示');
+  await sleep(30);
+  const vizToast = document.querySelector('.file-toast');
+  check(vizToast && !vizToast.hidden && vizToast.textContent.includes('元のファイルが見つかりません'), 'missing visualization original is notified when pressed');
+  state.missingPath = null;
   state.menu.close();
 
   // 消えたファイルでもメニューは出す。OS の操作は押したときにサーバーが断り、その理由を知らせる
@@ -130,5 +281,5 @@ async () => {
     'missing quote host and time are not filled from the visible host');
   state.menu.close();
   noHostDetail.remove();
-  return { ok:true, checks:26 };
+  return { ok:true, checks:48 };
 }

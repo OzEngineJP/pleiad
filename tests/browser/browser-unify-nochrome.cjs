@@ -34,7 +34,7 @@ async page => {
           throw Object.assign(new Error('ファイルが見つかりません'), { code:'not-found' });
         }
         const path = /^[a-z]:[\\/]/i.test(args.path) ? args.path : `D:/work/${args.path.replace(/^\.\//, '')}`;
-        return { path, cwd:'D:/work', kind:args.path.endsWith('/docs') ? 'directory' : 'file', defaultAppAllowed:args.path.endsWith('.md') };
+        return { path, cwd:'D:/work', kind:state.resolveKind ?? (args.path.endsWith('/docs') ? 'directory' : 'file'), defaultAppAllowed:state.resolveDefaultApp ?? args.path.endsWith('.md') };
       };
       const mountVisualization = (host, props) => {
         const frame = document.createElement('iframe');

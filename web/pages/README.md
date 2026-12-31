@@ -56,7 +56,7 @@ Chrome のページでは `window.plyPage(JSON.stringify(request))`、
 
 | type | detail | ホストの処理 |
 | --- | --- | --- |
-| `file-menu` | `path,kind,x,y` | 共通のファイル操作メニュー |
+| `file-menu` | `path,kind,x,y` | 共通のファイル操作メニュー。`prepare`（先読みの印）と `prepareOnly:true` を付けたものはメニューを開かず実体の解決だけ始め、同じ `prepare` を付けた次のメニューがその解決を使う |
 | `use-file` | `path` | 添付をこの会話で使う |
 | `use-text` | `text` | 作成欄へ文を渡す |
 | `jump` | `event` | 会話の該当する発言を表示 |

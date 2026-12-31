@@ -69,8 +69,10 @@ export function checkShape(raw, { sessionId } = {}) {
       if (!hasPath && !viz) return no('path');
       if (raw.base != null && !str(raw.base, PATH_LIMIT)) return no('base');
       const x = coord(raw.x), y = coord(raw.y);
+      const prepare = str(raw.prepare, 128) ? raw.prepare : null;
       return { ok: true, request: { ...base, ...(hasPath ? { path: raw.path } : {}), ...(viz ? { viz } : {}),
         ...(raw.base != null ? { base: raw.base } : {}), ...(x != null && y != null ? { x, y } : {}),
+        ...(prepare ? { prepare } : {}), ...(prepare && raw.prepareOnly === true ? { prepareOnly: true } : {}),
         ...(raw.missing === true ? { missing: true } : {}) } };
     }
     case 'open-viz': {

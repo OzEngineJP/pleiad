@@ -51,6 +51,7 @@ export default async function (t) {
   const shown = [];
   const opened = [];
   const fetched = [];
+  const resolutions = [];
   const pageTabs = [];
   const hostOfSession = id => hostOfSessionOrNull(session => {
     if (session === 'dup') throw new Error('ambiguous-id');
@@ -70,7 +71,7 @@ export default async function (t) {
     ensureBrowser: () => { ensured++; return Promise.resolve(false); },
     showMenu: (x, y, items) => shown.push(items),
     fileOperations: {
-      resolve: async where => ({ path: where.path, kind: 'file' }),
+      resolve: async where => { resolutions.push(where.path); return { path: where.path, kind: 'file' }; },
       open: async (command, target) => { if (openError) throw openError; opened.push({ command, target }); },
     },
     mountPreviewState: () => ({ update() {}, dispose() {} }),
@@ -163,7 +164,7 @@ export default async function (t) {
     preview.configureBrowserUnify({ caps: () => ({ pages: true }) });
     opened.length = 0;
     const request = { type: 'file-menu', sessionId: 's1', path: 'D:/work/a.pdf', kind: 'file', x: 1, y: 2 };
-    const pageRequest = createPageRequestHandler({ fileMenu: preview.menu });
+    const pageRequest = createPageRequestHandler({ fileMenu: preview.menu, prepareFileMenu: preview.prepareMenu });
     const scope = { sessionId: 's1' };
     await pageRequest(request, scope);
     await shown.at(-1)[0].onClick();
@@ -174,6 +175,13 @@ export default async function (t) {
     t.ok('主画面のクリックで表示する', opened.length === 1);
     globalThis.navigator.userActivation.isActive = false;
     opened.length = 0;
+    const preparedPath = 'D:/work/prepared.pdf';
+    const countPrepared = () => resolutions.filter(path => path === preparedPath).length;
+    await pageRequest({ type:'file-menu', sessionId:'s1', path:preparedPath, kind:'file', x:1, y:2, prepare:'token-1', prepareOnly:true }, scope);
+    t.ok('ページの ⋯ の pointerdown はメニューを開かず実体の解決だけ始める', countPrepared() === 1, JSON.stringify(resolutions));
+    const shownBeforePreparedMenu = shown.length;
+    await pageRequest({ type:'file-menu', sessionId:'s1', path:preparedPath, kind:'file', x:1, y:2, prepare:'token-1' }, scope);
+    t.ok('先読みの印のあるメニューは同じ解決を使い、もう一度解決しない', shown.length === shownBeforePreparedMenu + 1 && countPrepared() === 1, JSON.stringify(resolutions));
     const windowPage = createWindowPage({ pageRequest });
     await windowPage({ kind: 'request', ...scope, request }, 'win', respond);
     await windowPage({ kind: 'menu-pick', menuId: sent.at(-1).menuId, index: 0 }, 'win', respond);

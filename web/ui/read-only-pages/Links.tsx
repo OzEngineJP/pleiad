@@ -1,4 +1,4 @@
-import type { ComponentPropsWithoutRef, MouseEvent, ReactNode } from 'react';
+import type { ComponentPropsWithoutRef, MouseEvent, PointerEvent, ReactNode } from 'react';
 import { Button } from '../components/Button';
 import { Glyph } from '../components/Glyph';
 import { moreIcon } from '../../icons.mjs';
@@ -22,17 +22,31 @@ export function PageLink({ href, onClick, ...props }: ComponentPropsWithoutRef<'
 }
 
 type MenuTarget = { path?: string; kind?: string; viz?: { hash: string; entry: string; title: string }; missing?: boolean };
+const preparedMenus = new WeakMap<HTMLDivElement, string>();
+const prepareToken = () => globalThis.crypto?.randomUUID?.() ?? `p${Math.random().toString(36).slice(2)}`;
 export function MenuRow({ className, target, children }: { className: string; target?: MenuTarget; children: ReactNode }) {
+  function prepare(event: PointerEvent<HTMLDivElement>) {
+    if (!target?.path) return;
+    const button = event.target instanceof Element && event.target.closest('button.more');
+    if (event.button !== 2 && event.pointerType !== 'touch' && !button) return;
+    const token = prepareToken();
+    preparedMenus.set(event.currentTarget, token);
+    request('file-menu', { ...target, x:event.clientX, y:event.clientY, prepare:token, prepareOnly:true });
+  }
   function open(event: MouseEvent) {
     if (!target) return;
     event.preventDefault();
     event.stopPropagation();
-    const rect = event.currentTarget.closest('div')!.getBoundingClientRect();
+    const row = event.currentTarget.closest('div')!;
+    const rect = row.getBoundingClientRect();
+    const prepare = preparedMenus.get(row as HTMLDivElement);
+    preparedMenus.delete(row as HTMLDivElement);
     request('file-menu', { ...target,
+      ...(prepare ? { prepare } : {}),
       x:target.viz ? event.clientX || rect.right - 8 : event.clientX,
       y:target.viz ? event.clientY || rect.top + rect.height / 2 : event.clientY });
   }
-  return <div className={className} onContextMenu={target ? open : undefined}>
+  return <div className={className} onPointerDown={target ? prepare : undefined} onContextMenu={target ? open : undefined}>
     {children}
     {target && <Button className="more" title={text('fileMenu')} aria-label={text('fileMenu')} onClick={open}>
       <Glyph markup={moreIcon} />

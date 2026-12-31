@@ -21,9 +21,17 @@ export function markdownForFile(file) {
     }
     for (const copy of article.querySelectorAll('md-code-copy')) copy.setAttribute('data-quiet', '');
     for (const dir of article.querySelectorAll('.file-where-dir')) if (folder(`${dir.title}/x`) === folder(file.path)) dir.remove();
-    for (const menu of article.querySelectorAll('[data-file-menu]')) menu.addEventListener('click', event => {
-      request('file-menu', { path:menu.dataset.fileMenu, base:file.path, kind:'file', x:event.clientX, y:event.clientY });
-    });
+    for (const menu of article.querySelectorAll('[data-file-menu]')) {
+      let prepared = null;
+      menu.addEventListener('pointerdown', event => {
+        prepared = globalThis.crypto?.randomUUID?.() ?? `p${Math.random().toString(36).slice(2)}`;
+        request('file-menu', { path:menu.dataset.fileMenu, base:file.path, kind:'file', x:event.clientX, y:event.clientY, prepare:prepared, prepareOnly:true });
+      });
+      menu.addEventListener('click', event => {
+        request('file-menu', { path:menu.dataset.fileMenu, base:file.path, kind:'file', x:event.clientX, y:event.clientY, ...(prepared ? { prepare:prepared } : {}) });
+        prepared = null;
+      });
+    }
     return note;
   };
 }
