@@ -663,7 +663,7 @@ function addRow(map, key, index) {
 
 // Preserve messages the native engine has compacted away; refresh matching messages in place.
 // 記録が変わったときだけ保存の印（_dirty）を付ける。開くたびの読み直しで、同じ履歴を書き直さない
-export function mergeMessages(record, recent, backend) {
+export function mergeMessages(record, recent, backend, stats = null) {
   const segment = record.messages.slice(record.base);
   const fork = record.forkIds;
   const inherited = fork && fork.nativeId === record.nativeId ? fork.messages : null;
@@ -693,7 +693,7 @@ export function mergeMessages(record, recent, backend) {
     return { m, raw };
   });
   if (rows.some(({ m }) => m.positional)) {
-    const aligned = alignPositional(segment, rows.map(({ m }) => m));
+    const aligned = alignPositional(segment, rows.map(({ m }) => m), stats);
     if (aligned.length === segment.length && aligned.every((m, i) => sameJson(m, segment[i]))) return;
     record.messages = [...record.messages.slice(0, record.base), ...aligned];
     record._dirty = true;
@@ -762,22 +762,24 @@ const lf = (text) => String(text ?? "").replace(/\r\n/g, "\n");
  * 本文が、順に並んだ断片でちょうど埋め尽くせるか（断片の境は無しか空行 1 つだけ）。
  * 再生が途中送信の前後で分けた発言を、ライブの行が 1 行に連結したとき（Devin は折り込んだ途中送信を
  * user_message_chunk で流さない）、境はツールを挟んだ所が空行、挟まない所が連結になる
+ * 前の断片まで一致した末尾の位置をすべて引き継ぐ。改行を読み飛ばせるのは断片の間だけ。
+ * 空の断片でも位置 0 は有効。候補が尽きたら後ろに何を足しても一致しない。
  */
-function tiledBy(target, texts) {
-  const seen = new Set();
-  const go = (i, pos) => {
-    if (i === texts.length) return pos === target.length;
-    const key = `${i}:${pos}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    if (!target.startsWith(texts[i], pos)) return false;
-    const next = pos + texts[i].length;
-    if (i + 1 === texts.length) return next === target.length;
-    if (go(i + 1, next)) return true;
-    for (const sep of ["\n\n", "\n"]) if (target.startsWith(sep, next) && go(i + 1, next + sep.length)) return true;
-    return false;
+function extendMatch(target, piece, previous, stats) {
+  const end = new Set();
+  const tryAt = pos => {
+    if (stats) stats.comparisons++;
+    if (target.startsWith(piece, pos)) end.add(pos + piece.length);
   };
-  return go(0, 0);
+  if (!previous) tryAt(0);
+  else for (const pos of previous) {
+    tryAt(pos);
+    if (target[pos] === "\n") {
+      tryAt(pos + 1);
+      if (target[pos + 1] === "\n") tryAt(pos + 2);
+    }
+  }
+  return end;
 }
 const promptHash = (text) => crypto.createHash("sha256").update(lf(text)).digest("hex");
 // 照合の鍵。同じ本文でもツールの呼び出し（id）が違えば別の行
@@ -803,7 +805,7 @@ const ALIGN_LOOKBACK = 64;
  * - 例外 2: 当たらなかった記録の末尾の窓の user 行と、当たらなかった再生の user 行が同じ発言のときは、記録の行を外して再生の行に uuid を引き継ぐ
  *   （折り込んだ途中送信の位置がライブと再生で違う。順序を保つ当て方では取りこぼす）
  */
-function alignPositional(segment, rows) {
+function alignPositional(segment, rows, stats = null) {
   // 再生の user 行は送った全文。記録の同じハッシュの行の本文（人が書いた分）に戻す。全文が一致したときだけ
   const originals = new Map();
   for (const old of segment) if (old.role === "user" && old.promptHash) originals.set(old.promptHash, old.text);
@@ -877,31 +879,45 @@ function alignPositional(segment, rows) {
   // 連結されたライブの行を外す（上の docstring の例外）。当たらなかった記録の行だけを調べる
   const hit = new Set(match.filter(j => j >= 0)), drop = new Set();
   const matchedRows = new Set(rows.filter((_, i) => match[i] >= 0));
+  const partsByRole = new Map();
   merged.forEach((m, j) => {
     if (hit.has(j)) return;
-    const parts = out.filter(p => replayed.has(p) && p.role === m.role);
+    if (!partsByRole.has(m.role)) {
+      const parts = out.filter(p => replayed.has(p) && p.role === m.role).map(row => ({
+        row,
+        text: lf(row.text),
+        thinking: lf(row.thinking ?? ''),
+        tools: (row.toolCalls ?? []).map(c => String(c?.id ?? '')),
+      }));
+      partsByRole.set(m.role, { parts, available: new Set(parts.flatMap(p => p.tools)) });
+    }
+    const { parts, available } = partsByRole.get(m.role);
     if (parts.length < 2) return;
-    const text = lf(m.text), thinking = lf(m.thinking ?? ''), tools = new Set((m.toolCalls ?? []).map(c => String(c?.id ?? '')));
+    // 圧縮で再生から消えたツールを含む行は、どの区間でも置き換えられない。
+    const tools = (m.toolCalls ?? []).map(c => String(c?.id ?? ''));
+    if (tools.some(id => !available.has(id))) return;
+    const text = lf(m.text), thinking = lf(m.thinking);
     for (let a = 0; a + 1 < parts.length; a++) {
-      const run = [], covered = new Set();
-      let len = 0, found = false;
+      const covered = new Set();
+      let textEnd, thinkingEnd, nonEmptyText = 0;
       for (let b = a; b < parts.length; b++) {
-        run.push(parts[b]);
-        len += lf(parts[b].text).length;
-        for (const c of parts[b].toolCalls ?? []) covered.add(String(c?.id ?? ''));
-        if (len > text.length) break;
+        const part = parts[b];
+        textEnd = extendMatch(text, part.text, textEnd, stats);
+        if (!textEnd.size) break;
+        thinkingEnd = extendMatch(thinking, part.thinking, thinkingEnd, stats);
+        if (!thinkingEnd.size) break;
+        if (part.text !== "") nonEmptyText++;
+        for (const id of part.tools) covered.add(id);
         // 道具も考えた内容も持たず、本文の断片が 1 つしか無いなら、同じ本文の別ターンの返答と区別が付かない（道具だけの行は断片に数えない）
-        const solid = tools.size > 0 || thinking !== "" || run.filter(p => lf(p.text) !== "").length >= 2;
-        if (run.length >= 2 && solid && tiledBy(text, run.map(p => lf(p.text)))
-          && tiledBy(thinking, run.map(p => lf(p.thinking ?? '')))
-          && [...tools].every(id => covered.has(id))) { found = true; break; }
-      }
-      if (found) {
-        if (run[0].at == null && m.at != null) run[0].at = m.at;
+        const solid = tools.length > 0 || thinking !== "" || nonEmptyText >= 2;
+        if (b === a || !solid || !textEnd.has(text.length) || !thinkingEnd.has(thinking.length)
+          || !tools.every(id => covered.has(id))) continue;
+        const first = parts[a].row;
+        if (first.at == null && m.at != null) first.at = m.at;
         // 外す行の id（分岐・しおりなどが指している）は、分けた 1 件目が引き継ぐ。当たった行は記録の id をすでに持っている
-        if (!matchedRows.has(run[0]) && m.uuid) run[0].uuid = m.uuid;
+        if (!matchedRows.has(first) && m.uuid) first.uuid = m.uuid;
         drop.add(m);
-        break;
+        return;
       }
     }
   });

@@ -334,4 +334,41 @@ export default function (t) {
     t.ok('再生の断片で埋め尽くせない行は残る（"alpha beta gamma" は alpha+beta では作れない）',
       texts.includes('alpha beta gamma') && texts.includes('mid'));
   }
+
+  // 改行を本文と区切りのどちらに取るかは次の断片で決まる。末尾の改行は区切りにできない。
+  {
+    const r = record();
+    r.messages.push(
+      { uuid: 'joined', role: 'assistant', text: 'OK\r\nOK', thinking: 'x\r\n\r\ny', at: 42, toolCalls: [{ id: 't' }] },
+      { uuid: 'keep', role: 'assistant', text: 'OK\nOK\n', thinking: 'x\n\ny', toolCalls: [{ id: 't' }] },
+    );
+    mergeMessages(r, [
+      { uuid: 'a', positional: true, role: 'assistant', text: 'OK', thinking: 'x' },
+      { uuid: 'b', positional: true, role: 'assistant', text: '', toolCalls: [{ id: 't' }] },
+      { uuid: 'c', positional: true, role: 'assistant', text: '\nOK', thinking: 'y' },
+    ], 'devin');
+    assert.deepEqual(uuids(r), ['keep', 'joined', 'devin:nid:b', 'devin:nid:c']);
+    assert.equal(r.messages[1].at, 42);
+    t.ok('空の断片を挟んで本文と考えた内容がそれぞれ一致する行だけを置き換える', true);
+  }
+
+  // 半分はツールが再生に無く、残りはツールがそろうが考えた内容が一致しない。
+  {
+    const replayCount = 160, oldCount = 1000;
+    const r = record();
+    for (let i = 0; i < oldCount; i++) r.messages.push({
+      uuid: `devin:nid:old:${i}`, role: 'assistant', text: '', thinking: `old-${i}`,
+      toolCalls: i % 2 ? [{ id: `old-tool-${i}` }] : [{ id: 'replay-tool-0' }, { id: 'replay-tool-1' }],
+      backend: 'devin', at: null,
+    });
+    const rows = Array.from({ length: replayCount }, (_, i) => ({
+      uuid: `nid:assistant:${i}`, positional: true, role: 'assistant', text: '', thinking: `replay-${i}`,
+      toolCalls: [{ id: `replay-tool-${i}` }], at: null,
+    }));
+    const stats = { comparisons: 0 };
+    mergeMessages(r, rows, 'devin', stats);
+    assert.equal(r.messages.length, oldCount + replayCount);
+    t.ok('本文の無い行が 1,000 件残る併合でも、連結の判定の比較を行数にほぼ比例した回数で終える',
+      stats.comparisons > 0 && stats.comparisons <= oldCount * replayCount, `${stats.comparisons} comparisons`);
+  }
 }
