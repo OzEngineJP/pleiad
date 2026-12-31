@@ -309,7 +309,7 @@ const stoppedOps = new Map([
   ['routines.list', async ({ readLists }, hostId) => {
     const { routines } = await readLists(hostId);
     if (!Array.isArray(routines)) throw stoppedFailure(t('app.noReply'), 'routines-unavailable');
-    return { routines };
+    return { routines, fromSnapshot: true };
   }],
   ['bots.list', async ({ readLists }, hostId) => {
     let lists = await readLists(hostId);

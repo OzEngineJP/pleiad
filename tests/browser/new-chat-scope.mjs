@@ -95,6 +95,11 @@ test('Stopped cloud shows the saved routine list without waking', async t => {
   const row = page.locator('#csRoutinesHead + .rows [data-id="r_daily"]');
   await row.getByText('Daily', { exact: true }).waitFor();
   assert.equal(await row.getAttribute('aria-disabled'), 'true');
+  assert.ok(await row.getAttribute('title'));
+  const add = page.locator('#csRoutinesHead .grp-add');
+  assert.ok(await add.isEnabled());
+  await add.click();
+  await page.locator('#rsName').waitFor();
   assert.ok(isStopped());
   routines.length = 0;
   await open(true);

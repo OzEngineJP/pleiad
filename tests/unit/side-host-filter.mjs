@@ -930,6 +930,25 @@ export default async function (t) {
     await local.loadFresh();
     t.ok('この PC の間は同じ人のもう 1 台には聞かない', asked.includes(OWN) && !asked.includes(STUDIO), JSON.stringify(asked));
     local.dispose();
+    // 個人の保存先には停止後の変更も届く。
+    {
+      const items = { workspaceId: () => null, current: () => null, onChange: () => () => {},
+        list: kind => kind === 'routine' ? [{ id: 'r_new', hostId: OWN, paused: true }] : null };
+      let opened, menu;
+      const host = { ...sidebarHost, items, hostStateOf: () => 'cloud-stopped',
+        openRoutine: d => { opened = d; }, showMenu: () => { menu = true; } };
+      const sidebar = createChannelsSidebar(host, () => ({ tab: 'channels', setDot() {} }));
+      try {
+        sidebar.openRoutines();
+        const store = getRoutineStore(host, OWN);
+        await store.waitForCurrentList();
+        const row = find(secRt, n => n.dataset?.id === 'r_new');
+        row?.treeOpen();
+        row?.treeMenu(0, 0);
+        t.ok('個人の停止中は保存先の行を開いてメニューも使える', store.fromPlace && opened?.routineId === 'r_new' && menu);
+        t.ok('個人の停止中も追加できる', find(secRt, n => n.classList.contains('grp-add'))?.disabled === false);
+      } finally { sidebar.dispose(); }
+    }
     const unwatch = watchCurrentWorkspace({ getState: () => ({ status: 'ready', current: 'org' }) });
     try {
       // ホストがなく、保存先を初めて読む組織。書き込みがまだないときは写しも有効にならない。
@@ -967,13 +986,6 @@ export default async function (t) {
           sidebar.dispose();
           items.close();
         }
-      }
-      // 個人の保存先には停止後の変更も届く。
-      {
-        const items = { workspaceId: () => null, list: () => [{ id: 'r_new', hostId: OWN, paused: true }] };
-        const store = createRoutineStore({ items, hostStateOf: () => 'cloud-stopped', invokeBase: async () => ({ routines: [] }) }, { hostId: OWN });
-        await store.refresh();
-        t.ok('個人のクラウドの停止中は保存先の新しい行を保つ', store.fromPlace && store.get('r_new'));
       }
       // クラウドが別のホストでも、ブラウザー版の土台（OWN）でも、控えの失敗は隠さない。
       for (const hostId of [CLOUD, OWN]) for (const reply of ['rows', 'empty', 'old', 'error', 'old-with-place']) {
@@ -1015,6 +1027,7 @@ export default async function (t) {
             else for (const fn of [...listeners]) fn();
             await store.waitForCurrentList();
             t.ok('起動後は本物の一覧に置き換わる', store.get('r_live') && !store.get('r_saved'));
+            t.ok('起動後の行は押せる', find(secRt, n => n.dataset?.id === 'r_live')?.getAttribute('aria-disabled') === 'false');
           } else if (reply !== 'empty') {
             t.ok('古い控え・読み取り失敗なら失敗と再試行を出す', failure?.message === translate('ui:settings.plus.loadFailed')
               && failure.retryLabel === translate('channels:feed.retry') && !shown('routinesEmpty') && store.failed,

@@ -72,12 +72,21 @@ export function headingButton(host, channel, hostId) {
   b.onclick = (e) => {
     if (b.disabled) return;
     const mine = store.forChannel(channel.id);
-    if (store.failed && !mine.length) { void store.refresh(); return; }
-    if (!mine.length && !store.loaded) return;
-    if (!mine.length) { host.openRoutine({ channelId: channel.id, ...detailHost }); return; }
+    const retry = store.failed && !mine.length;
+    if (retry && !store.stopped) { void store.refresh(); return; }
+    if (!mine.length && !retry) {
+      if (store.loaded) host.openRoutine({ channelId: channel.id, ...detailHost });
+      return;
+    }
     const r = b.getBoundingClientRect();
     host.showChannelMenu({ x: Math.round(r.left), y: Math.round(r.bottom + 4) }, [
-      ...mine.map((x) => ({ label: `${x.name}${x.paused ? ` · ${t('channels:routines.paused')}` : ''}`, onClick: () => host.openRoutine({ routineId: x.id, ...detailHost }) })),
+      ...(retry ? [{ label: t('channels:feed.retry'), onClick: () => store.refresh() }] : []),
+      ...mine.map((x) => {
+        const reason = store.snapshotReason(x.id);
+        return { label: `${x.name}${x.paused ? ` · ${t('channels:routines.paused')}` : ''}`,
+          disabled: Boolean(reason), title: reason,
+          onClick: () => { if (!reason) host.openRoutine({ routineId: x.id, ...detailHost }); } };
+      }),
       { label: t('channels:routines.new'), onClick: () => host.openRoutine({ channelId: channel.id, ...detailHost }) },
     ], t('channels:routines.headingMenu', { name: channel.name }), b);
     e.stopPropagation();
@@ -120,8 +129,10 @@ export function botBlock(host) {
       const row = el('button', `bp-rt${r.paused ? ' paused' : ''}`);
       row.type = 'button';
       row.dataset.id = r.id;
-      row.disabled = Boolean(reason);
-      if (reason) row.title = reason;
+      const rowReason = store.snapshotReason(r.id) || reason;
+      row.disabled = Boolean(rowReason);
+      row.setAttribute('aria-disabled', String(row.disabled));
+      if (rowReason) row.title = rowReason;
       const ch = channels.get(r.channelId);
       const meta = [triggerText(r.trigger, t), ch ? `#${ch.name}` : ''].filter(Boolean).join(' · ');
       const when = r.paused ? t('channels:routines.paused') : whenText(r.nextAt);

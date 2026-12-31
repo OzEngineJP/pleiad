@@ -269,7 +269,9 @@ export function createStoppedReader({
       await channels.start();
       await bots.start();
       // start は実行の復旧・予約を始めるため呼ばない。
-      routines = createRoutineService({ dataDir, places, ...thisHostIn(thisHost), channels, bots, now });
+      const { enabled } = await settings.botEnablement(() => botExisting({ bots, channels }));
+      routines = createRoutineService({ dataDir, places, ...thisHostIn(thisHost), channels, bots, now,
+        host: { botEnablement: { enabled: () => enabled } } });
     } catch (e) {
       await channels.close().catch(() => {});
       places.release();
@@ -560,12 +562,11 @@ export function createStoppedReader({
   }
 
   /** 設定の読み出し。ボットの機能の入り切りを一度も保存していないホストは、起きている時と同じく、ボットの有無で決める */
-  const readSettings = (st, who) => settings.read(who, {
-    botExisting: async () => {
-      const all = await st.bots.list();
-      return all.some(bot => !bot.plain) || await st.channels.hasBotHistory(all.filter(bot => bot.plain).map(bot => bot.id));
-    },
-  });
+  async function botExisting({ bots, channels }) {
+    const all = await bots.list();
+    return all.some(bot => !bot.plain) || await channels.hasBotHistory(all.filter(bot => bot.plain).map(bot => bot.id));
+  }
+  const readSettings = (st, who) => settings.read(who, { botExisting: () => botExisting(st) });
 
   async function handleOp(st, who, request) {
     const opId = request.op;

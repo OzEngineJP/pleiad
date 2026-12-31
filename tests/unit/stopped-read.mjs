@@ -120,7 +120,7 @@ async function withStoppedReadWorld(check) {
       Array.from({ length: count }, (_, i) => mirror.change('routine', 'r_' + botId + i, {
         name: 'Daily', botId, channelId, hostId: 'stopped-host', prompt: 'private',
         trigger: i ? { kind: 'daily', at: '03:00' } : { kind: 'webhook', hookId: 'h_test' },
-        mode: '', approvalTimeoutMin: 5, notify: 'all', paused: true, createdBy: { kind: 'human' }, createdAt: now(),
+        mode: '', approvalTimeoutMin: 5, notify: 'all', paused: false, createdBy: { kind: 'human' }, createdAt: now(),
       })));
     await seed(ORG_A, owl.id, owl.dmChannelId, READ_LIMIT + 1);
     await seed(ORG_B, (await bots.list()).find(b => b.name === 'Bee').id, hub.id, 1);
@@ -468,6 +468,7 @@ export default async function (t) {
     await createHeading(places.of('org_a'), 'sample');
     places.close();   // 置き場のファイルを書き切ってから、停止中の中身を撮る
     const nativeMessages = historyMessages((await readAgentHistory('native', agentDir)).messages);
+    await json(path.join(dataDir, 'prefs.json'), { botEnablement: { enabled: false, since: 0 } });
     const before = await snapshot(tmp);
     assert.ok(before[path.join('data', 'pleiad.db-wal')]);
     const reader = createStoppedReader(options);
@@ -498,6 +499,7 @@ export default async function (t) {
         assert.ok(Array.isArray(lists.routines));
         assert.deepEqual(ids(lists.routines), ids(routines));
         if (workspaceId === ORG_A) assert.equal(lists.routines.length, READ_LIMIT + 1);
+        assert.ok(lists.routines.every(r => r.nextAt === null), 'bot が無効なら次の実行時刻はない');
         for (const row of lists.routines) assert.deepEqual(extraKeys(row, new Set(['id', 'name', 'botId', 'channelId', 'paused', 'nextAt', 'last'])), []);
         assert.deepEqual((await ask({ op: 'routines.list' })).result.routines, lists.routines);
         assert.deepEqual(lists.bots, bots.map(sanitizeBotRow));

@@ -49,19 +49,20 @@ export function createRoutineSheet(host, { onClose }) {
     const at = detailHost(detail);
     if (host.blockedHost?.(at)) return;
     if (sheet?.isOpen() && routineId === targetId && sheetHostId === at) { sheet.focus(); return; }
-    if (routineHostState(host, at) !== 'ready') return;
+    if (!isOwnHost(at) && routineHostState(host, at) !== 'ready') return;
+    const store = getRoutineStore(host, at);
+    if (targetId && store.snapshotReason(targetId)) return;
     const ticket = ++opening;
     const oldSheet = sheet;
     sheet = null;
     oldSheet?.close();
     const invokeAt = (op, args) => invokeRoutineHost(host, at, op, args);
-    const store = getRoutineStore(host, at);
     const read = (op, args) => invokeAt(op, args).catch(() => null);
     const [bl, cl, fresh] = await Promise.all([
       read('bots.list', {}), channelChoices(args => read('channels.list', args)),
       detail.routineId ? read('routines.get', { routineId: detail.routineId }) : null,
     ]);
-    if (ticket !== opening) return;
+    if (ticket !== opening || (targetId && store.snapshotReason(targetId))) return;
     sheetHostId = at;
     const routine = detail.routineId ? (fresh?.id ? fresh : store.get(detail.routineId)) : null;
     if (detail.routineId && !routine) return;   // 消えている

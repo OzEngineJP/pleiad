@@ -78,6 +78,13 @@ export function createStoppedSettings({ dataDir, opRegistry = registry,
     return prefs;
   }
 
+  async function botEnablement(botExisting, prefs = null) {
+    const saved = (prefs ?? await readPrefs()).botEnablement;
+    if (typeof saved?.enabled === 'boolean') return saved;
+    if (!botExisting) throw new Error('bot enablement is not saved');
+    return { enabled: await botExisting(), since: 0 };
+  }
+
   const managed = (routing) => (managedBackendIds ? filterRoutingCandidates(routing, backendAllowed, managedDefaultCandidates) : routing);
 
   /** 1 回の要求分の依存。ファイルは要求のたびに読み直す */
@@ -154,14 +161,7 @@ export function createStoppedSettings({ dataDir, opRegistry = registry,
     const deps = {
       locale,
       prefs: async () => structuredClone(prefs),
-      botEnablement: {
-        load: async () => {
-          const saved = prefs.botEnablement;
-          if (typeof saved?.enabled === 'boolean') return saved;
-          if (!botExisting) throw new Error('bot enablement is not saved');
-          return { enabled: await botExisting(), since: 0 };
-        },
-      },
+      botEnablement: { load: () => botEnablement(botExisting, prefs) },
       compactionSettings: () => compaction,
       routingSettings: () => routing,
       plyInstructions: () => hostInstructions,
@@ -343,5 +343,5 @@ export function createStoppedSettings({ dataDir, opRegistry = registry,
     }
   }
 
-  return { read };
+  return { read, botEnablement };
 }
