@@ -1485,13 +1485,16 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   }
   const timer = setInterval(kick, 500); timer.unref();
   async function annotatePendingInstructions(row, out, locale) {
-      if (!Array.isArray(out.pendingInstructions) || !out.pendingInstructions.length) return;
-      for (const item of out.pendingInstructions) {
-        const instruction = !row.host && (row.instructions ?? []).find(x => x.id === item.id);
-        if (instruction) item.reason = await holdReasonOf(row, instruction);
-        item.reasonText = holdReasonText(locale, item.reason);
+    if (!Array.isArray(out.pendingInstructions) || !out.pendingInstructions.length) return;
+    for (const item of out.pendingInstructions) {
+      const instruction = !row.host && (row.instructions ?? []).find(x => x.id === item.id);
+      if (instruction) {
+        item.reason = await holdReasonOf(row, instruction);
+        if (instruction.state === 'queued') holdReasons.set(instruction.id, item.reason);
       }
+      item.reasonText = holdReasonText(locale, item.reason);
     }
+  }
 
   return {
     // ホストに任せたタスクの写しは、ホストで動いている（この PC の更新・終了を止めない）。完了通知がまだ届いていないものだけ数える

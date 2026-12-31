@@ -64,6 +64,7 @@ export function eventsNotice(lng, task) {
   events.forEach((e, i) => {
     const then = i ? agentT(lng, 'delegation.eventThen') : '';
     if (e.kind === 'instructions' || e.kind === 'instructionWait') {
+      // i18n-dynamic: agent:delegation.eventInstruction
       const keys = e.kind === 'instructionWait' ? { wait: 'delegation.eventInstructionWait' } : {
         cancelled: 'delegation.eventInstructionsCancelled', unknown: 'delegation.eventInstructionsUnknown',
         error: 'delegation.eventInstructionsError', interrupted: 'delegation.eventInstructionsInterrupted' };
