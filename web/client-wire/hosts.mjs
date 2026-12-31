@@ -71,8 +71,9 @@ export function wireHosts({ protocolVersion }) {
     // 別ホストのページのタブの会話は、そのホストの口へ（手元の口に宣言しない。開いていない口を、宣言のためには開かない）
     declare: (sessionIds, hostId) => {
       if (hostId && !app.hostConnections?.openHosts?.().includes(hostId)) throw noHost('window sessions');
-      const connection = hostId ? app.hostConnections.hostConnection(hostId) : app.transport;
-      return connection.request('watchSession', { slot: 'windows', sessionIds });
+      return hostId
+        ? app.hostConnections.hostConnection(hostId).command('watchSession', { slot: 'windows', sessionIds })
+        : app.transport.request('watchSession', { slot: 'windows', sessionIds });
     } });
   // 手元の口の ready。入口（web/client.mjs の onHostMessage）より先に購読するので、起動の会話の読み込み（loadSession の watch）より前に届く。
   // ワークスペースの切り替えでつなぎ直したときも届く（入口の復帰は右パネルのつなぎ直しを飛ばすので、枠の宣言はここで毎回する）
@@ -319,7 +320,7 @@ export function wireHosts({ protocolVersion }) {
   // ほかのホストの会話の画像・提示の本文（/local-file・/present-body）を、その会話のホストから読む（web/host-media.mjs）
   installHostMedia(app.hostRouter);
   const connections = app.hostConnections;
-  addEventListener('pagehide', event => { if (!event.persisted) connections.closeAll(); });
+  addEventListener('pagehide', event => { if (!event.persisted) { windowWatch.dispose(); connections.closeAll(); } });
 }
 
 /** 同じ番号の別ホストの出来事は、通知元を区別できる欄と別窓にだけ渡す。 */

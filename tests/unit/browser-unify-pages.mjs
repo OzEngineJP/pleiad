@@ -9,6 +9,7 @@ import { createPageTabs, savedVizOf } from '../../web/page-tabs.mjs';
 import { pleiadPage } from '../../core/chrome/tab-info.mjs';
 import { hasFileViews } from '../../web/address-bar.mjs';
 import { createPageWatch } from '../../core/page-watch.mjs';
+import { createWindowSessionWatch, holdPreviewSession } from '../../web/panel-windows.mjs';
 
 export const name = 'browser-unify-pages';
 export const title = '画面内ページのタブ: サーバーが決める開く先・ページ内移動・更新の扱い・鍵と見張りの取り直し';
@@ -16,14 +17,17 @@ export const title = '画面内ページのタブ: サーバーが決める開�
 const ORIGIN = 'http://app.test';
 const VIZ_HASH = 'b'.repeat(64);
 
-function setup({ pageOpen, touched } = {}) {
+function setup({ pageOpen, originOf, touched, holdSession, holdWait } = {}) {
   const releases = [], errors = [];
   let generation = 0;
   const tabs = createPageTabs({
     origin: ORIGIN,
+    originOf,
     pageOpen: pageOpen ?? (async () => { throw new Error('unexpected pageOpen'); }),
     changed: () => generation++,
     touched,
+    holdSession,
+    holdWait,
     release: tab => releases.push(tab),
     onError: (error, tab) => errors.push([error?.code ?? error?.message, tab]),
   });
@@ -316,6 +320,138 @@ export default async function(t) {
     t.ok('タブを閉じる操作と画面終了の両方で実際の見張り数が 0 になる', watch.stats().targets === 0);
     tabs.close(second);
     watch.close();
+  }
+
+  // ---- ページを開く頼みの前に、その会話を出している宣言がサーバーへ届いている ----
+  {
+    const events = [];
+    const gate = Promise.withResolvers();
+    let rig = null;
+    const holdSession = sessionId => {
+      events.push(['hold', sessionId]);
+      let released = false;
+      return {
+        ready() { events.push(['ready', sessionId]); return gate.promise.then(() => { events.push(['ready-done', sessionId]); }); },
+        release() { if (!released) { released = true; events.push(['hold-release', sessionId, rig?.releases.length ?? -1]); } },
+      };
+    };
+    rig = setup({ holdSession, pageOpen:async request => {
+      events.push(['pageOpen', request.sessionId]);
+      return { kind:'file', path:request.path, suffix:`/_pleiad/s/s1/file?path=${encodeURIComponent(request.path)}` };
+    } });
+    const pending = rig.tabs.open({ sessionId:'s1', kind:'file', path:'D:/w/a.md' });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(events.some(event => event[0] === 'pageOpen'), false, '宣言の返事を待たずに pageOpen を送らない');
+    gate.resolve();
+    const tab = await pending;
+    assert.deepEqual(events.map(event => event[0]), ['hold', 'ready', 'ready-done', 'pageOpen']);
+    rig.tabs.close(tab);
+    assert.equal(events.at(-1)[0], 'hold-release');
+    assert.equal(events.at(-1)[2], 1, '見張りを外す頼みを出してから宣言を外す（閉じる pageWatch が関所で断られない）');
+    t.ok('ファイルのページは pageOpen の前に会話の宣言を待ち、タブを閉じるまで持つ', true);
+  }
+
+  {
+    const released = [];
+    const holdSession = sessionId => ({ ready:async () => {}, release:() => released.push(sessionId) });
+    const { tabs } = setup({ holdSession, pageOpen:async () => { throw Object.assign(new Error('denied'), { code:'INVALID' }); } });
+    await assert.rejects(tabs.open({ sessionId:'s1', kind:'file', path:'D:/w/a.md' }), /denied/);
+    assert.deepEqual(released, ['s1'], '開けなかったタブの宣言は残さない');
+    t.ok('pageOpen が断られたときは宣言を畳む', true);
+  }
+
+  // ---- 宣言が失敗しても pageOpen は送る（開くかはサーバーが決める） ----
+  {
+    const events = [];
+    const holdSession = () => ({ ready:async () => { events.push('ready'); throw Object.assign(new Error('denied'), { code:'NO_HOST' }); }, release() {} });
+    const { tabs } = setup({ holdSession, pageOpen:async request => {
+      events.push('pageOpen');
+      return { kind:'file', path:request.path, suffix:`/_pleiad/s/s1/file?path=${encodeURIComponent(request.path)}` };
+    } });
+    const tab = await tabs.open({ sessionId:'s1', kind:'file', path:'D:/w/a.md' });
+    assert.deepEqual(events, ['ready', 'pageOpen']);
+    t.ok('宣言が失敗しても pageOpen を送り、開ければタブを作る', Boolean(tab));
+  }
+
+  // ---- 宣言の返事が来ないまま接続が切れても pageOpen は送る ----
+  {
+    const events = [];
+    const gate = Promise.withResolvers();
+    const holdSession = () => ({ ready:() => gate.promise, release() {} });
+    const { tabs } = setup({ holdSession, pageOpen:async request => {
+      events.push('pageOpen');
+      return { kind:'file', path:request.path, suffix:`/_pleiad/s/s1/file?path=${encodeURIComponent(request.path)}` };
+    } });
+    const opening = tabs.open({ sessionId:'s1', kind:'file', path:'D:/w/a.md' });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.deepEqual(events, [], '返事が来ない間は、別の会話のために宣言を待つ');
+    gate.reject(Object.assign(new Error('disconnected'), { disconnected: true }));   // transport は接続が切れると返事待ちをこう断る
+    const tab = await opening;
+    assert.deepEqual(events, ['pageOpen']);
+    t.ok('宣言の返事が来ないまま接続が切れても開く操作を止めない', Boolean(tab));
+  }
+
+  // ---- 今開いている会話は宣言の返事を待たない（1 秒遅い返事でも開く時間は変わらない） ----
+  {
+    const events = [];
+    const gate = Promise.withResolvers();
+    setTimeout(() => gate.resolve(), 1000);
+    const holdSession = () => ({ ready:() => gate.promise.then(() => { events.push('ready-done'); }), release() {} });
+    const { tabs } = setup({ holdSession, holdWait:() => false, pageOpen:async request => {
+      events.push('pageOpen');
+      return { kind:'file', path:request.path, suffix:`/_pleiad/s/s1/file?path=${encodeURIComponent(request.path)}` };
+    } });
+    const started = performance.now();
+    const tab = await tabs.open({ sessionId:'s1', kind:'file', path:'D:/w/a.md' });
+    const elapsed = performance.now() - started;
+    assert.deepEqual(events, ['pageOpen']);
+    assert.equal(elapsed < 200, true, `宣言の返事を待たない開きは ${Math.round(elapsed)}ms`);
+    t.ok('今開いている会話のファイルは宣言の返事を待たずに開く', Boolean(tab) && elapsed < 200);
+  }
+
+  // ---- 口がまだ開いていない別ホストの会話: originOf が口を開けた後に宣言し、1 回目の左クリックで開ける ----
+  {
+    const H = 'r'.repeat(26);
+    const openHosts = new Set();
+    const windows = new Map();
+    const events = [];
+    const watch = createWindowSessionWatch({
+      bridge: null,
+      declare: async (sessionIds, hostId) => {
+        events.push(['declare', hostId, [...sessionIds], openHosts.has(hostId)]);
+        if (hostId && !openHosts.has(hostId)) throw Object.assign(new Error('no host'), { code: 'NO_HOST' });
+        windows.set(hostId, new Set(sessionIds));
+      },
+    });
+    try {
+      const { tabs } = setup({
+        originOf: async sessionId => {
+          events.push(['originOf', sessionId]);
+          await new Promise(resolve => setTimeout(resolve, 10));
+          openHosts.add(H);
+          return 'http://remote.test';
+        },
+        holdSession: sessionId => holdPreviewSession(sessionId, H),
+        pageOpen: async request => {
+          events.push(['pageOpen', request.sessionId, windows.get(H)?.has(request.sessionId) === true]);
+          if (!windows.get(H)?.has(request.sessionId)) throw Object.assign(new Error('denied'), { code: 'INVALID' });
+          return { kind: 'file', path: request.path, suffix: `/_pleiad/s/${request.sessionId}/file?path=${encodeURIComponent(request.path)}` };
+        },
+      });
+      const tab = await tabs.open({ sessionId: 'remote-1', kind: 'file', path: '/w/proof.md' });
+      assert.equal(tab.origin, 'http://remote.test');
+      assert.deepEqual(events, [
+        ['originOf', 'remote-1'],
+        ['declare', H, ['remote-1'], true],
+        ['pageOpen', 'remote-1', true],
+      ]);
+      tabs.close(tab);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      assert.equal(windows.get(H)?.size, 0, '閉じたら別ホストの windows の枠からも外れる');
+      t.ok('口がまだ開いていない別ホストの会話でも、originOf で口が開いた後に宣言して 1 回目で開ける', true);
+    } finally {
+      watch.dispose();
+    }
   }
 
   {

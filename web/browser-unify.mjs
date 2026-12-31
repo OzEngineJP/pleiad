@@ -1,6 +1,6 @@
 import { t, has } from './i18n.mjs';
 import { createTabStrip, browserIcon } from './tab-strip.mjs';
-import { createPanelWindows } from './panel-windows.mjs';
+import { createPanelWindows, holdPreviewSession } from './panel-windows.mjs';
 import { createChromeWindowRelay } from './chrome-window-relay.mjs';
 import { reportReturn } from './return-timing.mjs';
 import { desktopBridge, remoteBridge } from './shell-bridge.mjs';
@@ -270,6 +270,13 @@ export function createBrowserUnify(deps = {}) {
   const hostPages = deps.hostPages ?? createHostPages({ hostOf:otherHostOf, bridge:null });
   const hostChannels = deps.hostChannels ?? createHostPageChannels({ hostOf:otherHostOf });
   const pages = createPageTabs({ pageOpen, originOf:hostPages.origin, changed:() => { if (enabled) paint(); },
+    // ページを出している間の会話を windows の枠へ宣言する。ホストが分からない会話を手元とみなして宣言しない
+    holdSession:id => {
+      const host = deps.otherHostOf ? deps.otherHostOf(id) : null;
+      return host === undefined ? null : holdPreviewSession(id, host);
+    },
+    // 今開いている会話は main など既存の枠で既に通る。宣言の返事の 1 往復で開くのを遅くしない
+    holdWait:id => id !== currentSession(),
     // 「触った」はページが送る活動だけでなく、映像側の持ち手も数える（Chrome の映像のタブを人が操作中なら、戻ったときの上書きも「触った」）
     touched:tab => holderOf(tab.sessionId, tab.chromeId ?? tab.targetId).holder === 'human',
     release:tab => { if (['file', 'dir', 'html'].includes(tab.page?.kind) && tab.page.path) operations.watchPage({ sessionId:tab.sessionId, path:tab.page.path, kind:tab.page.kind === 'dir' ? 'dir' : 'file', tab:tab.targetId }).catch(() => {}); },

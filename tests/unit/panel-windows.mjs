@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { windowTab, popupUrl, createWindowPage, createPanelWindows, createPreviewSessionRelay, createWindowSessionWatch, PREVIEW_CHANNEL } from '../../web/panel-windows.mjs';
+import { windowTab, popupUrl, createWindowPage, createPanelWindows, createPreviewSessionRelay, createWindowSessionWatch, holdPreviewSession, PREVIEW_CHANNEL } from '../../web/panel-windows.mjs';
 import { createPageRequestHandler } from '../../web/ui/data/side-tools.mjs';
 import { pageCapsForHost } from '../../web/ui/side-tools/panel-host.mjs';
 import { pageWindowAllowed } from '../../web/page-frame.mjs';
@@ -215,6 +215,104 @@ export default async function(t) {
     t.ok('窓のタブの会話を windows の枠へ宣言する（増減・つなぎ直し・届かなかったときの送り直し。橋が無ければ何もしない）', true);
   }
 
+  // ---- 右パネルのページが出している会話も、同じ windows の枠へ宣言する（ブラウザー版は OS の窓の橋が無い） ----
+  {
+    const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+    const calls = [];
+    const watch = createWindowSessionWatch({ bridge: null, declare: (ids, hostId) => {
+      const gate = Promise.withResolvers();
+      calls.push({ hostId, ids: [...ids], gate });
+      return gate.promise;
+    } });
+    const settled = promise => { let done = false; promise.then(() => { done = true; }, () => { done = true; }); return () => done; };
+
+    const hold = holdPreviewSession('a');
+    await tick();
+    assert.deepEqual(calls.map(call => [call.hostId, call.ids]), [[null, ['a']]], '橋が無くても、ページが出している会話を宣言する');
+    const firstReady = settled(hold.ready());
+    await tick();
+    assert.equal(firstReady(), false, '宣言の返事が来るまで ready にならない（pageOpen との競り合いを作らない）');
+    calls.at(-1).gate.resolve();
+    await tick();
+    assert.equal(firstReady(), true, '宣言の返事で ready になる');
+
+    const second = holdPreviewSession('a');
+    const before = calls.length;
+    hold.release();
+    await tick();
+    assert.equal(calls.length, before, '同じ会話を 2 か所で出している間は、片方を閉じても枠を外さない');
+    second.release();
+    await tick();
+    assert.deepEqual(calls.at(-1).ids, [], '両方閉じたら枠を外す');
+    calls.at(-1).gate.resolve();
+
+    const again = holdPreviewSession('a');
+    await tick();
+    calls.at(-1).gate.resolve();
+    await tick();
+    watch.reconnected();
+    await tick();
+    const reconnectedReady = settled(again.ready());
+    await tick();
+    assert.equal(reconnectedReady(), false, 'つなぎ直した後は、新しい接続への宣言の返事を待ち直す');
+    calls.at(-1).gate.resolve();
+    await tick();
+    assert.equal(reconnectedReady(), true, '新しい接続への宣言で再び ready になる');
+    again.release();
+    await tick();
+    calls.at(-1).gate.resolve();
+
+    // 宣言が一時的に失敗した後でも、もう一度 ready() を待てば送り直されて止まらない
+    const retry = holdPreviewSession('retry-a');
+    await tick();
+    calls.at(-1).gate.reject(new Error('temporary'));
+    await assert.rejects(retry.ready(), /temporary/);
+    const secondWait = retry.ready();
+    await tick();
+    assert.deepEqual(calls.at(-1).ids, ['retry-a'], '前の宣言が失敗していたら、次の ready() で送り直す');
+    calls.at(-1).gate.resolve();
+    await secondWait;
+    retry.release();
+    await tick();
+    calls.at(-1).gate.resolve();
+
+    watch.dispose();
+    t.ok('右パネルのページの会話を windows の枠へ宣言する（橋なし・二重表示・再接続・失敗後の送り直し）', true);
+  }
+
+  // ---- 別ホストの会話のページは、そのホストの口へ宣言する ----
+  {
+    const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+    const H = 'h'.repeat(26);
+    const calls = [];
+    const watch = createWindowSessionWatch({ bridge: null, declare: async (ids, hostId) => { calls.push([hostId, [...ids]]); } });
+    const far = holdPreviewSession('far', H);
+    await tick();
+    assert.deepEqual(calls, [[H, ['far']]], '別ホストの会話は手元へ宣言せず、そのホストの口へ宣言する');
+    far.release();
+    await tick();
+    assert.deepEqual(calls.at(-1), [H, []], '閉じたらそのホストの枠を外す');
+    watch.dispose();
+    t.ok('別ホストのページの会話宣言はホストごと', true);
+  }
+
+  // ---- OS の窓が同じ会話を出している間は、右パネルの宣言を外しても枠は残る ----
+  {
+    const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+    const declared = [];
+    const bridge = { sessions: async () => ['a'], onSessions: () => () => {} };
+    const watch = createWindowSessionWatch({ bridge, declare: async ids => { declared.push([...ids]); } });
+    await tick();
+    const before = declared.length;
+    const hold = holdPreviewSession('a');
+    hold.release();
+    await tick();
+    assert.deepEqual(declared, [['a']], '窓の一覧にある会話は、右パネル側の持ち分を外しても空で宣言し直さない');
+    assert.equal(declared.length, before, '一覧が変わらない宣言は送り直さない');
+    watch.dispose();
+    t.ok('同じ会話を窓と右パネルで出しているとき、片方を閉じても宣言は残る', true);
+  }
+
   // ---- 窓から右パネルへ戻している間は、戻す先の会話を windows の枠に残す（先に外すと、戻す開きがサーバーの関所で断られる） ----
   {
     const tick = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -264,12 +362,13 @@ export default async function(t) {
     const previous = globalThis.addEventListener;
     const win = globalThis.window;
     const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+    const pagehide = [];
     try {
       const requests = [];
       let onFrame = null;
       const previewWindows = { sessions: async () => ['w1'], onSessions: () => () => {} };
       globalThis.window = { pleiadDesktop: { previewWindows } };
-      globalThis.addEventListener = () => {};
+      globalThis.addEventListener = (type, fn) => { if (type === 'pagehide') pagehide.push(fn); };
       const { wireHosts } = await import('../../web/client-wire/hosts.mjs');
       const transport = { helloHostId: 'local', subscribe: fn => { onFrame = fn; return () => {}; },
         request: async (command, args) => { requests.push([command, args]); return {}; } };
@@ -289,8 +388,55 @@ export default async function(t) {
       onFrame({ kind: 'ready', protocolVersion: 4, workspaceSwitch: { workspaceId: 'w-a' } });
       await tick();
       assert.deepEqual(windows(), [['w1']], '元のワークスペースへ戻ったときも、宣言し直す');
+      for (const fn of pagehide.splice(0)) fn({ persisted: false });
       t.ok('手元の口の ready のたびに（ワークスペースの切り替えを含め）windows の枠を宣言し直す', true);
+
+      // 別ホストの宣言: 開いていない口は開かずに NO_HOST、口が開いて ready になったら command('watchSession') で送り直す（invoke の request ではない）
+      const H = 'h'.repeat(26);
+      const remoteCommands = [], remoteInvokes = [];
+      let notifyPeer = null;
+      const peer = {
+        ready: null,
+        generation: 1,
+        subscribe: () => () => {},
+        request: async (command, args) => {
+          if (command === 'invoke') remoteInvokes.push([args?.op, args?.args]);
+          else remoteCommands.push([command, args]);
+          return {};
+        },
+        close() {},
+      };
+      for (const k of Object.keys(app)) delete app[k];
+      Object.assign(app, {
+        transport: { helloHostId: 'o'.repeat(26), subscribe: () => () => {}, request: async () => ({}) },
+        plusHost: {
+          status: { state: 'ready', host: { id: 'o'.repeat(26), kind: 'cloud' } },
+          hosts: [{ id: H, kind: 'pc' }],
+          subscribeStatus: () => () => {},
+          openConnection: (_id, { onState }) => { notifyPeer = onState; return peer; },
+        },
+        requestHost: async () => ({}),
+        taskIndex: { reconnect() {} },
+        state: { current: 's1', work: {} },
+      });
+      globalThis.window = { pleiadDesktop: { previewWindows: { sessions: async () => [], onSessions: () => () => {} } } };
+      wireHosts({ protocolVersion: 4 });
+      const holdFar = holdPreviewSession('far-1', H);
+      await assert.rejects(holdFar.ready(), /NO_HOST|window sessions/, '開いていない別ホストには NO_HOST で失敗し、口を勝手に開かない');
+      assert.equal(app.hostConnections.openHosts().includes(H), false, '宣言のためだけに別ホストの口を開かない');
+      app.hostConnections.hostConnection(H);
+      notifyPeer({ state: 'ready' });
+      await holdFar.ready();
+      const farWindows = remoteCommands.filter(([command, args]) => command === 'watchSession' && args?.slot === 'windows').map(([, args]) => args.sessionIds);
+      assert.deepEqual(farWindows, [['far-1']], '口が開いて ready になったら、そのホストへ command(watchSession) で送り直す');
+      assert.equal(remoteInvokes.some(([op]) => op === 'watchSession'), false, 'watchSession を invoke の op として送らない');
+      holdFar.release();
+      await tick();
+      const afterRelease = remoteCommands.filter(([command, args]) => command === 'watchSession' && args?.slot === 'windows').map(([, args]) => args.sessionIds);
+      assert.deepEqual(afterRelease.at(-1), [], '閉じたら別ホストの windows の枠からも外す');
+      t.ok('別ホストの宣言は口が開いたときに command(watchSession) で送り直し、閉じたら外す', true);
     } finally {
+      for (const fn of pagehide.splice(0)) fn({ persisted: false });
       for (const k of Object.keys(app)) delete app[k];
       Object.assign(app, saved);
       if (previous === undefined) delete globalThis.addEventListener;
