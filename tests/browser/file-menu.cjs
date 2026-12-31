@@ -54,5 +54,22 @@ async () => {
   const opened = state.calls.filter(([name]) => name === 'openTab').slice(beforeOpen);
   check(opened.some(([, args]) => args.sessionId === 'b3' && args.path === 'D:/work/docs/popup.md'), 'wait detail file left click opens the original conversation file');
   detail.remove();
-  return { ok:true, checks:13 };
+
+  // 引用元にホスト・時刻が無いときは、今の画面のホスト・時刻で埋めない。resolvePath は hostId なしで sessionId から持ち主のホストを決める
+  const noHostDetail = document.createElement('div');
+  const noHostBody = document.createElement('div');
+  noHostDetail.append(noHostBody);
+  document.body.append(noHostDetail);
+  paintQuoteBody(noHostBody, { text:'[popup2](D:/work/docs/popup2.md)' }, { sessionId:'b3' });
+  const noHostLink = noHostBody.querySelector('[data-file-path]');
+  check(noHostLink, 'wait detail without host and time renders a file link');
+  const beforeNoHost = state.calls.length;
+  noHostLink.dispatchEvent(new MouseEvent('contextmenu', { bubbles:true, cancelable:true, clientX:330, clientY:120 }));
+  await new Promise(resolve => setTimeout(resolve, 30));
+  const noHostResolve = state.calls.slice(beforeNoHost).find(([name]) => name === 'resolvePath')?.[1];
+  check(noHostResolve?.sessionId === 'b3' && !('hostId' in noHostResolve) && !('at' in noHostResolve),
+    'missing quote host and time are not filled from the visible host');
+  state.menu.close();
+  noHostDetail.remove();
+  return { ok:true, checks:15 };
 }

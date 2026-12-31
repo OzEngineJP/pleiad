@@ -306,11 +306,17 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     if (!holder?.dataset.fileSession) return null;
     return {
       sessionId: holder.dataset.fileSession,
-      ...(holder.dataset.fileHost ? { hostId: holder.dataset.fileHost } : {}),
-      ...(holder.dataset.fileAt ? { at: holder.dataset.fileAt } : {}),
+      hostId: holder.dataset.fileHost || undefined,
+      at: holder.dataset.fileAt || undefined,
     };
   };
-  const contextAt = element => insidePanel(element) ? context : { ...(getContext(element) ?? {}), ...(explicitFileContext(element) ?? {}) };
+  const contextAt = element => {
+    if (insidePanel(element)) return context;
+    const base = getContext(element) ?? {};
+    const quoted = explicitFileContext(element);
+    // 引用元の印があるときは、会話・ホスト・時刻を 1 組で使う。無い値を今の画面のもので埋めると別のホストへ倒れる
+    return quoted ? { ...base, ...quoted } : base;
+  };
   const layout = () => {
     const open = !panel.hidden, expanded = hostNode().classList.contains('file-preview-wide');
     // ダイアログの中では、幅を決める前に開閉を知らせる。一覧の畳み方（web/work-side.mjs）がここで決まり、その列の幅で欄の幅を測る
