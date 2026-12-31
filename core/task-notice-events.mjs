@@ -28,8 +28,10 @@ export const holdReasonText = (lng, code) => agentT(lng, Object.hasOwn(HOLD_KEYS
 export function noticeEvents(task) {
   const active = TASK_ACTIVE.has(task.status);
   const events = Array.isArray(task.events) ? task.events : [];
-  if (!active && !events.some(e => e.kind === 'run') && ['completed', 'failed', 'cancelled'].includes(task.status)) {
-    return { active, legacy: true, events: [{ kind: 'run', status: task.status, stoppedBy: task.stoppedBy, cause: task.wake?.kinds ?? [], result: '' }, ...events] };
+  // 次の回へ続いた失敗（continued）は、今の状態の回の終わりではない
+  if (!active && !events.some(e => e.kind === 'run' && !e.continued) && ['completed', 'failed', 'cancelled'].includes(task.status)) {
+    const run = { kind: 'run', status: task.status, stoppedBy: task.stoppedBy, cause: task.wake?.kinds ?? [], result: '' };
+    return { active, legacy: true, events: events.some(e => e.kind === 'run') ? [...events, run] : [run, ...events] };
   }
   return { active, legacy: false, events };
 }
@@ -102,7 +104,8 @@ export function eventsNotice(lng, task) {
       how: EVENT_END_KEYS[how] ? agentT(lng, EVENT_END_KEYS[how]) : how,
       cause: causes.length ? agentT(lng, 'delegation.eventCause', { causes: causes.join(agentT(lng, 'delegation.wakeSeparator')) }) : '',
       reply: shown && e.result ? agentT(lng, e.status === 'cancelled' ? 'delegation.eventPartial' : 'delegation.eventReply', { text: e.result }) : '',
-      error: shown && e.error ? agentT(lng, 'delegation.eventError', { text: e.error }) : '' }));
+      // 上限の段落（task.limit）が無くなった後に届ける失敗は、行に枠の戻る時刻を添える
+      error: (shown && e.error ? agentT(lng, 'delegation.eventError', { text: e.error }) : '') + (e.limit && !task.limit ? limitNotice(lng, e.limit).trimEnd() : '') }));
   });
   const hint = (events.some(e => e.kind === 'run' && e.status === 'cancelled') ? agentT(lng, 'delegation.eventStopHint') : '')
     + (events.some(e => e.kind === 'human') ? agentT(lng, 'delegation.eventHumanHint') : '');

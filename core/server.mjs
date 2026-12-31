@@ -2900,8 +2900,8 @@ function remoteTaskEvent(row) {
     // 中継点の写しの行は件数を hostPendingMessages に持つので、入れ子（A→B→C）でも末端の待機件数が届く
     pendingMessages: row.pendingMessages ?? row.hostPendingMessages ?? (row.instructions ?? []).filter(x => x.state === 'queued').length,
     pendingInstructions: agentTasks?.pendingForWire(row.taskId) ?? [],
-    // 子の回の終わりは状態の変化から端末が知るので、追加指示の出来事だけを運ぶ
-    events: (row.events ?? []).filter(e => e.kind === 'instructions' || e.kind === 'instructionWait'),
+    // 子の回の終わりは状態の変化から端末が知るので、追加指示の出来事と、次の回へ続いた失敗（状態に出ない）だけを運ぶ
+    events: (row.events ?? []).filter(e => e.kind === 'instructions' || e.kind === 'instructionWait' || (e.kind === 'run' && e.continued)),
     // 結果は終わったときだけ最初のページを載せる。続きは端末が status の offset で読む
     result: REMOTE_ACTIVE.has(row.status) ? '' : shown.slice(0, RESULT_PAGE), resultLength: shown === result ? row.resultLength ?? result.length : shown.length,
     worktree: row.worktree ? { id: row.worktree.id, branch: row.worktree.branch, path: row.worktree.path, origin: row.worktree.origin } : null,

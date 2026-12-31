@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createAgentTasks } from '../../core/agent-tasks.mjs';
+import { buildCompletionNotice } from '../../core/task-notice-events.mjs';
 
 export const name = 'agent-tasks-instruction-recovery';
 export const title = '追加指示: 失敗の回でも待機分を次へ引き継ぎ、通知で始まるターンへ渡し、届かなかった指示を出来事に残す';
@@ -17,7 +18,7 @@ async function until(fn, ms = 8000) {
   throw new Error('timeout');
 }
 
-async function setup({ execute, steerable = true, steer = async () => 'delivered', instructionMinutes = 0, instructionHold = null } = {}) {
+async function setup({ execute, steerable = true, steer = async () => 'delivered', instructionMinutes = 0, instructionHold = null, ready } = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-instruction-recovery-'));
   const runs = [], notices = [];
   let seq = 0, manager;
@@ -25,7 +26,12 @@ async function setup({ execute, steerable = true, steer = async () => 'delivered
     dataDir: dir, log: () => {}, silenceMinutes: 0, commandMinutes: 0, instructionMinutes,
     prepare: async () => ({ sessionId: `child-${++seq}`, backend: 'fake' }),
     execute: async (task, prompt, signal) => execute(manager, task, prompt, signal, runs),
-    deliver: async tasks => { notices.push(tasks.map(task => ({ taskId: task.taskId, events: structuredClone(task.events ?? []) }))); return 'ok'; },
+    deliver: async tasks => {
+      notices.push(tasks.map(task => ({ taskId: task.taskId, events: structuredClone(task.events ?? []),
+        text: buildCompletionNotice('ja', [task], { rejectionNotice: () => '', workspaceNotice: () => '', candidateNoticeName: () => '' }) })));
+      return 'ok';
+    },
+    ...(ready ? { ready } : {}),
     childSteerable: async () => steerable,
     steer,
     ...(instructionHold ? { instructionHold } : {}),
@@ -141,6 +147,60 @@ export default async function(t) {
       const event = [...(env.manager.get(id).events ?? []), ...env.notices.flat().flatMap(x => x.events ?? [])].find(e => e.kind === 'instructions' && e.reason === 'cancelled');
       t.ok('取り消しで捨てた指示の件数と書き出しを出来事に残す',
         Boolean(event) && event.count === 1 && (event.texts ?? []).some(text => text.includes('cancelled excerpt')), JSON.stringify(env.manager.get(id).events));
+    } finally { await env.close(); }
+  }
+
+  // ---- 回が失敗・例外で終わっても待機分は次の回へ引き継ぐ。開始の入力にして受け取りの合図が無いまま失敗した指示は、送り直さず「分からない」と知らせる
+  for (const thrown of [true, false]) {
+    let release;
+    const env = await setup({
+      steerable: false,
+      execute: async (_manager, task, prompt, signal, runs) => {
+        runs.push([task.taskId, prompt]);
+        if (prompt === 'hold-end') await new Promise(resolve => { release = resolve; signal.addEventListener('abort', resolve, { once: true }); });
+        if (thrown) throw new Error('injected throw');
+        return { outcome: 'error', error: 'injected failure', text: '' };
+      },
+    });
+    try {
+      const id = await env.start('hold-end');
+      await env.send(id, 'around failure');
+      release();
+      await until(() => env.manager.get(id).status === 'failed' && env.manager.get(id).notification === 'sent');
+      await sleep(250);
+      const events = env.notices.flat().flatMap(x => x.events);
+      const state = env.manager.instructions(id).instructions[0]?.state;
+      const how = thrown ? '例外' : '失敗';
+      t.ok(`${how}で終わった回の待機分は次の回で 1 回だけ渡し、そこで${how}しても繰り返さない`,
+        JSON.stringify(env.runs.map(x => x[1])) === '["hold-end","around failure"]' && state === 'dropped', JSON.stringify({ state, runs: env.runs }));
+      t.ok(`${how}した回の渡ったか分からない指示は、1 回だけ知らせる`, events.filter(e => e.kind === 'instructions' && e.reason === 'unknown').length === 1,
+        JSON.stringify(events));
+    } finally { await env.close(); }
+  }
+
+  // ---- 上限で失敗して次の回へ続くとき、知らせが次の回の後になっても、枠の戻る時刻が残る
+  {
+    let release, deliverable = false;
+    const env = await setup({
+      steerable: false,
+      ready: async () => deliverable,
+      execute: async (_manager, task, prompt, signal, runs) => {
+        runs.push([task.taskId, prompt]);
+        if (prompt !== 'hold-limit') return { outcome: 'ok', text: `result:${prompt}` };
+        await new Promise(resolve => { release = resolve; signal.addEventListener('abort', resolve, { once: true }); });
+        return { outcome: 'limited', limit: { resetsAt: Date.now() + 3 * 3600_000 }, text: '' };
+      },
+    });
+    try {
+      const id = await env.start('hold-limit');
+      await env.send(id, 'after limit');
+      release();
+      await until(() => env.manager.get(id).status === 'completed');
+      deliverable = true;
+      env.manager.checkSilence();
+      await until(() => env.notices.length > 0);
+      const text = env.notices.flat().map(x => x.text).join('\n');
+      t.ok('失敗の知らせに、枠の戻る時刻が載る', text.includes('使用量の上限で止まりました') && text.includes('に枠が戻ります'), text);
     } finally { await env.close(); }
   }
 

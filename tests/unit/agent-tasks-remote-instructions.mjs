@@ -106,6 +106,19 @@ export default async function (t) {
     await quiet();
     t.ok('回の終わりは出来事として写さず、知らせは 1 通', of(9).length === 1 && of(9)[0].events.length === 0, JSON.stringify(of(9)));
 
+    // ---- 次の回へ続いた失敗は、ホストの状態に出ないので出来事で届く。最後の回の終わりは状態の変化から知らせる
+    const failed = { id: 'f11', at: Date.now(), kind: 'run', status: 'failed', continued: true, result: '', error: 'injected', limit: { resetsAt: Date.now() + 3600_000, window: 'five_hour' } };
+    await adopt(11);
+    await emit(11, { events: [failed] });
+    await until(() => of(11).length === 1);
+    await emit(11, { events: [failed] });
+    await quiet();
+    t.ok('次の回へ続いた失敗は、枠の時刻と一緒に 1 回だけ届く', of(11).length === 1 && ids(11).join() === 'f11'
+      && of(11)[0].events[0].limit?.window === 'five_hour' && of(11)[0].events[0].error === 'injected', JSON.stringify(of(11)));
+    await emit(11, { status: 'completed', result: 'done', resultLength: 4, events: [] });
+    await until(() => of(11).length === 2);
+    t.ok('続きの回の終わりも知らせる', of(11).length === 2 && of(11)[1].status === 'completed', JSON.stringify(of(11)));
+
     // ---- 理由がホストから届く
     await adopt(10);
     await emit(10, { pendingMessages: 1, pendingInstructions: [{ id: 'i1', at: Date.now(), reason: 'compacting', text: 'つづき' }] });

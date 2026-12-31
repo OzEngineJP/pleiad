@@ -361,7 +361,9 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   // エラーは終わった回のもの（失敗の文と、完了したが注意書きの付いた回。row.error は回の結果を書くときに入れ替わる）。取り消しの回には載せない
   const runEvent = (row, status, result = row.result) => {
     pushEvent(row, { kind: 'run', status, stoppedBy: status === 'cancelled' ? row.stoppedBy ?? null : null, cause: [...(row.wake?.kinds ?? [])],
-      result: clip(result), ...(status !== 'cancelled' && row.error ? { error: clip(row.error) } : {}) });
+      result: clip(result), ...(status !== 'cancelled' && row.error ? { error: clip(row.error) } : {}),
+      // 次の回へ続く失敗。行の状態からは分からないので、上限の時刻は出来事に持たせる（次の回の結果で row.limit は消える）
+      ...(status === 'failed' && row.status === 'queued' ? { continued: true, ...(row.limit ? { limit: row.limit } : {}) } : {}) });
     delete row.wake;
   };
   // 次の回が始まる・指示が積まれた: 届けていない回の終わりが残っていれば知らせを待たせ（pending）、無ければ none。
@@ -391,8 +393,13 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   // ホストの便りが運ぶ出来事（追加の指示の結末と、待たされている知らせ）。ほかの種類は端末側の状態の変化から作るので写さない。
   // ホストから来た値なので、知っている形だけを取る
   const hostEvent = e => {
-    if (!['instructions', 'instructionWait'].includes(e?.kind) || typeof e.id !== 'string' || !e.id || e.id.length > 80) return null;
+    const run = e?.kind === 'run' && e.continued === true;
+    if (!(run || ['instructions', 'instructionWait'].includes(e?.kind)) || typeof e.id !== 'string' || !e.id || e.id.length > 80) return null;
     const int = v => Number.isInteger(v) && v >= 0 ? v : 0;
+    // 回の終わりは、次の回へ続いた失敗だけ（ほかは端末が状態の変化から知る）
+    if (run) return { id: e.id, at: Number.isFinite(e.at) ? e.at : Date.now(), kind: 'run', status: 'failed', continued: true, stoppedBy: null, cause: [],
+      result: clip(String(e.result ?? '')), ...(e.error ? { error: clip(String(e.error)) } : {}),
+      ...(e.limit ? { limit: { resetsAt: e.limit.resetsAt ?? null, window: typeof e.limit.window === 'string' ? e.limit.window : null } } : {}) };
     return { id: e.id, at: Number.isFinite(e.at) ? e.at : Date.now(), kind: e.kind,
       ...(e.kind === 'instructions' ? { reason: ['cancelled', 'unknown', 'error', 'interrupted'].includes(e.reason) ? e.reason : 'unknown' }
         : { minutes: int(e.minutes), reasons: (Array.isArray(e.reasons) ? e.reasons : []).filter(isHoldCode).slice(0, 5) }),
@@ -1068,6 +1075,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
           if (row.status === 'cancelled') dropInstructions(row, 'cancelled');
           // 回の終わりの出来事。止めた側が分からない取り消し（決まりの外の入口）は通知を止めるので残さない
           if ((row.status !== 'queued' || (result?.outcome && result.outcome !== 'ok')) && (row.status !== 'cancelled' || row.stoppedBy)) { runEvent(row, row.status === 'queued' ? 'failed' : row.status); eventWritten = true; }
+          if (row.status === 'queued') resetNotice(row);
           endTurnCommands(row); settleCommands(row);
         }, 'run.result');
         activeInstructionIds = undefined;
@@ -1087,6 +1095,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
         noteDroppedInstructions(row, uncertain, 'unknown');
         if (row.status === 'cancelled') dropInstructions(row, 'cancelled');
         if (row.status !== 'cancelled' || row.stoppedBy) { runEvent(row, row.status === 'queued' ? 'failed' : row.status, ''); eventWritten = true; }
+        if (row.status === 'queued') resetNotice(row);
         endTurnCommands(row); settleCommands(row); }, 'run.error'); }
     } finally {
       if (halted() || r.status === 'stopUnconfirmed' || r.status === 'interrupted') { live.delete(r.taskId); return; }
@@ -2105,7 +2114,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
         else if (isActive && !wasActive) r.notification = deliverableEvents(r) ? 'pending' : 'none';
         else if (!isActive && (wasActive || r.notification === 'none')) r.notification = r.status === 'cancelled' && !dropped ? 'suppressed' : r.notification === 'read' ? 'read' : 'pending';
         // 回の途中でも知らせる分と、終わった後に届いた分
-        if (added.length && r.notification !== 'delivering' && (!ACTIVE.has(r.status) || added.some(e => e.kind === 'instructionWait' || e.reason === 'unknown'))) {
+        if (added.length && r.notification !== 'delivering' && (!ACTIVE.has(r.status) || added.some(e => e.kind === 'run' || e.kind === 'instructionWait' || e.reason === 'unknown'))) {
           r.notification = 'pending'; delete r.noticeId;
         }
         if (JSON.stringify(r) !== before) {
