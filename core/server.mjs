@@ -2899,9 +2899,9 @@ function remoteTaskEvent(row) {
     // 完了通知（deliver）には記録の行そのもの（結果の全文・instructions）が来て、一覧（agentTasks.list）には view（結果の最初のページ・pendingMessages）が来る。どちらも同じ形にする。
     // 中継点の写しの行は件数を hostPendingMessages に持つので、入れ子（A→B→C）でも末端の待機件数が届く
     pendingMessages: row.pendingMessages ?? row.hostPendingMessages ?? (row.instructions ?? []).filter(x => x.state === 'queued').length,
-    pendingInstructions: row.pendingInstructions ?? row.hostPendingInstructions ?? (row.instructions ?? []).filter(x => x.state === 'queued')
-      .map(x => ({ id: x.id, at: x.at, acceptedAt: Number.isFinite(x.at) ? new Date(x.at).toISOString() : null, reason: x.reason ?? null, text: x.text })),
-    events: Array.isArray(row.events) ? row.events : [], eventsDropped: row.eventsDropped ?? 0,
+    pendingInstructions: agentTasks?.pendingForWire(row.taskId) ?? [],
+    // 子の回の終わりは状態の変化から端末が知るので、追加指示の出来事だけを運ぶ
+    events: (row.events ?? []).filter(e => e.kind === 'instructions' || e.kind === 'instructionWait'),
     // 結果は終わったときだけ最初のページを載せる。続きは端末が status の offset で読む
     result: REMOTE_ACTIVE.has(row.status) ? '' : shown.slice(0, RESULT_PAGE), resultLength: shown === result ? row.resultLength ?? result.length : shown.length,
     worktree: row.worktree ? { id: row.worktree.id, branch: row.worktree.branch, path: row.worktree.path, origin: row.worktree.origin } : null,
@@ -2932,7 +2932,7 @@ function remoteTasksChanged(activeOnly = false) {
         if (!parsed) continue;
         const event = remoteTaskEvent(row);
         if (REMOTE_ACTIVE.has(row.status)) { const n = counts.get(parsed.deviceId) ?? [0, 0]; n[0]++; if (event.status === 'waiting') n[1]++; counts.set(parsed.deviceId, n); }
-        const signature = JSON.stringify([event.status, event.updatedAt, event.instructionRevision, event.resultLength, event.error, event.pendingMessages, event.pendingInstructions, event.events, event.eventsDropped, event.telemetry, event.accountKind, event.accountLabel]);
+        const signature = JSON.stringify([event.status, event.updatedAt, event.instructionRevision, event.resultLength, event.error, event.pendingMessages, event.pendingInstructions, event.events, event.telemetry, event.accountKind, event.accountLabel]);
         if (remotePushed.get(row.taskId) !== signature && remoteAgentPort.pushTask(parsed.deviceId, event)) remotePushed.set(row.taskId, signature);
       }
       // 設定 › リモートの端末の行の「任された作業 N・承認待ち M」。数が変わったときだけ配り直す

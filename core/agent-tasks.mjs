@@ -9,6 +9,7 @@ import { resolveTaskAccount, taskAccountFields } from '../web/task-account.mjs';
 import { openData } from './data-schema.mjs';
 import { taskTable } from './db.mjs';
 import { REMOTE_TASK_FIELDS } from './remote/agent-protocol.mjs';
+import { holdReasonText, isHoldCode } from './task-notice-events.mjs';
 import { TASK_ID_RE, legacyTaskId } from './legacy-names.mjs';
 import { redactForPeer } from './redact.mjs';
 import { createTaskIndex } from './agent-tasks-index.mjs';
@@ -42,6 +43,8 @@ const MAX_REJECTIONS = 50;
 // 1 タスクに持つ、まだ依頼元へ届けていない出来事（events。回の終わり・人の直接の指示）の上限。
 // 超えたら古いものから捨て、eventsDropped に数だけ残す（届けるときの今に近い出来事を残す）
 const MAX_EVENTS = MAX_REJECTIONS;
+// ホストの写しが覚える、取り込み済みの出来事の ID の数（同じ便りがもう一度来ても二重に知らせないための印）
+const HOST_EVENT_IDS_MAX = MAX_EVENTS * 4;
 // 出来事に残す人の指示の本文・子の返答の長さ（core/redact.mjs で秘密の形を伏せてから切る）
 const EVENT_TEXT_MAX = 300;
 const clip = value => redactForPeer(String(value ?? ''), EVENT_TEXT_MAX) ?? '';
@@ -276,7 +279,11 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   const setInstruction = (r, id, state) => {
     if (!id) return null;
     const instruction = r.instructions?.find(x => x.id === id);
-    if (instruction && instruction.state !== state) { instruction.state = state; r.instructionRevision = (r.instructionRevision ?? 0) + 1; return instruction; }
+    if (instruction && instruction.state !== state) {
+      instruction.state = state; r.instructionRevision = (r.instructionRevision ?? 0) + 1;
+      if (state !== 'queued') holdReasons.delete(id);
+      return instruction;
+    }
     return null;
   };
   const dropInstructions = (r, reason = null) => {
@@ -290,11 +297,12 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   };
   // 届かなかったことが確かめられた指示を、完了通知の出来事へ載せる。state が dropped へ変わるときにだけ呼ぶ
   const noteDroppedInstructions = (row, instructions, reason) => {
-    if (!instructions.length) return;
+    // 通知を止めた取り消し（依頼元が自分で止めた・会話ごと止めた）の行では、依頼元を起こさない
+    if (!instructions.length || row.notification === 'suppressed') return;
     pushEvent(row, { kind: 'instructions', reason, count: instructions.length, instructionIds: instructions.map(instruction => instruction.id),
       texts: instructions.slice(0, 3).map(instruction => clip(instruction.text)) });
-    // 取り消しで捨てた分は回の終わりと同じ通知に載せる。結果が不明な分だけ、回の途中でも依頼元へ知らせる
-    if (reason === 'unknown' && row.notification !== 'delivering') { row.notification = 'pending'; delete row.noticeId; }
+    // 取り消しで捨てた分は回の終わりと同じ通知に載せる。結果が不明な分と、回が終わった後に分かった分は、ここから知らせる
+    if ((reason === 'unknown' || !ACTIVE.has(row.status)) && row.notification !== 'delivering') { row.notification = 'pending'; delete row.noticeId; }
   };
   let writes = Promise.resolve(), closed = false, mutating = false, probing = false;
   // fault: 保存障害（最後の失敗の errno・操作・タスク ID・時刻）。dirty: メモリにだけある記録が残っている
@@ -317,6 +325,10 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     if (w.head !== r.queue[0]?.instructionId) { steerWaits.delete(r.taskId); return false; }
     return now() < w.at;
   };
+  // 待機中の指示が今渡れない理由（指示 ID → コード）。一覧と端末への便りは同期で作るので、ここに控える
+  const holdReasons = new Map(), holdChecks = new Set();
+  // pleiad_task_send の呼び出し中の指示（指示 ID → 戻り値の warning で知らせるか）。同じことを完了通知で重ねて知らせない
+  const warningSends = new Map();
   const noticeRetryAt = new WeakMap(), noticeFailureShown = new Set();
   const live = new Map(), notices = new Set(), noticeOwners = new Set(), waited = new Map(), silenceNotices = new Set(), silenceWaiting = new Map(), instructionWaitNotices = new Set(), listeners = new Set();
   // pleiad_delegate の prepare（子の会話を作る・worktree を切る）の最中。行はまだ無いので、更新の門のドレインだけが見る
@@ -371,9 +383,32 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
       if (ACTIVE.has(r.status)) { delete r.rejections; delete r.rejectionsDropped; }
       if (noticedDuring.has(r.taskId)) noticedDuring.set(r.taskId, state);
     }
-    if (deliverableEvents(r)) { r.notification = 'pending'; delete r.noticeId; }
+    // 止まった子の行に指示の出来事が残るのは、送っている間に足された分だけ
+    if (deliverableEvents(r) || (!ACTIVE.has(r.status) && r.events?.some(e => e.kind === 'instructions'))) { r.notification = 'pending'; delete r.noticeId; }
     else if (ACTIVE.has(r.status)) { r.notification = 'none'; delete r.noticeId; }
     else r.notification = state;
+  };
+  // ホストの便りが運ぶ出来事（追加の指示の結末と、待たされている知らせ）。ほかの種類は端末側の状態の変化から作るので写さない。
+  // ホストから来た値なので、知っている形だけを取る
+  const hostEvent = e => {
+    if (!['instructions', 'instructionWait'].includes(e?.kind) || typeof e.id !== 'string' || !e.id || e.id.length > 80) return null;
+    const int = v => Number.isInteger(v) && v >= 0 ? v : 0;
+    return { id: e.id, at: Number.isFinite(e.at) ? e.at : Date.now(), kind: e.kind,
+      ...(e.kind === 'instructions' ? { reason: ['cancelled', 'unknown', 'error', 'interrupted'].includes(e.reason) ? e.reason : 'unknown' }
+        : { minutes: int(e.minutes), reasons: (Array.isArray(e.reasons) ? e.reasons : []).filter(isHoldCode).slice(0, 5) }),
+      count: int(e.count), texts: (Array.isArray(e.texts) ? e.texts : []).slice(0, 3).map(x => clip(String(x))) };
+  };
+  // まだ取り込んでいない ID の分だけを写しへ足す。丸ごと写すと、ホストが渡し終えた後の空の便りで未配達の分が消え、
+  // 同じ便りの 2 回目で二重に届く。こちらが通知を止めた行（noticeMuted）は、取り込み済みの印だけ付ける。戻りは足した出来事
+  const mergeHostEvents = (r, incoming) => {
+    if (!Array.isArray(incoming) || !incoming.length) return [];
+    const seen = new Set(r.hostEventIds ?? []), added = [];
+    for (const event of incoming.map(hostEvent)) if (event && !seen.has(event.id)) { seen.add(event.id); added.push(event); }
+    if (!added.length) return [];
+    r.hostEventIds = [...seen].slice(-HOST_EVENT_IDS_MAX);
+    if (r.noticeMuted) return [];
+    for (const event of added) pushEvent(r, event);
+    return added;
   };
   // 依頼元へ渡す写し。送っている最中なら、その通知に載せた出来事だけにする（後から足された出来事は次の知らせへ）
   const noticeClone = r => {
@@ -582,9 +617,34 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   const pendingInstructionsOf = r => {
     const list = r.host ? (Array.isArray(r.hostPendingInstructions) ? r.hostPendingInstructions : [])
       : (r.instructions ?? []).filter(x => x.state === 'queued');
-    return list.map(x => ({ id: x.id ?? null, acceptedAt: Number.isFinite(x.at) ? new Date(x.at).toISOString() : (typeof x.acceptedAt === 'string' ? x.acceptedAt : null),
-      reason: x.reason ?? null, ...(typeof x.text === 'string' ? { text: x.text } : {}), ...(Number.isFinite(x.at) ? { at: x.at } : {}) }));
+    return list.map(x => {
+      const reason = (r.host ? x.reason : holdReasons.get(x.id)) ?? (r.status === 'queued' ? 'queued' : 'sending_soon');
+      return { id: x.id ?? null, acceptedAt: Number.isFinite(x.at) ? new Date(x.at).toISOString() : (typeof x.acceptedAt === 'string' ? x.acceptedAt : null),
+        reason, reasonText: holdReasonText(undefined, reason), ...(typeof x.text === 'string' ? { text: clip(x.text) } : {}), ...(Number.isFinite(x.at) ? { at: x.at } : {}) };
+    });
   };
+  // 今渡れない理由。まず server の今の判定（childTarget）を聞き、受けられるのに渡していなければ、ここ側の事情を足す
+  async function holdReasonOf(row, instruction) {
+    const hold = await Promise.resolve().then(() => instructionHold(structuredClone(row), structuredClone(instruction))).catch(() => null);
+    const code = typeof hold === 'string' ? hold : hold?.code ?? hold?.block ?? null;
+    if (code && code !== 'turn_unavailable') return code;
+    // 走っているターンが無い訳を、分かる範囲で分ける
+    if (row.status === 'cancelling') return 'stopping';
+    if (row.status === 'queued') return 'queued';
+    if (settlingInstructions.has(row.taskId)) return 'turn_settling';
+    if (code) return code;
+    if ((row.queue ?? []).some(entry => deferredInstructions.has(entry.instructionId))) return 'next_turn';
+    if (row.queue?.[0]?.instructionId !== instruction.id) return 'behind';
+    return steerWaits.get(row.taskId)?.head === instruction.id ? 'turn_busy' : 'sending_soon';
+  }
+  // 控えた理由を今の判定に合わせる。一覧の変化は知らせない（渡せない往復のたびに一覧を配り直さない。
+  // 端末への便りは、状態の変化と定期の知らせが作り直すときに、この控えを載せる）
+  async function refreshHoldReasons(r) {
+    for (const instruction of (r.instructions ?? []).filter(x => x.state === 'queued')) {
+      const code = await holdReasonOf(r, instruction);
+      if (instruction.state === 'queued') holdReasons.set(instruction.id, code);
+    }
+  }
   const instructionWaitedOut = r => pendingInstructionsOf(r).filter(x => {
     const at = Number.isFinite(x.at) ? x.at : Date.parse(x.acceptedAt ?? '');
     return Number.isFinite(at) && now() - at >= instructionMs;
@@ -602,7 +662,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   };
   // context は「別の候補でやり直す」で同じ依頼を渡し直すために持つだけ（長いので一覧・状態には載せない）
   const view = (r, offset = 0) => {
-    const { result = '', hostUpdatedAt: _hostUpdatedAt, queue, context, instructions, noticeId, heldQuit, rejections = [], silenceNotifiedAt, silenceNoticeRetryAt, silenceNoticeUndelivered, noticedCommands, noticedSilence, lastOutputAt, activeCommands = [], backgroundNotice, wake, stoppedBy, ownerStop, sending, lastNotice, lastToolLoss: _lastToolLoss, compactStats, lastAutoCompactAt: _lastAutoCompactAt, lineStuckAt: _lineStuckAt, actor: _actor, deadlineAtMs: _deadlineAtMs, ...rest } = r;
+    const { result = '', hostUpdatedAt: _hostUpdatedAt, queue, context, instructions, noticeId, heldQuit, rejections = [], silenceNotifiedAt, silenceNoticeRetryAt, silenceNoticeUndelivered, noticedCommands, noticedSilence, lastOutputAt, activeCommands = [], backgroundNotice, wake, stoppedBy, ownerStop, sending, lastNotice, lastToolLoss: _lastToolLoss, compactStats, lastAutoCompactAt: _lastAutoCompactAt, lineStuckAt: _lineStuckAt, actor: _actor, deadlineAtMs: _deadlineAtMs, hostEventIds: _hostEventIds, noticeMuted: _noticeMuted, noticedInstructionWaits: _noticedInstructionWaits, ...rest } = r;
     if (!r.host) pauseCommands(r, now(), waitingOf(r));
     // 子が返答を終えて裏の作業だけを待っている間は、待っているものと経過分数を見せる
     const bg = r.status === 'running' ? backgroundOf(r) : null;
@@ -721,7 +781,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
       if (!(quiet && restored)) touched();
     });
   }
-  function resolveClaim(taskId, instructionIds, state, { nativeId = null, notify = true } = {}) {
+  function resolveClaim(taskId, instructionIds, state, { nativeId = null } = {}) {
     return serial(async () => {
       const row = records[taskId], claims = steers.get(taskId);
       if (!row || !claims) return;
@@ -734,7 +794,10 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
         if (instruction) changed.push(instruction);
         if (nativeId) { const target = row.instructions?.find(x => x.id === id); if (target) target.nativeId = nativeId; }
       }
-      if (state === 'dropped' && notify) noteDroppedInstructions(row, changed, 'unknown');
+      if (state === 'dropped') {
+        for (const instruction of changed) if (warningSends.has(instruction.id)) warningSends.set(instruction.id, true);
+        noteDroppedInstructions(row, changed.filter(instruction => !warningSends.has(instruction.id)), 'unknown');
+      }
       row.updatedAt = Date.now();
       await persist('send.steer.done', taskId); touched();
     });
@@ -786,8 +849,8 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
         } else steerWaits.delete(r.taskId);
         if (outcome === 'delivered') await resolveClaim(r.taskId, batch.ids, 'delivered');
         else if (outcome === 'error') {
-          // この呼び出しの戻り値で warning を返す分は、完了通知で重ねて知らせない
-          await resolveClaim(r.taskId, batch.ids, 'dropped', { notify: false });
+          // 送った呼び出しが戻り値の warning で知らせる分は、resolveClaim が完了通知から外す
+          await resolveClaim(r.taskId, batch.ids, 'dropped');
           for (const id of batch.ids) if (r.instructions.find(i => i.id === id)?.state === 'dropped') unknown.add(id);
         }
         else if (outcome === 'pending') touched();
@@ -1311,20 +1374,24 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
           if (!switches.length) limitSwitchNotices.delete(r.taskId);
         }).finally(() => deliveringLimitSwitch.delete(r.taskId)));
       }
-      if (instructionMs && !instructionWaitNotices.has(r.taskId)) {
+      // 待機中の指示の理由を控え直す（新しい指示は次の kick で、あとは 4 回に 1 回）
+      if (!r.host && !holdChecks.has(r.taskId) && r.instructions?.some(x => x.state === 'queued' && (kicks % 4 === 0 || !holdReasons.has(x.id)))) {
+        holdChecks.add(r.taskId);
+        spawn(refreshHoldReasons(r).finally(() => holdChecks.delete(r.taskId)));
+      }
+      // ホストの子の待ちは、ホストが出来事（events）で知らせる
+      if (instructionMs && !r.host && !instructionWaitNotices.has(r.taskId)) {
         const due = instructionWaitedOut(r).filter(x => x.id && !(r.noticedInstructionWaits ?? []).includes(x.id));
-        // 新しいホストは待機の知らせを events で運ぶ。写しに個別の待機がある=新しいホストなので、端末側で重ねて作らない
-        const mirrored = r.host && Array.isArray(r.hostPendingInstructions);
-        if (due.length && !mirrored) {
+        if (due.length) {
           instructionWaitNotices.add(r.taskId);
-          spawn(record(r.taskId, row => {
+          spawn(refreshHoldReasons(r).then(() => record(r.taskId, row => {
             const current = instructionWaitedOut(row).filter(x => x.id && !(row.noticedInstructionWaits ?? []).includes(x.id));
             if (!current.length) return;
             row.noticedInstructionWaits = [...(row.noticedInstructionWaits ?? []), ...current.map(x => x.id)].slice(-NOTICED_MAX);
             pushEvent(row, { kind: 'instructionWait', count: current.length, minutes: Math.max(1, Math.round(instructionMs / 60000)),
-              texts: current.slice(0, 3).map(x => clip(x.text ?? '')) });
+              reasons: [...new Set(current.map(x => x.reason))], texts: current.slice(0, 3).map(x => x.text ?? '') });
             if (row.notification !== 'delivering') { row.notification = 'pending'; delete row.noticeId; }
-          }, 'instruction.wait').catch(e => report({ event: 'unexpected', operation: 'instruction.wait', taskId: r.taskId, code: e?.code ?? null }))
+          }, 'instruction.wait')).catch(e => report({ event: 'unexpected', operation: 'instruction.wait', taskId: r.taskId, code: e?.code ?? null }))
             .finally(() => instructionWaitNotices.delete(r.taskId)));
         }
       }
@@ -1407,16 +1474,12 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     }
   }
   const timer = setInterval(kick, 500); timer.unref();
-  async function annotatePendingInstructions(row, out) {
-      if (!Array.isArray(out.pendingInstructions) || !out.pendingInstructions.length || row.host) return;
+  async function annotatePendingInstructions(row, out, locale) {
+      if (!Array.isArray(out.pendingInstructions) || !out.pendingInstructions.length) return;
       for (const item of out.pendingInstructions) {
-        if (item.reason) continue;
-        const instruction = (row.instructions ?? []).find(x => x.id === item.id);
-        if (!instruction) continue;
-        if (deferredInstructions.has(instruction.id) || instruction.nextTurn) { item.reason = 'next_turn'; continue; }
-        if (row.status === 'queued') { item.reason = 'queued'; continue; }
-        const hold = await Promise.resolve(instructionHold(structuredClone(row), structuredClone(instruction))).catch(() => null);
-        item.reason = typeof hold === 'string' ? hold : hold?.code ?? hold?.block ?? null;
+        const instruction = !row.host && (row.instructions ?? []).find(x => x.id === item.id);
+        if (instruction) item.reason = await holdReasonOf(row, instruction);
+        item.reasonText = holdReasonText(locale, item.reason);
       }
     }
 
@@ -1989,8 +2052,10 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
         // ホストの便りの taskId は信じ切らない: 形を確かめ、手元のタスクと同じ ID は受けない（既にある行を返さない）
         if (typeof row.taskId !== 'string' || !TASK_ID.test(row.taskId) || records[row.taskId]) throw new Error(agentT(locale, 'tasks.remoteBadTaskId'));
         const parent = Object.values(records).find(r => r.sessionId === row.parentSessionId);
+        const { hostEvents, ...given } = row;
         const full = { manager: 'remote', depth: (parent?.depth ?? 0) + 1, createdAt: Date.now(), updatedAt: Date.now(), status: 'queued', notification: 'none',
-          result: '', error: null, instructions: [], instructionRevision: 0, queue: [], sessionId: null, ...row };
+          result: '', error: null, instructions: [], instructionRevision: 0, queue: [], sessionId: null, ...given };
+        mergeHostEvents(full, hostEvents);
         // 最初から終わっている（すぐ終わった・すぐ失敗した）依頼は、結果を pleiad_delegate の戻りで渡すので、完了通知は送らない
         if (!ACTIVE.has(full.status) && full.status !== 'stopUnconfirmed') full.notification = 'read';
         records[full.taskId] = full; index.add(full);
@@ -2029,8 +2094,17 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
           delete r.noticeId;
           r.revision = (r.revision ?? 0) + 1;
         }
-        if (r.status === 'stopUnconfirmed' || (isActive && !wasActive)) r.notification = 'none';
-        else if (!isActive && (wasActive || r.notification === 'none')) r.notification = r.status === 'cancelled' ? 'suppressed' : r.notification === 'read' ? 'read' : 'pending';
+        if (isActive && !wasActive) delete r.noticeMuted;
+        const added = mergeHostEvents(r, patch.hostEvents);
+        // 捨てた指示の知らせが残る取り消しは、通知を抑えない
+        const dropped = r.events?.some(e => e.kind === 'instructions');
+        if (r.status === 'stopUnconfirmed') r.notification = 'none';
+        else if (isActive && !wasActive) r.notification = deliverableEvents(r) ? 'pending' : 'none';
+        else if (!isActive && (wasActive || r.notification === 'none')) r.notification = r.status === 'cancelled' && !dropped ? 'suppressed' : r.notification === 'read' ? 'read' : 'pending';
+        // 回の途中でも知らせる分と、終わった後に届いた分
+        if (added.length && r.notification !== 'delivering' && (!ACTIVE.has(r.status) || added.some(e => e.kind === 'instructionWait' || e.reason === 'unknown'))) {
+          r.notification = 'pending'; delete r.noticeId;
+        }
         if (JSON.stringify(r) !== before) {
           r.updatedAt = Date.now();
           await persist('mirror', taskId);
@@ -2039,6 +2113,11 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
         }
         return view(r);
       });
+    },
+    /** 端末への便りに載せる、待機中の指示（本文は書き出しだけ）。ホストの子の写しを持つ中継点は、末端の分をそのまま渡す */
+    pendingForWire(taskId) {
+      const r = records[taskId];
+      return r ? pendingInstructionsOf(r).map(({ reasonText: _reasonText, ...item }) => item) : [];
     },
     /** 依頼元が結果を受け取った（ホストのタスクの pleiad_task_status・pleiad_task_wait の戻り）。完了通知を送らない */
     async markRead(taskId) { const r = records[taskId]; if (r) await markRead(r); },
@@ -2099,7 +2178,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
         const offset = args.offset ?? 0;
         if (!Number.isInteger(offset) || offset < 0) throw new Error(agentT(locale, 'tasks.offsetInvalid'));
         const out = { ...shown(r, offset), ...(await workspaceOf(r, locale)), ...storage(locale) };
-        await annotatePendingInstructions(r, out);
+        await annotatePendingInstructions(r, out, locale);
         await markRead(r);
         return out;
       }
@@ -2118,7 +2197,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
             if (signal?.aborted) done();
           });
           const out = { ...shown(r), ...(await workspaceOf(r, locale)), ...storage(locale) };
-          await annotatePendingInstructions(r, out);
+          await annotatePendingInstructions(r, out, locale);
           // 再試行の待ちはこの戻り値で依頼元に渡った。同じ待ちの知らせは送らない
           const rt = retryWaitOf(r);
           if (rt) retryNoticed.set(r.taskId, rt.since);
@@ -2151,6 +2230,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
           instruction = { id: crypto.randomUUID(), text: args.message, at: Date.now(), state: 'queued',
             ...(args.nextTurn === true ? { nextTurn: true } : {}),
             ...(anchor ? { anchor } : {}) };
+          warningSends.set(instruction.id, false);
           row.instructions.push(instruction); row.instructionRevision = (row.instructionRevision ?? 0) + 1;
           // 止まった子を起こす指示なら、完了通知に「依頼元の追加の指示」と添える。notification を書き換える前に見る
           if (!ACTIVE.has(row.status)) wakeRow(row, 'parent');
@@ -2159,18 +2239,21 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
           const nextActor = actorOf(owner);
           if (nextActor !== undefined) { if (nextActor) row.actor = nextActor; else delete row.actor; }
           if (!live.has(row.taskId) || !ACTIVE.has(row.status)) row.status = 'queued';
-        }, 'send', locale);
+        }, 'send', locale).catch(e => { warningSends.delete(instruction?.id); throw e; });
         // 受け付けた位置（この時点の会話の末尾）を確定させる。呼ぶ側はここで表示の出来事を記録する
         accepted(r, structuredClone(instruction));
         const instructionId = instruction.id;
         // 子のターンが走っていて途中送信を受けられるなら、待たずに今のターンへ渡す
         const steered = await steerInstructions(r).catch(e => { report({ event: 'unexpected', operation: 'steer', taskId: r.taskId, code: e?.code ?? null }); });
+        const warned = warningSends.get(instructionId) || steered?.has(instructionId);
+        warningSends.delete(instructionId);
+        await refreshHoldReasons(r);
         kick();
         // 戻りには、この呼び出しが受け付けた指示を載せる（近接する別の send の記録を誤って指さない。
         // リモートの口 server.mjs の remoteAgentInvoke が、send の答えに表示契約の形で添える元にする）
         const out = { ...view(r), instruction: structuredClone(instruction) };
         // 渡ったか分からない指示は送り直さない。依頼元のエージェントには、確かめるよう一言添える
-        if (steered?.has(instructionId)) return { ...out, warning: agentT(locale, 'tasks.steerUnknown') };
+        if (warned) return { ...out, warning: agentT(locale, 'tasks.steerUnknown') };
         return out;
       }
       if (name === 'pleiad_task_cancel') {
@@ -2213,8 +2296,11 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
       // 止めることは保存できなくても止める（record。ファイルは後で追いつく）
       await record(taskId, row => {
         row.revision = (row.revision ?? 0) + 1; dropInstructions(row, notice ? 'cancelled' : null);
-        if (!notice) row.notification = 'suppressed';
-        else {
+        if (!notice) {
+          row.notification = 'suppressed';
+          // ホストの子は、後から届くホストの出来事で依頼元を起こすかを分ける。人・依頼元がこの子を止めた分は、捨てた指示を知らせる
+          if (row.host && (descendant || !by)) row.noticeMuted = true;
+        } else {
           if (descendant) row.ownerStop = true;
           // 子孫は依頼元（このタスクの親の会話）ごと止まった（'owner'。依頼元の会話の中断）
           if (stopping && was !== 'cancelling') row.stoppedBy = descendant ? 'owner' : by;
@@ -2266,7 +2352,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
           const notice = notifying(r);
           if (!notice && (running || readable(r))) stopped.push({ taskId: r.taskId, parentSessionId: r.parentSessionId, title: r.title ?? null, status: r.status, unread: !running });
           r.revision = (r.revision ?? 0) + 1; dropInstructions(r, notice ? 'cancelled' : null);
-          if (!notice) r.notification = 'suppressed';
+          if (!notice) { r.notification = 'suppressed'; if (r.host) r.noticeMuted = true; }
           // 依頼元の会話ごと止まった（'owner'。依頼元の会話の中断）
           else { r.ownerStop = true; if (running) r.stoppedBy = 'owner'; }
           if (ACTIVE.has(r.status)) r.status = live.has(r.taskId) ? 'cancelling' : 'cancelled';

@@ -11,6 +11,16 @@ const WAKE_NOTICE_KEYS = { parent: 'delegation.wakeParent', human: 'delegation.w
 const EVENT_END_KEYS = { completed: 'delegation.eventEndCompleted', failed: 'delegation.eventEndFailed', human: 'delegation.eventEndHuman', parent: 'delegation.eventEndParent', owner: 'delegation.eventEndOwner', cancelled: 'delegation.eventEndCancelled' };
 const TASK_ACTIVE = new Set(['queued', 'running', 'cancelling']);
 const STOPPERS = new Set(['human', 'parent', 'owner']);
+// 待機中の追加指示が今渡れない理由の文の鍵。前半は server の判定（childTarget）、後半は agent-tasks の事情
+// i18n-dynamic: agent:tasks.hold
+const HOLD_KEYS = { turn_unavailable: 'tasks.hold.turnUnavailable', steer_unsupported: 'tasks.hold.steerUnsupported', outbox: 'tasks.hold.outbox',
+  compacting: 'tasks.hold.compacting', settings_next_turn: 'tasks.hold.settingsNextTurn', stopping: 'tasks.hold.stopping', queued: 'tasks.hold.queued',
+  turn_settling: 'tasks.hold.turnSettling', next_turn: 'tasks.hold.nextTurn', behind: 'tasks.hold.behind', turn_busy: 'tasks.hold.turnBusy',
+  sending_soon: 'tasks.hold.sendingSoon' };
+/** 理由のコードの形か（ホストの便りの値を取り込むときの検査。知らないコードは文だけ「その他」にする） */
+export const isHoldCode = code => typeof code === 'string' && /^[a-z_]{1,40}$/.test(code);
+/** 理由のコードを、AI が読む短い文にする */
+export const holdReasonText = (lng, code) => agentT(lng, Object.hasOwn(HOLD_KEYS, code) ? HOLD_KEYS[code] : 'tasks.hold.other');
 
 /**
  * 通知に載せる出来事。出来事を持たない古い行（版を上げる前に積まれた通知）は、状態と止めた側から回の終わりを 1 つ組み立てる（legacy）
@@ -58,8 +68,10 @@ export function eventsNotice(lng, task) {
       const key = e.kind === 'instructionWait' ? keys.wait : keys[e.reason] ?? keys.error;
       const texts = (e.texts ?? []).filter(Boolean).join(agentT(lng, 'delegation.wakeSeparator'));
       const more = Math.max(0, (e.count ?? 0) - (e.texts ?? []).length);
+      const why = (e.reasons ?? []).map(code => holdReasonText(lng, code)).join(agentT(lng, 'delegation.wakeSeparator'));
       lines.push(agentT(lng, key, { then, count: e.count ?? 0, minutes: e.minutes ?? 0,
-        texts, more: more ? agentT(lng, 'delegation.eventInstructionsMore', { count: more }) : '' }));
+        texts, more: more ? agentT(lng, 'delegation.eventInstructionsMore', { count: more }) : '',
+        why: why ? agentT(lng, 'delegation.eventInstructionWhy', { why }) : '' }));
       return;
     }
     if (e.kind === 'human') {
