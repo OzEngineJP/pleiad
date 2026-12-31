@@ -50,6 +50,9 @@ const READERS = [
   { id: 'dan@org_b', uid: DAN, owner: false, workspaceId: ORG_B },
 ];
 
+const routineNow = () => Date.UTC(2026, 0, 10);
+const enabledSince = Date.UTC(2026, 0, 5);
+
 /** 本物の保存・op で世界を作り、読む人ごとの実行中の答えを取る。停止中リーダーは同じ保存データを読む */
 async function withStoppedReadWorld(check) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'stopped-read-world-'));
@@ -115,7 +118,8 @@ async function withStoppedReadWorld(check) {
     alias((await channels.ensureHome()).id, 'c_home');                                                          // 一時チャット
 
     const channelIds = (await channels.list({})).map((c) => c.id);
-    const routines = createRoutineService({ dataDir, places, hostId: () => 'stopped-host', channels, bots, now });
+    const routines = createRoutineService({ dataDir, places, hostId: () => 'stopped-host', channels, bots, now: routineNow,
+      host: { botEnablement: { enabled: () => true, since: () => enabledSince } } });
     const seed = (ws, botId, channelId, count) => places.of(ws).write(mirror =>
       Array.from({ length: count }, (_, i) => mirror.change('routine', 'r_' + botId + i, {
         name: 'Daily', botId, channelId, hostId: 'stopped-host', prompt: 'private',
@@ -676,6 +680,31 @@ export default async function (t) {
     assert.equal(replies[2].total, 2);
     assert.deepEqual(await snapshot(tmp), before);
     t.ok('読み取り前後で全ファイルの内容・更新時刻が同じで、一時コピーも残らない', true);
+    await json(path.join(dataDir, 'place-host.json'), { version: 1, now: '', people: { '': { id: 'stopped-host', was: [] } } });
+    const prefs = path.join(dataDir, 'prefs.json');
+    const enabled = { botEnablement: { enabled: true, since: enabledSince } };
+    await json(prefs, enabled);
+    const scheduled = answers.find(a => a.owner && a.workspaceId === ORG_A).routines.find(r => r.runsHere && r.nextAt);
+    assert.ok(scheduled.nextAt > enabledSince && scheduled.nextAt < routineNow());
+    const timed = createStoppedReader({ ...options, now: routineNow });
+    try {
+      const lists = await timed.handle({ ...ownerA, kind: 'lists' });
+      t.ok('有効にした時刻から数えた次の実行時刻が稼働時と同じ',
+        lists.routines?.find(r => r.id === scheduled.id)?.nextAt === scheduled.nextAt);
+      assert.ok(lists.sessions.length && lists.channels.length && lists.bots.length);
+      for (const name of ['routines.host.json', 'prefs.json']) {
+        const file = path.join(dataDir, name);
+        await fs.writeFile(file, '{');
+        const partial = await timed.handle({ ...ownerA, kind: 'lists' });
+        const direct = await timed.handle({ ...ownerA, op: 'routines.list' });
+        for (const key of ['sessions', 'channels', 'bots']) assert.deepEqual(partial[key], lists[key]);
+        t.ok(name + ' が壊れても他の一覧は返り、ルーティンだけ取得失敗になる',
+          !('routines' in partial) && direct.ok === false);
+        if (file === prefs) await json(prefs, enabled);
+        else await fs.unlink(file);
+      }
+      assert.deepEqual((await timed.handle({ ...ownerA, op: 'routines.list' })).result.routines, lists.routines);
+    } finally { await timed.close(); }
     for (const version of [1, 5, 6, 7, 8, DATA_SCHEMA, DATA_SCHEMA + 1]) {
       await json(schema, { schema: version });
       const r = createStoppedReader(options);

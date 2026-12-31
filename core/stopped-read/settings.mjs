@@ -72,8 +72,8 @@ export function createStoppedSettings({ dataDir, opRegistry = registry,
   }
 
   async function readPrefs() {
-    let prefs = {};
-    try { prefs = JSON.parse((await readFile('prefs.json')) ?? '{}') ?? {}; } catch { prefs = {}; }
+    const prefs = JSON.parse((await readFile('prefs.json')) ?? '{}');
+    if (!prefs || typeof prefs !== 'object' || Array.isArray(prefs)) throw new Error('invalid prefs');
     for (const key of RETIRED_PREFS) delete prefs[key];
     return prefs;
   }
@@ -89,7 +89,8 @@ export function createStoppedSettings({ dataDir, opRegistry = registry,
 
   /** 1 回の要求分の依存。ファイルは要求のたびに読み直す */
   async function build(who, { botExisting }) {
-    const prefs = await readPrefs();
+    // 設定画面だけは、読めない場合も既定値でほかの設定を返す。
+    const prefs = await readPrefs().catch(() => ({}));
     const locale = localeInfo(prefs, process.env).lang;
     setLocale(locale);
     let compaction;

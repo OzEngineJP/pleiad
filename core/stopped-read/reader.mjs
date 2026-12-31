@@ -269,9 +269,17 @@ export function createStoppedReader({
       await channels.start();
       await bots.start();
       // start は実行の復旧・予約を始めるため呼ばない。
-      const { enabled } = await settings.botEnablement(() => botExisting({ bots, channels }));
-      routines = createRoutineService({ dataDir, places, ...thisHostIn(thisHost), channels, bots, now,
-        host: { botEnablement: { enabled: () => enabled } } });
+      let gate;
+      const service = createRoutineService({ dataDir, places, ...thisHostIn(thisHost), channels, bots, now,
+        host: { botEnablement: { enabled: () => gate.enabled, since: () => gate.since } } });
+      routines = {
+        workspaceOf: service.workspaceOf,
+        async list() {
+          gate = await settings.botEnablement(() => botExisting({ bots, channels }));
+          await service.loadSnapshot(safeDataReadFile);
+          return service.list();
+        },
+      };
     } catch (e) {
       await channels.close().catch(() => {});
       places.release();
@@ -352,12 +360,7 @@ export function createStoppedReader({
       locale: who.locale,
       channels: st.channels,
       bots: st.bots,
-      routines: {
-        async list() {
-          await st.routines.loadSnapshot(safeDataReadFile);
-          return st.routines.list();
-        },
-      },
+      routines: st.routines,
       botEnablement: enablement,
       // 動いているホスト（core/server.mjs opsDeps）と同じ: オーナーの actorUid は null（ownerUid が持つ）
       actorUid: who.owner ? null : who.uid,
@@ -591,11 +594,19 @@ export function createStoppedReader({
     if (args.channelId && !await resolveVisibleChannel(st, who, args.channelId)) {
       return { state: 'ready', ok: false, code: 'CHANNEL_NOT_FOUND' };
     }
-    const res = await runOpRaw(st, who, opId, args);
-    if (!res.ok) {
-      return { state: 'ready', ok: false, code: res.code, error: res.error };
+    try {
+      const res = await runOpRaw(st, who, opId, args);
+      if (!res.ok) {
+        if (opId === 'routines.list') console.error('stopped-read: routines.list failed', res.code);
+        return { state: 'ready', ok: false, code: res.code, error: res.error };
+      }
+      return { state: 'ready', ok: true, result: sanitizeOpResult(opId, res.result) };
+    } catch (e) {
+      if (opId !== 'routines.list') throw e;
+      // 一覧のまとめ読みではこの欄だけ省く。ファイルの内容やパスは記録しない。
+      console.error('stopped-read: routines.list failed', e?.code ?? e?.name);
+      return { state: 'ready', ok: false, code: 'UNAVAILABLE' };
     }
-    return { state: 'ready', ok: true, result: sanitizeOpResult(opId, res.result) };
   }
 
   async function handleCommand(st, who, request) {
