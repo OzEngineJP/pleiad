@@ -230,10 +230,20 @@ export default async function (t) {
 
     // ---- 上限で止まった子の枠（Issue #121）。依頼元が登録した Claude のアカウントの会話でも、アカウントを持たない agy の子が
     // 止まった枠を、使用量に出る時刻まで自動の振り分けが飛ばす。対照はログイン中のアカウントの会話
-    const settle = async taskId => {
+    const settle = async (taskId, status = 'failed') => {
       let got;
-      for (let i = 0; i < 1200 && !(got?.status === 'failed' && got.notification === 'sent'); i++) { got = (await c.cmd('agentTasks')).find(x => x.taskId === taskId); await sleep(50); }
+      for (let i = 0; i < 1200 && !(got?.status === status && got.notification === 'sent'); i++) { got = (await c.cmd('agentTasks')).find(x => x.taskId === taskId); await sleep(50); }
       return got;
+    };
+    // providerUsage の held は、枠の記録が出るまで上限付きで読み直す。読み直しても出なければ、今までどおり判定が落ちる
+    const waitHeld = async predicate => {
+      let held = [];
+      for (let i = 0; i < 200; i++) {
+        held = (await c.cmd('providerUsage', { backend: 'antigravity' })).held ?? [];
+        if (predicate(held)) break;
+        await sleep(50);
+      }
+      return held;
     };
     const parentOn = async account => {
       const id = (await c.cmd('newSession', { backend: 'fake', cwd: ROOT })).sessionId;
@@ -263,7 +273,10 @@ export default async function (t) {
     t.ok('次の自動の振り分けは、止まった枠を recently_limited で飛ばして次の候補を選ぶ',
       !after.isError && after.data.routing.target.model === 'gemini-3.8-mini-high' && !('skipped' in after.data.routing)
       && (after.data.routing.skippedReasons ?? []).includes('recently_limited') && skippedFlash?.reason === 'recently_limited', after.text.slice(0, 600));
-    const heldAgy = (await c.cmd('providerUsage', { backend: 'antigravity' })).held ?? [];
+    // 振り分けを確かめるために選ばれた子は先に終わらせる。同じ枠で後から上限が記録されたあとに成功が返ると、通った枠として記録を消す（順序の競り合いにしない）
+    const afterDone = await settle(after.data?.taskId, 'completed');
+    t.ok('（準備）次の候補へ振り分けた子は完了する', afterDone?.status === 'completed', JSON.stringify({ status: afterDone?.status, error: afterDone?.error }));
+    const heldAgy = await waitHeld(held => held.length === 3);
     const heldUntil = heldAgy.find(x => x.model === 'gemini-3.8-pro-high')?.until;
     t.ok('使用量で止まっている枠の時刻と、振り分けで飛ばした until が一致する', Boolean(heldUntil) && skippedHeld?.until === heldUntil,
       JSON.stringify({ heldUntil, skippedUntil: skippedHeld?.until }));
@@ -284,7 +297,7 @@ export default async function (t) {
     const loginRow = await settle(loginStopped.data?.taskId);
     t.ok('（対照）ログイン中のアカウントの会話から任せた agy の子も上限で止まる', loginStopped.data?.routing?.target?.model === 'gemini-3.8-mini-high'
       && (await c.cmd('listSessions')).find(s => s.id === loginOwner)?.claudeAccount === '' && loginRow?.status === 'failed' && loginRow.limit?.model === 'gemini-3.8-mini-high', JSON.stringify(loginRow?.limit ?? loginStopped.text.slice(0, 300)));
-    const loginHeldUntil = (await c.cmd('providerUsage', { backend: 'antigravity' })).held?.find(x => x.model === loginRow?.limit?.model)?.until;
+    const loginHeldUntil = (await waitHeld(held => held.some(x => x.model === loginRow?.limit?.model && x.reason === 'recently_limited'))).find(x => x.model === loginRow?.limit?.model)?.until;
     await c.cmd('setDelegationRouting', { settings: { tiers: { t1: ['antigravity:gemini-3.8-mini-high', 'antigravity:gemini-3.8-nano-high'], t2: ['antigravity:gemini-3.8-mini-high', 'antigravity:gemini-3.8-nano-high'] } } });
     const loginAfter = await call(loginOwner, { kind: 'trivial', task: 'agy-after-limit' });
     const loginAfterSaved = (await c.cmd('agentTasks')).find(x => x.taskId === loginAfter.data?.taskId);
@@ -293,13 +306,16 @@ export default async function (t) {
       ?? /^- antigravity:gemini-3\.8-mini-high \(t\d\): recently_limited until (\S+)$/m.exec(loginAfter.text ?? '')?.[1];
     t.ok('（対照）ログイン中のアカウントの会話でも、使用量で止まっている枠の時刻まで候補から外す',
       loginAfter.data?.routing?.target?.model === 'gemini-3.8-nano-high' && Boolean(loginHeldUntil) && loginUntil === loginHeldUntil, JSON.stringify({ loginUntil, loginHeldUntil, text: loginAfter.text?.slice(0, 600) }));
+    // こちらも、同じ枠（nano-high）を固定で試す前に終わらせる（後から返った成功が上限の記録を消さないように）
+    const loginAfterDone = await settle(loginAfter.data?.taskId, 'completed');
+    t.ok('（対照）次の候補へ振り分けた子は完了する', loginAfterDone?.status === 'completed', JSON.stringify({ status: loginAfterDone?.status, error: loginAfterDone?.error }));
     // 自動の振り分けが無効でも、固定した委譲先で上限に達したことを知らせる
     await c.cmd('setDelegationRouting', { settings: { enabled: false } });
     const offOwner = await parentOn('');
     const offStopped = await call(offOwner, { kind: 'trivial', backend: 'antigravity', model: 'gemini-3.8-nano-high', task: 'limit-no-reply' });
     const offRow = await settle(offStopped.data?.taskId);
     const offNotice = (await c.cmd('loadSession', { sessionId: offOwner })).messages.filter(m => m.internalTaskNotice).map(m => m.text).join('\n');
-    const offHeld = (await c.cmd('providerUsage', { backend: 'antigravity' })).held ?? [];
+    const offHeld = await waitHeld(held => held.some(x => x.model === offRow?.limit?.model && x.reason === 'recently_limited'));
     t.ok('（準備）無効の設定で backend を書いて任せた agy の子が上限で止まり、枠が止まっている', offRow?.status === 'failed' && offRow.limit?.backend === 'antigravity'
       && offHeld.some(x => x.model === offRow.limit.model && x.reason === 'recently_limited'), JSON.stringify({ limit: offRow?.limit ?? offStopped.text.slice(0, 300), offHeld }));
     t.ok('無効のときの完了の通知は、上限で止まったことだけを言い、backend を省いた依頼の話をしない', /使用量の上限で止まりました|Stopped at a usage limit/.test(offNotice)

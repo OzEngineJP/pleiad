@@ -63,6 +63,9 @@ jobs:
       - run: node release-prep/scripts/prepare-electron.mjs --release
       - name: Release environment smoke
         timeout-minutes: 15
+        env:
+          # backend-common は同じ組で 123〜137 秒かかり、遅い実行機では既定の 180 秒を越えることがあるため実測の約 2 倍にする
+          PLEIAD_TEST_SUITE_TIMEOUT_MS: '300000'
         run: |
           export TMPDIR="$(cd "$RUNNER_TEMP" && pwd -P)"
           node -e "require('node-pty')"
