@@ -40,7 +40,7 @@ async page => {
         update(props);
         return { update, dispose: () => frame.remove() };
       };
-      const preview = setupFilePreview({ mountVisualization, createFileTreePresentation, mountPane:mountFilePreviewPane, mountPreviewState:mountFilePreviewState, getContext:() => ({ sessionId:state.sessionId }), fileOperations: createSideToolOperations({ request: cmd }).files, useFile:() => {}, osActions:() => state.host,
+      const preview = setupFilePreview({ mountVisualization, createFileTreePresentation, mountPane:mountFilePreviewPane, mountPreviewState:mountFilePreviewState, getContext:() => ({ sessionId:state.sessionId, hostId:'host-current', at:'2025-12-31T00:00:00.000Z' }), fileOperations: createSideToolOperations({ request: cmd }).files, useFile:() => {}, osActions:() => state.host,
         showMenu:(...args) => menu.open(...args) });
       preview.configureBrowserUnify({ pageOpen:args => cmd('pageOpen', args), resolvePath:args => cmd('resolvePath', args),
         caps:() => ({ pages:8124 }), connected:() => state.connected, tabs:() => state.tabs,

@@ -299,7 +299,24 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   // パネルの中の要素は面を持たないので、getContext へ渡すと今の Chats の会話に替わる。
   // Chrome の映像の欄は、開いた後に別の会話のタブへ替わるので引き継がない
   const insidePanel = element => !!element && custom?.key !== 'chrome-window' && panel.contains(element);
-  const contextAt = element => (insidePanel(element) ? context : getContext(element));
+  // 引用した発言の本文（web/quote-body.mjs）は、浮く面へ移っても元の会話・ホスト・発言時刻を持つ。
+  // 会話の中では構造から分かる値を使い、浮く面ではこの印で今開いている会話へ倒さない
+  const explicitFileContext = element => {
+    const holder = element?.closest?.('[data-file-context]');
+    if (!holder?.dataset.fileSession) return null;
+    return {
+      sessionId: holder.dataset.fileSession,
+      hostId: holder.dataset.fileHost || undefined,
+      at: holder.dataset.fileAt || undefined,
+    };
+  };
+  const contextAt = element => {
+    if (insidePanel(element)) return context;
+    const base = getContext(element) ?? {};
+    const quoted = explicitFileContext(element);
+    // 引用元の印があるときは、会話・ホスト・時刻を 1 組で使う。無い値を今の画面のもので埋めると別のホストへ倒れる
+    return quoted ? { ...base, ...quoted } : base;
+  };
   const layout = () => {
     const open = !panel.hidden, expanded = hostNode().classList.contains('file-preview-wide');
     // ダイアログの中では、幅を決める前に開閉を知らせる。一覧の畳み方（web/work-side.mjs）がここで決まり、その列の幅で欄の幅を測る
@@ -692,8 +709,9 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   const whereFrom = target => {
     const ctx = (target.element ? contextAt(target.element) : unifiedEnabled() ? getContext(null) : context) ?? {};
     const sessionId = target.sessionId ?? ctx.sessionId;
+    const hostId = target.hostId ?? ctx.hostId;
     const commentScope = target.commentScope ?? ctx.commentScope;
-    return { path:target.path, ...(sessionId ? { sessionId } : {}), ...(commentScope ? { commentScope } : {}), ...(ctx.at ? { at:ctx.at } : {}), ...(target.base ? { base:target.base } : {}) };
+    return { path:target.path, ...(sessionId ? { sessionId } : {}), ...(hostId ? { hostId } : {}), ...(commentScope ? { commentScope } : {}), ...(ctx.at ? { at:ctx.at } : {}), ...(target.base ? { base:target.base } : {}) };
   };
   const failed = error => notify(fileActionErrorMessage(error));
   /**
@@ -716,7 +734,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       }
     }
     // 会話を渡されない呼び出し（リンクの押下）は、要素の会話で決める（作業のダイアログの子は、親とホストが違うことがある）
-    const owner = sessionId ?? getContext(element)?.sessionId;
+    const owner = sessionId ?? contextAt(element)?.sessionId;
     // 簡易表示（右パネル）。窓でしか開けない会話から戻るときは、作業のダイアログの中ならそのダイアログの右の欄に出す
     const openSimple = () => {
       if (pageWindowAllowed(unified?.caps?.(owner)) && !unifiedEnabled(owner)) unified.mountPane?.(owner, element);
@@ -971,10 +989,12 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     const r = element.getBoundingClientRect();
     return { x:r.left + 8, y:r.bottom + 4 };
   }
-  /** 会話・Markdown プレビューの中のファイル（リンク・画像・⋯）から操作の対象を作る */
+  /** 会話・Markdown プレビュー・発言の引用を出す面の中のファイル（リンク・画像・⋯）から操作の対象を作る */
+  const inFileSurface = node => Boolean(node.closest('#log') || node.closest('#channelsView') || node.closest('.file-preview-document')
+    || (node.closest('#workBody') && getContext(node)?.sessionId) || explicitFileContext(node));
   function targetOf(node) {
     const holder = node.closest('[data-file-path],[data-file-menu]');
-    if (!holder || (!holder.closest('#log') && !holder.closest('#channelsView') && !holder.closest('.file-preview-document') && !(holder.closest('#workBody') && getContext(holder)?.sessionId))) return null;
+    if (!holder || !inFileSurface(holder)) return null;
     const path = holder.dataset.filePath ?? holder.dataset.fileMenu;
     if (!path) return null;
     return { path, line:Number(holder.dataset.fileLine) || null, element:holder, base:holder.closest('.file-preview-document') ? file?.path : undefined };
@@ -1002,7 +1022,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   listen('click', event => {
     // 会話の行の中のファイル名のボタン（.cc-file。ダウンロードした行）もリンクと同じに開く
     const anchor = event.target.closest('a,button.cc-file');
-    if (!anchor || (!anchor.closest('#log') && !anchor.closest('#channelsView') && !anchor.closest('#workBody') && !anchor.closest('.file-preview-document'))) return;
+    if (!anchor || !inFileSurface(anchor)) return;
     const ref = anchor.dataset.filePath ? { path:anchor.dataset.filePath, line:Number(anchor.dataset.fileLine) || null } : fileReference(anchor.getAttribute('href'));
     if (!ref) return;
     event.preventDefault();
@@ -1017,7 +1037,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   listen('auxclick', event => {
     if (event.button !== 1) return;
     const anchor = event.target.closest('a');
-    if (!anchor || (!anchor.closest('#log') && !anchor.closest('#channelsView') && !anchor.closest('#workBody') && !anchor.closest('.file-preview-document'))) return;
+    if (!anchor || !inFileSurface(anchor)) return;
     const ref = anchor.dataset.filePath ? { path:anchor.dataset.filePath } : fileReference(anchor.getAttribute('href'));
     if (!ref || !fileOperations) return;
     event.preventDefault();
