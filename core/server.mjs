@@ -13673,6 +13673,8 @@ async function prepareTurn(args, hooks, compactionRevision) {
   const ctx = {
     args,
     hooks,
+    // ジョブや孫の完了で起きたターンも、結果を待っている委譲の続き。更新の判定と復元用の札に同じ id を渡す。
+    taskId: taskExecutions.has(sessionId) ? agentTasks.beginChildTurn(sessionId) : null,
     sessionId,
     prompt,
     backend,

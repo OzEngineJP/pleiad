@@ -156,11 +156,15 @@ export default async function(t) {
     {
       outcome = 'delivered'; steered.length = 0; steerable = false;
       const id = await start('hold-h');
+      const { sessionId } = manager.get(id);
+      await manager.settleSteers(sessionId);
+      t.ok('通知で再開したターンは元の委譲に属する', manager.beginChildTurn(sessionId) === id);
       await send(id, 'steered-h');
       t.ok('渡せない子には steer を呼ばず待機する', steered.length === 0 && states(id) === 'steered-h:queued');
       release(id);
       await until(() => manager.get(id).status === 'completed' && runsOf(id).length === 2);
       t.ok('次のターンで配送する（今までどおり）', states(id) === 'steered-h:delivered');
+      t.ok('完了済みの委譲に後のターンを結び付けない', manager.beginChildTurn(sessionId) === null);
       steerable = true;
     }
 
