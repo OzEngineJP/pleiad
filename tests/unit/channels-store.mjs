@@ -179,6 +179,11 @@ export default async function (t) {
     const reThreads = createThreadStore({ dir: dirT });
     threadStores.push(reThreads);
     t.ok('開き直しても残り、channelId で絞れる', (await reThreads.list()).length === 3 && (await reThreads.list('c_b')).length === 1 && (await reThreads.get('c_b', 'p_9')).state === 'waiting');
+    t.ok('再読込後も bot とスレッドから今の会話を引ける', reThreads.currentSession('b_lynx', 'p_1') === 's_2' && !reThreads.currentSession('b_owl', 'p_1'));
+    await reThreads.update('c_a', 'p_1', { sessions: { b_lynx: null }, sessionPredecessors: { b_lynx: 's_2' } });
+    t.ok('送り直し中は直前の会話を使う', reThreads.currentSession('b_lynx', 'p_1') === 's_2');
+    await reThreads.update('c_a', 'p_1', { sessions: { b_lynx: 's_3' } });
+    t.ok('置き換えたら新しい会話を使う', reThreads.currentSession('b_lynx', 'p_1') === 's_3');
     const rowReader = openReadOnly(path.join(tmp, 't'));
     try {
       const rows = rowReader.prepare('SELECT thread_key, channel_id FROM channel_threads ORDER BY thread_key').all();

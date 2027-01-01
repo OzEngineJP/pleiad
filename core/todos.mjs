@@ -229,7 +229,6 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
   /**
    * 保存して { rev, items（全件）, touched, removed } を返す。touched・removed は前の並び（previous）からの差
    * （ops が AI へ変わった項目だけ返すのに使う。画面へ配る onChange は全件のまま）。
-   * thread の持ち主には、変更を配る先（同じ bot・スレッドの会話の sessionId。members）を付ける
    */
   const commit = (scope, previous, items, removed, changed, by) => {
     const rev = save(scope, items, removed);
@@ -266,12 +265,7 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
     return { ...out, ...touchedOf(view(previous), out.items) };
   };
   const announce = (scope, { rev, items }, changed, by) => {
-    let eventScope = scope;
-    if (scope.kind === 'thread') {
-      const parsed = parseThreadTodoScope(scope.id);
-      eventScope = { ...scope, members: parsed ? open().threadSessions(parsed.botId, parsed.threadId) : [] };
-    }
-    try { onChange({ scope: eventScope, rev, items, changed, by }); } catch { /* 配るのに失敗しても保存は済んでいる */ }
+    try { onChange({ scope, rev, items, changed, by }); } catch { /* 配るのに失敗しても保存は済んでいる */ }
   };
   const afterIds = (list, known, self) => {
     if (!Array.isArray(list)) throw invalid('after must be an array of ids');
