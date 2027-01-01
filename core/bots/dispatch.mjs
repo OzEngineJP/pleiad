@@ -24,7 +24,7 @@
 //   onPermission(card, phase): void                                 … 承認待ちの開始・決着（phase: 'open' | 'settled'）
 //   onCompacted(sessionId): Promise<void>                           … 圧縮が終わった → snapshotDue = true・delivered = []
 //   onFree(sessionId?): void                                        … 始められなかった理由（会話が塞がっていた・更新のリース）が解けた。持っていた配りを始める（時間・回数では配り直さない）。sessionId を省くと、持っているすべて
-//   currentSessionOf(sessionId): Promise<string>                    … 置き換えられた会話（sidecar `bot` の supersededBy）の、鎖の末尾（今の会話）。置き換えられていなければ自分（#261）
+//   currentSessionOf(sessionId): Promise<string>                    … 置き換えられた会話の、スレッドの今の会話。置き換えられていなければ自分（#261）
 //   supersededThread(sessionId): Promise<{ channelId, threadId, current } | null>   … 置き換えられた会話なら、置き換えられたスレッドとスレッドの今の会話。そうでなければ null。明示の channels.post が、そのスレッドへの書き込みを断るのに使う（#261。判定は turnExtras・restoreTurn と同じ supersededState）
 //
 // 置き換えられた会話（#261。supersede.mjs）: 候補の切り替えで sessionFor が新しい会話を作り、スレッドの参照先を書き換えたとき、古い会話の sidecar に supersededBy を残す。
@@ -1331,7 +1331,7 @@ ${text}`;
       // 古い会話は動いていないときだけここへ来る（choose が、動いている会話は残す）。動いているターンは終わるまで止めない。
       // 送り直しで外された会話（predecessor）も、ここで初めて新しい会話で置き換えた扱いにして鎖をつなぐ
       if (previous) {
-        await updateSidecar(previous, (sb) => (supersededByOf(sb) === made.sessionId ? null : { ...sb, supersededBy: made.sessionId })).catch(() => {});
+        await updateSidecar(previous, (sb) => (supersededByOf(sb) === made.sessionId ? null : { ...sb, supersededBy: made.sessionId }));
         // 古い会話に待っていた入力は、新しい会話へ移す（#523。上限での切り替え #250 と同じ扱い）。置き換えられた会話は投稿しないので、残すと返事が捨てられる
         await movePending(previous, made.sessionId).catch((e) => log('could not move the pending input to the new conversation:', errText(e)));
         host.sessionReplaced?.(previous, made.sessionId);
@@ -1774,32 +1774,26 @@ ${text}`;
 
   // ------------------------------------------------------------ ターン
 
-  /**
-   * 置き換えられた会話か（#261）。sidecar `bot` に supersededBy があり、スレッドの参照先（sessions[bot]）が別の会話なら superseded。
-   * スレッドがこの会話を指しているなら印は古い（スレッドが正）ので、印を外して superseded: false にする。
-   * ターンの始まり（turnExtras）・起動で付け直すターン（restoreTurn）・明示の channels.post（supersededThread）が、この同じ判定を使う。
-   * current は、今のスレッドの会話（スレッドの参照先。読めなければ supersededBy の鎖の末尾）
-   */
-  async function supersededState(sessionId, sb, botId) {
-    if (!sessionId || !supersededByOf(sb) || !sb.channelId || !sb.threadId) return { superseded: false, current: null };
-    const threadCurrent = (await channels.threads.get(sb.channelId, sb.threadId).catch(() => null))?.sessions?.[botId ?? sb.botId] ?? null;
+  // スレッドの参照先を正とする。古い会話に印を書けなかった場合も、通知・操作・投稿で同じ判定を使う。
+  async function supersededState(sessionId, sb, { readOnly = false } = {}) {
+    if (!sessionId || !sb?.botId || !isChannelThreadConversation(sb)) return { superseded: false, current: sessionId };
+    const threadCurrent = (await channels.threads.get(sb.channelId, sb.threadId).catch(() => null))?.sessions?.[sb.botId];
     if (threadCurrent === sessionId) {
-      await updateSidecar(sessionId, (cur) => { if (!supersededByOf(cur)) return null; const next = { ...cur }; delete next.supersededBy; return next; });
+      // 持ち主や宛先を調べるだけでは印を変えない（輪を途中で切ると次の照会で転送される）。
+      if (!readOnly && supersededByOf(sb)) await updateSidecar(sessionId, cur => {
+        if (!supersededByOf(cur)) return null;
+        const next = { ...cur };
+        delete next.supersededBy;
+        return next;
+      });
       return { superseded: false, current: sessionId };
     }
-    return { superseded: true, current: threadCurrent ?? await currentSessionOf(sessionId, readSidecar) };
+    const current = await currentSessionOf(sessionId, readSidecar, { bot: sb, threadCurrent });
+    return { superseded: current !== sessionId || Boolean(supersededByOf(sb)), current };
   }
 
-  /**
-   * 入力を渡す先の会話（#523）。置き換えられた会話（supersededState）なら、今の会話（スレッドの参照先。読めなければ鎖の末尾）。そうでなければ sessionId 自身。
-   * 今の会話が、同じ bot・同じチャンネルとスレッドの会話であるときだけ回す（違えば回さない）
-   */
   async function liveSessionOf(sessionId) {
-    const sb = await sidecarOf(sessionId);
-    const { superseded, current } = await supersededState(sessionId, sb, sb?.botId);
-    if (!superseded || !current || current === sessionId) return sessionId;
-    const next = await sidecarOf(current);
-    return next && next.botId === sb.botId && next.channelId === sb.channelId && next.threadId === sb.threadId ? current : sessionId;
+    return (await supersededState(sessionId, await sidecarOf(sessionId), { readOnly: true })).current;
   }
 
   /** 会話の送信待ち（pending）の入力を、別の会話へ移す。移した件数を返す（上限での切り替え #250・sessionFor の切り替え #523・置き換えられた会話の入力の回し直し） */
@@ -1826,9 +1820,9 @@ ${text}`;
         await updateSidecar(sessionId, (cur) => ({ ...cur, taint: 'webhook' }));
       }
     }
-    // 置き換えられた会話（#261。sessionFor が supersededBy を残した会話）: スレッドの参照先は別の会話にある。このターンはスレッドへ投稿せず、参照先も書き換えない
+    // 置き換えられた会話（#261）: スレッドの参照先は別の会話にある。このターンはスレッドへ投稿せず、参照先も書き換えない
     // （会話の中だけで動く。履歴は読める）。スレッドがこの会話を指しているなら印は古い（スレッドが正）ので、印を外してふつうに動く（supersededState）
-    const { superseded } = await supersededState(sessionId, sb, bot.id);
+    const { superseded } = await supersededState(sessionId, sb);
     const pre = starting.get(sessionId);
     if (pre) starting.delete(sessionId);
     // 前のターンの記録が残っている（始まらずに戻された・終わりが届かなかった）。作業中の印を外す
@@ -2020,7 +2014,7 @@ ${text}`;
     const threadId = sb.threadId ?? null;
     // 置き換えられた会話（#261）は、起動で付け直しても、スレッドへ新しく投稿しない・参照先を書き戻さない・候補を替えない（rec.superseded が onTurnEnd まで効く）。
     // 付け直す前から作業中の投稿があれば、それは今までどおり追って終わらせる（「…」のまま残さない）
-    const { superseded } = await supersededState(sessionId, sb, bot.id);
+    const { superseded } = await supersededState(sessionId, sb);
     const page = channelId ? await channels.read({ channelId, ...(threadId ? { threadId } : {}), limit: 100 }).catch(() => ({ posts: [] })) : { posts: [] };
     // 途中送信で投稿が分かれていれば、同じ会話の投稿が何件かある。書き続けているのは最後の投稿。
     // 付け直すのは書き途中のターンの投稿（作業中・あなた待ち）。同じ会話の前のターンの、書き終えた投稿を拾わない（拾うと黙って終えたときに消してしまう）
@@ -2984,11 +2978,7 @@ ${text}`;
       return { sessionId: pending.sessionId, channelId: pending.channelId, started: false };
     },
     start, stop, onFree, onPosted, onReacted, claimPost, wake, wakePost, handoff, wakeReserved, stopThread, stopTargets, turnExtras, restoreTurn, liveSteersFor, itemIdsFor, callersFor, threadOfSession, sessionsOfThread, onTurnEvent, onTurnReplayEnd, onTurnEnd, onPermission, onCompacted, branchThread, resendThread, retryTurn, pendingPosts, withdrawPending, setThreadPlace, reservedCwdFor,
-    /**
-     * 会話の「今の会話」（#261）。置き換えられた会話（sidecar `bot` の supersededBy）は、鎖をたどった末尾の会話を返す。置き換えられていなければ sessionId 自身。
-     * sessions.send と子の完了の知らせが、宛先の会話が置き換えられていたときに今の会話へ届けるのに使う。輪・消えた引き継ぎ先は、転送せずその手前で止める
-     */
-    currentSessionOf: (sessionId) => currentSessionOf(sessionId, readSidecar),
+    currentSessionOf: liveSessionOf,
     /**
      * 置き換えられた会話（#261）の、置き換えられたスレッドと、スレッドの今の会話。置き換えられていなければ null（スレッドがこの会話を指していれば印は古いので外して null）。
      * 明示の channels.post が、その会話から、置き換えられたスレッドへ書くのを断るのに使う（turnExtras・restoreTurn と同じ判定。supersededState）
@@ -2996,7 +2986,7 @@ ${text}`;
     supersededThread: async (sessionId) => {
       const sb = await sidecarOf(sessionId);
       if (!sb?.botId) return null;
-      const state = await supersededState(sessionId, sb, sb.botId);
+      const state = await supersededState(sessionId, sb);
       return state.superseded ? { channelId: sb.channelId, threadId: sb.threadId, current: state.current } : null;
     },
     /** チャンネルの付け替え（channels.adopt）の間に、届ける前の出来事と、走っているターンの行き先を替える */

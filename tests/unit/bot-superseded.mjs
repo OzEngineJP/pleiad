@@ -5,7 +5,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { currentSessionOf, supersededByOf, SUPERSEDE_MAX_HOPS } from '../../core/bots/supersede.mjs';
+import { currentSessionOf, supersededByOf, workSessionOf } from '../../core/bots/supersede.mjs';
 import { createDispatcher } from '../../core/bots/dispatch.mjs';
 import { createAgentTasks } from '../../core/agent-tasks.mjs';
 import { registry } from '../../core/ops/index.mjs';
@@ -34,8 +34,8 @@ export default async function (t) {
         x: { botId: 'b_1', supersededBy: 'y' }, y: { botId: 'b_1', supersededBy: 'x' },
         m: { botId: 'b_1', supersededBy: 'gone' }, e: { botId: 'b_1', supersededBy: '' }, n: { botId: 'b_1', supersededBy: 42 },
       };
-      for (let i = 0; i < 40; i++) sidecars[`n${i}`] = { botId: 'b_1', supersededBy: `n${i + 1}` };
-      sidecars.n40 = { botId: 'b_1' };
+      for (let i = 0; i < 700; i++) sidecars[`n${i}`] = { botId: 'b_1', supersededBy: `n${i + 1}` };
+      sidecars.n700 = { botId: 'b_1' };
       const read = async (id) => sidecars[id] ?? null;
       t.ok('supersededBy: 文字列だけ。空・数・無しは null', supersededByOf({ supersededBy: 'b' }) === 'b' && supersededByOf({ supersededBy: '' }) === null
         && supersededByOf({ supersededBy: 42 }) === null && supersededByOf({}) === null && supersededByOf(null) === null);
@@ -46,8 +46,16 @@ export default async function (t) {
       t.ok('bot の会話でない（sidecar が無い）・空の id・不正な supersededBy は自分のまま', await currentSessionOf('plain', read) === 'plain'
         && await currentSessionOf('', read) === '' && await currentSessionOf(undefined, read) === undefined
         && await currentSessionOf('e', read) === 'e' && await currentSessionOf('n', read) === 'n');
-      t.ok(`長い鎖は ${SUPERSEDE_MAX_HOPS} 段で止まる（maxHops で変えられる）`, await currentSessionOf('n0', read, { maxHops: 3 }) === 'n3'
-        && await currentSessionOf('n0', read) === `n${SUPERSEDE_MAX_HOPS}`);
+      const resolves = async (start, expected) => {
+        const owner = await currentSessionOf(start, read);
+        const screen = workSessionOf(start, id => sidecars[id]);
+        t.ok(`子の持ち主と画面の一覧は ${start} から ${expected} を指す`, owner === expected && screen === expected, JSON.stringify({ owner, screen }));
+      };
+      await resolves('n0', 'n700');
+      sidecars.n700.supersededBy = 'n1';
+      await resolves('n0', 'n0');
+      delete sidecars.n700;
+      await resolves('n0', 'n699');
     }
 
     // ================================================================ スレッドの会話（身代わりのサービス・バックエンド。bot-dispatch.mjs の world と同じ形）
@@ -312,6 +320,33 @@ export default async function (t) {
         fromS1.code === 'THREAD_SUPERSEDED' && fromS1.error.includes('s3') && fromS2.code === 'THREAD_SUPERSEDED' && fromS2.error.includes('s3') && fromS3.ok && posted.length === 1, JSON.stringify({ fromS1, fromS2, fromS3 }));
     }
 
+    // スレッドの参照先を保存した後で、古い会話の印だけが書けなかった場合
+    {
+      const w = world();
+      const save = w.host.store.setSessionData;
+      w.host.store.setSessionData = async (id, field, value, opts) => {
+        if (value.supersededBy) throw new Error('write failed');
+        return save(id, field, value, opts);
+      };
+      await w.d.onPosted(w.posts[0], w.channel);
+      await until(() => w.d.activeCount() === 1);
+      await w.finish('s2');
+      t.ok('印が書けなくても今の会話へ届ける', !w.sessions.s1.bot.supersededBy && w.thread() === 's2' && await w.d.currentSessionOf('s1') === 's2');
+      const { post } = postFrom(w);
+      const blocked = await post('s1', { channelId: 'c_1' });
+      t.ok('印を書けなかった古い会話の投稿も断る', blocked.code === 'THREAD_SUPERSEDED');
+      const screen = id => workSessionOf(id, key => w.sessions[key]?.bot, { bot: w.sessions[id].bot, threadCurrent: w.thread() });
+      t.ok('印がなくても画面の一覧は今の会話に寄せる', screen('s1') === 's2');
+      w.sessions.s1.bot.supersededBy = 'missing';
+      t.ok('途中が読めなくても同じスレッドの今の会話へ届ける', await w.d.currentSessionOf('s1') === 's2' && screen('s1') === 's2');
+      w.sessions.s1.bot.supersededBy = 's2';
+      w.sessions.s2.bot.supersededBy = 's1';
+      await w.d.currentSessionOf('s2');
+      t.ok('スレッドの参照先が輪の中なら転送しない', await w.d.currentSessionOf('s1') === 's1' && screen('s1') === 's1');
+      delete w.sessions.s2;
+      t.ok('スレッドが指す会話が消えていれば転送しない', await w.d.currentSessionOf('s1') === 's1' && screen('s1') === 's1');
+    }
+
     // ================================================================ 置き換えられた会話からの明示の channels.post は、置き換えられたスレッドへ書けない
     {
       const w = await replaced();
@@ -425,6 +460,11 @@ export default async function (t) {
       let seq = 0;
       const seen = { ready: [], steerable: [], deliver: [] };
       let canSteer = false;
+      const w = world();
+      const original = w.sessions.s1.bot;
+      for (let i = 1; i <= 700; i++) w.sessions[`s${i}`] = { bot: { ...original, supersededBy: `s${i + 1}` } };
+      w.sessions.s701 = { bot: original };
+      w.threads['c_1/p_root'].sessions.b_1 = 's701';
       const ownerSidecars = {
         // once → curOnce は 1 回、old → mid → cur は 2 回の作り直し。cycA ↔ cycB は輪、missing の先は読めない
         once: { supersededBy: 'curOnce' }, curOnce: {},
@@ -436,7 +476,10 @@ export default async function (t) {
         dataDir: dir, log: () => {}, silenceMinutes: 0, commandMinutes: 0,
         prepare: async (_owner, a) => ({ sessionId: `child-${++seq}`, backend: a.backend }),
         execute: async (_task, prompt) => ({ outcome: 'ok', text: `result:${prompt}` }),
-        ownerOf: async (id) => { if (id === 'throws') throw new Error('unreadable'); return currentSessionOf(id, async (x) => ownerSidecars[x] ?? null); },
+        ownerOf: async id => {
+          if (id === 'throws') throw new Error('unreadable');
+          return ownerSidecars[id] ? currentSessionOf(id, async x => ownerSidecars[x] ?? null) : w.d.currentSessionOf(id);
+        },
         ready: async (r) => { seen.ready.push(r.parentSessionId); return !canSteer; },
         steerable: async (r) => { seen.steerable.push(r.parentSessionId); return canSteer; },
         deliver: async (rows) => { seen.deliver.push(rows.map((x) => x.parentSessionId)); return 'ok'; },
@@ -469,6 +512,27 @@ export default async function (t) {
         const deniedOps = [];
         for (const owner of ['mid', 'other']) deniedOps.push(await succeeds(owner, 'pleiad_task_status', { taskId: a.taskId }));
         t.ok('鎖の途中の会話と関係ない会話は断る', deniedOps.every((x) => x !== true), JSON.stringify(deniedOps));
+        const child = await delegate('s1', 'long');
+        await until(() => sentNotice(child.taskId));
+        const taskId = child.taskId;
+        const list = async owner => (await manager.call(owner, 'pleiad_task_list', {})).tasks.map(x => x.taskId);
+        const ops = [];
+        for (const [name, args] of operations) ops.push(await succeeds('s701', name, { ...args, taskId }));
+        t.ok('700 回替わっても今の会話から一覧・状態・待ち・追加指示・中止が通る', (await list('s701')).includes(taskId) && ops.every(x => x === true), JSON.stringify(ops));
+        t.ok('途中の会話に操作権を渡さない', !(await list('s33')).includes(taskId) && !await manager.owns('s33', taskId));
+        // 別の親から今の会話へ誤った印が付いても、境目を越えない。
+        for (const [label, bot] of [
+          ['別のスレッド', { ...original, threadId: 'other' }], ['別の bot', { ...original, botId: 'b_2' }],
+          ['別のチャンネル', { ...original, channelId: 'c_2' }], ['人', null],
+        ]) {
+          const owner = `owner-${label}`;
+          w.sessions[owner] = bot ? { bot: { ...bot, supersededBy: 's701' } } : {};
+          const other = await delegate(owner, 'other');
+          const denied = [];
+          for (const [name, args] of operations) denied.push(await succeeds('s701', name, { ...args, taskId: other.taskId }));
+          t.ok(`${label}の会話から引き継げない`, !(await list('s701')).includes(other.taskId) && denied.every(x => x !== true)
+            && await w.d.currentSessionOf(owner) === owner && workSessionOf(owner, id => w.sessions[id]?.bot) === owner);
+        }
         // 1 回の作り直しでも同じ。輪・読めない先では元の会話だけを持ち主にする
         const once = await delegate('once', 'once');
         await until(() => sentNotice(once.taskId), { label: '1 回の作り直しの子の通知' });

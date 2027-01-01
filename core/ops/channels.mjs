@@ -835,7 +835,7 @@ export const channelOps = [
       }
       const target = inThread && threadId === undefined ? sb.threadId : threadId;
       // 置き換えられた会話からは、置き換えられたスレッドへ書けない（1 つのスレッドで bot が投稿する会話は常に 1 つ）。ほかのスレッド・チャンネルは通す
-      if (inThread && target === sb.threadId && sb.supersededBy) {
+      if (inThread && target === sb.threadId) {
         const gone = await ctx.supersededThread?.(ctx.actor.sessionId);
         if (gone && gone.channelId === args.channelId && gone.threadId === target) {
           throw new OpError('THREAD_SUPERSEDED', agentT(ctx.locale, 'ops.errors.THREAD_SUPERSEDED', { current: gone.current }));
