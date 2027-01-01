@@ -7,7 +7,7 @@ import { carryItems } from './carry.mjs';
 // 板の並べ方・滑らせ方は deck.mjs（流れとの 2 枚）。この部品は #chThread の中身だけを持つ。
 // 部品の口（web/channels/index.mjs）: openThread(channelId, threadId)・show(view)・hide()・onEvent(ev)・contextForPanel(anchor)。
 import { threadMarkState } from '../sidebar-rows.mjs';
-import { threadWorkIds, workOwner } from '../work-status.mjs';
+import { threadTodoSession, threadWorkIds, workOwner } from '../work-status.mjs';
 import { paintMarks, threadMarkNodes } from '../side.mjs';
 import { el } from '../dom.mjs';
 import { botIcon } from './bot-icon.mjs';
@@ -538,7 +538,7 @@ export function createThread(host) {
       return Boolean(bot && bot.channelId === S.channelId && (bot.threadId ?? null) === (S.threadId ?? null));
     },
   });
-  const syncTodo = () => todo?.load(S.threadId && S.ready ? activeSession() : null);
+  const syncTodo = () => todo?.load(S.threadId && S.ready ? threadTodoSession(S.thread, lastTurn()) : null);
 
   // 狭い画面だけの ⋮（広い画面は CSS が隠す）。頭に「# チャンネル」と題（押すと変えられる・✦）、
   // 項目は検索・ブラウザー（使えるとき）・ToDo。700px 以下は頭の行にこれらの入口が無い（スレッドに通話は無い）
@@ -880,11 +880,12 @@ export function createThread(host) {
     return { sessionId, cwd: row?.cwd || places.of(bot, S.channel?.cwd).cwd, backend: row?.backend || bot.backend || '', guessed: !row?.cwd };
   }
 
+  function lastTurn() {
+    return S.posts.findLast((p) => p.turn?.sessionId && !p.deletedAt)?.turn;
+  }
   /** そのスレッドの bot の会話（右パネルの作業場所の基準・git・ブラウザー）。最後に動いた bot の会話 */
   function activeSession() {
-    const turn = S.posts.findLast((p) => p.turn?.sessionId && !p.deletedAt);
-    if (turn) return turn.turn.sessionId;
-    return Object.values(S.thread?.sessions ?? {}).at(-1) ?? null;
+    return lastTurn()?.sessionId ?? Object.values(S.thread?.sessions ?? {}).at(-1) ?? null;
   }
   const sessionIds = () => threadWorkIds(S.thread, S.posts);
   // 右パネルのファイルは会話の持ち主のホストから読む。知らせがまだ届いていない会話も、スレッドを読んだホストで覚える

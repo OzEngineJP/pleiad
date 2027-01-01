@@ -1,5 +1,5 @@
 import { behindOfTasks, liveTasksOf, threadActivity, todoWaitShown, createClientWorkStatus,
-  runningProjection, waitingProjection, taskForDisplay, threadWorkIds, workCommands } from '../../web/work-status.mjs';
+  runningProjection, waitingProjection, taskForDisplay, threadTodoSession, threadWorkIds, workCommands } from '../../web/work-status.mjs';
 import { sidebarRows, threadMarkState, channelWorkRows } from '../../web/sidebar-rows.mjs';
 import { workItems, backgroundSummary } from '../../web/background-model.mjs';
 import { groupMarkState, rowMarkState } from '../../web/sidebar-marks.mjs';
@@ -17,6 +17,8 @@ export default function (t) {
     const th = { channelId, threadId: 'root', sessions: hops < 0 ? {} : { b: String(hops) },
       ...(hops < 0 ? { sessionPredecessors: { b: '0' } } : {}) };
     const row = { workChannelId: channelId, workThreadId: th.threadId, workSessionId: owner };
+    t.ok(`${scene}: 最後の投稿が前の会話でも ToDo は同じ bot の今の会話で受け取る`,
+      threadTodoSession(th, { botId: 'b', sessionId: '0' }) === owner);
     const task = { ...row, parentSessionId: '0', taskId: 'child', status: 'running' };
     for (const [kind, work, ask] of [
       ['ターン', { turns: [{ ...row, sessionId: '0' }] }],

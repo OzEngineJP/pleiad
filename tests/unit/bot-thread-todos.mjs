@@ -8,11 +8,14 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createTodos } from '../../core/todos.mjs';
+import { threadTodoRecipients } from '../../core/bots/todo-scope.mjs';
+import { createSecretMasker } from '../../core/secret-mask.mjs';
+import { eventFrame } from '../../core/protocol.mjs';
 import { registry } from '../../core/ops/index.mjs';
 import { createDispatcher } from '../../core/bots/dispatch.mjs';
 import { createBrainStore } from '../../core/brain/store.mjs';
 import { parseBeat } from '../../core/brain/answer.mjs';
-import { createDb, dbPath, openRaw, sessionTable, todoTable } from '../../core/db.mjs';
+import { createDb, dbPath, openRaw, sessionTable, todoTable, transaction } from '../../core/db.mjs';
 import { ensureDataSchemaSync, FILES_SCHEMA, openData } from '../../core/data-schema.mjs';
 import { followUpTable } from '../../core/brain/follow-ups.mjs';
 
@@ -185,12 +188,15 @@ export default async function (t) {
       } finally { try { d.stop(); } catch { /* 片付け */ } }
     }
 
-    // ================================================================ 変更の配り（同じ bot・スレッドの会話すべてへ）
+    // ================================================================ 変更の配り（今の会話と画面で開いている会話）
     {
       const dir = path.join(root, 'events');
       await fs.mkdir(dir);
       const raw = createDb(dbPath(dir));
       const st = sessionTable(raw);
+      transaction(raw, () => {
+        for (let i = 0; i < 1500; i++) st.writeAll('past-' + i, { bot: THREADS.s_old });
+      });
       st.writeAll('s_old', { bot: THREADS.s_old });
       st.writeAll('s_new', { bot: THREADS.s_new });
       st.writeAll('s_other', { bot: THREADS.s_other });
@@ -201,10 +207,28 @@ export default async function (t) {
       opened.push(todos);
       todos.add({ kind: 'thread', id: 'b1:p_root' }, { entries: [{ text: '配りの確認' }], by: { kind: 'user' } });
       const ev = events.at(-1);
-      t.ok('スレッドの一覧の変更は、同じ bot・スレッドの会話すべてに配る印（members）を持つ',
-        ev?.scope?.kind === 'thread' && JSON.stringify([...(ev.scope.members ?? [])].sort()) === JSON.stringify(['s_new', 's_old']),
-        JSON.stringify(ev?.scope ?? null));
-      t.ok('別の bot の会話・DM は members に入らない', !(ev?.scope?.members ?? []).includes('s_other') && !(ev?.scope?.members ?? []).includes('s_dm'));
+      t.ok('変更に過去の会話一覧を付けない', events.length === 1 && ev.scope.kind === 'thread' && !('members' in ev.scope));
+      const masker = createSecretMasker();
+      for (const count of [2, 12]) {
+        const sockets = Array.from({ length: count }, () => ({ OPEN: 1, readyState: 1, received: [] }));
+        const [a, b] = sockets;
+        const targets = threadTodoRecipients(ev.scope.id, {
+          sockets, currentSession: (bot, thread) => bot === 'b1' && thread === 'p_root' ? 's_new' : null,
+          botOf: id => id === 'past-0' ? { ...THREADS.s_old, kind: 'routine' } : THREADS[id],
+          watching: new Map([[a, 's_old'], [b, 's_new']]),
+          watchingModal: new Map([[b, 's_old']]),
+          watchingWindows: new Map([[a, ['past-0', 's_old', 's_far', 's_dm', 's_other']]]),
+        });
+        let encoded = 0;
+        for (const [sessionId, clients = sockets] of targets) {
+          const text = masker.json(JSON.stringify(eventFrame({ type: 'todosChanged', sessionId, items: ev.items })));
+          encoded++;
+          for (const ws of clients) ws.received.push(JSON.parse(text).event.sessionId);
+        }
+        t.ok(`印なし ${count} 接続でも 1500 件の過去の会話のうち開いた 2 件と今の会話だけを各 1 回変換`,
+          encoded === 3 && a.received.join() === 's_new,s_old,past-0' && b.received.join() === 's_new,s_old'
+          && sockets.slice(2).every(ws => ws.received.join() === 's_new'));
+      }
 
       // スレッドの持ち主を消せる（チャンネルの削除で使う）
       let removed = null;

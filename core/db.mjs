@@ -784,7 +784,7 @@ export function todoTable(db) {
       const row = prepared(db, "SELECT value FROM session_fields WHERE session_id = ? AND field = 'bot'").get(sessionId);
       return row ? parseJson(row.value, null) : null;
     },
-    /** 同じ bot・スレッドの会話の sessionId（変更を配る先。ルーティンが立てたスレッドの会話も同じ）。消えた会話の行は session_fields ごと消えているので入らない */
+    /** 返事待ちに紐づく同じ bot・スレッドの会話の sessionId。ルーティンが立てたスレッドも含む。 */
     threadSessions(botId, threadId) {
       return prepared(db, `SELECT session_id FROM session_fields WHERE field = 'bot'
         AND CASE WHEN json_valid(value) THEN json_extract(value, '$.kind') END IN ('thread', 'routine')

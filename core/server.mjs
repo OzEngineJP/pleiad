@@ -35,7 +35,7 @@ import { gzip as gzipCallback } from 'node:zlib';
 import { inspect, isDeepStrictEqual, promisify } from 'node:util';
 import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings, layerRouting, routingAtFolder, decideEffort, effortTierFor, contextLimitFor, RoutingSettingsError, pinnedRouting, manualRouting, route, routeFromLevel, candidateStates, settingsWarnings, checkCandidate, parseCandidate, candidateId, tierAccounts, tierEndpoints, targetCandidate, endpointSlot, pickAccount, sameIdentity, formatSkippedCandidates, filterRoutingCandidates } from './delegation-routing.mjs';
 import { botCandidates, botRoutingDefaults, botRoutingPlaceholder, botRoutingSettings, resolveBotRoutingMode } from './bots/routing.mjs';
-import { channelThreadScopes } from './bots/todo-scope.mjs';
+import { channelThreadScopes, threadTodoRecipients } from './bots/todo-scope.mjs';
 import { judgeDifficulty, JUDGE_USE, JUDGE_TIMEOUT_MS } from './delegation-judges.mjs';
 import { createUsageMonitor, createUsageWarm } from './delegation-usage.mjs';
 import { canDelegate, resolveDelegatedMode, carryMode, modePosition, scopeRank, autonomyRank, SCOPES, AUTONOMIES, knownMode, startingMode } from './modes.mjs';
@@ -115,7 +115,7 @@ import { createContextBases } from './context-bases.mjs';
 import { mergeCompactionHistory, attachCompactSummaries, summaryOf } from './compaction-history.mjs';
 import { sessionListPresentation, createListDeltas } from './session-list-delta.mjs';
 import { windowRows } from './session-list-window.mjs';
-import { channelOwnerForEvent, sendThreadTodos, workspaceEvents } from './workspace-events.mjs';
+import { channelOwnerForEvent, workspaceEvents } from './workspace-events.mjs';
 import { createSessionList, eventForDesktop, searchWithExternal, SESSION_LIST_RECONCILE_MS } from './session-list.mjs';
 import { createBulkReplies } from './bulk-replies.mjs';
 import { createContextSettings } from './context-settings.mjs';
@@ -2066,9 +2066,17 @@ const sessionTodos = createTodos({ dataDir: store.dataDir, taskOf: id => agentTa
   botTodos: createBotTodos(places, { hostId: thisHost.hostId, isThisHost: thisHost.isThisHost, onError: code => console.error(`  todos: ${code}`) }),
   onChange: ({ scope, rev, items, changed, by }) => {
     if (scope.kind === 'session') emitGlobal({ type: 'todosChanged', sessionId: scope.id, scopeKind: 'session', scopeId: scope.id, rev, items, changed, by });
-    // 同じ一覧を過去の会話の数だけ文字列にしない。送る直前に接続ごとに見える会話を絞る
     if (scope.kind === 'thread') {
-      if (scope.members?.length) emitGlobal({ type: 'todosChanged', sessionIds: scope.members, scopeKind: 'thread', scopeId: scope.id, rev, items, changed, by });
+      const targets = threadTodoRecipients(scope.id, {
+        currentSession: (botId, threadId) => botHost?.opsDeps().channels.threads.currentSession(botId, threadId),
+        sockets: runtime.sockets, watching, watchingModal, watchingWindows, botOf: id => store.peek(id)?.bot,
+      });
+      for (const [sessionId, sockets] of targets) {
+        const event = { type: 'todosChanged', sessionId, scopeKind: 'thread', scopeId: scope.id, rev, items, changed, by };
+        // 前の会話への分はこの接続だけ。後で別の接続に送り直さない。
+        if (sockets) sendTo(P.eventFrame(event), undefined, { sockets });
+        else emitGlobal(event);
+      }
     }
     if (scope.kind === 'bot') emitGlobal({ type: 'todosChanged', botId: scope.id, scopeKind: 'bot', scopeId: scope.id, rev, items, changed, by });
     if (scope.kind === 'list') emitGlobal({ type: 'todoListChanged', listId: scope.id, rev });
@@ -4523,7 +4531,6 @@ const lastConversations = createLastConversations({ file: path.join(store.dataDi
 let latestWorkspaceSwitch = null;
 let switchOwner;
 const workspaceFeeds = new WeakMap();
-const threadTodoClients = new WeakSet();
 const bufferedSelection = new WeakMap();
 // 共同編集は PC のホストが Plus の collab を聞き、画面に知らせる。
 const connectPagesCollab = () => new CollabSocket(process.env.PLEIAD_PLUS_COLLAB_URL || 'wss://collab.pleiad.dev/collab',
@@ -4657,8 +4664,8 @@ function sendBrowserSessionFrame(ws, sessionId, text) {
   }).catch(() => {});
 }
 
-async function browserCanUseSession(scope, id, access, owners) {
-  return canSeeSession(id) && (access ?? await conversationWorkspaceAccess(browserWorkspaceKey(scope)))(id) && !(await isInternalSessionId(id, owners));
+async function browserCanUseSession(scope, id) {
+  return canSeeSession(id) && (await conversationWorkspaceAccess(browserWorkspaceKey(scope)))(id) && !(await isInternalSessionId(id));
 }
 
 const voiceScreens = createVoiceScreens();
@@ -5779,21 +5786,7 @@ const memberChannelFeed = createMemberChannelFeed({ lookup: id => opsBelongings.
  * つながっている host 全部に送る（開いている会話を宣言した接続には、その会話の流れだけ）。1つでも届けば true。
  * replay: 溜めた出来事の送り直し（attach）。メンバーの画面へは、その時に送ったチャンネルの出来事を重ねて送らない
  */
-function sendTo(frame, waiting, { replay = false } = {}) {
-  if (frame.event?.type === 'todosChanged' && frame.event.scopeKind === 'thread' && frame.event.sessionIds) {
-    return sendThreadTodos(frame.event, {
-      sockets: runtime.sockets, canSeeSession, browserConnections, workspaceFeeds, threadTodoClients,
-      current: !replay || bufferedSelection.get(frame) === latestWorkspaceSwitch,
-      encode: event => secretMasker.json(JSON.stringify(P.eventFrame(event))),
-      async browserSessions(scope, ids) {
-        // 会話全体から作る索引はこの配信中に使い回す。
-        const access = await conversationWorkspaceAccess(browserWorkspaceKey(scope));
-        const owners = await nativeOwnerIndex();
-        const visible = await Promise.all(ids.map(id => browserCanUseSession(scope, id, access, owners)));
-        return ids.filter((id, i) => visible[i] && canSeeSession(id));
-      },
-    });
-  }
+function sendTo(frame, waiting, { replay = false, sockets = runtime.sockets } = {}) {
   // 秘密情報の値（エージェントがシェルで表示したものなど）は、画面・リモートへ出す前に伏せる
   const text = secretMasker.json(JSON.stringify(frame));
   const event = frame.kind === P.EVENT ? frame.event : null;
@@ -5815,7 +5808,7 @@ function sendTo(frame, waiting, { replay = false } = {}) {
     desktopText = forDesktop !== event ? secretMasker.json(JSON.stringify({ ...frame, event: forDesktop })) : text;
     return desktopText;
   };
-  for (const ws of runtime.sockets) {
+  for (const ws of sockets) {
     if (ws.readyState !== ws.OPEN) continue;
     if (direct) {
       const scope = browserConnections.get(ws);
@@ -16217,7 +16210,6 @@ wss.on("connection", (ws, req) => {
     let msg;
     try { msg = JSON.parse(raw.toString()); } catch { return; }
     if (msg?.kind !== P.COMMAND) return;
-    if (msg.threadTodos === true) threadTodoClients.add(ws);
     msg.command = P.incomingCommand(msg.command);
     if (!msg.command) return;
     if (switched && !currentSelection()) {

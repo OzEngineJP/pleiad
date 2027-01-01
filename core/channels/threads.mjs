@@ -187,6 +187,8 @@ export function createThreadStore({ dir, dataDir = path.dirname(dir), now = Date
   let handle = null;
   let table = null;
   let cache = null;
+  // ToDo の持ち主にはチャンネルの番号が無い。スレッドの番号から直接、今の会話を引けるようにする。
+  const threadKeys = new Map();
   let queue = Promise.resolve();
   const serial = (fn) => { const run = queue.then(fn, fn); queue = run.then(() => {}, () => {}); return run; };
 
@@ -194,17 +196,25 @@ export function createThreadStore({ dir, dataDir = path.dirname(dir), now = Date
     if (cache) return cache;
     if (readOnly) {
       table = db ? threadTable(db, { ensure: false }) : null;
-      return (cache = table ? table.loadAll() : {});
+    } else {
+      handle = openData(dataDir);
+      table = threadTable(handle.db);
     }
-    handle = openData(dataDir);
-    table = threadTable(handle.db);
-    return (cache = table.loadAll());
+    cache = table ? table.loadAll() : {};
+    threadKeys.clear();
+    for (const key in cache) threadKeys.set(cache[key].threadId, key);
+    return cache;
   }
 
   const visible = t => !canSee || canSee(t.channelId, t.threadId, t.hold);
   const copy = ({ hold: _hold, ...thread }) => structuredClone(thread);
   return {
     load: () => serial(async () => { load(); }),
+    currentSession(botId, threadId) {
+      const t = cache?.[threadKeys.get(threadId)];
+      if (!t || !visible(t)) return null;
+      return t.sessions?.[botId] ?? t.sessionPredecessors?.[botId] ?? null;
+    },
     /** 読み込み済みのスレッドの状態を同期で返す（開いているスレッドの許可範囲など）。未読み込み・不在は null */
     peek: (channelId, threadId) => { const t = cache?.[threadKey(idNow(channelId), threadId)]; return t && visible(t) ? copy(t) : null; },
     originOf: (channelId, threadId) => cache?.[threadKey(idNow(channelId), threadId)]?.hold,
@@ -224,6 +234,7 @@ export function createThreadStore({ dir, dataDir = path.dirname(dir), now = Date
       const next = applyThreadPatch(current, resolved ?? {}, now());
       table.put(key, channelId, JSON.stringify(next));
       data[key] = next;
+      threadKeys.set(threadId, key);
       return copy(next);
     }),
     /** 始まらなかったスレッドの状態を消す（心拍から話しかける会話が黙って終えた） */
@@ -234,16 +245,20 @@ export function createThreadStore({ dir, dataDir = path.dirname(dir), now = Date
       if (data[key] && !visible(data[key])) return;
       table.remove(key);
       delete data[key];
+      if (threadKeys.get(threadId) === key) threadKeys.delete(threadId);
     }),
     removeChannel: (channelId) => serial(async () => {
       if (readOnly) throw new Error('thread store is read-only');
       const data = load();
       table.removeChannel(channelId);
-      for (const [key, thread] of Object.entries(data)) if (thread.channelId === channelId) delete data[key];
+      for (const [key, thread] of Object.entries(data)) if (thread.channelId === channelId) {
+        delete data[key];
+        threadKeys.delete(thread.threadId);
+      }
     }),
     /** 表を、ほかに読み書きさせずに fn が書き換える。終わったら読み直す */
     rewrite: (fn) => serial(async () => { try { return await fn(); } finally { cache = null; load(); } }),
     /** DB の接続を離す（データ置き場を消す前。以後に呼べば開き直す） */
-    close: () => serial(async () => { handle?.release(); handle = null; table = null; cache = null; }),
+    close: () => serial(async () => { handle?.release(); handle = null; table = null; cache = null; threadKeys.clear(); }),
   };
 }

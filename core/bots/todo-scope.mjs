@@ -8,6 +8,28 @@ import { isChannelThreadConversation } from '../channels/types.mjs';
 
 export const THREAD_SCOPE_SEP = ':';
 
+/** 今の会話は全接続（宛先の指定なし）。前の会話は実際に開いている接続だけに、会話ごとにまとめる。 */
+export function threadTodoRecipients(scopeId, { currentSession, sockets, watching, watchingModal, watchingWindows, botOf }) {
+  const targets = new Map();
+  const scope = parseThreadTodoScope(scopeId);
+  if (!scope) return targets;
+  const current = currentSession(scope.botId, scope.threadId);
+  if (current) targets.set(current, undefined);
+  for (const ws of sockets) {
+    if (ws.readyState !== ws.OPEN) continue;
+    for (const id of [watching.get(ws), watchingModal.get(ws), ...(watchingWindows.get(ws) ?? [])]) {
+      if (!id || id === current) continue;
+      if (!targets.has(id)) {
+        const owner = todoScopeOf(id, botOf(id));
+        if (owner.kind !== 'thread' || owner.id !== scopeId) continue;
+        targets.set(id, new Set());
+      }
+      targets.get(id).add(ws);
+    }
+  }
+  return targets;
+}
+
 export function threadTodoScopeId(botId, threadId) {
   return `${botId}${THREAD_SCOPE_SEP}${threadId}`;
 }

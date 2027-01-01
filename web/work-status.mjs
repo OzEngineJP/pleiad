@@ -14,6 +14,12 @@ export const taskForDisplay = row => row.workSessionId && row.workSessionId !== 
 export const threadWorkSessions = thread => thread?.sessionPredecessors
   ? { ...thread.sessionPredecessors, ...thread.sessions } : thread?.sessions ?? {};
 
+// 会話が切り替わってから次の投稿が届くまで、ToDo は最後に投稿した bot の今の会話で受け取る。
+export function threadTodoSession(thread, lastTurn) {
+  const sessions = threadWorkSessions(thread);
+  return sessions[lastTurn?.botId] ?? lastTurn?.sessionId ?? Object.values(sessions).at(-1) ?? null;
+}
+
 export function threadWorkIds(thread, posts = []) {
   return new Set([...Object.values(threadWorkSessions(thread)),
     ...posts.map(p => p.turn?.sessionId)].filter(Boolean));
