@@ -106,6 +106,25 @@ export default async function (t) {
       await fs.writeFile(path.join(codexHome, "config.toml"), "[tools.update_plan]\nenabled = true\n");
       const planned = await longTurn(await newLongSession());
       t.ok("Codex: 利用者の設定で update_plan が有効なら、その節を残す", !shortText.includes("## Planning") && planned.instructions.includes("## Planning"), planned.outcome);
+
+      // 推論の強さ: ターンの指定は一覧ありでも同じ形で届き、強さを書いた役割のサブエージェントも断られない
+      const role = path.join(codexHome, "probe-role.toml");
+      await fs.writeFile(role, 'model_reasoning_effort = "high"\ndeveloper_instructions = "probe role"\n');
+      await fs.writeFile(path.join(codexHome, "config.toml"), `[agents.probe_role]\ndescription = "probe"\nconfig_file = ${JSON.stringify(role)}\n`);
+      const effortSession = await newLongSession();
+      await c.cmd("setTurnSettings", { sessionId: effortSession, effort: "low" });
+      let at = api.requests.length;
+      await c.runTurn({ sessionId: effortSession, prompt: "say hello" }, { ms: 120_000 });
+      const posted = () => api.requests.slice(at).filter(r => r.method === "POST" && r.path === "/v1/responses").map(r => r.body);
+      t.ok("Codex: 長いモデルでも、ターンの推論の強さがそのまま届く", posted()[0]?.reasoning?.effort === "low", JSON.stringify(posted()[0]?.reasoning));
+      api.set({ functionCalls: [{ name: "spawn_agent", namespace: "multi_agent_v1", arguments: JSON.stringify({ message: "say child hello", agent_type: "probe_role" }) }] });
+      at = api.requests.length;
+      await c.runTurn({ sessionId: effortSession, prompt: "spawn a child" }, { ms: 120_000 });
+      const isChild = body => JSON.stringify(body?.input ?? []).includes("say child hello") && !body.input.some(i => i.type === "function_call");
+      for (let i = 0; i < 100 && !posted().some(isChild); i++) await new Promise(done => setTimeout(done, 100));   // wait: 偽の API に子の要求が届くまで（上限 10 秒）
+      const output = posted().flatMap(b => b.input ?? []).find(i => i.type === "function_call_output")?.output;
+      const child = posted().find(isChild);
+      t.ok("Codex: 長いモデルでも、推論の強さを書いた役割でサブエージェントが起きる", child?.reasoning?.effort === "high", JSON.stringify({ effort: child?.reasoning, output }).slice(0, 300));
     } else t.note("Codex が入っていないので Codex の節はとばした");
     t.ok("server のログにキーが出ない", !server.tail(200).includes(KEY));
   } finally {

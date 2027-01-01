@@ -298,7 +298,10 @@ export default async function (t) {
         && row.context_window === 272_001 && row.max_context_window === 272_001 && row.effective_context_window_percent === 95);
       t.ok('行は一覧に無いモデルの既定のまま（道具を落とす use_responses_lite などを立てない）', row.use_responses_lite === false && row.supports_search_tool === false
         && row.include_skills_usage_instructions === false && row.include_plugin_usage_instructions === false && row.include_apps_usage_instructions === false
-        && row.apply_patch_tool_type === null && row.supported_reasoning_levels.length === 0 && row.shell_type === 'unified_exec');
+        && row.apply_patch_tool_type === null && row.shell_type === 'unified_exec');
+      t.ok('推論の強さは全部並べ（役割に強さを書いたサブエージェントが断られない）、ultra は一覧なしと同じ medium を送る',
+        ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'].every(e => row.supported_reasoning_levels.some(l => l.effort === e))
+        && row.multi_agent_reasoning_effort === 'medium');
       t.ok('基本の指示は Codex の既定の文で、計画の道具が切のときはその節を除く', row.base_instructions.startsWith('You are a coding agent')
         && !row.base_instructions.includes('## Planning') && !row.base_instructions.includes('## `update_plan`') && row.base_instructions.includes('## Task execution'));
       const planned = JSON.parse(await fs.readFile(of(272_001, { updatePlan: true }).config.model_catalog_json, 'utf8')).models[0].base_instructions;

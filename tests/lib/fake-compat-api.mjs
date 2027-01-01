@@ -16,6 +16,7 @@
 //   knownModels 推論の要求で受け付けるモデル（空なら全部）。知らないモデルは 400
 //   status      推論の要求に返す HTTP（既定 200）
 //   redirect    true なら全部 307
+//   functionCalls POST /responses の次の返事を道具の呼び出しにする列（{ name, namespace?, arguments }。使った分から消える）
 import http from 'node:http';
 import { listenLocal } from './listen-local.mjs';
 
@@ -71,14 +72,18 @@ export async function startFakeCompatApi(options = {}) {
     }
     if (req.method === 'POST' && /\/responses$/.test(p) && state.responses) {
       if (infer('responses')) return;
-      const item = { type: 'message', id: 'msg_fake', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'hello from fake compat', annotations: [] }] };
+      const call = state.functionCalls?.shift();
+      const item = call ? { type: 'function_call', id: 'fc_fake', call_id: `call_${requests.length}`, status: 'completed', ...call }
+        : { type: 'message', id: 'msg_fake', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'hello from fake compat', annotations: [] }] };
       const response = { id: 'resp_fake', object: 'response', created_at: Math.floor(Date.now() / 1000), status: 'completed', model: body?.model, output: [item],
         usage: { input_tokens: 5, input_tokens_details: { cached_tokens: 0 }, output_tokens: 4, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 9 } };
       if (!body?.stream) return json(res, 200, response);
       return sse(res, [
         ['response.created', { type: 'response.created', response: { ...response, status: 'in_progress', output: [] } }],
-        ['response.output_item.added', { type: 'response.output_item.added', output_index: 0, item: { ...item, status: 'in_progress', content: [] } }],
-        ['response.output_text.delta', { type: 'response.output_text.delta', output_index: 0, content_index: 0, item_id: 'msg_fake', delta: 'hello from fake compat' }],
+        ...(call ? [] : [
+          ['response.output_item.added', { type: 'response.output_item.added', output_index: 0, item: { ...item, status: 'in_progress', content: [] } }],
+          ['response.output_text.delta', { type: 'response.output_text.delta', output_index: 0, content_index: 0, item_id: 'msg_fake', delta: 'hello from fake compat' }],
+        ]),
         ['response.output_item.done', { type: 'response.output_item.done', output_index: 0, item }],
         ['response.completed', { type: 'response.completed', response }],
       ]);

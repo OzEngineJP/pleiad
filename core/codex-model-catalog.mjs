@@ -22,13 +22,20 @@ function baseInstructions(updatePlan) {
   return process.platform === 'win32' ? text.replace(/\n/g, '\r\n') : text;
 }
 
-/** 一覧の行。長さのほかは model_info_from_slug の既定と同じにして、接続先へ送る要求を一覧なしのときと変えない */
+/**
+ * 推論の強さは全部並べる。空のままだと、一覧に載ったモデルは役割に強さを書いた spawn_agent を断る（一覧に無いモデルは確かめない）。
+ * 並べると ultra の送る値が max に変わるので、multi_agent_reasoning_effort で一覧なしと同じ medium にする
+ */
+const REASONING_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'];
+
+/** 一覧の行。長さと推論の強さのほかは model_info_from_slug の既定と同じにして、接続先へ送る要求を一覧なしのときと変えない */
 export function codexModelCatalogEntry(model, tokens, { updatePlan = false } = {}) {
   return {
     slug: model,
     display_name: model,
     description: null,
-    supported_reasoning_levels: [],
+    supported_reasoning_levels: REASONING_EFFORTS.map(effort => ({ effort, description: '' })),
+    multi_agent_reasoning_effort: 'medium',
     shell_type: 'unified_exec',
     visibility: 'none',
     supported_in_api: true,
