@@ -2682,8 +2682,8 @@ export default async function (t) {
         if (!startedTool) {
           // やり直した返答（新しい会話 s2）の投稿には、その返答を書いた会話の backend・model が turn に残る
           const next = { ...w.turn, info: { sessionId: 's2' } };
-          await until(() => w.posts.some(p => p.turn?.sessionId === 's2'), { label: '替えた先の返事の投稿ができる' });
           w.d.onTurnEvent(next, { type: 'text.delta', text: '替えた先の返事です。' });
+          await until(() => w.posts.some(p => p.turn?.sessionId === 's2'), { label: '替えた先の返事の投稿ができる' });
           await w.d.onTurnEnd(next, { outcome: 'ok' });
           const redo = w.posts.find(p => p.turn?.sessionId === 's2');
           t.ok('bot: やり直した返答の投稿の turn に、替わった先の backend・model を書く', redo?.turn.backend === 'antigravity' && redo.turn.model === 'gemini-3.8-flash' && !('account' in redo.turn), JSON.stringify(redo));

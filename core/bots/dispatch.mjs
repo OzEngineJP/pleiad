@@ -1774,13 +1774,15 @@ ${text}`;
 
   // ------------------------------------------------------------ ターン
 
-  // スレッドの参照先を正とする。古い会話に印を書けなかった場合も、通知・操作・投稿で同じ判定を使う。
-  async function supersededState(sessionId, sb, { readOnly = false } = {}) {
-    if (!sessionId || !sb?.botId || !isChannelThreadConversation(sb)) return { superseded: false, current: sessionId };
-    const threadCurrent = (await channels.threads.get(sb.channelId, sb.threadId).catch(() => null))?.sessions?.[sb.botId];
+  const threadCurrentOf = async sb =>
+    (await channels.threads.get(sb.channelId, sb.threadId).catch(() => null))?.sessions?.[sb.botId];
+
+  // ターンの投稿と明示の channels.post は、置き換えの印があるときだけ止める。
+  async function supersededState(sessionId, sb) {
+    if (!sessionId || !supersededByOf(sb) || !sb.channelId || !sb.threadId) return { superseded: false, current: null };
+    const threadCurrent = await threadCurrentOf(sb);
     if (threadCurrent === sessionId) {
-      // 持ち主や宛先を調べるだけでは印を変えない（輪を途中で切ると次の照会で転送される）。
-      if (!readOnly && supersededByOf(sb)) await updateSidecar(sessionId, cur => {
+      await updateSidecar(sessionId, cur => {
         if (!supersededByOf(cur)) return null;
         const next = { ...cur };
         delete next.supersededBy;
@@ -1788,12 +1790,14 @@ ${text}`;
       });
       return { superseded: false, current: sessionId };
     }
-    const current = await currentSessionOf(sessionId, readSidecar, { bot: sb, threadCurrent });
-    return { superseded: current !== sessionId || Boolean(supersededByOf(sb)), current };
+    return { superseded: true, current: threadCurrent ?? await currentSessionOf(sessionId, readSidecar, { bot: sb }) };
   }
 
+  // 子の持ち主と入力の宛先は、印が欠けても同じ bot・チャンネル・スレッドの今の会話に寄せる。
   async function liveSessionOf(sessionId) {
-    return (await supersededState(sessionId, await sidecarOf(sessionId), { readOnly: true })).current;
+    const bot = await sidecarOf(sessionId);
+    if (!bot?.botId || !isChannelThreadConversation(bot)) return sessionId;
+    return currentSessionOf(sessionId, readSidecar, { bot, threadCurrent: await threadCurrentOf(bot) });
   }
 
   /** 会話の送信待ち（pending）の入力を、別の会話へ移す。移した件数を返す（上限での切り替え #250・sessionFor の切り替え #523・置き換えられた会話の入力の回し直し） */

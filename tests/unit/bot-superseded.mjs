@@ -332,9 +332,6 @@ export default async function (t) {
       await until(() => w.d.activeCount() === 1);
       await w.finish('s2');
       t.ok('印が書けなくても今の会話へ届ける', !w.sessions.s1.bot.supersededBy && w.thread() === 's2' && await w.d.currentSessionOf('s1') === 's2');
-      const { post } = postFrom(w);
-      const blocked = await post('s1', { channelId: 'c_1' });
-      t.ok('印を書けなかった古い会話の投稿も断る', blocked.code === 'THREAD_SUPERSEDED');
       const screen = id => workSessionOf(id, key => w.sessions[key]?.bot, { bot: w.sessions[id].bot, threadCurrent: w.thread() });
       t.ok('印がなくても画面の一覧は今の会話に寄せる', screen('s1') === 's2');
       w.sessions.s1.bot.supersededBy = 'missing';
