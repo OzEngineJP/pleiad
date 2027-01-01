@@ -271,6 +271,9 @@ export const DATA_WRITES = [
     { name: 'compat-endpoints.json', limit: '互換の接続先。ユーザーが数個作る', reason: '設定の台帳' },
     { name: 'run/claude-compat-<uuid>.json', limit: 'ターンごとに 1 つ。dispose で消す', reason: 'ターン中だけの一時ファイル' },
   ] },
+  { file: 'core/codex-model-catalog.mjs', sites: 2, targets: [
+    { name: 'run/codex-models-<hash>.json（と書きかけの .tmp）', limit: '1 つ約 22 KB。使ったモデルと長さの組ごと（中身のハッシュが名前。同じ中身は書き直さない）', reason: 'Codex の既定の上限（272,000）より長い互換の接続先のモデルの一覧。thread/start・thread/resume の model_catalog_json で渡す。鍵・URL・接続先の名前は入れない。一時ファイルに書いて名前を付け替える' },
+  ] },
   { file: 'core/claude-env-file.mjs', sites: 3, targets: [
     { name: 'run/claude-env-<uuid>.sh・run/claude-env-<uuid>.vals（更新中は .vals.<uuid>.tmp）', limit: 'ターンごとに 1 組。dispose で消す（消し損ねは起動時に片付ける）', reason: 'Claude のシェルへ渡す秘密情報と変数（権限 0600）。値は .vals にだけ書き、CLAUDE_ENV_FILE の .sh は読む行だけ（値が bash.exe -c の引数に載らないように）' },
   ] },

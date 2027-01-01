@@ -7,6 +7,7 @@ import path from 'node:path';
 import { createCompatEndpoints, checkEndpoint, claudeCompatEnv, claudeCompatVars, codexCompatThread, codexProviderId, isCodexCompatProviderId, writeClaudeFlagSettings,
   sweepClaudeFlagSettings, normalizeUrl, EndpointError, CheckError, NO_KEY, delegatedEndpoint } from '../../core/compat-endpoints.mjs';
 import { endpointContextTokens } from '../../core/endpoint-context.mjs';
+import { CODEX_FALLBACK_CONTEXT_TOKENS } from '../../core/codex-model-catalog.mjs';
 import { thinkingAlwaysOn } from '../../core/backends/claude-models.mjs';
 import { createSecretStore, plainCipher } from '../../core/secret-store.mjs';
 import { startFakeCompatApi } from '../lib/fake-compat-api.mjs';
@@ -273,6 +274,42 @@ export default async function (t) {
       t.ok('設定の長さは一覧より先', codexCompatThread(declared, { model: 'b' }).config.model_context_window === 32_000 && endpointContextTokens(declared, 'a') === 32_000);
       t.ok('設定にも一覧にも無ければ分からない（Codex に渡さない）',
         endpointContextTokens(listed, 'unknown') === null && !('model_context_window' in codexCompatThread(listed, { model: 'unknown' }).config));
+    }
+    {
+      // Codex の既定の上限より長いモデルは、1 行だけのモデル一覧で長さを渡す
+      const dataDir = path.join(dir, 'catalog');
+      const of = (contextTokens, more = {}) => codexCompatThread({ ...cep, options: contextTokens ? { contextTokens } : {} }, { dataDir, ...more });
+      const limit = of(CODEX_FALLBACK_CONTEXT_TOKENS);
+      const unknown = of(null);
+      t.ok('上限以下の長さは model_context_window で渡し、一覧のファイルは作らない', CODEX_FALLBACK_CONTEXT_TOKENS === 272_000
+        && limit.config.model_context_window === 272_000 && !('model_catalog_json' in limit.config)
+        && of(32_768).config.model_context_window === 32_768 && await fs.access(path.join(dataDir, 'run')).then(() => false, () => true));
+      t.ok('長さが分からなければ、どちらも渡さない', unknown.contextTokens === null && !('model_context_window' in unknown.config) && !('model_catalog_json' in unknown.config));
+      const long = of(272_001);
+      const file = long.config.model_catalog_json;
+      t.ok('上限より長ければ、model_context_window ではなく一覧のファイルを渡す', path.dirname(file ?? '') === path.join(dataDir, 'run')
+        && !('model_context_window' in long.config) && long.contextTokens === 272_001);
+      const noDir = codexCompatThread({ ...cep, options: { contextTokens: 4_000_000 } });
+      t.ok('データ置き場が渡らなければ model_context_window のまま', noDir.config.model_context_window === 4_000_000 && !('model_catalog_json' in noDir.config));
+      const text = await fs.readFile(file, 'utf8');
+      const { models } = JSON.parse(text);
+      const row = models[0];
+      t.ok('一覧は使うモデル 1 行で、長さと上限が同じ', models.length === 1 && row.slug === 'x' && row.display_name === 'x'
+        && row.context_window === 272_001 && row.max_context_window === 272_001 && row.effective_context_window_percent === 95);
+      t.ok('行は一覧に無いモデルの既定のまま（道具を落とす use_responses_lite などを立てない）', row.use_responses_lite === false && row.supports_search_tool === false
+        && row.include_skills_usage_instructions === false && row.include_plugin_usage_instructions === false && row.include_apps_usage_instructions === false
+        && row.apply_patch_tool_type === null && row.supported_reasoning_levels.length === 0 && row.shell_type === 'unified_exec');
+      t.ok('基本の指示は Codex の既定の文で、計画の道具が切のときはその節を除く', row.base_instructions.startsWith('You are a coding agent')
+        && !row.base_instructions.includes('## Planning') && !row.base_instructions.includes('## `update_plan`') && row.base_instructions.includes('## Task execution'));
+      const planned = JSON.parse(await fs.readFile(of(272_001, { updatePlan: true }).config.model_catalog_json, 'utf8')).models[0].base_instructions;
+      t.ok('計画の道具が有効なら節を残す', planned.includes('## Planning') && planned.includes('## `update_plan`'));
+      t.ok('一覧に鍵・URL・接続先の名前と id を入れない', [KEY, 'gw.example', cep.id, '"Y"'].every(s => !text.includes(s)) && !file.includes(cep.id));
+      const before = (await fs.stat(file)).mtimeMs;
+      await new Promise(r => setTimeout(r, 30));
+      const again = of(272_001).config.model_catalog_json;
+      t.ok('同じ中身なら同じファイルで、書き直さない', again === file && (await fs.stat(file)).mtimeMs === before);
+      t.ok('長さが違えば別のファイル', of(950_000).config.model_catalog_json !== file);
+      t.ok('書きかけのファイルを残さない', (await fs.readdir(path.join(dataDir, 'run'))).every(n => /^codex-models-[0-9a-f]{16}\.json$/.test(n)));
     }
     t.ok('画像を扱えるか不明なモデルでは view_image を閉じる', thread.config['features.view_image'] === false);
     const seen = { ...cep, modelInfo: { x: { vision: true }, y: { vision: false }, z: { vision: true } } };

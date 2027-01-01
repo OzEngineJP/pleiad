@@ -690,6 +690,16 @@ function checkProviderOnResume(t, params) {
   }
   if (asked !== recorded) throw new RpcError(`Cannot change this thread's model provider from \`${recorded}\` to \`${asked}\` on resume`, -32600);
 }
+// FAKE_CODEX_CONTROL のファイルに `reject-model-catalog` があれば、モデルの一覧（model_catalog_json）を読めない版のふりをする
+// （本物は thread/start・thread/resume の設定の読み込みで落ちる。codex-cli 0.177.3 の実測の文面）
+function checkModelCatalog(method, params) {
+  const catalog = params?.config?.model_catalog_json;
+  let control = '';
+  try { control = process.env.FAKE_CODEX_CONTROL ? fs.readFileSync(process.env.FAKE_CODEX_CONTROL, 'utf8') : ''; } catch {}
+  if (!catalog || !control.includes('reject-model-catalog')) return;
+  record({ method: 'catalog-rejected', of: method, catalog });
+  throw new RpcError(`failed to load configuration: failed to parse model_catalog_json path \`${catalog}\` as JSON: missing field \`display_name\` at line 1 column 39`, -32600);
+}
 function applyProvider(t, params) {
   if (t.loaded) return;
   claimWriter(t);
@@ -699,7 +709,7 @@ function applyProvider(t, params) {
   const id = params?.modelProvider ?? "openai";
   const def = params?.config?.[`model_providers.${id}`] ?? null;
   t.provider = { id, baseUrl: def?.base_url ?? null, bearer: def?.experimental_bearer_token ?? null, headers: def?.http_headers ?? null,
-    contextWindow: params?.config?.model_context_window ?? null, webSearch: params?.config?.web_search ?? null };
+    contextWindow: params?.config?.model_context_window ?? null, modelCatalog: params?.config?.model_catalog_json ?? null, webSearch: params?.config?.web_search ?? null };
   // developerInstructions も読み込んだときのものだけが効く（ロード済みの resume では変わらない）
   t.developerInstructions = params?.developerInstructions ?? null;
   // pleiad_computer の MCP と、同梱の computer use を切る上書きも同じ
@@ -847,6 +857,7 @@ async function handle(method, params) {
       return { userAgent: "fake-codex/0.0.0" };
 
     case "thread/start": {
+      checkModelCatalog(method, params);
       const t = makeThread({ cwd: params?.cwd });
       t.dynamicTools = params?.dynamicTools ?? [];
       t.plyConfig = params?.config?.['mcp_servers.ply'];
@@ -871,6 +882,7 @@ async function handle(method, params) {
       const t = readThread(params?.threadId);
       if (!t) throw new Error(`知らない threadId: ${params?.threadId}`);
       checkProviderOnResume(t, params);
+      checkModelCatalog(method, params);
       if (params?.model) t.model = params.model;
       applyProvider(t, params);
       record({ method, threadId: t.id, modelProvider: params?.modelProvider ?? null, model: params?.model ?? null, hooks: Boolean(params?.config?.hooks), excludeTurns: params?.excludeTurns === true, config: params?.config ?? null });

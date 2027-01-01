@@ -32,12 +32,20 @@ export default async function (t) {
   await fs.mkdir(path.join(work, ".claude"), { recursive: true });
   await fs.writeFile(path.join(work, ".claude", "settings.json"), JSON.stringify({ env: { ANTHROPIC_CUSTOM_HEADERS: "x-project-key: sk-project-gateway-secret" } }));
   const backends = Object.keys(have).filter(k => have[k]).join(",");
-  const server = await startServer({ dataDir: data, timeoutMs: 120_000, env: { PLEIAD_BACKENDS: backends, CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: codexHome,
+  const boot = (env = {}) => startServer({ dataDir: data, timeoutMs: 120_000, env: { ...env, PLEIAD_BACKENDS: backends, CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: codexHome,
     // 親の環境の資格情報（互換の会話へは渡さない）
     ANTHROPIC_API_KEY: "sk-parent-env-key", CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-parent-oauth" } });
-  const c = await open({ port: server.port, token: server.token, autoAllow: true });
-  const register = async (agent, baseUrl, roles) => {
-    const input = { agent, name: `偽の ${agent}`, preset: "custom", baseUrl, authMode: agent === "claude" ? "auto" : "bearer", key: KEY, roles };
+  let server = await boot();
+  let c = await open({ port: server.port, token: server.token, autoAllow: true });
+  // 同じデータ置き場で起こし直す（Codex の app-server も起き直り、次のターンは thread/resume になる）
+  const restart = async () => {
+    c.close();
+    await server.stop();
+    server = await boot({ PLEIAD_TOKEN: server.token });
+    c = await open({ port: server.port, token: server.token, autoAllow: true });
+  };
+  const register = async (agent, baseUrl, roles, options) => {
+    const input = { agent, name: `偽の ${agent}`, preset: "custom", baseUrl, authMode: agent === "claude" ? "auto" : "bearer", key: KEY, roles, ...(options ? { options } : {}) };
     const checked = await c.cmd("compatEndpointCheck", { input });
     if (!checked.ok) throw new Error(checked.error);
     return (await c.cmd("compatEndpointSave", { input, receipt: checked.receipt })).id;
@@ -73,6 +81,31 @@ export default async function (t) {
       const sent = api.requests.slice(from).filter(r => r.method === "POST" && r.path === "/v1/responses");
       t.ok("Codex: ターンが終わる", turn.outcome === "ok", JSON.stringify(turn.events.filter(e => e.type === "turnResult")));
       t.ok("Codex: 接続先の URL・鍵・モデルで POST /responses が届く", sent.some(r => r.headers.authorization === `Bearer ${KEY}` && r.body?.model === "vendor/main"), JSON.stringify(sent.map(r => r.body?.model)));
+
+      // Codex の既定の上限（272,000）より長いモデル: 1 行のモデル一覧で長さが効き、送る指示の文は変わらない
+      const long = await register("codex", api.url + "/v1", { main: "vendor/main" }, { contextTokens: 4_000_000 });
+      const longTurn = async (target) => {
+        const at = api.requests.length;
+        const done = await c.runTurn({ sessionId: target, prompt: "say hello" }, { ms: 120_000 });
+        const request = api.requests.slice(at).find(r => r.method === "POST" && r.path === "/v1/responses");
+        return { outcome: done.outcome, window: done.events.findLast(e => e.type === "contextWindow")?.windowTokens, instructions: request?.body?.input?.[0]?.content?.[0]?.text ?? "" };
+      };
+      const newLongSession = async () => {
+        const created = await c.cmd("newSession", { backend: "codex", cwd: work });
+        await c.cmd("setTurnSettings", { sessionId: created.sessionId, endpoint: long });
+        return created.sessionId;
+      };
+      const longId = await newLongSession();
+      const first = await longTurn(longId);
+      const shortText = sent[0]?.body?.input?.[0]?.content?.[0]?.text ?? "";
+      t.ok("Codex: 長いモデルの長さが Codex の上限を超えて効く", first.outcome === "ok" && first.window === 3_800_000, JSON.stringify({ outcome: first.outcome, window: first.window }));
+      t.ok("Codex: 一覧を渡しても、送る指示の文は一覧なしのときと同じ", shortText.length > 1000 && first.instructions === shortText, `${shortText.length} / ${first.instructions.length}`);
+      await restart();
+      const resumed = await longTurn(longId);
+      t.ok("Codex: 起動し直した後の続きでも長さが効く", resumed.outcome === "ok" && resumed.window === 3_800_000 && resumed.instructions === shortText, JSON.stringify({ outcome: resumed.outcome, window: resumed.window }));
+      await fs.writeFile(path.join(codexHome, "config.toml"), "[tools.update_plan]\nenabled = true\n");
+      const planned = await longTurn(await newLongSession());
+      t.ok("Codex: 利用者の設定で update_plan が有効なら、その節を残す", !shortText.includes("## Planning") && planned.instructions.includes("## Planning"), planned.outcome);
     } else t.note("Codex が入っていないので Codex の節はとばした");
     t.ok("server のログにキーが出ない", !server.tail(200).includes(KEY));
   } finally {
