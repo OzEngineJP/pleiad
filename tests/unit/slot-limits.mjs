@@ -63,9 +63,30 @@ export default async function test(t) {
   slots.clear('devin', 'swe-1-6', 'work');
   t.ok('通ったら外す', slots.get('devin', 'swe-1-6', 'work') === null);
 
-  t.ok('告げられた見込みがもう過ぎた記録は覚えない', slots.record({ backend: 'grok', model: null, resetsAt: clock - 1 }) === null && slots.list('grok').length === 0);
+  t.ok('告げられた見込みがかなり前に過ぎた記録は覚えない', slots.record({ backend: 'grok', model: null, resetsAt: clock - MIN_HOLD_MS - 1 }) === null && slots.list('grok').length === 0);
   slots.record({ backend: 'grok', model: null, resetsAt: clock + 120_000 });
   t.ok('一覧はエージェントで絞れる', slots.list('grok').length === 1 && slots.list('grok')[0].until === clock + 120_000 && slots.list('devin').length === 0);
+
+  // ---- 告げられた時刻を過ぎた直後の断り（時計のずれ・解除の遅れ）
+  const skewed = createSlotLimits({ now: () => clock });
+  const late = skewed.record({ ...devin, resetsAt: clock - 5000 });
+  t.ok('解除の時刻を過ぎた直後の断りは、1 分だけ止めて、過ぎた時刻は残さない',
+    late?.until === clock + MIN_HOLD_MS && late.resetsAt === null && late.strikes === 0, JSON.stringify(late));
+  clock = late.until + 1000;
+  const firstReal = skewed.record({ ...devin, resetsAt: clock + 5000 });
+  t.ok('過ぎた直後の断りは延ばす回数に数えない（次の上限は初めての扱い）', firstReal.strikes === 0 && firstReal.until === clock + MIN_HOLD_MS, JSON.stringify(firstReal));
+  clock = firstReal.until + 1000;
+  const doubled = skewed.record({ ...devin, resetsAt: clock + 5000 });
+  assert.equal(doubled.strikes, 1);
+  clock = doubled.until + 1000;
+  const lateAgain = skewed.record({ ...devin, resetsAt: clock - 1000 });
+  t.ok('延ばしている枠でも、過ぎた直後の再発は 1 分だけで、延ばす回数も変えない',
+    lateAgain.until === clock + MIN_HOLD_MS && lateAgain.strikes === 1 && lateAgain.hold === doubled.hold, JSON.stringify({ lateAgain, doubled }));
+  clock = lateAgain.until + 1000;
+  const resumed = skewed.record({ ...devin, resetsAt: clock + 5000 });
+  t.ok('その後の再発は、過ぎた直後の断りが無かったときと同じ長さに延ばす', resumed.strikes === 2 && resumed.until === clock + doubled.hold * 2, JSON.stringify(resumed));
+  const ahead = skewed.record({ ...devin, resetsAt: clock - 1 });
+  t.ok('保留の間に過ぎた時刻が届いても、長い方の保留は縮めない', ahead.until === resumed.until && ahead.resetsAt === resumed.resetsAt, JSON.stringify(ahead));
 
   // ---- アカウント全体の枠（5 時間・週。scope: 'account'）の上限は、モデルを問わずそのアカウントの枠として 1 つに記録する
   // （2026-10-21、同じアカウントの「opus」と「既定のモデル」が、止まった枠として別々に並んだ）

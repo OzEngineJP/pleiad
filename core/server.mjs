@@ -3403,6 +3403,11 @@ function botSlotBlocked(backend, model, account) {
   const held = slotBlocked(backend, model, account);
   return ['recently_limited', 'retry_waiting', 'login_expired'].includes(held?.reason) ? held : null;
 }
+// 上限で断られた後の行き先と、預かった入力を続ける時刻は、上限の記録がある枠を候補から外して選ぶ（止まった接続先どうしを行き来しない）
+function botOpenSlotBlocked(backend, model, account) {
+  const held = botSlotBlocked(backend, model, account);
+  return held?.reason === 'recently_limited' ? { ...held, exclude: true } : held;
+}
 
 async function routeBotSession(bot, meta, { limited = false, channel, cwd, sessionId, loginExpired = null } = {}) {
   const settings = botRoutingSettings(bot);
@@ -3429,7 +3434,8 @@ async function routeBotSession(bot, meta, { limited = false, channel, cwd, sessi
     ? candidateId(original.backend, meta.model, original.account, original.endpoint) : pinned;
   // 今のターンでログインが切れたと分かった接続先（使用量の取り置きが追いつく前でも選ばない）
   const expired = (b, a) => Boolean(loginExpired) && b === loginExpired.backend && (a ?? '') === (loginExpired.account ?? '');
-  const blocked = (b, m, a) => (expired(b, a) ? { reason: 'login_expired' } : null) ?? botSlotBlocked(b, m, a ?? limitAccount(b, ''));
+  const slotState = limited && !loginExpired ? botOpenSlotBlocked : botSlotBlocked;
+  const blocked = (b, m, a) => (expired(b, a) ? { reason: 'login_expired' } : null) ?? slotState(b, m, a ?? limitAccount(b, ''));
   const state = checkCandidate(checked, { usage, settings, now: Date.now(), blocked, endpoints: endpointStates, limitsOnly: true });
   // 使用量のログイン切れだけでは会話が失敗するとは限らない。1 件ならターン側の案内に任せる。
   if (single) return ['disabled', 'not_installed', 'no_account', 'no_token'].includes(state.detail) ? null : undefined;
@@ -3537,14 +3543,16 @@ const botSlotOf = ({ backend, model = null, account = '', endpoint = '' }) =>
 /**
  * 心拍の安い判断（内部呼出し）が使う bot の枠。会話のターンと同じ候補の順・同じ上限の記録で選ぶ（core/brain/pulse.mjs の askBackend）。
  * next は、記録の無い候補を先に選んだ { target } か、選べないときの { target: null, until }（記録のある枠の解除の一番早い時刻 ms。分からなければ null）。
+ * openOnly は、上限の記録がある枠を後回しでなく除く（bot の会話が、預かった入力をいつ続けるかを決める）。
  * held・limited・passed は、実際に呼ぶ枠（安いモデル）の記録の確認・記録・解除
  */
 const botSlots = {
-  async next(bot, { rejected = Object.create(null), onSkipped } = {}) {
+  async next(bot, { rejected = Object.create(null), onSkipped, openOnly = false } = {}) {
     const settings = botRoutingSettings(bot);
     const candidates = botCandidates(settings);
     const endpointStates = await routingEndpoints(candidates.map(c => parseCandidate(c, { allowDefault: true })?.endpoint).filter(Boolean));
-    const blocked = (b, m, a) => botSlotBlocked(b, m, a ?? limitAccount(b, ''));
+    const slotState = openOnly ? botOpenSlotBlocked : botSlotBlocked;
+    const blocked = (b, m, a) => slotState(b, m, a ?? limitAccount(b, ''));
     const usage = routingUsage.snapshot();
     const { picked, skipped } = await pickBotCandidate(settings, { rejected, blocked, endpointStates, usage, cwd: os.homedir(),
       accept: async ({ candidate, backend, model, account, endpoint }) => ({ candidate, backend: backend.id, model: model || null, account, endpoint }) });
