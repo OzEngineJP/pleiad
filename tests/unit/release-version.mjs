@@ -341,6 +341,33 @@ export default async function (t) {
       return spawnSync(process.execPath, [lintScript, base, head], { cwd: dir, encoding: 'utf8' });
     };
     try {
+      const { dir } = makeLintRepo();
+      dirs.push(dir);
+      const staged = () => spawnSync(process.execPath, [lintScript, '--staged'], { cwd: dir, encoding: 'utf8' });
+      const file = 'releases/unreleased/new-fix.json';
+      put(dir, 'core/a.mjs', 'export const a = 2;\n');
+      git(dir, 'add', 'core/a.mjs');
+      const none = staged();
+      t.ok('ステージ: 出荷物だけの途中のコミットに断片を求めない', none.status === 0, none.stderr);
+
+      for (const [extra, reason] of [
+        [{ title: 'あ'.repeat(41) }, 'title は 40 字以内'],
+        [{ items: ['一', '二', '三'] }, 'items は 1〜2 行'],
+      ]) {
+        put(dir, file, titled(extra));
+        git(dir, 'add', file);
+        put(dir, file, titled());
+        const invalid = staged();
+        t.ok(`ステージ: 作業中の断片を直しても追加した版で止める（${reason}）`,
+          invalid.status === 1 && invalid.stderr.includes(file) && invalid.stderr.includes(reason), invalid.stderr);
+      }
+      git(dir, 'add', file);
+      put(dir, file, '{');
+      put(dir, 'releases/unreleased/existing-old.json', visible());
+      git(dir, 'add', 'releases/unreleased/existing-old.json');
+      const valid = staged();
+      t.ok('ステージ: 追加した版が正しければ、未ステージの変更と既存の断片の編集は検査しない', valid.status === 0, valid.stderr);
+
       const okLint = runCase({ 'new-fix.json': titled(), 'new-hidden.json': internal() });
       t.ok('lint: 追加した断片が新しい形なら通り、既存の title 無し・古い section は通す', okLint.status === 0, `${okLint.stdout}${okLint.stderr}`);
       const badLint = runCase({ 'bad-missing.json': visible({ section: '改善' }), 'bad-section.json': titled({ section: '修正' }) });

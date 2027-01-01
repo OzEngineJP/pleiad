@@ -212,6 +212,11 @@ export default function (t) {
     write('scripts/lint-doc-refs.mjs', 'export {};\n');
     // pre-commit が実際に呼ぶ検査は、本物を置く（新しい検査を足したら、ここへもコピーを足す）
     copyFileSync(join(root, 'scripts/lint-index-eol.mjs'), join(cwd, 'scripts/lint-index-eol.mjs'));
+    mkdirSync(join(cwd, 'tests/lib'));
+    copyFileSync(join(root, 'tests/lint-release-notes.mjs'), join(cwd, 'tests/lint-release-notes.mjs'));
+    copyFileSync(join(root, 'scripts/release-notes-fragments.mjs'), join(cwd, 'scripts/release-notes-fragments.mjs'));
+    copyFileSync(join(root, 'tests/lib/source-read-guard.cjs'), join(cwd, 'tests/lib/source-read-guard.cjs'));
+    copyFileSync(join(root, 'tests/lib/source-read-allow.json'), join(cwd, 'tests/lib/source-read-allow.json'));
     git('config', 'core.hooksPath', '.git/hooks');
 
     write(spec, 'invalid staged contents\n');
