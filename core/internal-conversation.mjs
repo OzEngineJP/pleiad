@@ -7,17 +7,17 @@ import { isInternalConversationMeta } from './channels/types.mjs';
 import { hostConversationOfNative } from './conversations.mjs';
 
 /** id（Pleiad の会話 id でもネイティブ id でもよい）が確実な旧内部会話なら、その Pleiad の会話 id を返す。違えば null */
-export async function internalConversationOwner(id) {
+export async function internalConversationOwner(id, owners) {
   if (!id) return null;
   const direct = await store.get(id).catch(() => null);
   if (isInternalConversationMeta(direct)) return id;
-  const host = await hostConversationOfNative(id);
+  const host = owners ? owners.get(id) : await hostConversationOfNative(id);
   if (!host || host === id) return null;
   const meta = await store.get(host).catch(() => null);
   return isInternalConversationMeta(meta) ? host : null;
 }
 
 /** 通常の会話の操作から返さない会話か（ネイティブ id の直接指定も同じ境界） */
-export async function isInternalSessionId(id) {
-  return Boolean(await internalConversationOwner(id));
+export async function isInternalSessionId(id, owners) {
+  return Boolean(await internalConversationOwner(id, owners));
 }
