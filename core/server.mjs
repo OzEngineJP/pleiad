@@ -4140,7 +4140,7 @@ function shellJobsChanged(sessionId) {
   notifyFree(sessionId);   // 別のジョブが終わった（awaitedBackground が変わる）のを、渡せずに待っている知らせへ
   if (taskExecutions.has(sessionId)) remoteTasksChanged(true);
 }
-/** bot のスレッドの会話が置き換えられていれば、知らせを届ける今の会話（supersededBy の鎖の末尾）。それ以外は渡された会話 */
+/** bot のスレッドの会話が置き換えられていれば、知らせを届ける今の会話。それ以外は渡された会話 */
 async function currentNoticeSession(sessionId) {
   if (!sessionId || isRemoteOwner(sessionId)) return sessionId;
   return await botHost?.currentSessionOf?.(sessionId).catch(() => sessionId) ?? sessionId;
@@ -11021,11 +11021,9 @@ function announcePermissionSettled({ id, payload, answer, via = null, answeredBy
 // 表示だけを今の会話へ寄せる。操作・権限の確認には記録のままの親を使う。
 function screenParent(id) {
   const bot = id && store.peek(id)?.bot;
-  if (!bot?.supersededBy || !isChannelThreadConversation(bot) || !canSeeSession(id)) return id;
-  const current = workSessionOf(id, key => {
-    const next = store.peek(key)?.bot;
-    return next?.botId === bot.botId && next?.channelId === bot.channelId && next?.threadId === bot.threadId ? next : null;
-  });
+  if (!bot?.botId || !isChannelThreadConversation(bot) || !canSeeSession(id)) return id;
+  const threadCurrent = botHost?.opsDeps().channels.threads.peek(bot.channelId, bot.threadId)?.sessions?.[bot.botId];
+  const current = workSessionOf(id, key => store.peek(key)?.bot, { bot, threadCurrent });
   return canSeeSession(current) ? current : id;
 }
 
