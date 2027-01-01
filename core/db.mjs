@@ -181,12 +181,16 @@ CREATE TABLE IF NOT EXISTS channel_thread_reads_by (
   PRIMARY KEY (uid, thread_key)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS channel_thread_reads_by_channel ON channel_thread_reads_by (channel_id);
--- Partial covering index over the conversations' bot records (session_fields rows with field 'bot'). It also holds the value, so the
--- queries that find conversations by bot and thread (todoTable's threadSessions and concernSession) never read the table, which grows to
--- hundreds of MB (compaction records and so on); without it every call scanned all rows and blocked the event loop for tens to hundreds of ms.
--- Not an expression index: one malformed JSON row would make json_extract throw, the index could not be built and the ToDo tables would fail
--- to open. Existing data stores get it the next time they are opened (the format number is not bumped).
-CREATE INDEX IF NOT EXISTS session_fields_bot ON session_fields (session_id, value) WHERE field = 'bot';
+-- Index over the conversations' bot records (session_fields rows with field 'bot'), keyed by the bot and thread ids inside the JSON.
+-- threadSessions is called once per waiting thread when todo waits are refreshed. The previous (session_id, value) index still scanned
+-- every bot row for each thread; production-sized data made one refresh read hundreds of MB synchronously. json_valid keeps one malformed
+-- bot row from making the index impossible to build. Existing data stores get the index the next time they are opened (the format number is not bumped).
+DROP INDEX IF EXISTS session_fields_bot;
+CREATE INDEX IF NOT EXISTS session_fields_bot_thread ON session_fields (
+  CASE WHEN json_valid(value) THEN json_extract(value, '$.botId') END,
+  CASE WHEN json_valid(value) THEN json_extract(value, '$.threadId') END,
+  session_id
+) WHERE field = 'bot';
 `;
 // ToDo の external から引く値。式の索引（TODOS_SQL）は、問い合わせが同じ式を書いたときだけ使われる。json_valid を挟むのは、
 // 壊れた行が 1 つあると索引が作れず ToDo の表が開けなくなる（作った後は、その行を書けなくなる）から
@@ -783,7 +787,9 @@ export function todoTable(db) {
     /** 同じ bot・スレッドの会話の sessionId（変更を配る先。ルーティンが立てたスレッドの会話も同じ）。消えた会話の行は session_fields ごと消えているので入らない */
     threadSessions(botId, threadId) {
       return prepared(db, `SELECT session_id FROM session_fields WHERE field = 'bot'
-        AND json_extract(value, '$.kind') IN ('thread', 'routine') AND json_extract(value, '$.botId') = ? AND json_extract(value, '$.threadId') = ?
+        AND CASE WHEN json_valid(value) THEN json_extract(value, '$.kind') END IN ('thread', 'routine')
+        AND CASE WHEN json_valid(value) THEN json_extract(value, '$.botId') END = ?
+        AND CASE WHEN json_valid(value) THEN json_extract(value, '$.threadId') END = ?
         ORDER BY session_id`).all(botId, threadId).map(r => r.session_id);
     },
     /** 持ち主の項目を並び順に */

@@ -1,6 +1,6 @@
 // ToDo と委譲の写しの問い合わせが、委譲が動くたびにイベントループを止めない形か。時間は測らず、問い合わせの形と回数を見る。
 // - bot の会話を引く問い合わせ（threadSessions・concernSession）は、session_fields の 'bot' の索引
-//   （session_fields_bot）だけで答える。表は圧縮の記録などで数百 MB になり、全行をなめると 1 回で数百 ms 止まっていた。
+//   （session_fields_bot_thread）で、bot・スレッドを鍵にして答える。全行や全 bot 行をなめると、返事待ちの集め直し 1 回で数百 MB を読んでいた。
 //   新しい置き場でも、索引の無い前の版の置き場でも（開いたときに足す）同じ。
 // - syncTasks は、最初の 1 回だけ結んだ項目の全件を照合し、後は委譲の状態が変わらなければ表を読まない。1 つの委譲が
 //   動いたら、その委譲を結んだ項目を索引で引き、その持ち主だけを読み直し、botOf は多くて 1 回。
@@ -55,7 +55,9 @@ export default async function (t) {
       s_c: { botId: 'b2', kind: 'thread', channelId: 'c1', threadId: 'p1' },
     };
     const threadPlan = (db) => planOf(db, `SELECT session_id FROM session_fields WHERE field = 'bot'
-      AND json_extract(value, '$.kind') IN ('thread', 'routine') AND json_extract(value, '$.botId') = ? AND json_extract(value, '$.threadId') = ?
+      AND CASE WHEN json_valid(value) THEN json_extract(value, '$.kind') END IN ('thread', 'routine')
+      AND CASE WHEN json_valid(value) THEN json_extract(value, '$.botId') END = ?
+      AND CASE WHEN json_valid(value) THEN json_extract(value, '$.threadId') END = ?
       ORDER BY session_id`, 'b1', 'p1');
     {
       const dir = path.join(root, 'fresh');
@@ -65,8 +67,8 @@ export default async function (t) {
         seedBots(db, threads);
         const todos = todoTable(db);
         const tp = threadPlan(db);
-        t.ok('新しい置き場: 同じ bot・スレッドの会話（threadSessions）は session_fields_bot の索引だけで引く（表をなめない）',
-          tp.includes('session_fields_bot') && tp.includes('COVERING INDEX'), tp);
+        t.ok('新しい置き場: 同じ bot・スレッドの会話（threadSessions）は session_fields_bot_thread の索引で引く（全 bot 行をなめない）',
+          tp.includes('SEARCH session_fields USING INDEX session_fields_bot_thread'), tp);
         t.ok('索引を使っても答えは同じ（thread と routine の会話だけ・別の bot は入らない）',
           JSON.stringify(todos.threadSessions('b1', 'p1')) === JSON.stringify(['s_a', 's_b']), JSON.stringify(todos.threadSessions('b1', 'p1')));
       } finally { db.close(); }
@@ -77,27 +79,27 @@ export default async function (t) {
       await fs.mkdir(dir);
       const made = createDb(dbPath(dir));
       seedBots(made, threads);
-      made.exec('DROP INDEX IF EXISTS session_fields_bot');
+      made.exec('DROP INDEX IF EXISTS session_fields_bot_thread');
       const versionBefore = made.prepare('PRAGMA user_version').get().user_version;
-      t.ok('前の版の置き場（索引が無い）では、表をなめていた', !threadPlan(made).includes('session_fields_bot'), threadPlan(made));
+      t.ok('前の版の置き場（索引が無い）では、表をなめていた', !threadPlan(made).includes('session_fields_bot_thread'), threadPlan(made));
       made.close();
       const db = openRaw(dbPath(dir));
       try {
         const todos = todoTable(db);
         const tp = threadPlan(db);
         t.ok('前の版の置き場も、開いて ToDo の表を使えば索引が足される（threadSessions が索引で引く）',
-          tp.includes('session_fields_bot'), tp);
+          tp.includes('session_fields_bot_thread'), tp);
         t.ok('索引を足しても形式番号（user_version）は変えない', db.prepare('PRAGMA user_version').get().user_version === versionBefore);
         t.ok('前の版の置き場でも答えは同じ', JSON.stringify(todos.threadSessions('b1', 'p1')) === JSON.stringify(['s_a', 's_b']));
       } finally { db.close(); }
     }
     {
-      // 'bot' の値が JSON として壊れた行があっても、索引は作れて ToDo の表が開ける（式の索引にしない理由）
+      // 'bot' の値が JSON として壊れた行があっても、json_valid を挟んだ式の索引は作れて ToDo の表が開ける
       const dir = path.join(root, 'broken');
       await fs.mkdir(dir);
       const made = createDb(dbPath(dir));
       seedBots(made, threads);
-      made.exec('DROP INDEX IF EXISTS session_fields_bot');
+      made.exec('DROP INDEX IF EXISTS session_fields_bot_thread');
       made.prepare("INSERT INTO session_fields (session_id, field, value) VALUES ('s_broken', 'bot', '{not json')").run();
       made.close();
       const db = openRaw(dbPath(dir));
@@ -105,7 +107,7 @@ export default async function (t) {
         let opens = true;
         try { todoTable(db); } catch { opens = false; }
         const tp = threadPlan(db);
-        t.ok('壊れた bot の行があっても、索引を足して ToDo の表を開ける', opens && tp.includes('session_fields_bot'), tp);
+        t.ok('壊れた bot の行があっても、索引を足して ToDo の表を開ける', opens && tp.includes('session_fields_bot_thread'), tp);
       } finally { db.close(); }
     }
 
