@@ -375,7 +375,7 @@ export const EVENTS = new Set([
   // { rows: [{ role: system, kind: channelEvent | contextNote, … }] } bot の会話へチャンネルの出来事・記憶の包みを渡した（会話の sessionId 付き。
   // 履歴の splitLeadingNotes と同じ行の形で、画面は履歴と同じ描き方をする）
   "channelEvent",
-  "todosChanged", // { sessionId, rev, items, changed: [{ id, action }], by } 会話の ToDo が変わった（全接続へ。開いている会話のパネルと入口の未読の点が使う）
+  "todosChanged", // { sessionId, rev, items, changed: [{ id, action }], by } スレッドは threadTodos: true を送った接続に sessionId の代わりに sessionIds でまとめて届ける
   // { items: [{ itemId, scopeKind, scopeId, sessionIds, botId? }] } ToDo の人の返事待ちの全部（接続した時と変わった時。sessionId は null）。
   // 脇の「◆ 回答待ち」と会話の頭の ToDo の入口の ◆ が使う。会話だけの範囲のブラウザー版の窓には、見てよい会話の分だけ
   "todoWaits",

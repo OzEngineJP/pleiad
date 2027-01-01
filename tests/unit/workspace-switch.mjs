@@ -1,5 +1,6 @@
 import { createTransport } from '../../web/transport.mjs';
-import { channelOwnerForEvent, workspaceEvents } from '../../core/workspace-events.mjs';
+import assert from 'node:assert/strict';
+import { channelOwnerForEvent, sendThreadTodos, workspaceEvents } from '../../core/workspace-events.mjs';
 import { announceWorkspaceSwitch, wireWorkspaceReconnect, reopenAfterWorkspaceSwitch, workspaceSwitchDetail } from '../../web/workspace-switch.mjs';
 
 export const name = 'workspace-switch';
@@ -91,6 +92,46 @@ export default async function (t) {
   await late;
   t.ok('新しい接続の会話と投稿を絞り、一時チャットは残し、確認中の再切替後には配らない',
     received.join() === 'mine,acme,home');
+
+  const wire = createTransport({ message: key => key, canSend: () => true });
+  const commands = [], events = [];
+  const screen = { readyState: WebSocket.OPEN, send: text => commands.push(JSON.parse(text)) };
+  wire.attach(screen, { open() {}, close() {} });
+  wire.subscribe(frame => events.push(frame.event));
+  const request = wire.request('listSessions');
+  screen.onmessage({ data: JSON.stringify({ kind: 'response', id: commands[0].id, ok: true, result: [] }) });
+  await request;
+  const messages = [];
+  const desktop = { OPEN: 1, readyState: 1, send: data => messages.push(data) };
+  const change = { type: 'todosChanged', scopeKind: 'thread', scopeId: 'b:t', rev: 2, items: [{ id: 'one' }], changed: [{ id: 'one', action: 'added' }] };
+  const update = { ...change, sessionIds: ['old', 'hidden', 'other', 'new'] };
+  let encoded = 0;
+  const delivery = {
+    sockets: [desktop], canSeeSession: id => id !== 'hidden', current: true,
+    threadTodoClients: new WeakSet(commands[0].threadTodos ? [desktop] : []),
+    workspaceFeeds: new Map([[desktop, workspaceEvents({ current: () => true, workspaceId: 'acme', sessionWorkspace: id => id === 'other' ? null : 'acme' })]]),
+    browserConnections: new Map(),
+    encode(event) { encoded++; return JSON.stringify({ kind: 'event', event }); },
+  };
+  sendThreadTodos(update, delivery);
+  t.ok('スレッドの ToDo は見える会話が複数でも一覧の変換と送信は 1 回', encoded === 1 && messages.length === 1);
+  screen.onmessage({ data: messages.shift() });
+  const expected = ['old', 'new'].map(sessionId => ({ ...change, sessionId }));
+  assert.deepEqual(events, expected);
+  t.ok('画面は同じ一覧を共有し、旧形式と同じ会話ごとの変更を受け取る', events[0].items === events[1].items);
+  sendThreadTodos(update, { ...delivery, current: false });
+  t.ok('切り替え前の変更は再送しない', messages.length === 0);
+  sendThreadTodos(update, { ...delivery, threadTodoClients: new WeakSet() });
+  assert.deepEqual(messages.splice(0).map(text => JSON.parse(text).event), expected);
+  delivery.browserConnections.set(desktop, {});
+  const browser = { ...delivery, browserSessions: async (_, ids) => ids.filter(id => id === 'new') };
+  sendThreadTodos(update, browser);
+  await Promise.resolve();
+  assert.deepEqual(JSON.parse(messages.shift()).event, { ...change, sessionIds: ['new'] });
+  sendThreadTodos(update, browser);
+  delivery.browserConnections.set(desktop, {});
+  await Promise.resolve();
+  t.ok('ブラウザーの閲覧範囲の確認中に接続が変わったら送らない', messages.length === 0);
 
   const sessions = [{ id: 'conv-a' }, { id: 'conv-b' }];
   t.ok('一覧にまだある会話は開き直す', reopenAfterWorkspaceSwitch(sessions, 'conv-b') === 'conv-b');

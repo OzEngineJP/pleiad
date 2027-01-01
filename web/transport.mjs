@@ -326,10 +326,17 @@ export function createTransport({ message, canSend, fetchBulk, onHostChanged, on
         readyFrame = frame;
         if (isHostId(frame.hostId)) helloHostId = frame.hostId;
       }
-      for (const listener of listeners) {
-        if (connection !== opened) return;
-        listener(frame, opened.generation);
-      }
+      const notify = message => {
+        for (const listener of listeners) {
+          if (connection !== opened) return;
+          listener(message, opened.generation);
+        }
+      };
+      // スレッドの ToDo は一覧を共有したまま、従来の会話ごとの知らせに戻す。
+      if (frame.kind === 'event' && frame.event?.type === 'todosChanged' && frame.event.scopeKind === 'thread' && Array.isArray(frame.event.sessionIds)) {
+        const { sessionIds, ...event } = frame.event;
+        for (const sessionId of sessionIds) notify({ ...frame, event: { ...event, sessionId } });
+      } else notify(frame);
       if (frame.kind === 'ready') notifyStatus();
       return;
     }
@@ -355,7 +362,7 @@ export function createTransport({ message, canSend, fetchBulk, onHostChanged, on
     /** @param {WebSocket} socket @param {{ open: () => void, close: () => void }} lifecycle */
     attach(socket, lifecycle) {
       disconnect();
-      const opened = connection = { socket, generation: ++generation };
+      const opened = connection = { socket, generation: ++generation, announced: false };
       socket.onopen = () => { if (connection === opened) { lifecycle.open(); notifyStatus(); } };
       socket.onmessage = event => receive(event.data, opened);
       socket.onclose = () => {
@@ -401,7 +408,9 @@ export function createTransport({ message, canSend, fetchBulk, onHostChanged, on
           settle(id, entry, reject, Object.assign(new Error(message('noReply')), { noReply: true }));
         }, timeoutMs);
         try {
-          socket.send(JSON.stringify({ kind: 'command', command, id, args, ...(bulk ? { bulk: true } : {}) }));
+          const opened = connection;
+          socket.send(JSON.stringify({ kind: 'command', command, id, args, ...(bulk ? { bulk: true } : {}), ...(!opened.announced ? { threadTodos: true } : {}) }));
+          opened.announced = true;
           if (command === 'loadSession' && args?.historyRequestId) console.info('[history-request]', args.historyRequestId, 'sent');
         } catch (error) {
           settle(id, entry, reject, error);

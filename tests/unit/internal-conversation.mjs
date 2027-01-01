@@ -3,7 +3,7 @@
 // 一覧（pageSessions）・検索（passesFilters）からは includeDelegated と独立に外れる。
 import assert from 'node:assert/strict';
 import { backend as fake } from '../../core/backends/fake.mjs';
-import { createConversation, conversation, deleteConversation, hostConversationOfNative } from '../../core/conversations.mjs';
+import { createConversation, conversation, deleteConversation, hostConversationOfNative, nativeOwnerIndex } from '../../core/conversations.mjs';
 import * as store from '../../core/store.mjs';
 import { isInternalConversationMeta } from '../../core/channels/types.mjs';
 import { internalConversationOwner, isInternalSessionId } from '../../core/internal-conversation.mjs';
@@ -53,6 +53,11 @@ export default async function (t) {
     Object.assign(await conversation(normalId), { nativeId: 'native-normal' });
     await store.setSessionData(normalId, 'bot', { botId: 'b_1', kind: 'dm', channelId: 'c', threadId: null }, { durable: true });
     assert.equal(await isInternalSessionId(normalId), false);
+    const owners = await nativeOwnerIndex();
+    for (const id of [internalId, 'native-now', 'native-old', normalId, 'native-normal', 'native-nothing']) {
+      assert.equal(await isInternalSessionId(id, owners), await isInternalSessionId(id));
+    }
+    t.ok('配信中に同じ索引を使っても、今と過去の内部会話だけを隠す', true);
     assert.equal(await isInternalSessionId('native-normal'), false);
     const userId = await createConversation(fake, { title: '利用者の会話', cwd: '/tmp' });
     made.push(userId);
