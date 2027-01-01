@@ -2684,6 +2684,7 @@
       "verificationRequired": "Could not reply because the Antigravity account on connection \"{{name}}\" needs to be verified. Complete the verification in Antigravity, then send again.",
       "limitFailed": "{{bot}} was refused at its usage limit (expected to reset around {{time}}).",
       "limitFailedNoTime": "{{bot}} was refused at its usage limit.",
+      "limitHeld": "{{bot}} was refused at its usage limit. It will continue with the held input around {{time}}.",
       "switched": "{{bot}} stopped this response after {{from}} hit its usage limit. Its next response will use {{to}}.",
       "switchedAuth": "{{bot}} stopped this response because the login for connection \"{{name}}\" expired. Its next response will use {{to}}.",
       "switchedVerification": "{{bot}} stopped this response because the Antigravity account on connection \"{{name}}\" needs to be verified. Its next response will use {{to}}.",

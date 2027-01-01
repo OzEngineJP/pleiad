@@ -4,7 +4,8 @@
 // 起動時は、引き継いだターンに属さない delivering を unknown にして、pending を配り直す（recover）。
 //
 //   createInboxStore({ dir, now }) → { load, add, list, mark, remove, recover }
-//     add({ sessionId, botId, channelId, threadId, postId, caller?, bySession?, reply?, inner?, notice?, heard?, heardTo?, reaction?, nextAction?, actor? }): Promise<InboxItem>
+//     add({ sessionId, botId, channelId, threadId, postId, caller?, bySession?, reply?, inner?, notice?, heard?, heardTo?, reaction?, nextAction?, actor?, notBefore? }): Promise<InboxItem>
+//       notBefore = 候補の全部が使用量の上限で止まって預かった時刻（ms。いちばん早い解除の見込み）。預かった項目だけなら、この時刻まで配らない
 //       nextAction は、人の投稿を名前指定または DM の直接の依頼として届けた印
 //       actor = この出来事で起きるターンの払い手 { uid, workspace }（B1-3。オーナーでない人の投稿、またはその人のターンから呼ばれた bot の投稿のとき）。
 //         無ければオーナーのターン。払い手の違う項目は同じターンにまとめない（1 ターンの払い手は 1 人）
@@ -71,7 +72,7 @@ export function createInboxStore({ dir, now = Date.now, idNow = (id) => id } = {
   return {
     file,
     load: () => serial(async () => { await load(); }),
-    add: ({ sessionId, botId, channelId, threadId = null, postId = null, caller, bySession, reply, inner, notice, heard, heardTo, reaction, nextAction, actor }) => mutate((data) => {
+    add: ({ sessionId, botId, channelId, threadId = null, postId = null, caller, bySession, reply, inner, notice, heard, heardTo, reaction, nextAction, actor, notBefore }) => mutate((data) => {
       if (inner?.wakeKeys?.length) {
         const queued = data.items.find(item => item.sessionId === sessionId &&
           inner.wakeKeys.every(key => item.inner?.wakeKeys?.includes(key)));
@@ -79,7 +80,7 @@ export function createInboxStore({ dir, now = Date.now, idNow = (id) => id } = {
       }
       const at = now();
       const payer = actorFromArgs(actorArgs(actor));
-      const item = { id: newId('inbox', at), sessionId, botId, channelId: idNow(channelId), threadId, postId, ...(payer ? { actor: payer } : {}), ...(caller ? { caller } : {}), ...(bySession ? { bySession } : {}), ...(reply ? { reply } : {}), ...(inner ? { inner } : {}), ...(notice ? { notice } : {}), ...(heard ? { heard: true } : {}), ...(heard && heardTo ? { heardTo } : {}), ...(reaction ? { reaction } : {}), ...(nextAction ? { nextAction: true } : {}), status: 'pending', at, updatedAt: at };
+      const item = { id: newId('inbox', at), sessionId, botId, channelId: idNow(channelId), threadId, postId, ...(payer ? { actor: payer } : {}), ...(caller ? { caller } : {}), ...(bySession ? { bySession } : {}), ...(reply ? { reply } : {}), ...(inner ? { inner } : {}), ...(notice ? { notice } : {}), ...(heard ? { heard: true } : {}), ...(heard && heardTo ? { heardTo } : {}), ...(reaction ? { reaction } : {}), ...(nextAction ? { nextAction: true } : {}), ...(notBefore ? { notBefore } : {}), status: 'pending', at, updatedAt: at };
       data.items.push(item);
       return clone(item);
     }),
@@ -92,7 +93,7 @@ export function createInboxStore({ dir, now = Date.now, idNow = (id) => id } = {
       const wanted = new Set(ids);
       const changed = [];
       for (const item of data.items) {
-        if (!wanted.has(item.id) || (item.status === status && (!extra.sessionId || extra.sessionId === item.sessionId))) continue;
+        if (!wanted.has(item.id) || (item.status === status && Object.entries(extra).every(([key, value]) => (item[key] ?? null) === (value ?? null)))) continue;
         Object.assign(item, extra, { status, updatedAt: now() });
         changed.push(clone(item));
       }

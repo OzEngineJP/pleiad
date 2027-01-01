@@ -186,6 +186,7 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
   const liveSteers = new Map();    // 途中送信の item id → 「渡った」合図を待っているもの
   const pumps = new Map();         // sessionId → 配る処理の直列化
   const blocked = new Set();       // 始められない理由（会話が塞がっている・更新のリース）が解けるのを待つ会話。onFree で配る
+  const limitTimers = new Map();   // sessionId → 上限で預かった入力（notBefore）を配り直す予約
   const sidecarChains = new Map(); // sessionId → sidecar `bot` の書き換えの直列化
   const threadChains = new Map();  // threadKey → スレッドの状態の書き換えの直列化
   const threadStates = new Map();  // threadKey → 最後に書いた ThreadState.state と live の印
@@ -1454,12 +1455,61 @@ ${text}`;
     if (dropped.length) await discardPending(dropped.map((i) => i.id));
     // 起こさないリアクション（reaction.quiet）だけなら配らない。次に起きたときに一緒に渡す
     if (!live.some((i) => !i.reaction?.quiet)) { updateDeferred.delete(sessionId); return; }
+    // 上限で預かった入力（notBefore）だけなら、その時刻まで配らない。新しい出来事が来たら、一緒に配る
+    const waking = live.filter((i) => !i.reaction?.quiet);
+    if (waking.every((i) => i.notBefore > now())) { updateDeferred.delete(sessionId); waitForLimit(sessionId, Math.min(...waking.map((i) => i.notBefore))); return; }
     if (host.updating?.()) { deferForUpdate(sessionId, seen); return; }
     const turn = rt()?.turns?.get(sessionId);
     // 自分の心拍から起きた出来事（inner）は途中送信しない。走っているターンが終わってから、新しいターンで渡す
     if (turn || starting.has(sessionId)) { const steerable = live.filter((i) => !i.inner && !i.notice); return steerable.length ? steerAll(sessionId, steerable, turn) : undefined; }
     if (await host.noticeBlocked?.(sessionId)) { updateDeferred.delete(sessionId); hold(sessionId, seen); return; }
     return startTurn(sessionId, live, seen);
+  }
+
+  // ------------------------------------------------------------ 上限で預かった入力
+
+  /** bot の候補の全部が上限の記録で止まっていれば、いちばん早く戻る時刻（ms）。そうでなければ null */
+  async function stoppedUntil(bot) {
+    const next = await host.botSlots?.next(bot, { openOnly: true }).catch((e) => { log('could not check the usage limits:', errText(e)); return null; });
+    return next && !next.target && next.until > now() ? next.until : null;
+  }
+
+  /** このターンの上限の知らせは出し済みか: 入力が全部預かり直し、または内部のターンで、預かっている入力がもうある */
+  async function announcedLimit(rec) {
+    const items = await inbox.list({ sessionId: rec.sessionId });
+    return rec.itemIds.length && !rec.piggybacked
+      ? items.filter((i) => rec.itemIds.includes(i.id)).every((i) => i.notBefore)
+      : items.some((i) => i.status === 'pending' && i.notBefore > now());
+  }
+
+  function waitForLimit(sessionId, at) {
+    if (closed) return;
+    clearTimeout(limitTimers.get(sessionId));
+    const timer = setTimeout(() => {
+      limitTimers.delete(sessionId);
+      resumeAfterLimit(sessionId).catch((e) => log('could not continue after the usage limit:', errText(e)));
+    }, Math.min(Math.max(at - now(), 0), 2 ** 31 - 1));
+    timer.unref?.();
+    limitTimers.set(sessionId, timer);
+  }
+
+  /** 預かった時刻が来た。空いた候補の会話へ寄せて配る。まだ全部止まっていれば、次の時刻まで持ち直す */
+  async function resumeAfterLimit(sessionId) {
+    if (closed || !await allowed()) return;
+    const held = (await inbox.list({ sessionId, status: 'pending' })).filter((i) => i.notBefore);
+    if (!held.length) return;   // 止めた・取り下げた・別の会話へ移った
+    let target = sessionId;
+    if (held.some((i) => i.notBefore <= now())) {
+      const { botId, channelId, threadId } = held[0];
+      const bot = await getBot(botId);
+      const channel = await channels.get({ channelId }).catch(() => null);
+      if (bot && channel && !channel.archivedAt && !await threadStopped(channelId, threadId)) {
+        const until = await stoppedUntil(bot);
+        if (until) await inbox.mark(held.map((i) => i.id), 'pending', { notBefore: until });
+        else target = await sessionFor({ bot, channel, threadId }) ?? sessionId;   // 会話を替えるときは、入力も一緒に移る
+      }
+    }
+    await pump(target);
   }
 
   /** 走っているターンへ書き足す（Claude・Codex）。渡せなければ pending のまま、ターンの終わりにまとめて渡す（Antigravity・圧縮・人の送信待ち） */
@@ -1712,12 +1762,13 @@ ${text}`;
   // ------------------------------------------------------------ 表示・失敗の文
 
   const botLabel = (bot) => `${bot?.icon ?? ''} ${bot?.name ?? ''}`.trim();
-  /** 使用量の上限で断られて、次の候補も無いときの失敗の文。解除の目安の時刻が分かっていれば添える */
-  const limitFailureText = async (botId, resetsAt) => {
+  /** 使用量の上限で断られて、次の候補も無いときの失敗の文。解除の目安の時刻が分かっていれば添える。heldUntil は入力を預かって続ける時刻 */
+  const limitFailureText = async (botId, resetsAt, heldUntil = null) => {
     const bot = await getBot(botId).catch(() => null);
     const lng = locale();
     const at = limitResetsAt(resetsAt, now());
     const vars = { bot: botLabel(bot) };
+    if (heldUntil) return agentT(lng, 'channel.turn.limitHeld', { ...vars, time: clockText(heldUntil) });
     return at == null ? agentT(lng, 'channel.turn.limitFailedNoTime', vars) : agentT(lng, 'channel.turn.limitFailed', { ...vars, time: clockText(at) });
   };
 
@@ -2409,7 +2460,7 @@ ${text}`;
       if (sessionId && turn.compactTrigger) await pump(sessionId);
       return;
     }
-    let woke = null, reply = null, post = null, nextSession = null, retry = false, switched = null, titleSession = null, limitNoticeShown = false;
+    let woke = null, reply = null, post = null, nextSession = null, retry = false, parked = false, again = false, switched = null, titleSession = null, limitNoticeShown = false;
     const limited = outcome === 'limited';
     // ログイン切れ（turnResult の kind: 'auth'。server が turn.authFailure に載せる）は、上限と同じく次の候補に替えて続ける
     const authFailure = outcome === 'error' && !interrupted && turn?.authFailure ? turn.authFailure : null;
@@ -2427,6 +2478,7 @@ ${text}`;
         return;
       }
       if (authFailure) authInfo = await loginExpiredOf(authFailure, lng);
+      let waitUntil = null;   // 移れる候補が無く、全部が上限で止まっているときの、いちばん早く戻る時刻
       // 置き換えられた会話（#261）は、スレッドの会話ではないので、候補を替えない（替えると、スレッドの今の会話を「替えた先」として知らせてしまう）
       if ((limited || authInfo) && POST_KINDS.has(rec.kind) && rec.channelId && !rec.stopped && !rec.superseded && await allowed()) {
         await sidecarChains.get(sessionId);
@@ -2441,6 +2493,7 @@ ${text}`;
           // 会話の設定が読めないときも、知らせは残す（backend は bot の設定で補う）
           const run = (r) => ({ ...r, ...(r.backend ? {} : { backend: bot.backend ?? '' }) });
           if (next) { nextSession = next; switched = { from: run(from), to: run(await runOf(next)) }; }
+          else if (limited) waitUntil = await stoppedUntil(bot);
         }
       }
       // ログイン切れの失敗の文面: どの接続先のログインが切れたかと、設定のどこからログインし直せるかを人にも読める言葉にする
@@ -2457,34 +2510,39 @@ ${text}`;
       // 内部のターンの投稿は書き始めまで作らない（deferPost）ので、投稿の有無では書き始めたか分からない。
       // 何か書いた（[[no-reply]] だけも、黙ると決めた結果）・出したものがあれば移さない。
       // 完了の知らせは、エージェントが受け取る（promptAccepted）まで委譲の台帳が持ち主で、受け取られた後は台帳が送達済みにして手放す。bot が移すのは手放した後だけ（二重に入れない）
-      const noticePrompt = nextSession && (!rec.itemIds.length || rec.piggybacked) && turn.userInitiated === false && typeof turn.internalPrompt === 'string' && turn.internalPrompt
+      const noticePrompt = (nextSession || waitUntil) && (!rec.itemIds.length || rec.piggybacked) && turn.userInitiated === false && typeof turn.internalPrompt === 'string' && turn.internalPrompt
         && (!turn.ledgerNotice || turn.promptAccepted)
         && !rec.presents.length && !writtenParts([...rec.parts, rec.cur], { limited, limitError: rec.limitError }).length
         ? turn.internalPrompt : null;
-      retry = Boolean(nextSession && untouched && ((!rec.piggybacked && rec.itemIds.length) || noticePrompt));
+      const carried = Boolean(untouched && ((!rec.piggybacked && rec.itemIds.length) || noticePrompt));
+      const pulseTurn = Boolean(rec.inner && rec.inner.kind !== 'wake');
+      // 行き先が無く、何もしていないターンの入力は、戻る時刻まで送信待ちで預かる。預かり直し（知らせは出し済み）は、黙ってやり直すのと同じに扱う
+      parked = Boolean(!nextSession && waitUntil && carried && !rec.heardOnly && !pulseTurn);
+      again = parked && await announcedLimit(rec);
+      retry = Boolean(nextSession && carried) || again;
       if (retry && rec.postId) {
         try { await channels.withdraw({ channelId: rec.channelId, postIds: [rec.postId] }); }
         catch (e) { retry = false; log('could not withdraw the pending bot post:', errText(e)); }
       }
-      if (retry && rec.itemIds.length) await inbox.mark(rec.itemIds, 'pending', { sessionId: nextSession });
+      const heldBy = { sessionId: nextSession ?? sessionId, notBefore: parked ? waitUntil : null };
+      if ((retry || parked) && rec.itemIds.length) await inbox.mark(rec.itemIds, 'pending', heldBy);
       // 次の候補の送信待ちに、人の投稿と同じ形で積む。次の候補が空き次第、pump が始める（決め打ちの回数・時間で諦めない）。
       // 積めなければ、渡らないまま消えるので、移せなかったことを残す
-      if (retry && noticePrompt) {
-        try { await inbox.add({ sessionId: nextSession, botId: rec.botId, channelId: rec.channelId, threadId: rec.threadId, postId: null, notice: { prompt: noticePrompt }, ...(rec.actor ? { actor: rec.actor } : {}) }); }
+      if ((retry || parked) && noticePrompt) {
+        try { await inbox.add({ ...heldBy, botId: rec.botId, channelId: rec.channelId, threadId: rec.threadId, postId: null, notice: { prompt: noticePrompt }, ...(rec.actor ? { actor: rec.actor } : {}) }); }
         catch (e) { log('could not hand the notice to the next candidate:', errText(e)); }
       }
       const ok = outcome === 'ok';
       // 上限で断られて、次の候補も無いときは失敗にする。聞こえただけの投稿と心拍からのターンは黙って終える（スレッドに何も出さない）
-      const pulseTurn = Boolean(rec.inner && rec.inner.kind !== 'wake');
-      const limitFailure = limited && !nextSession && !rec.superseded && !rec.stopped && POST_KINDS.has(rec.kind) && Boolean(rec.channelId) && !rec.heardOnly && !pulseTurn;
-      const limitText = limitFailure ? await limitFailureText(rec.botId, Number(interrupted?.resetsAt)) : null;
+      const limitFailure = limited && !nextSession && !retry && !rec.superseded && !rec.stopped && POST_KINDS.has(rec.kind) && Boolean(rec.channelId) && !rec.heardOnly && !pulseTurn;
+      const limitText = limitFailure ? await limitFailureText(rec.botId, Number(interrupted?.resetsAt), parked ? waitUntil : null) : null;
       // ログイン切れで次の候補に替えた回（書き始める前のやり直し・途中までの応答）は失敗にしない。替える先が無いときだけ失敗
       const state = ok ? 'done' : outcome === 'error' && !interrupted && !nextSession ? 'failed' : limitFailure ? 'failed' : 'stopped';
       if (state === 'failed' && outcome !== 'limited' && !rec.committed && rec.error && POST_KINDS.has(rec.kind)) {
         await host.recordStartFailure?.(sessionId, rec.error);
       }
       if (ok && !rec.committed) { commit(rec); await rec.marked; }
-      if (!retry && !rec.committed && rec.itemIds.length) {
+      if (!retry && !parked && !rec.committed && rec.itemIds.length) {
         await inbox.mark(rec.itemIds, rec.piggybacked ? 'pending' : 'unknown', rec.piggybacked ? {} : { error: rec.error ?? String(outcome) });
       }
       // 聞こえた投稿だけのターンでも、assistant の文章があれば道具の前後を問わず残す。
@@ -2515,13 +2573,13 @@ ${text}`;
       // 途中送信で前の投稿を確定していて、最後の投稿に返事が無いとき（何も言わずに終えた・まだ投稿が無い）は、前の投稿の返事を呼んだ bot へ返す
       if (!reply && rec.priorReply && (ok || state === 'failed') && !rec.stopped && !limited) reply = rec.priorReply;
       const key = threadKeyOf(rec.channelId, rec.threadId);
-      if (key && !rec.superseded) {
+      if (key && !rec.superseded && !again) {
         if (state === 'failed') { failedKeys.add(key); if (authInfo) failedAuth.set(key, authInfo); else failedAuth.delete(key); }
         else { failedKeys.delete(key); failedAuth.delete(key); }
       }
     } catch (e) { log('could not finalize the turn post:', errText(e)); }
     finally {
-      if (!retry) {
+      if (!retry && !parked) {
         // 本文のない提示・添付も保存済みなら成果物。bot 間の返答先を決める reply とは別に扱う。
         const saved = post ?? rec.priorPost ?? rec.explicit;
         const text = saved?.text === PLACEHOLDER ? '' : saved?.text?.trim();
@@ -2887,6 +2945,8 @@ ${text}`;
     closed = true;
     for (const entry of creating.values()) entry.controller.abort();
     for (const rec of active.values()) clearTimeout(rec.timer);
+    for (const timer of limitTimers.values()) clearTimeout(timer);
+    limitTimers.clear();
     blocked.clear();
     updateDeferred.clear();
     followers.clear();
@@ -2905,7 +2965,7 @@ ${text}`;
   return {
     async deletionBlocked(botId) {
       if ([...starting.values()].some(x => x.botId === botId)) return true;
-      return (await inbox.list()).some(x => x.botId === botId && (x.status === 'delivering' || (x.status === 'pending' && !x.reaction?.quiet)));
+      return (await inbox.list()).some(x => x.botId === botId && (x.status === 'delivering' || (x.status === 'pending' && !x.reaction?.quiet && !(x.notBefore > now()))));
     },
     async cleanupBot(botId) {
       const rows = (await inbox.list()).filter(x => x.botId === botId);

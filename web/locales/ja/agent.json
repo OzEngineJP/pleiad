@@ -2683,6 +2683,7 @@
       "verificationRequired": "接続先「{{name}}」で Antigravity のアカウントの確認が必要なため、応答できませんでした。Antigravity で確認を済ませてから、もう一度送ってください。",
       "limitFailed": "{{bot}} は使用量の上限で断られました（解除の目安 {{time}}）。",
       "limitFailedNoTime": "{{bot}} は使用量の上限で断られました。",
+      "limitHeld": "{{bot}} は使用量の上限で断られました。{{time}} ごろに、預かった内容で続けます。",
       "switched": "{{bot}} は {{from}} の使用量の上限に達したため、この応答を止めました。次の応答から {{to}} を使います。",
       "switchedAuth": "{{bot}} は接続先「{{name}}」のログインが切れたため、この応答を止めました。次の応答から {{to}} を使います。",
       "switchedVerification": "{{bot}} は接続先「{{name}}」で Antigravity のアカウントの確認が必要なため、この応答を止めました。次の応答から {{to}} を使います。",
