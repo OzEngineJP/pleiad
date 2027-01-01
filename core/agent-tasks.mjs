@@ -347,6 +347,9 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     if (!row.wake || NOTICED.has(row.notification)) row.wake = { kinds: [] };
     if (kind && !row.wake.kinds.includes(kind)) row.wake.kinds.push(kind);
   };
+  // 2 回目以降の回の始まり。結果は回ごと（前の回の報告は、子の会話と前の知らせに残る）。
+  // unreported は「この回はまだ文を書いていない」印で、observe が本文を受けたら外す
+  const startReport = row => { row.result = ''; row.unreported = true; };
   // まだ依頼元へ届けていない出来事。起きた順に行の events へ足す。上限を超えたら古いものから捨てて数だけ残す
   // （送っている最中の出来事を捨てたときは、その通知に載っているので数えない）
   const pushEvent = (row, event) => {
@@ -669,7 +672,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   };
   // context は「別の候補でやり直す」で同じ依頼を渡し直すために持つだけ（長いので一覧・状態には載せない）
   const view = (r, offset = 0) => {
-    const { result = '', hostUpdatedAt: _hostUpdatedAt, queue, context, instructions, noticeId, heldQuit, rejections = [], silenceNotifiedAt, silenceNoticeRetryAt, silenceNoticeUndelivered, noticedCommands, noticedSilence, lastOutputAt, activeCommands = [], backgroundNotice, wake, stoppedBy, ownerStop, sending, lastNotice, lastToolLoss: _lastToolLoss, compactStats, lastAutoCompactAt: _lastAutoCompactAt, lineStuckAt: _lineStuckAt, actor: _actor, deadlineAtMs: _deadlineAtMs, hostEventIds: _hostEventIds, noticeMuted: _noticeMuted, noticedInstructionWaits: _noticedInstructionWaits, ...rest } = r;
+    const { result = '', hostUpdatedAt: _hostUpdatedAt, queue, context, instructions, noticeId, heldQuit, rejections = [], silenceNotifiedAt, silenceNoticeRetryAt, silenceNoticeUndelivered, noticedCommands, noticedSilence, lastOutputAt, activeCommands = [], backgroundNotice, wake, stoppedBy, ownerStop, sending, lastNotice, lastToolLoss: _lastToolLoss, compactStats, lastAutoCompactAt: _lastAutoCompactAt, lineStuckAt: _lineStuckAt, actor: _actor, deadlineAtMs: _deadlineAtMs, hostEventIds: _hostEventIds, noticeMuted: _noticeMuted, noticedInstructionWaits: _noticedInstructionWaits, unreported: _unreported, ...rest } = r;
     if (!r.host) pauseCommands(r, now(), waitingOf(r));
     // 子が返答を終えて裏の作業だけを待っている間は、待っているものと経過分数を見せる
     const bg = r.status === 'running' ? backgroundOf(r) : null;
@@ -947,6 +950,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
           } else prompt = continuing ? entry.prompt : entry;
           for (const id of instructionIds) { setInstruction(row, id, 'sending'); deferredInstructions.delete(id); }
           row.status = 'running'; row.lastActivityAt = now(); row.silenceNotifiedAt = null; delete row.silenceNoticeUndelivered; delete row.stoppedBy;
+          if (instructionIds.length) startReport(row);
         }, 'run.start'); }
         catch { stalled = true; break; }
         activeInstructionIds = instructionIds;
@@ -961,7 +965,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
         if (wake && (!wake.started || result?.requeue)) {
           // 始まったのに取り直し（requeue）になった: 起こす前の状態へ戻す（送信待ちが次のターンでまた起こす）
           // 始まった後に通知が届いていれば（noticedDuring）、その状態のまま。起こす前の pending に戻すと、届け済みの完了をもう 1 通送ってしまう
-          if (wake.started) await record(r.taskId, row => { row.status = wake.before.status; const noticed = noticedDuring.get(r.taskId); if (row.notification !== 'delivering') row.notification = deliverableEvents(row) ? 'pending' : noticed ? noticed : wake.before.notification === 'delivering' ? 'sent' : wake.before.notification; if (wake.before.stoppedBy) row.stoppedBy = wake.before.stoppedBy; }, 'run.externalRequeue');
+          if (wake.started) await record(r.taskId, row => { row.status = wake.before.status; const noticed = noticedDuring.get(r.taskId); if (row.notification !== 'delivering') row.notification = deliverableEvents(row) ? 'pending' : noticed ? noticed : wake.before.notification === 'delivering' ? 'sent' : wake.before.notification; if (wake.before.stoppedBy) row.stoppedBy = wake.before.stoppedBy; row.result = wake.before.result; }, 'run.externalRequeue');
           unstarted = true; return;
         }
         // 上限とログイン切れは同じ会話で続ける。仕事前のエラーだけ従来どおり新しい会話で試す。
@@ -1665,6 +1669,10 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
       if (!r || !event?.type) return;
       if (event.type === 'task.activity' && event.output) r.lastOutputAt = now();
       this.activity(sessionId);
+      // この回が文を書き始めた。再起動して付け直した後も使えるように保存する
+      if (r.unreported && ACTIVE.has(r.status) && event.type === 'text.delta' && /\S/.test(event.text ?? '')) {
+        delete r.unreported; spawn(record(r.taskId, () => {}, 'run.reported').catch(() => {}));
+      }
       if (!['tool.start', 'tool.result', 'task.command'].includes(event.type)) return;
       observeCommand(r, event, now(), waiting(sessionId));
       index.track(r.taskId);   // コマンドの出入りは保存を通らない（残っているコマンドのある行は、止まっていても動きのある行）
@@ -1996,7 +2004,8 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
               try {
                 await commit(id, row => {
                   if (row.status === 'stopUnconfirmed') interrupt(row);
-                  wake.before = { status: row.status, notification: row.notification, stoppedBy: row.stoppedBy };
+                  wake.before = { status: row.status, notification: row.notification, stoppedBy: row.stoppedBy, result: row.result };
+                  startReport(row);
                   noticedDuring.set(id, null);
                   const noticed = NOTICED.has(row.notification);
                   if (!ACTIVE.has(row.status) || row.wake) wakeRow(row, kind);
@@ -2029,6 +2038,8 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     },
     /** 外から起きたターンが、走っている回に合流して走っているか（server の finishChild が、回の結果を確定する前に待つ） */
     joining(taskId) { return joiners.has(taskId); },
+    /** この回（2 回目以降）がまだ文を書いていないか。会話の履歴の最後の返事は前の回のものなので、結果にしない */
+    unreported(taskId) { return Boolean(records[taskId]?.unreported); },
     /** 走っている子の次のターンを待っている追加指示があるか（server の finishChild が、裏の作業や孫の終わりを待たずに次のターンへ進む判定） */
     hasQueued(taskId) { return Boolean(records[taskId]?.queue?.length); },
     /** この回が上限・ログイン切れで止まったら、自動の振り分けが委譲先を切り替えるか（runTask の切り替えと同じ条件） */

@@ -12216,7 +12216,8 @@ async function finishChild(task, signal, execution, outcome, renewed = null) {
     const error = String(e?.message ?? e).slice(0, 300);
     historyNote = gaveUp ? agentT(locale, 'delegation.historyNotLoaded', { error }) : agentT(locale, 'delegation.historyUnreadable', { error });
   }
-  const text = last;
+  // この回が文を書いていなければ、拾った返事は前の回のもの（finalReply は会話全体にさかのぼる）
+  const text = agentTasks.unreported(task.taskId) ? '' : last;
   // error は完了通知に載って依頼元のエージェントが読む（依頼元の会話の言語）
   const rejections = execution.rejections.map(peerRejection);
   // 子の worktree の状態。片付けは agentTasks が、切り替えを含む回全体が終わったときに 1 回だけ行う
@@ -12962,7 +12963,8 @@ agentTasks = await createAgentTasks({
     if (isRemoteOwner(owner)) return 'ok';
     if (await noticeBlocked(owner)) return 'requeue';
     const lng = await ensureAgentLocale(owner);
-    const reply = notice.count > 1 ? null : task.host ? task.hostBackground?.reply ?? null : await lastReply(task.sessionId).catch(() => null);
+    // unreported: この回はまだ文を書いていない（履歴の最後の返事は前の回のもの）
+    const reply = notice.count > 1 || task.unreported ? null : task.host ? task.hostBackground?.reply ?? null : await lastReply(task.sessionId).catch(() => null);
     return runTurn({ sessionId: owner, prompt: backgroundNotice(lng, task.host ? { ...task, title: delegatedNoticeTitle(task) } : task, notice, reply), ...actorArgs(task.actor) }, () => {}, { internal: true, onAccepted: accepted });
   },
 });

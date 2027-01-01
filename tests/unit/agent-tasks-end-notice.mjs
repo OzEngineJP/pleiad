@@ -274,7 +274,7 @@ export default async function(t) {
       && manager.get(requeued.taskId).status === 'completed' && manager.get(requeued.taskId).notification === 'sent',
       JSON.stringify({ delivered: of(requeued.taskId).map(x => [x[2], shape(x[5]).join('|')]), notification: manager.get(requeued.taskId).notification }));
 
-    // ---- 結果を書かずに止まった回（取り直しの途中で止めた）: 行の result は前の回のまま。通知の「結果」の段落に出さない
+    // ---- 結果を書かずに止まった回（取り直しの途中で止めた）: 次の回の始まりで行の result は空になる。通知の「結果」の段落も出さない
     const stale = await manager.call('parent', 'pleiad_delegate', { backend: 'fake', task: 'quick-6' });
     await until(() => manager.get(stale.taskId).notification === 'sent');
     await manager.call('parent', 'pleiad_task_send', { taskId: stale.taskId, message: 'hold-requeue' });
@@ -284,7 +284,7 @@ export default async function(t) {
     const staleRow = of(stale.taskId)[1][6];
     const staleParts = noticeResultParts('ja', staleRow, 16000);
     t.ok('結果を書かずに止まった回の通知に、前の回の結果を「結果」として出さない', staleRow.status === 'cancelled' && staleRow.stoppedBy === 'parent'
-      && staleRow.result === 'result:quick-6' && shape(staleRow.events).join('|') === 'run:cancelled:parent:|instructions:cancelled:1:hold-requeue' && staleParts.result === '',
+      && staleRow.result === '' && shape(staleRow.events).join('|') === 'run:cancelled:parent:|instructions:cancelled:1:hold-requeue' && staleParts.result === '',
       JSON.stringify({ status: staleRow.status, result: staleRow.result, events: shape(staleRow.events), staleParts }));
     t.ok('前の回（結果を書いた回）の通知には「結果」の段落が出る', noticeResultParts('ja', of(stale.taskId)[0][6], 16000).result.includes('result:quick-6'));
 
