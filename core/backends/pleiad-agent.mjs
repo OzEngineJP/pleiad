@@ -13,6 +13,7 @@ import { AGENT_TRAITS, CAPABILITY_STATES } from './agent-marks.mjs';
 import { docStopsNative } from './context-capabilities.mjs';
 import { createHookRunner } from './opencode-hooks.mjs';
 import { computerResult, computerToolInput, isComputerTool, mcpText } from './computer-delivery.mjs';
+import { endpointContextTokens } from '../endpoint-context.mjs';
 import { PlusError } from '../plus/client.mjs';
 import { PlusModelError } from '../plus/model-connection.mjs';
 import { ACTOR_PROOF_STOP_CODES as ACTOR_PROOF_STOPS } from '../plus/actor-proofs.mjs';
@@ -273,7 +274,7 @@ function endpointSettings(endpoint, model) {
   model ||= endpoint.roles.main || endpoint.models[0];
   const url = new URL(endpoint.baseUrl + (protocol === 'anthropic' ? '/v1/messages' : '/chat/completions'));
   return { model, protocol, url, auth: endpoint.auth, openRouter: endpoint.preset === 'openrouter' || url.hostname === 'openrouter.ai',
-    vision: endpoint.modelInfo?.[model]?.vision === true, windowTokens: endpoint.modelInfo?.[model]?.context };
+    vision: endpoint.modelInfo?.[model]?.vision === true, windowTokens: endpointContextTokens(endpoint, model) ?? undefined };
 }
 
 function settingsFor(runtime, hooksRuntime, scanOptions) {

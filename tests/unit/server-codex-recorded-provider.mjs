@@ -4,6 +4,7 @@
 //   - 別の接頭辞（pleiad_）で記録された会話が再開できる
 //   - 記録と同じ接頭辞（ply_）の会話でも、API キーを変えた後に再開でき、次のターンは新しいキーで走る
 //   - 新しい会話は今までどおり計算した id（ply_…）で作る
+//   - Codex の上限より長いモデルは 1 行のモデル一覧を渡す。長さを替えたら読み直し、一覧を読めない版では一覧なしでやり直す
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -75,6 +76,47 @@ export default async function (t) {
     t.ok("記録を読めなくても、断られた再開を記録された id でやり直して再開できる", r.second.outcome === "ok" && /^pleiad_ep_/.test(r.after?.provider?.id ?? ""), String(failText(r.second)));
     t.ok("やり直しは新しい鍵で行う", r.after?.provider?.bearer === KEYS.c2, hidden(r.after?.provider));
     t.ok("やり直しは 1 回だけ（記録された id での再開は 1 本）", resumes.length === 1, String(resumes.length));
+
+    // ---- D: Codex の既定の上限より長いモデル。モデル一覧のファイルで長さを渡す
+    await fs.writeFile(control, "");
+    const longInput = { agent: "codex", name: "偽の Responses 長いモデル", preset: "custom", baseUrl: base, authMode: "bearer", key: KEYS.a1,
+      roles: { main: "vendor/fake-large" }, options: { contextTokens: 4_000_000 } };
+    const saveLong = async (input, id) => {
+      const checked = await cmd("compatEndpointCheck", { input, ...(id ? { id } : {}) });
+      return (await cmd("compatEndpointSave", { input, receipt: checked.receipt, ...(id ? { id } : {}) })).id;
+    };
+    const longId = await saveLong(longInput);
+    const newLongSession = async () => {
+      const { sessionId } = await cmd("newSession", { backend: "codex", cwd: ROOT });
+      await cmd("setTurnSettings", { sessionId, endpoint: longId });
+      return sessionId;
+    };
+    const lastTurn = async () => (await entries()).filter(e => e.method === "turn/start").at(-1);
+    const catalogOf = async (turn) => JSON.parse(await fs.readFile(turn.provider.modelCatalog, "utf8")).models[0];
+    const longSession = await newLongSession();
+    const d1 = await c.runTurn({ sessionId: longSession, prompt: "long first" });
+    const t1 = await lastTurn();
+    const row1 = t1.provider.modelCatalog ? await catalogOf(t1) : null;
+    t.ok("上限より長いモデルは model_context_window ではなく一覧のファイルで渡す", d1.outcome === "ok" && t1.provider.contextWindow === null
+      && path.dirname(t1.provider.modelCatalog ?? "") === path.join(scratch, "run") && row1?.slug === "vendor/fake-large" && row1.max_context_window === 4_000_000, hidden(t1.provider));
+    await saveLong({ ...longInput, options: { contextTokens: 1_000_000 } }, longId);
+    const d2 = await c.runTurn({ sessionId: longSession, prompt: "long changed" });
+    const t2 = await lastTurn();
+    t.ok("同じ会話で長さを替えたら、読み直して新しい一覧が効く", d2.outcome === "ok" && t2.provider.modelCatalog !== t1.provider.modelCatalog
+      && (await catalogOf(t2)).context_window === 1_000_000, hidden(t2.provider));
+
+    // ---- E: 一覧の行の形が合わない版の Codex。thread/start も thread/resume も、一覧なしでやり直す
+    await saveLong(longInput, longId);
+    await fs.writeFile(control, "reject-model-catalog");
+    const rejected = async () => (await entries()).filter(e => e.method === "catalog-rejected").map(e => e.of);
+    const freshSession = await newLongSession();
+    const e1 = await c.runTurn({ sessionId: freshSession, prompt: "rejected start" });
+    const t3 = await lastTurn();
+    t.ok("一覧で thread/start が落ちたら、一覧なし（model_context_window）で始める", e1.outcome === "ok" && t3.provider.modelCatalog === null && t3.provider.contextWindow === 4_000_000
+      && (await rejected()).join() === "thread/start", `${e1.outcome} ${(await rejected()).join()} ${hidden(t3.provider)}`);
+    const e2 = await c.runTurn({ sessionId: freshSession, prompt: "rejected resume" });
+    t.ok("一覧で thread/resume が落ちても、一覧なしで続ける", e2.outcome === "ok" && (await rejected()).join() === "thread/start,thread/resume", `${e2.outcome} ${(await rejected()).join()}`);
+    t.ok("一覧なしで続けたことを記録に 1 行残す", server.tail(200).split("\n").filter(l => l.includes("モデルの一覧を読めない版")).length === 2);
   } finally {
     c.close();
     await server.stop();

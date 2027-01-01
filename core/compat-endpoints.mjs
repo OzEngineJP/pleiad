@@ -23,6 +23,8 @@ import { providerOfEndpoint } from './api-keys.mjs';
 import { hostOf } from '../web/api-keys-model.mjs';
 import { t } from './i18n.mjs';
 import { thinkingAlwaysOn } from './backends/claude-models.mjs';
+import { tokensOf, endpointContextTokens } from './endpoint-context.mjs';
+import { CODEX_FALLBACK_CONTEXT_TOKENS, writeCodexModelCatalog } from './codex-model-catalog.mjs';
 
 const SECRET_PREFIX = 'compat-endpoint:';
 const ID = /^ep-[a-f0-9]{12}$/;
@@ -211,8 +213,6 @@ async function fetchModels(fetchImpl, url, headers, key) {
   } catch { return null; }
 }
 
-/** コンテキスト長として受け取る値（正の整数） */
-const tokensOf = v => Number.isSafeInteger(Number(v)) && Number(v) > 0 ? Number(v) : undefined;
 const CONTROL = /[\x00-\x1f\x7f]/g;
 
 /**
@@ -878,12 +878,21 @@ export function isCodexCompatProviderId(id) {
  * 鍵は experimental_bearer_token（JSON-RPC の stdin で渡る。argv・環境に出ない）か http_headers の api-key（Azure）。
  * recordedProvider = 会話に記録された provider id。再開はこの名前で行い、定義の中身（URL・鍵）は今の接続先のものを入れる
  * （Codex は記録と違う id での再開を断る）。providerKey = 中身が変わったかを見る印（計算した id。名前とは別に持つ）。
- * model = このターンに送るモデル。一覧の情報で画像を扱えると分かっていない（vision が真でない）ときは view_image を閉じる
+ * model = このターンに送るモデル。一覧の情報で画像を扱えると分かっていない（vision が真でない）ときは view_image を閉じる。
+ * dataDir = 長いモデル用の一覧のファイルを置くデータ置き場（省くと一覧を渡さず、長さは Codex の上限まで）。
+ * updatePlan = 利用者の Codex の設定で update_plan の道具が有効か（一覧の指示の文に、その節を残すか）
  */
-export function codexCompatThread(endpoint, { recordedProvider, model } = {}) {
+export function codexCompatThread(endpoint, { recordedProvider, model, dataDir, updatePlan } = {}) {
   const providerKey = codexProviderId(endpoint);
   const id = isCodexCompatProviderId(recordedProvider) ? recordedProvider : providerKey;
   const selectedModel = model || endpoint.roles?.main || '';
+  const contextTokens = endpointContextTokens(endpoint, selectedModel);
+  // 上限以下は一覧を作らない（ファイルが要らず、Codex の版で行の形が変わっても壊れる範囲が狭い）
+  let catalog = null;
+  if (dataDir && contextTokens > CODEX_FALLBACK_CONTEXT_TOKENS) {
+    try { catalog = writeCodexModelCatalog(dataDir, selectedModel, contextTokens, { updatePlan }); }
+    catch (err) { console.error(`  codex: モデルの一覧を書けない。一覧なしで続ける: ${String(err?.message ?? err)}`); }   // i18n-ignore: サーバーのログ
+  }
   const provider = {
     name: endpoint.name,
     base_url: endpoint.baseUrl,
@@ -896,6 +905,7 @@ export function codexCompatThread(endpoint, { recordedProvider, model } = {}) {
   return {
     modelProvider: id,
     providerKey,
+    contextTokens,
     config: {
       [`model_providers.${id}`]: provider,
       // 互換の先は Responses のネイティブ web_search を持たないことが多い（送ると 400 になる先がある）
@@ -903,7 +913,7 @@ export function codexCompatThread(endpoint, { recordedProvider, model } = {}) {
       // 画像を扱えると分かっていないモデルでは、ローカルの画像を読む道具を出さない。
       // function_call_output の画像の配列を受け付けない互換の先で、1 度画像を読むと以後のターンも全部落ちるため
       ...(endpoint.modelInfo?.[selectedModel]?.vision === true ? {} : { 'features.view_image': false }),
-      ...(endpoint.options?.contextTokens ? { model_context_window: endpoint.options.contextTokens } : {}),
+      ...(catalog ? { model_catalog_json: catalog } : contextTokens ? { model_context_window: contextTokens } : {}),
     },
   };
 }

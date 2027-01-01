@@ -86,6 +86,7 @@ export function taskSendReply(out) {
     ...(out.settings ? { settings: out.settings } : {}),
     // 線を決め直したとき: 新しい線と、いつ効くか（restart = 走っているターンを止めて同じ会話で続けた / nextTurn = 次のターンから）
     ...(out.contextLimit ? { contextLimit: out.contextLimit, contextLimitAppliesTo: out.contextLimitAppliesTo ?? null } : {}),
+    ...(out.contextLimitWarning ? { contextLimitWarning: out.contextLimitWarning } : {}),
     ...(out.workspaceSummary ? { workspaceSummary: out.workspaceSummary } : {}),
     ...(out.cwd ? { cwd: out.cwd } : {}),
     ...(out.worktree ? { worktree: { branch: out.worktree.branch ?? null, path: out.worktree.path ?? null, origin: out.worktree.origin ?? null } } : {}),

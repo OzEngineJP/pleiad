@@ -31,6 +31,8 @@ import crypto from 'node:crypto';
 import { undelivered } from './undelivered.mjs';
 import { codexCompatTools, normalizeCompatTool } from './codex-compat-tools.mjs';
 import { codexCompatThread, isCodexCompatProviderId, redactSecret } from '../compat-endpoints.mjs';
+import { endpointContextTokens } from '../endpoint-context.mjs';
+import { CODEX_FALLBACK_CONTEXT_TOKENS } from '../codex-model-catalog.mjs';
 import { MAX_RESULT_CHARS, cutText } from "./shared.mjs";
 import { codexComputerConfig, codexComputerName, computerFailed, computerPrompt, computerResult, computerToolInput, mcpText } from "./computer-delivery.mjs";
 import { readTurnRejections, rolloutPathOf, rolloutSize } from "./codex-rejections.mjs";
@@ -298,6 +300,15 @@ async function readConfig(cwd, { fresh = false } = {}) {
   catch { /* 既定の解決ができないだけ */ }
   configCache.set(key, { config, at: Date.now() });
   return config;
+}
+
+/** 利用者の設定で update_plan の道具が有効か（config.toml の [tools.update_plan]）。config/read の config には出ないので、層の生の値を上から見る */
+async function updatePlanEnabled(cwd) {
+  let layers = [];
+  try { layers = (await rpc.request("config/read", { ...(cwd ? { cwd } : {}), includeLayers: true }, 10_000))?.layers ?? []; }
+  catch { /* 読めなければ Codex の既定（無効） */ }
+  const set = layers.find(layer => !layer.disabledReason && typeof layer.config?.tools?.update_plan?.enabled === "boolean");
+  return set?.config.tools.update_plan.enabled === true;
 }
 
 const cut = (s) => {
@@ -1635,7 +1646,9 @@ const backend = {
     // 互換の接続先（core/compat-endpoints.mjs）。スレッドごとに modelProvider と model_providers.<id> を渡す（app-server は共有のまま）。
     // 鍵は experimental_bearer_token / http_headers で JSON-RPC に載る（argv・環境に出ない）。エラー文からは伏せる
     if (endpoint && !model) model = endpoint.roles?.main || undefined;
-    let compat = endpoint ? codexCompatThread(endpoint, { model }) : null;
+    const updatePlan = endpoint && endpointContextTokens(endpoint, model ?? '') > CODEX_FALLBACK_CONTEXT_TOKENS ? await updatePlanEnabled(cwd) : false;
+    const compatOf = recordedProvider => codexCompatThread(endpoint, { recordedProvider, model, dataDir: store.dataDir, updatePlan });
+    let compat = endpoint ? compatOf() : null;
     const hide = text => redactSecret(text, endpoint?.key);
     // 内部呼出しは untrusted + read-only（Issue #180。INTERNAL_MODE。道具自体は下の internalConfig が閉じる）
     const m = internal ? INTERNAL_MODE : (MODES[mode] ?? MODES.ask);
@@ -2008,7 +2021,7 @@ const backend = {
       if (compat && threadId && !adopt) {
         const recorded = await recordedCompatProvider(rpc, threadId);
         if (recorded) {
-          compat = codexCompatThread(endpoint, { recordedProvider: recorded.id, model });
+          compat = compatOf(recorded.id);
           rolloutPath = recorded.path;
         }
       }
@@ -2075,7 +2088,26 @@ const backend = {
         + (shellRuntime ? `\0${shellRuntime.url} ${shellRuntime.headers?.Authorization ?? ''}` : '')
         // 秘密情報と変数が変わったスレッドも読み直す（resume は shell_environment_policy の変更も無視する）。値は指紋にするだけで残さない
         + (secretsEnv ? `\0${JSON.stringify(secretsEnv)}` : '')
-        + `\0compact:${compactLimit ?? 'default'}`;
+        + `\0compact:${compactLimit ?? 'default'}`
+        // モデルの一覧（ファイル名が中身のハッシュ）が変わったスレッドも読み直す。同じ会話で長いモデルに替えても効くように
+        + (common.config.model_catalog_json ? `\0${common.config.model_catalog_json}` : '');
+      // Codex の版が進んで一覧の行の形が合わないと、設定の読み込みで thread/start・thread/resume が落ちる。
+      // 会話を始められなくしないように、一覧なし（長さは Codex の上限まで）でやり直す
+      let catalogRejected = false;
+      const sendThread = async (params, send) => {
+        const { model_catalog_json: catalog, ...config } = params.config;
+        if (!catalog) return send(params);
+        if (!catalogRejected) {
+          try { return await send(params); }
+          catch (err) {
+            if (!/failed to parse model_catalog_json/.test(String(err?.message ?? err))) throw err;
+            catalogRejected = true;
+            console.error(`  codex: モデルの一覧を読めない版。一覧なしで続ける: ${hide(err.message).slice(0, 300)}`);   // i18n-ignore: サーバーのログ
+          }
+        }
+        return send({ ...params, config: { ...config, model_context_window: compat.contextTokens } });
+      };
+      const resume = params => requestWithoutTurns(rpc, "thread/resume", params);
       if (adopt) {
         // 付け直し: 印より前に生まれて走っている子の親子を引き直し、印から ack までの記録を再生して状態を作る（通知は全部 replay）。
         // 答えが残っている承認の依頼（保持役の控えの鍵）は、再生で onRequest が出し直す（承認の id はツールの id から決まる同じ値）。続きは預かっていた frame から
@@ -2126,14 +2158,14 @@ const backend = {
         // 互換から公式へ戻すときは公式の provider を明示する（スレッドに記録された互換の provider を使わせない）
         const back = !compat && known !== undefined && known !== 'default' ? { modelProvider: await defaultProvider(rpc, cwd) } : {};
         let resumed;
-        try { resumed = await requestWithoutTurns(rpc, "thread/resume", { threadId, ...common, ...back }); }
+        try { resumed = await sendThread({ threadId, ...common, ...back }, resume); }
         catch (err) {
           // 記録を読めなかった（thread/read が使えない版など）会話が「記録された id と違う」と断られたら、エラー文の記録された id で 1 回だけやり直す
           const recorded = compat && recordedProviderOfError(err);
           if (!recorded || recorded === compat.modelProvider) throw err;
-          const retry = codexCompatThread(endpoint, { recordedProvider: recorded, model });
+          const retry = compatOf(recorded);
           const { [`model_providers.${compat.modelProvider}`]: _drop, ...config } = common.config;
-          resumed = await requestWithoutTurns(rpc, "thread/resume", { threadId, ...common, config: { ...config, ...retry.config }, modelProvider: retry.modelProvider });
+          resumed = await sendThread({ threadId, ...common, config: { ...config, ...retry.config }, modelProvider: retry.modelProvider }, resume);
           compat = retry;
         }
         // 実際に効いた接続先を確かめる。違えばターンを始めない（互換の会話が公式へ、公式へ戻した会話が互換の先へ送られるのを防ぐ）
@@ -2149,7 +2181,7 @@ const backend = {
         if (!ephemeral) rolloutPath = rolloutPathOf(resumed);
         if (rpc === nativeRpc && !ephemeral) markLoaded(threadId, providerKey, fingerprint(instructionsKey), hooksKey);
       } else {
-        const started = await rpc.request("thread/start", { ...common, ...(ephemeral ? { ephemeral: true } : {}) });
+        const started = await sendThread({ ...common, ...(ephemeral ? { ephemeral: true } : {}) }, params => rpc.request("thread/start", params));
         effectiveSandbox = started?.sandbox;
         effectiveModel = started?.model;
         if (!ephemeral) rolloutPath = rolloutPathOf(started);

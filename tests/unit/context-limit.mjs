@@ -61,6 +61,15 @@ export default async function (t) {
   t.ok('Codex は測った窓以上の線を渡さない', await codexLimit(990_000, 400_000) === null && await codexLimit(400_000, 400_000) === null);
   t.ok('Codex は互換の接続先の長さを優先する', await codexLimit(300_000, 400_000, 200_000) === null);
   t.ok('Codex は長さが不明なら 40 万未満の線だけを渡す', await codexLimit(990_000) === null && await codexLimit(150_000) === 150_000);
+  {
+    const listed = async () => ({ roles: { main: 'a' }, options: {}, modelInfo: { a: { context: 128_000 }, b: { context: 1_000_000 } } });
+    const args = { meta: { compatEndpoint: 'test', contextWindow: { windowTokens: 258_400 } }, endpointRow: listed, readListed: async () => undefined };
+    t.ok('Codex は設定に長さが無ければ、接続先の一覧の長さ（使うモデルの分）で線を決める',
+      await turnCompactLimit(codexBackend, 150_000, { ...args, model: 'a' }) === null && await turnCompactLimit(codexBackend, 500_000, { ...args, model: 'b' }) === 500_000);
+    // 窓を受け取るエージェントの CLI には一覧の長さを渡していないので、一覧の長さを理由に窓を外さない
+    t.ok('Claude の窓は一覧の長さで外れない', await turnCompactLimit({ id: 'claude', capabilities: { autoCompactWindow: true } }, 150_000,
+      { ...args, meta: { compatEndpoint: 'test', contextWindow: { windowTokens: 200_000 } } }, {}) === 183_000);
+  }
   t.ok('線がモデルの長さ以上なら渡さない（CLI の既定のままで足りる）', contextLimitWindow(1_000_000, 1_000_000, {}) === null && contextLimitWindow(900_000, 200_000, {}) === null);
   t.ok('選んでいなければ渡さない', contextLimitWindow(null, 1_000_000, {}) === null);
   t.ok('利用者が環境変数に同名を置いていれば渡さない', contextLimitWindow(200_000, 1_000_000, { [AUTO_COMPACT_WINDOW_ENV]: '150000' }) === null);

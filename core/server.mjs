@@ -164,6 +164,7 @@ import { createPlusModelConnection } from './plus/model-connection.mjs';
 import { createActorProofStore, ACTOR_PROOF_STOP_CODES } from './plus/actor-proofs.mjs';
 import { conversationBilling, requesterTurnBilling, turnBilling } from './plus/turn-billing.mjs';
 import { createCompatEndpoints, sweepClaudeFlagSettings, isModelId, redactSecret, CheckError, delegatedEndpoint } from './compat-endpoints.mjs';
+import { endpointContextTokens } from './endpoint-context.mjs';
 import { createClaudeAccounts, newAccountId } from './claude-accounts.mjs';
 import { createAgentAccounts } from './agent-accounts.mjs';
 import { createAgentAccountManager } from './agent-account-manager.mjs';
@@ -2405,14 +2406,28 @@ async function callAgentOp(owner, name, args, { locale } = {}) {
   // 線は、一緒に積む指示・設定より先に書く（それらが始めるターンが、新しい線で走るように）。
   // 先に書くので、一緒に送る指示は書く前に既存の規則で確かめる（不正な指示で断るのに、線だけ替えて子を止めない）
   if (line && args.message !== undefined) agentTasks.checkInstruction(args.message, lng);
+  // 線を効かせるとターンが止まることがあるので、測った窓を持つ今のターンを先に控える
+  const lineTurn = line ? runtime.turns.get(line.task.sessionId) : undefined;
   const applied = line ? await applyTaskLine(line, lng) : null;
-  if (line && args.message === undefined && !settings) return agentTaskReply(name, { ...agentTasks.get(line.task.taskId), ...applied });
-  if (settings) return agentTaskReply(name, { ...(await applyTaskSettings(owner, settings, lng, { message: args.message, signal: turn.ac.signal })), ...applied });
+  // 線が実際の長さまでしか効かない・長さが分からないときは、返り値で知らせる（作れなくても呼び出しは断らない）
+  const warned = async (sessionId, limit, childTurn) => {
+    const warning = await contextLimitWarning(sessionId, limit, lng, childTurn).catch(() => null);
+    return warning ? { contextLimitWarning: warning } : {};
+  };
+  const lineWarned = () => line ? warned(line.task.sessionId, line.limit, lineTurn) : {};
+  if (line && args.message === undefined && !settings) return agentTaskReply(name, { ...agentTasks.get(line.task.taskId), ...applied, ...await lineWarned() });
+  if (settings) {
+    const changed = await applyTaskSettings(owner, settings, lng, { message: args.message, signal: turn.ac.signal });
+    return agentTaskReply(name, { ...changed, ...applied, ...await lineWarned() });
+  }
   const result = await agentTasks.call(owner, name, decided?.mode ? { ...args, mode: decided.mode } : args, turn.ac.signal, lng);
   // 子が使い始めるので、振り分けに使う使用量を取り直しておく（待たない）
   if (name === 'pleiad_delegate' && routingSettingsCache.enabled && ROUTING_USAGE_AUTO) routingUsage.refresh().catch(() => {});
   if (name === 'pleiad_task_status' || name === 'pleiad_task_wait') return agentTaskReply(name, await withChildLine(result));
-  return agentTaskReply(name, name === 'pleiad_delegate' ? delegateReply(result) : { ...result, ...applied });
+  if (name !== 'pleiad_delegate') return agentTaskReply(name, { ...result, ...applied, ...await lineWarned() });
+  // ほかの PC に任せた子の長さはこの PC では分からないので、知らせない
+  const warning = args.contextLimit !== undefined && result.sessionId && !result.host ? await warned(result.sessionId, args.contextLimit) : {};
+  return agentTaskReply(name, { ...delegateReply(result), ...warning });
 }
 
 /** pleiad_task_send の contextLimit（子の自動圧縮の線）を確かめる。自分が委譲した子だけ。線を受け取れないエージェントの子は断る */
@@ -12931,7 +12946,7 @@ agentTasks = await createAgentTasks({
     // i18n-dynamic: agent:delegation.notice
     const prompt = target.reason === 'idle'
       // モデルの長さまで線を広げても圧縮が空回りする。切り替えではなく、依頼元が決めるべきこと（線の決め直し・やり方の見直し）を知らせる
-      ? agentT(lng, 'delegation.noticeLineStuck', { taskId: task.taskId, title: delegatedNoticeTitle(task), line: target.line, minutes: target.intervalMinutes })
+      ? lineStuckNotice(lng, task, target)
       : agentT(lng, target.verification ? 'delegation.noticeVerificationSwitched' : ['auth', 'login_expired'].includes(target.reason) ? 'delegation.noticeAuthSwitched' : 'delegation.noticeLimitSwitched', { target: name, taskId: task.taskId, title: delegatedNoticeTitle(task) });
     const live = await noticeTarget(owner, task.actor ?? null);
     if (live) return steerNotice(live, owner, prompt, [], null, { redeliver });
@@ -14082,7 +14097,7 @@ async function delegatedCompaction({ backend, sessionId, cwd, model, turn }) {
   const limitOf = plan => plan?.window ?? plan?.threshold ?? null;
   // bot は線を選んでいなくても既定の線（50 万）を、選んだ線と同じ経路に通す
   const line = validContextLimit(meta.contextLimit) ? meta.contextLimit : meta.bot ? BOT_CONTEXT_LIMIT_DEFAULT : null;
-  const chosen = line ? await turnCompactLimit(backend, line, { meta, endpointRow, readListed: () => listedContextTokens(backend, model, cwd) }) : null;
+  const chosen = line ? await turnCompactLimit(backend, line, { meta, model, endpointRow, readListed: () => listedContextTokens(backend, model, cwd) }) : null;
   // bot は固定の部分を測らない。CLI の線は bot の線（選んでいなければ既定の 50 万）そのもので、選んだ線と同じ経路（turnCompactLimit → contextLimitWindow）で
   // モデルの長さに丸める。「線 − 5 万（下限 7 万）」にするのは組み立て直しの線（botRebuildTokens）だけ。自動圧縮が全体でオフなら付けない
   if (!meta.delegation) {
@@ -14115,12 +14130,66 @@ async function childLineOf(sessionId, row = null) {
   return Number.isFinite(threshold) ? threshold : null;
 }
 
-/** 子のモデルの長さ（トークン）。接続先の宣言 → エージェントの一覧 → 測った窓の順。分からなければ null */
+/**
+ * 子のモデルの長さ（トークン）。分からなければ null。接続先の会話は、接続先の長さ（endpointContextTokens）と、同じ接続先・モデルで
+ * 測った窓の短いほう（CLI は知らないモデルを自分の上限で短く走らせることがある。エージェント自身の一覧は接続先の長さではないので読まない）。
+ * ほかはエージェントの一覧 → 測った窓の順
+ */
 async function childModelTokens(backend, meta) {
-  const declared = meta.compatEndpoint ? (await endpointRow(meta.compatEndpoint).catch(() => null))?.options?.contextTokens : null;
-  const listed = Number.isInteger(declared) && declared > 0 ? declared : await listedContextTokens(backend, meta.model, meta.cwd).catch(() => null);
-  const measured = meta.contextWindow?.windowTokens;
-  return [listed, measured].find(n => Number.isInteger(n) && n > 0) ?? null;
+  const endpoint = meta.compatEndpoint ? await endpointRow(meta.compatEndpoint).catch(() => null) : null;
+  const listed = meta.compatEndpoint ? endpoint && endpointContextTokens(endpoint, meta.model)
+    : await listedContextTokens(backend, meta.model, meta.cwd).catch(() => null);
+  const window = meta.contextWindow;
+  const sameTarget = !meta.compatEndpoint || window?.endpoint === meta.compatEndpoint && (!window.model || !meta.model || window.model === meta.model);
+  const lengths = [listed, sameTarget ? window?.windowTokens : null].filter(n => Number.isInteger(n) && n > 0);
+  if (!lengths.length) return null;
+  return meta.compatEndpoint ? Math.min(...lengths) : lengths[0];
+}
+
+/** 走っている子のターンが測った窓を、会話の記録より先に使う（記録に残るのはターンの終わりなので、最初のターンの途中はまだ無い） */
+function withTurnWindow(meta, turn) {
+  return turn?.contextWindow
+    ? { ...meta, contextWindow: { ...turn.contextWindow, model: turn.contextWindow.model ?? turn.info.model ?? '', endpoint: turn.info.endpoint ?? '' } }
+    : meta;
+}
+
+/** 接続先の会話で、設定にも接続先の一覧にもモデルの長さが無いか */
+async function lacksContextLength(meta) {
+  const endpoint = meta.compatEndpoint ? await endpointRow(meta.compatEndpoint).catch(() => null) : null;
+  return Boolean(endpoint) && endpointContextTokens(endpoint, meta.model) == null;
+}
+
+/**
+ * contextLimit を受けた返り値に添える知らせ（断らない）。線がモデルの長さ以上、または接続先の長さが分からないとき。要らなければ null。
+ * turn は線を効かせる前に走っていた子のターン
+ */
+async function contextLimitWarning(sessionId, limit, lng, turn = runtime.turns.get(sessionId)) {
+  const meta = await store.get(sessionId);
+  if (!meta) return null;
+  // 一緒に設定を替えたら、次に走る先の長さを見る。先が変われば、今の先で測った窓は使わない
+  const next = meta.nextSettings;
+  const target = next ? { ...meta, model: next.model, cwd: next.cwd ?? meta.cwd, compatEndpoint: next.endpoint ?? meta.compatEndpoint } : meta;
+  const moved = Boolean(next) && (next.backend !== meta.backend || target.model !== meta.model || target.compatEndpoint !== meta.compatEndpoint);
+  const backend = next ? getBackend(next.backend) : await resolveBackendForSession(sessionId);
+  if (!backend?.capabilities?.autoCompactWindow) return null;
+  const length = await childModelTokens(backend, moved ? { ...target, contextWindow: null } : withTurnWindow(target, turn));
+  const noLength = await lacksContextLength(target);
+  if (length == null) {
+    return noLength ? { code: 'context_length_unknown', modelTokens: null,
+      message: `${agentT(lng, 'delegation.contextLimitUnknownLength', { limit })}\n${agentT(lng, 'delegation.noContextLength')}` } : null;
+  }
+  if (limit < length) return null;
+  const message = agentT(lng, 'delegation.contextLimitOverModel', { limit, length });
+  return { code: 'context_limit_over_model', modelTokens: length, message: noLength ? `${message}\n${agentT(lng, 'delegation.noContextLength')}` : message };
+}
+
+/** モデルの長さまで線を広げても圧縮が空回りするときの知らせの文 */
+function lineStuckNotice(lng, task, { line, intervalMinutes, modelTokens, noLength }) {
+  const vars = { taskId: task.taskId, title: delegatedNoticeTitle(task), line, length: modelTokens, minutes: intervalMinutes };
+  const body = modelTokens == null ? agentT(lng, 'delegation.noticeLineStuckUnknownLength', vars)
+    : line > modelTokens ? agentT(lng, 'delegation.noticeLineStuckOverModel', vars)
+      : agentT(lng, 'delegation.noticeLineStuck', vars);
+  return noLength ? `${body}\n${agentT(lng, 'delegation.noContextLength')}` : body;
 }
 
 /**
@@ -14167,11 +14236,11 @@ async function widenIdleLine(sessionId, taskId, intervalMs) {
   const line = await childLineOf(sessionId, row);
   // 線を付けていない（自動圧縮がオフ）子は、空回りもしない
   if (line == null) return;
-  const modelTokens = await childModelTokens(backend, meta);
+  const modelTokens = await childModelTokens(backend, withTurnWindow(meta, runtime.turns.get(sessionId)));
   const cap = effectiveContextLimit(CONTEXT_LIMIT_MAX, modelTokens);
   const intervalMinutes = Math.round(intervalMs / 60_000);
   if (line >= cap) {
-    if (await agentTasks.lineStuck(sessionId, { line, intervalMinutes })) emitGlobal({ type: 'agentTaskChanged', sessionId: null, taskId });
+    if (await agentTasks.lineStuck(sessionId, { line, intervalMinutes, modelTokens, noLength: await lacksContextLength(meta) })) emitGlobal({ type: 'agentTaskChanged', sessionId: null, taskId });
     return;
   }
   const own = meta.contextBase?.tokens;

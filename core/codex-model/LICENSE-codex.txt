@@ -1,0 +1,18 @@
+Vendored Codex base instructions
+
+The file `prompt.txt` in this directory is an unmodified copy (renamed) of
+`codex-rs/models-manager/prompt.md` from OpenAI Codex
+(https://github.com/openai/codex), tag `rust-v0.177.3`.
+
+It is the base instruction text that Codex uses for models it has no metadata
+for. Pleiad puts it in the one-model catalog it passes to Codex for long models
+on compatible endpoints (`core/codex-model-catalog.mjs`), because a catalog
+entry requires this text.
+
+Licensed under the Apache License, Version 2.0. The full license text is in the
+`LICENSE` file at the root of this repository.
+
+Upstream NOTICE:
+
+    OpenAI Codex
+    Copyright 2025 OpenAI
