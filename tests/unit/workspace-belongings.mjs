@@ -401,12 +401,17 @@ export default async function (t) {
     }
     t.ok('notifications.list: 頁をめくっても（limit 1・before）見える通知を 1 件ずつ過不足なく返し、見えない行で頁が欠けない', paged.sort().join() === ids(nMeSession, nMeChannel, nHost), paged.join());
     // 画面（所を固定）: 選んでいる所の通知だけ
-    const accessOf = async (ws) => (id) => Object.hasOwn(sessionOwner, id) && sessionOwner[id] === ws;
+    let accessCalls = 0;
+    const accessOf = async (ws) => {
+      accessCalls++;
+      return (id) => Object.hasOwn(sessionOwner, id) && sessionOwner[id] === ws;
+    };
     const screenOf = (ws) => ({ ...deps, notifications: inbox, narrow: createFixedScopeNarrow({ workspaceId: ws, belongings, locale: 'ja', delegation: undefined, access: accessOf }), actorWorkspaceId: ws });
     const teamScreen = screenOf(TEAM), meScreen = screenOf(null);
     t.ok('画面（チームを選んでいる）: notifications.list・count はチームの通知と host の通知だけ',
       idsOf(await run(HUMAN, 'notifications.list', {}, teamScreen)) === ids(nTeamSession, nTeamChannel, nTeamWait, nTeamDm, nHost)
       && (await run(HUMAN, 'notifications.count', {}, teamScreen)).result.unread === 5);
+    t.ok('画面の通知の一覧と件数は、会話の所属を判定する索引を命令ごとに 1 回ずつ作る', accessCalls === 2, String(accessCalls));
     t.ok('画面（個人を選んでいる）: notifications.list・count は個人の通知と host の通知だけ',
       idsOf(await run(HUMAN, 'notifications.list', {}, meScreen)) === ids(nMeSession, nMeChannel, nHost) && (await run(HUMAN, 'notifications.count', {}, meScreen)).result.waiting === 1);
     const screenRoutines = async (ws, over = {}) => (await run(HUMAN, 'routines.list', {}, { ...screenOf(ws), routines: routinesDep, ...over })).result.routines.map((r) => r.id).sort().join();

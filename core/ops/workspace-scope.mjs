@@ -367,11 +367,14 @@ export function createFixedScopeNarrow({ canSeeSession, workspaceId, delegation,
   return async (actor, args, op) => {
     await checkChats(canSeeSession, actor, args, locale);
     await checkOrganizationWrite(op, workspaceId, creating => Boolean(actorUid && canManageBots) && canManageBots(workspaceId, actorUid, creating), locale);
+    // access は全会話から索引を作る。通知の行ごとに作り直さず、この命令の中だけで使い回す。
+    let allowed;
+    const allowedHere = async () => (allowed ??= await access(workspaceId));
     // 共有ホストのメンバー（ホストのオーナーではない人）が、入っていないワークスペースの会話を id で名指したら、
     // 無い会話と同じ SESSION_NOT_FOUND で断る（在ることを明かさない）。オーナーは断らない（次の行へ進む）
     if (nonOwner) {
       if (isHostWideWriteOp(op)) throw new OpError('HOST_OWNER_ONLY', agentT(locale, 'ops.errors.HOST_OWNER_ONLY', { id: op.id }));
-      const outside = await firstOutsideSession(args, await access(workspaceId));
+      const outside = await firstOutsideSession(args, await allowedHere());
       if (outside) throw new OpError('SESSION_NOT_FOUND', agentT(locale, 'ops.errors.SESSION_NOT_FOUND', { id: outside }));
     }
     const narrowed = {};
@@ -380,7 +383,7 @@ export function createFixedScopeNarrow({ canSeeSession, workspaceId, delegation,
       // 共有ホストのメンバーは、people に居るチャンネルだけ（第 2 段 B1-5）。uid が分からなければ、どのチャンネルも見せない
       narrowed.workspaceScope = createBelongingsScope({ workspaceId, enforce: nonOwner, belongings, locale,
         viewer: actor?.by === 'human' ? actorUid : null, memberUid: nonOwner ? (actorUid ?? '') : null,
-        sessionInWorkspace: async (id) => (await access(workspaceId))(id) });
+        sessionInWorkspace: async (id) => (await allowedHere())(id) });
       // メンバーは読む op も、入っていないチャンネル・ほかの所の bot を名指したら無いものと同じに断る（チャンネルの名前・投稿を見せない）
       if (actor?.by === 'agent' || (nonOwner && !MEMBER_UNCHECKED_OPS.has(op?.id))) await narrowed.workspaceScope.refuseOutside(args, op);
       // 人の画面の安全網: 今のワークスペースの外の bot・チャンネル・ルーティン・記憶へ id を指して書くのは断る（AI の呼び出しは createOpsNarrow が断る）
@@ -388,7 +391,7 @@ export function createFixedScopeNarrow({ canSeeSession, workspaceId, delegation,
     }
     const hasParents = Boolean(args?.parentSessionId || args?.parentSessionIds?.length);
     if (readsDelegation(op) && !hasParents && !args?.taskIds) {
-      narrowed.delegation = narrowDelegation(delegation, await access(workspaceId), { workspaceId, agent: false });
+      narrowed.delegation = narrowDelegation(delegation, await allowedHere(), { workspaceId, agent: false });
     }
     return Object.keys(narrowed).length ? narrowed : null;
   };
