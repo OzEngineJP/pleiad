@@ -122,9 +122,9 @@ export function carryModeCautious({ fromModes, fromMode, toModes }) {
   const fromEntry = (fromModes ?? {})[known];
   const carried = carryMode({ fromModes, fromMode: known, toModes });
   let mode = carried;
-  const before = modePosition(fromEntry);
-  const same = typeof mode === 'string' && toModes?.[known]
-    && modePosition(toModes[known]).scope === before.scope && modePosition(toModes[known]).autonomy === before.autonomy;
+  const same = typeof mode === 'string' && toModes?.[known] && toModes?.[mode]
+    && modePosition(toModes[known]).scope === modePosition(toModes[mode]).scope
+    && modePosition(toModes[known]).autonomy === modePosition(toModes[mode]).autonomy;
   if (same) mode = known;
   let cautious = false;
   if (mode && canDelegate(fromEntry) && !canDelegate(toModes?.[mode])) {

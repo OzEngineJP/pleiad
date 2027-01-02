@@ -2404,6 +2404,9 @@
         "warn": "⚠ 確認なしでできることが増える操作です。",
         "notice": "{{agent}} が操作の許可を待っています"
       },
+      "fields": {
+        "routineMode": "ルーティンの承認モード"
+      },
       "setting": {
         "label": "設定",
         "question": "{{agent}} が設定を変えようとしています",

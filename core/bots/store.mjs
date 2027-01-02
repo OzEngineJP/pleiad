@@ -17,6 +17,7 @@
 //     update(id, fn, also?): Promise<Bot>  … fn(今の bot の写し) が返した bot に変える。食い違えば読み直して fn をもう一度呼ぶ。also(mirror, before, next) の返す物も同じ書き込みに入れる
 //     claim(id)                            … メインのホストが決まっていない bot の、メインのホストになる
 //     setHost(id, { own, main })           … このホストの動かし方の読み方を変える
+//     runChangeReaches(mirror, id, host)   … このホストで書いた動かし方の変更が、host で動くルーティンに効くか
 //     hosts(id): { hostId, main, own }[]   … この bot を動かしたことのあるホスト
 //     setLocal(id, patch)                  … このホストに残す欄だけを変える。patch が null なら捨てる
 //     remove(id, also): Promise<void>      … bot と、also(mirror) が返した物を 1 回で書く
@@ -313,6 +314,19 @@ export function createBotStore({ dataDir, places, hostId, isThisHost = (id) => i
     const row = main || own ? mine : data.usualHostId ? hostRow(mirror, id, data.usualHostId) : null;
     return { mine, main, own, run: own ? mine.run : data.run, account: row?.account ?? '', endpoint: row?.endpoint ?? '' };
   }
+  /** このホストで書いた動かし方の変更が、routineHost で動くルーティンに効くか */
+  function runChangeReaches(mirror, id, routineHost) {
+    const data = mirror.get('bot', id)?.data;
+    if (!data || typeof routineHost !== 'string' || !routineHost) return false;
+    const source = sourceOf(mirror, id, data);
+    if (source.own) return isThisHost(routineHost);
+    if (!source.main) return false;
+    const storedHost = (mark) => (mark !== null && isThisHost(mark) ? hostId() : mark);
+    const host = storedHost(routineHost);
+    if (host === storedHost(data.usualHostId)) return true;
+    const row = hostRow(mirror, id, host);
+    return !(row?.own && row.run);
+  }
   const fitForHost = (run, account, endpoint) => {
     const { account: nextAccount = '', endpoint: nextEndpoint = '', ...nextRun } = fitRun({ ...run, account, endpoint });
     return { run: nextRun, account: nextAccount, endpoint: nextEndpoint };
@@ -462,6 +476,7 @@ export function createBotStore({ dataDir, places, hostId, isThisHost = (id) => i
       });
       return get(id);
     },
+    runChangeReaches,
     hosts(id) {
       const item = find(id);
       if (!item) return [];

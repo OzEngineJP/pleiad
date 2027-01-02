@@ -167,6 +167,11 @@ export default async function (t) {
   }
   t.ok('同じ名前が同じ強さなら写し先でも同じ名前を残す（Claude の acceptEdits → Claude）',
     carryModeCautious({ fromModes: claude.modes(), fromMode: 'acceptEdits', toModes: claude.modes() }).mode === 'acceptEdits');
+  t.ok('写した結果と同じ位置の同名なら残す（Claude の plan は none だが、Devin の plan は ask と同じ readonly）',
+    carryModeCautious({ fromModes: claude.modes(), fromMode: 'plan', toModes: devin.modes() }).mode === 'plan');
+  const renamed = { auto: { scope: 'workspace', autonomy: 'ask' }, judge: { scope: 'workspace', autonomy: 'judge' } };
+  t.ok('同名でも強さが違えば名前を優先しない（Codex の auto と同じ強さのモードを選ぶ）',
+    carryModeCautious({ fromModes: codex.modes(), fromMode: 'auto', toModes: renamed }).mode === 'judge');
   t.ok('保存が空なら null（呼び出し側が今までどおり既定のモードにする）',
     carryModeCautious({ fromModes: claude.modes(), fromMode: '', toModes: codex.modes() }).mode === null);
 }

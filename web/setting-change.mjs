@@ -53,6 +53,7 @@ const SECTION_OF_KIND = { instruction: "instructions", skill: "skills", mcp: "mc
 
 /** 項目（path）の表示用の名前・節・値の種類。辞書に無ければ名前は path のまま（等幅で出す。mono: true） */
 export function labelOf(path) {
+  if (path === "routineMode") return { name: t("chat.opApproval.fields.routineMode"), section: "", kind: "raw", mono: false };
   const known = LABELS[path];
   if (known) return { name: known.name(), section: SECTIONS[known.section](), kind: known.kind, mono: false };
   const root = Object.keys(SECTION_OF_ROOT).find((r) => path === r || path.startsWith(`${r}.`));

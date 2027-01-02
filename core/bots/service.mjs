@@ -114,19 +114,26 @@ export function createBotService({ dataDir = '', places, hostId, isThisHost, cha
 
   const backendOf = (id) => host?.getBackend?.(id) ?? null;
   const modesOf = (id) => backendOf(id)?.modes?.() ?? null;
-  /** bot のエージェントの変更と同じ書き込みで、その bot のルーティンの保存モードを写す */
-  const routineModeWrites = (mirror, botId, fromBackend, toBackend, fallbackMode) => {
+  /** bot のエージェントを替えたとき、同じ書き込みでモードを写すルーティン。plan と書き込みの両方が使う */
+  const routineModeCarries = (mirror, botId, fromBackend, toBackend, fallbackMode) => {
     if (fromBackend === toBackend) return [];
     const fromModes = modesOf(fromBackend);
     const toModes = modesOf(toBackend);
     if (!toModes) return [];
-    return mirror.list('routine').filter(({ data }) => data.botId === botId && data.mode).flatMap(({ id, data }) => {
-      const mode = fromModes
-        ? carryModeCautious({ fromModes, fromMode: data.mode, toModes }).mode ?? modeFor(toModes, data.mode)
-        : fallbackMode;
-      return mode === data.mode ? [] : [mirror.change('routine', id, { ...data, mode })];
-    });
+    return mirror.list('routine')
+      .filter(({ data }) => data.botId === botId && data.mode && store.runChangeReaches(mirror, botId, data.hostId))
+      .map(({ id, data }) => {
+        const carried = fromModes ? carryModeCautious({ fromModes, fromMode: data.mode, toModes }) : null;
+        const after = carried?.mode ?? (fromModes ? modeFor(toModes, data.mode) : fallbackMode);
+        const beforeEntry = carried?.fromEntry ?? fromModes?.[data.mode];
+        const entry = toModes[after];
+        return { id, name: data.name || id, before: data.mode, after, stronger: Boolean(entry && (!beforeEntry || strongerMode(entry, beforeEntry))), data };
+      });
   };
+  const routineModeWrites = (mirror, botId, fromBackend, toBackend, fallbackMode) =>
+    routineModeCarries(mirror, botId, fromBackend, toBackend, fallbackMode)
+      .filter(({ before, after }) => after !== before)
+      .map(({ id, data, after }) => mirror.change('routine', id, { ...data, mode: after }));
   const send = (event) => { try { emit(event); } catch { /* 配信の失敗で保存を巻き戻さない */ } };
   const getBot = (botId) => { const b = store.get(botId); if (!b) throw new BotError('BOT_NOT_FOUND', `no such bot: ${botId}`, { id: String(botId) }); return b; };
   const requireStore = () => { if (store.problem) throw store.problem; };
@@ -486,7 +493,6 @@ export function createBotService({ dataDir = '', places, hostId, isThisHost, cha
       const rows = [];
       const row = (p, before, after) => rows.push({ path: p, before, after });
       const reasons = [];
-      let planRoutineModes = [];
       const clip = (s) => { const a = [...String(s ?? '')]; return a.length > 80 ? `${a.slice(0, 79).join('')}…` : a.join(''); };
 
       if (input.name !== undefined && input.name !== bot.name) {
@@ -519,7 +525,7 @@ export function createBotService({ dataDir = '', places, hostId, isThisHost, cha
         const backend = backendOf(input.backend);
         if (host && !backend) throw invalid(`backend: unknown or disabled: ${input.backend}`);
         next.backend = input.backend;
-        // モデルとエフォートは backend ごとの語彙。明示がなければ既定に戻す。承認モードは同じ id があれば保ち、無ければ新しい backend の既定
+        // モデルとエフォートは backend ごとの語彙。明示がなければ既定に戻す。承認モードは元の強さを超えないものへ写し、書けない所へ落ちるときは控えめなものへ寄せる
         next.model = ''; next.effort = '';
         // アカウントはエージェントごと（id はエージェントをまたいで重ならない）。替えた先ではログイン中のアカウントに戻す
         if (bot.account) { next.account = ''; row('account', bot.account, ''); }
@@ -527,7 +533,6 @@ export function createBotService({ dataDir = '', places, hostId, isThisHost, cha
         const modes = backend?.modes?.();
         const fromModes = modesOf(bot.backend);
         row('backend', bot.backend, next.backend);
-        const routineModes = [];
         if (modes) {
           const carried = fromModes ? carryModeCautious({ fromModes, fromMode: bot.mode, toModes: modes }) : null;
           next.mode = carried?.mode ?? modeFor(modes, bot.mode);
@@ -536,20 +541,12 @@ export function createBotService({ dataDir = '', places, hostId, isThisHost, cha
           const nowEntry = modes[next.mode];
           if (next.mode !== bot.mode || strongerMode(nowEntry, before)) row('mode', bot.mode, next.mode);
           if (nowEntry && (!before || strongerMode(nowEntry, before))) reasons.push('mode');
-          // この bot を動かすルーティンに保存したモードも同じ規則で写す。名前だけを新しいエージェントに当てない
-          for (const item of places?.of(storedWorkspace(bot.workspaceId))?.list('routine') ?? []) {
-            const data = item?.data;
-            if (!data || data.botId !== bot.id || !data.mode) continue;
-            const routineCarried = fromModes ? carryModeCautious({ fromModes, fromMode: data.mode, toModes: modes }) : null;
-            const routineMode = routineCarried?.mode ?? (fromModes ? modeFor(modes, data.mode) : next.mode);
-            const routineBefore = routineCarried?.fromEntry ?? fromModes?.[data.mode];
-            const routineEntry = modes[routineMode];
-            if (routineMode !== data.mode || strongerMode(routineEntry, routineBefore))
-              routineModes.push({ id: item.id, before: data.mode, mode: routineMode });
-            if (routineEntry && (!routineBefore || strongerMode(routineEntry, routineBefore)) && !reasons.includes('mode')) reasons.push('mode');
+          const mirror = places?.of(storedWorkspace(bot.workspaceId));
+          for (const planned of mirror ? routineModeCarries(mirror, bot.id, bot.backend, next.backend, next.mode) : []) {
+            if (planned.after !== planned.before) row('routineMode', `${planned.name}: ${planned.before}`, `${planned.name}: ${planned.after}`);
+            if (planned.stronger && !reasons.includes('mode')) reasons.push('mode');
           }
         }
-        planRoutineModes = routineModes;
       }
       if (input.model !== undefined && input.model !== next.model) { next.model = input.model; row('model', bot.model, next.model); }
       if (input.effort !== undefined && input.effort !== next.effort) { next.effort = input.effort; row('effort', bot.effort, next.effort); }
@@ -610,7 +607,7 @@ export function createBotService({ dataDir = '', places, hostId, isThisHost, cha
       }
       if (rows.some(({ path: field }) => ['backend', 'model', 'effort'].includes(field)) && !bot.onMainHost && !bot.ownRun) throw followsMain(bot.id);
       return {
-        bot, next, rows, reasons, routineModes: planRoutineModes, loosens: reasons.length > 0, changed: rows.length > 0,
+        bot, next, rows, reasons, loosens: reasons.length > 0, changed: rows.length > 0,
         // 受領証の元（承認のあとに読み直して、承認した変更と同じか確かめる）
         before: { name: bot.name, icon: bot.icon, iconImage: bot.iconImage, persona: bot.persona, color: bot.color, backend: bot.backend, model: bot.model, effort: bot.effort, mode: bot.mode, account: bot.account, endpoint: bot.endpoint,
           folders: bot.folders, sendToOthers: bot.sendToOthers, pulse: bot.pulse, memory: bot.memory },
