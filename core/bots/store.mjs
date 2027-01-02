@@ -14,7 +14,7 @@
 //     load(): Promise<void>                … このホストに残す物を読む。読めなければ BotStoreError を投げ、以後の書き込みも断る
 //     list(): Bot[]・get(id): Bot|null・byName(name): Bot|null（名前は nameKey で比べる）
 //     put(bot): Promise<Bot>               … 足す（plain はこのホストだけに置く）
-//     update(id, fn): Promise<Bot>         … fn(今の bot の写し) が返した bot に変える。食い違えば読み直して fn をもう一度呼ぶ
+//     update(id, fn, also?): Promise<Bot>  … fn(今の bot の写し) が返した bot に変える。食い違えば読み直して fn をもう一度呼ぶ。also(mirror, before, next) の返す物も同じ書き込みに入れる
 //     claim(id)                            … メインのホストが決まっていない bot の、メインのホストになる
 //     setHost(id, { own, main })           … このホストの動かし方の読み方を変える
 //     hosts(id): { hostId, main, own }[]   … この bot を動かしたことのあるホスト
@@ -408,7 +408,7 @@ export function createBotStore({ dataDir, places, hostId, isThisHost = (id) => i
       } catch (e) { if (local[next.id]) await setLocal(next.id, null).catch(() => {}); throw e; }
       return get(next.id);
     },
-    async update(id, fn) {
+    async update(id, fn, also = null) {
       const item = find(id);
       if (!item) throw missing(id);
       let next;
@@ -419,7 +419,7 @@ export function createBotStore({ dataDir, places, hostId, isThisHost = (id) => i
         next = normalizeBot(fn(structuredClone(before)), before.createdAt);
         if (!next || next.id !== id) throw new BotStoreError('BOT_INVALID', 'update must keep the bot id');
         checkName(next);
-        return changes(mirror, now, before, next);
+        return [...changes(mirror, now, before, next), ...(also ? also(mirror, before, next) : [])];
       });
       if (next.iconImage !== (local[id]?.iconImage ?? '')) await setLocal(id, { iconImage: next.iconImage });
       return get(id);

@@ -107,6 +107,34 @@ export function carryMode({ fromModes, fromMode, toModes }) {
   return resolveDelegatedMode({ parentMode: known, parentModes: fromModes, childModes: toModes }).mode;
 }
 
+/**
+ * bot・ルーティンの保存したモードを、別のエージェントの語彙へ写す。carryMode と同じく元の強さを超えない
+ * いちばん強いものを選ぶが、書けるモードから読むだけ・計画のみへ落ちるときだけ控えめなモード（cautiousMode）にする。
+ * 作業場所に限るモードを持たないエージェントで bot が動かなくなるのを避けるため。元が読むだけ・計画のみなら
+ * この寄せ方は使わない（書けるモードへ広げない）。同じ名前が同じ強さなら、並び順の違う同格のモードよりそれを残す。
+ *
+ * @returns {{ mode: string|null, fromMode: string|null, fromEntry: object|undefined, entry: object|undefined, cautious: boolean }}
+ *   mode は写した先の id、entry はその modes() のエントリ。cautious は控えめなモードへ寄せたか
+ */
+export function carryModeCautious({ fromModes, fromMode, toModes }) {
+  if (typeof fromMode !== 'string' || !fromMode) return { mode: null, fromMode: null, fromEntry: undefined, entry: undefined, cautious: false };
+  const known = knownModeOf(fromModes, fromMode) ?? fromMode;
+  const fromEntry = (fromModes ?? {})[known];
+  const carried = carryMode({ fromModes, fromMode: known, toModes });
+  let mode = carried;
+  const before = modePosition(fromEntry);
+  const same = typeof mode === 'string' && toModes?.[known]
+    && modePosition(toModes[known]).scope === before.scope && modePosition(toModes[known]).autonomy === before.autonomy;
+  if (same) mode = known;
+  let cautious = false;
+  if (mode && canDelegate(fromEntry) && !canDelegate(toModes?.[mode])) {
+    const careful = cautiousMode(toModes);
+    cautious = true;
+    mode = careful;
+  }
+  return { mode, fromMode: known, fromEntry, entry: toModes?.[mode], cautious };
+}
+
 export function resolveDelegatedMode({ parentMode, parentModes, childModes }) {
   const entries = Object.entries(childModes ?? {}).map(([id, entry]) => [id, modePosition(entry)]);
   if (!entries.length) return { mode: null, escalation: false, reason: 'no-modes' };

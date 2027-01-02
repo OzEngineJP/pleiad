@@ -1,13 +1,17 @@
 // 承認モードの軸（core/modes.mjs）の解決規則を表で固定する。
 // ここが崩れると、委譲した子が親より強い権限で黙って動く。
 import assert from 'node:assert/strict';
-import { canDelegate, modePosition, narrowestMode, resolveDelegatedMode, knownMode, startingMode, carryMode, modeFor, scopeRank, autonomyRank } from '../../core/modes.mjs';
+import { canDelegate, modePosition, narrowestMode, resolveDelegatedMode, knownMode, startingMode, carryMode, carryModeCautious, cautiousMode, modeFor, scopeRank, autonomyRank } from '../../core/modes.mjs';
 import { resolveBotRoutingMode } from '../../core/bots/routing.mjs';
 import { defaultModeOf, pickMode } from '../../web/mode-defaults.mjs';
 import { backend as pleiadAgent } from '../../core/backends/pleiad-agent.mjs';
 import { backend as claude } from '../../core/backends/claude.mjs';
 import { backend as codex } from '../../core/backends/codex.mjs';
 import { backend as antigravity } from '../../core/backends/antigravity.mjs';
+import { backend as devin } from '../../core/backends/devin.mjs';
+import { backend as copilot } from '../../core/backends/copilot.mjs';
+import { backend as grok } from '../../core/backends/grok.mjs';
+import { backend as opencode } from '../../core/backends/opencode.mjs';
 
 export const name = 'modes';
 export const title = '承認モードの2軸と、委譲したときの強さの引き継ぎ';
@@ -129,4 +133,40 @@ export default async function (t) {
   t.ok('Claude の会話から委譲した Pleiad Agent の子は、親の強さを超えない',
     resolveDelegatedMode({ parentMode: 'default', parentModes: claude.modes(), childModes: agentModes }).mode === 'default'
       && resolveDelegatedMode({ parentMode: 'bypass', parentModes: claude.modes(), childModes: agentModes }).mode === 'bypass');
+
+  // bot・ルーティンのモードの写し（carryModeCautious）。実際のエージェントの表どうしを全部回す。
+  const all = { claude, codex, antigravity, devin, copilot, grok, opencode, 'pleiad-agent': pleiadAgent };
+  const stronger = (after, before) => {
+    const a = modePosition(after), b = modePosition(before);
+    return scopeRank(a.scope) > scopeRank(b.scope) || autonomyRank(a.autonomy) > autonomyRank(b.autonomy);
+  };
+  const problems = [];
+  for (const [fromId, from] of Object.entries(all)) for (const [toId, to] of Object.entries(all)) for (const id of Object.keys(from.modes())) {
+    const got = carryModeCautious({ fromModes: from.modes(), fromMode: id, toModes: to.modes() });
+    const label = `${fromId}/${id} → ${toId}/${got.mode}`;
+    const before = from.modes()[id];
+    if (!got.mode || !got.entry) { problems.push(`${label}: モードが決まらない`); continue; }
+    const bp = modePosition(before), gp = modePosition(got.entry);
+    if (bp.scope === 'full' && bp.autonomy === 'never' && !(gp.scope === 'full' && gp.autonomy === 'never')) problems.push(`${label}: 確認なしが確認なしでない`);
+    if (canDelegate(before) && !canDelegate(got.entry) && got.mode !== cautiousMode(to.modes())) problems.push(`${label}: 書けるモードが書けないモードになった`);
+    // 書ける元では、強くなるのは控えめなモードに寄せたときだけで、その自律は ask。
+    // 読むだけ・計画のみの元では、読める範囲の違いは残ることがあるが、書けるモードへは広がらない。
+    if (canDelegate(before) && stronger(got.entry, before) && !(got.cautious && gp.autonomy === 'ask')) problems.push(`${label}: 控えめなモード以外で強くなった`);
+    if (!canDelegate(before) && canDelegate(got.entry)) problems.push(`${label}: 読むだけから書けるモードになった`);
+  }
+  t.ok('bot・ルーティンのモード写し: 実際のエージェントの全組み合わせで、確認なしは保ち・書けるものは書けるか控えめ・読むだけは書けない', problems.length === 0, problems.join(' | '));
+
+  const examples = [
+    ['default', 'codex', 'ask'], ['default', 'antigravity', 'default'], ['default', 'devin', 'ask'],
+    ['auto', 'codex', 'auto'], ['auto', 'antigravity', 'default'], ['auto', 'grok', 'ask'], ['auto', 'copilot', 'ask'],
+    ['bypass', 'codex', 'yolo'], ['bypass', 'antigravity', 'yolo'], ['bypass', 'devin', 'bypass'], ['bypass', 'grok', 'bypass'], ['bypass', 'copilot', 'bypass'],
+  ];
+  for (const [fromMode, toId, want] of examples) {
+    const got = carryModeCautious({ fromModes: claude.modes(), fromMode, toModes: all[toId].modes() });
+    t.ok(`Claude の ${fromMode} → ${toId} は ${want}`, got.mode === want, `${got.mode} / cautious=${got.cautious}`);
+  }
+  t.ok('同じ名前が同じ強さなら写し先でも同じ名前を残す（Claude の acceptEdits → Claude）',
+    carryModeCautious({ fromModes: claude.modes(), fromMode: 'acceptEdits', toModes: claude.modes() }).mode === 'acceptEdits');
+  t.ok('保存が空なら null（呼び出し側が今までどおり既定のモードにする）',
+    carryModeCautious({ fromModes: claude.modes(), fromMode: '', toModes: codex.modes() }).mode === null);
 }

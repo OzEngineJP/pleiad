@@ -34,6 +34,8 @@ async function fake(dataDir, { dmFails = false } = {}) {
     // 身代わりの antigravity はモードが 1 つ（yolo）だけ。実物は ACP で 5 つ持つ（既定が default になるのは tests/unit/bot-instructions.mjs）。
     // ここでは「モードが 1 つだけのバックエンド」の経路（既定・他を断る・強くなる向きの承認）を確かめるために 1 つのままにする
     antigravity: { id: 'antigravity', modes: () => ({ yolo: { scope: 'full', autonomy: 'never' } }) },
+    // 実物の Antigravity と同じ軸の並び（作業場所に限るモードが無い）
+    agyfull: { id: 'agyfull', modes: () => ({ default: { scope: 'full', autonomy: 'ask' }, 'accept-edits': { scope: 'full', autonomy: 'ask' }, auto: { scope: 'full', autonomy: 'judge' }, plan: { scope: 'readonly', autonomy: 'ask' }, yolo: { scope: 'full', autonomy: 'never' } }) },
   };
   const calls = { dm: [], update: [], conversations: [], events: [], reserved: [] };
   const channels = {
@@ -346,7 +348,24 @@ export default async function (t) {
     t.ok('無い bot の update は BOT_NOT_FOUND', (await call(asking, 'bots.update', { botId: 'b_nope', name: 'Z' })).code === 'BOT_NOT_FOUND');
     t.ok('承認モードは update の引数にできない（strict）', (await call(human, 'bots.update', { botId: owl, mode: 'bypass' })).code === 'INVALID');
 
-    t.ok('Claude の bot を Codex に変えると、そのエージェントの既定のモードになる', (await call(human, 'bots.update', { botId: owl, backend: 'codex' })).result.mode === 'ask');
+    t.ok('確認なしは Codex でも確認なし（Claude の bypass → Codex の yolo）', (await call(human, 'bots.update', { botId: owl, backend: 'codex' })).result.mode === 'yolo');
+    await call(human, 'bots.update', { botId: owl, backend: 'claude' });
+    await call(human, 'bots.setMode', { botId: owl, mode: 'default' });
+    t.ok('都度確認は Codex では ask', (await call(human, 'bots.update', { botId: owl, backend: 'codex' })).result.mode === 'ask');
+    await call(human, 'bots.update', { botId: owl, backend: 'claude' });
+    await call(human, 'bots.setMode', { botId: owl, mode: 'auto' });
+    const routineRow = (id, mode) => ({ name: id, botId: owl, channelId: 'c_1', hostId: 'h1', prompt: 'p', trigger: { kind: 'daily', at: '09:00' }, mode, approvalTimeoutMin: 30, notify: 'all', paused: false, createdBy: { kind: 'human' }, createdAt: 1 });
+    await f.places.put('routine', 'r_auto', routineRow('r_auto', 'auto'));
+    await f.places.put('routine', 'r_plan', routineRow('r_plan', 'plan'));
+    const agyPlan = await f.service.planUpdate({ botId: owl, backend: 'agyfull' });
+    t.ok('Claude の auto は、作業場所に限るモードの無いエージェントでは都度確認。同名で広がるときは承認理由が mode',
+      agyPlan.next.mode === 'default' && agyPlan.reasons.includes('mode') && agyPlan.routineModes.some((r) => r.id === 'r_auto' && r.mode === 'default'), JSON.stringify({ mode: agyPlan.next.mode, reasons: agyPlan.reasons, routines: agyPlan.routineModes }));
+    const agyAsk = await call(asking, 'bots.update', { botId: owl, backend: 'agyfull' });
+    t.ok('AI が強くなるエージェントへ替えるときは承認', agyAsk.pending === true, JSON.stringify(agyAsk));
+    await approvals.at(-1).proceed();
+    const carriedRows = [f.places.of(null).get('routine', 'r_auto')?.data, f.places.of(null).get('routine', 'r_plan')?.data];
+    t.ok('bot のエージェントを替えると、その bot のルーティンのモードも同じ規則で写す（読むだけは書けるモードにしない）',
+      carriedRows[0]?.mode === 'default' && carriedRows[1]?.mode === 'plan', JSON.stringify(carriedRows.map((r) => r?.mode)));
     await call(human, 'bots.update', { botId: owl, backend: 'claude' });
     const thread = await f.service.createSession({ botId: owl, channel: { id: 'c_1', kind: 'channel', name: 'checkout-perf', cwd: folderA }, threadId: 'p_1', kind: 'thread', rootText: 'ページが重い\nなぜ' });
     t.ok('スレッドの会話の題は「🦉 Owl · #チャンネル › 根の頭」・チャンネルの cwd が bot のフォルダーの中ならそれ',

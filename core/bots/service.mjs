@@ -49,14 +49,14 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { inspectFile, readBounded } from '../file-preview.mjs';
 import { newId } from '../channels/types.mjs';
-import { modePosition, scopeRank, autonomyRank } from '../modes.mjs';
+import { carryModeCautious } from '../modes.mjs';
 import { candidateId, parseCandidate } from '../delegation-routing.mjs';
 import { routingAttempt, routingChanges } from '../routing-history.mjs';
 import { botCandidates, botRoutingSettings, fitBotRunToHost, resolveBotRoutingMode, updateBotRouting, validateBotRouting } from './routing.mjs';
 import { createBotStore, followsMain, BotStoreError, nameProblem, iconProblem, colorProblem, colorValue, personaProblem, normalizeFolders, folderKey, normalizePulse, normalizeBotMemory, FOLDERS_MAX, PULSE_MIN_MINUTES, PULSE_MAX_MINUTES, BOT_COLOR_COUNT, NOT_REMOVING } from './store.mjs';
 import { recordWorkspace, storedWorkspace } from '../../web/workspace-key.mjs';
 import { createBotSessions, defaultMode, modeFor, botTurnSetup, botInstructions, unrestrictedMode } from './sessions.mjs';
-import { looserThanDefault } from './approval.mjs';
+import { looserThanDefault, strongerMode } from './approval.mjs';
 import { agentT } from '../i18n.mjs';
 import { backendAllowed, managedBackendIds, managedDefaultCandidates } from '../backends/host-policy.mjs';
 import { botRowState } from '../../web/channels/side-model.mjs';
@@ -74,9 +74,6 @@ const iconFormat = (bytes) => {
 /** ops が OpError にする。code は INVALID（detail に理由）・BOT_NOT_FOUND・BOT_NAME_TAKEN（保存の側と同じ BotStoreError） */
 const BotError = BotStoreError;
 const invalid = (detail) => new BotError('INVALID', detail, { detail });
-
-/** モードの強さの順（範囲 → 自律）。backend を変えたとき、承認モードが強くなるかの判定に使う */
-const strength = (entry) => { const p = modePosition(entry); return scopeRank(p.scope) * 10 + autonomyRank(p.autonomy); };
 
 export function createBotService({ dataDir = '', places, hostId, isThisHost, channels, host = null, emit = () => {}, now = Date.now, readOnly = false, readFile = null }) {
   const fallbackCandidates = () => {
@@ -117,6 +114,19 @@ export function createBotService({ dataDir = '', places, hostId, isThisHost, cha
 
   const backendOf = (id) => host?.getBackend?.(id) ?? null;
   const modesOf = (id) => backendOf(id)?.modes?.() ?? null;
+  /** bot のエージェントの変更と同じ書き込みで、その bot のルーティンの保存モードを写す */
+  const routineModeWrites = (mirror, botId, fromBackend, toBackend, fallbackMode) => {
+    if (fromBackend === toBackend) return [];
+    const fromModes = modesOf(fromBackend);
+    const toModes = modesOf(toBackend);
+    if (!toModes) return [];
+    return mirror.list('routine').filter(({ data }) => data.botId === botId && data.mode).flatMap(({ id, data }) => {
+      const mode = fromModes
+        ? carryModeCautious({ fromModes, fromMode: data.mode, toModes }).mode ?? modeFor(toModes, data.mode)
+        : fallbackMode;
+      return mode === data.mode ? [] : [mirror.change('routine', id, { ...data, mode })];
+    });
+  };
   const send = (event) => { try { emit(event); } catch { /* 配信の失敗で保存を巻き戻さない */ } };
   const getBot = (botId) => { const b = store.get(botId); if (!b) throw new BotError('BOT_NOT_FOUND', `no such bot: ${botId}`, { id: String(botId) }); return b; };
   const requireStore = () => { if (store.problem) throw store.problem; };
@@ -476,6 +486,7 @@ export function createBotService({ dataDir = '', places, hostId, isThisHost, cha
       const rows = [];
       const row = (p, before, after) => rows.push({ path: p, before, after });
       const reasons = [];
+      let planRoutineModes = [];
       const clip = (s) => { const a = [...String(s ?? '')]; return a.length > 80 ? `${a.slice(0, 79).join('')}…` : a.join(''); };
 
       if (input.name !== undefined && input.name !== bot.name) {
@@ -514,13 +525,31 @@ export function createBotService({ dataDir = '', places, hostId, isThisHost, cha
         if (bot.account) { next.account = ''; row('account', bot.account, ''); }
         if (bot.endpoint) { next.endpoint = ''; row('endpoint', bot.endpoint, ''); }
         const modes = backend?.modes?.();
-        if (modes && !modes[bot.mode]) next.mode = modeFor(modes, bot.mode);
+        const fromModes = modesOf(bot.backend);
         row('backend', bot.backend, next.backend);
-        if (modes && next.mode !== bot.mode) {
-          row('mode', bot.mode, next.mode);
-          const before = modesOf(bot.backend)?.[bot.mode];
-          if (strength(modes[next.mode]) > strength(before)) reasons.push('mode');   // 承認モードが強くなる（例: Antigravity の default から yolo）
+        const routineModes = [];
+        if (modes) {
+          const carried = fromModes ? carryModeCautious({ fromModes, fromMode: bot.mode, toModes: modes }) : null;
+          next.mode = carried?.mode ?? modeFor(modes, bot.mode);
+          const beforeMode = bot.mode || (fromModes ? modeFor(fromModes, '') : null);
+          const before = carried?.fromEntry ?? (beforeMode ? fromModes?.[beforeMode] : undefined);
+          const nowEntry = modes[next.mode];
+          if (next.mode !== bot.mode || strongerMode(nowEntry, before)) row('mode', bot.mode, next.mode);
+          if (nowEntry && (!before || strongerMode(nowEntry, before))) reasons.push('mode');
+          // この bot を動かすルーティンに保存したモードも同じ規則で写す。名前だけを新しいエージェントに当てない
+          for (const item of places?.of(storedWorkspace(bot.workspaceId))?.list('routine') ?? []) {
+            const data = item?.data;
+            if (!data || data.botId !== bot.id || !data.mode) continue;
+            const routineCarried = fromModes ? carryModeCautious({ fromModes, fromMode: data.mode, toModes: modes }) : null;
+            const routineMode = routineCarried?.mode ?? (fromModes ? modeFor(modes, data.mode) : next.mode);
+            const routineBefore = routineCarried?.fromEntry ?? fromModes?.[data.mode];
+            const routineEntry = modes[routineMode];
+            if (routineMode !== data.mode || strongerMode(routineEntry, routineBefore))
+              routineModes.push({ id: item.id, before: data.mode, mode: routineMode });
+            if (routineEntry && (!routineBefore || strongerMode(routineEntry, routineBefore)) && !reasons.includes('mode')) reasons.push('mode');
+          }
         }
+        planRoutineModes = routineModes;
       }
       if (input.model !== undefined && input.model !== next.model) { next.model = input.model; row('model', bot.model, next.model); }
       if (input.effort !== undefined && input.effort !== next.effort) { next.effort = input.effort; row('effort', bot.effort, next.effort); }
@@ -581,7 +610,7 @@ export function createBotService({ dataDir = '', places, hostId, isThisHost, cha
       }
       if (rows.some(({ path: field }) => ['backend', 'model', 'effort'].includes(field)) && !bot.onMainHost && !bot.ownRun) throw followsMain(bot.id);
       return {
-        bot, next, rows, reasons, loosens: reasons.length > 0, changed: rows.length > 0,
+        bot, next, rows, reasons, routineModes: planRoutineModes, loosens: reasons.length > 0, changed: rows.length > 0,
         // 受領証の元（承認のあとに読み直して、承認した変更と同じか確かめる）
         before: { name: bot.name, icon: bot.icon, iconImage: bot.iconImage, persona: bot.persona, color: bot.color, backend: bot.backend, model: bot.model, effort: bot.effort, mode: bot.mode, account: bot.account, endpoint: bot.endpoint,
           folders: bot.folders, sendToOthers: bot.sendToOthers, pulse: bot.pulse, memory: bot.memory },
@@ -599,7 +628,7 @@ export function createBotService({ dataDir = '', places, hostId, isThisHost, cha
       let bot;
       try { bot = await store.update(plan.bot.id, (b) => {
         return updateBotRouting(b, { ...patch, updatedAt: now() });
-      }); } catch (e) { if (patch.iconImage && patch.iconImage !== oldIcon) await removeIcon(patch.iconImage); throw e; }
+      }, (mirror, before, nextBot) => routineModeWrites(mirror, before.id, before.backend, nextBot.backend, nextBot.mode)); } catch (e) { if (patch.iconImage && patch.iconImage !== oldIcon) await removeIcon(patch.iconImage); throw e; }
       if (bot.iconImage !== oldIcon) await removeIcon(oldIcon);
       if (nameChanged) await renameDm(bot);
       return applied(bot.id);
@@ -635,7 +664,7 @@ export function createBotService({ dataDir = '', places, hostId, isThisHost, cha
             ...b, routing, mode, backend: first.backend, model: first.model ?? '', account: first.account ?? '', endpoint: first.endpoint ?? '',
             effort: routing.efforts[firstLevel]?.[candidate] ?? routing.efforts[firstLevel]?.['*'] ?? '', updatedAt: writeAt,
           };
-        });
+        }, (mirror, before, nextBot) => routineModeWrites(mirror, before.id, before.backend, nextBot.backend, nextBot.mode));
       } catch (error) {
         if (rejected) host?.routingHistory?.record({ outcome: 'rejected', layer, actor, ...rejected, changes: routingAttempt(routing) });
         throw error;
