@@ -49,14 +49,14 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { inspectFile, readBounded } from '../file-preview.mjs';
 import { newId } from '../channels/types.mjs';
-import { modePosition, scopeRank, autonomyRank } from '../modes.mjs';
+import { carryMode } from '../modes.mjs';
 import { candidateId, parseCandidate } from '../delegation-routing.mjs';
 import { routingAttempt, routingChanges } from '../routing-history.mjs';
 import { botCandidates, botRoutingSettings, fitBotRunToHost, resolveBotRoutingMode, updateBotRouting, validateBotRouting } from './routing.mjs';
 import { createBotStore, followsMain, BotStoreError, nameProblem, iconProblem, colorProblem, colorValue, personaProblem, normalizeFolders, folderKey, normalizePulse, normalizeBotMemory, FOLDERS_MAX, PULSE_MIN_MINUTES, PULSE_MAX_MINUTES, BOT_COLOR_COUNT, NOT_REMOVING } from './store.mjs';
 import { recordWorkspace, storedWorkspace } from '../../web/workspace-key.mjs';
 import { createBotSessions, defaultMode, modeFor, botTurnSetup, botInstructions, unrestrictedMode } from './sessions.mjs';
-import { looserThanDefault } from './approval.mjs';
+import { looserThanDefault, strongerMode } from './approval.mjs';
 import { agentT } from '../i18n.mjs';
 import { backendAllowed, managedBackendIds, managedDefaultCandidates } from '../backends/host-policy.mjs';
 import { botRowState } from '../../web/channels/side-model.mjs';
@@ -74,9 +74,6 @@ const iconFormat = (bytes) => {
 /** ops が OpError にする。code は INVALID（detail に理由）・BOT_NOT_FOUND・BOT_NAME_TAKEN（保存の側と同じ BotStoreError） */
 const BotError = BotStoreError;
 const invalid = (detail) => new BotError('INVALID', detail, { detail });
-
-/** モードの強さの順（範囲 → 自律）。backend を変えたとき、承認モードが強くなるかの判定に使う */
-const strength = (entry) => { const p = modePosition(entry); return scopeRank(p.scope) * 10 + autonomyRank(p.autonomy); };
 
 export function createBotService({ dataDir = '', places, hostId, isThisHost, channels, host = null, emit = () => {}, now = Date.now, readOnly = false, readFile = null }) {
   const fallbackCandidates = () => {
@@ -508,18 +505,18 @@ export function createBotService({ dataDir = '', places, hostId, isThisHost, cha
         const backend = backendOf(input.backend);
         if (host && !backend) throw invalid(`backend: unknown or disabled: ${input.backend}`);
         next.backend = input.backend;
-        // モデルとエフォートは backend ごとの語彙。明示がなければ既定に戻す。承認モードは同じ id があれば保ち、無ければ新しい backend の既定
+        // モデルとエフォートは明示がなければ既定に戻し、承認モードは範囲と自律で引き継ぐ
         next.model = ''; next.effort = '';
         // アカウントはエージェントごと（id はエージェントをまたいで重ならない）。替えた先ではログイン中のアカウントに戻す
         if (bot.account) { next.account = ''; row('account', bot.account, ''); }
         if (bot.endpoint) { next.endpoint = ''; row('endpoint', bot.endpoint, ''); }
         const modes = backend?.modes?.();
-        if (modes && !modes[bot.mode]) next.mode = modeFor(modes, bot.mode);
+        const fromModes = modesOf(bot.backend);
         row('backend', bot.backend, next.backend);
-        if (modes && next.mode !== bot.mode) {
-          row('mode', bot.mode, next.mode);
-          const before = modesOf(bot.backend)?.[bot.mode];
-          if (strength(modes[next.mode]) > strength(before)) reasons.push('mode');   // 承認モードが強くなる（例: Antigravity の default から yolo）
+        if (modes) {
+          next.mode = carryMode({ fromModes, fromMode: bot.mode, toModes: modes }) ?? modeFor(modes, bot.mode);
+          if (next.mode !== bot.mode) row('mode', bot.mode, next.mode);
+          if (strongerMode(modes[next.mode], fromModes?.[bot.mode])) reasons.push('mode');
         }
       }
       if (input.model !== undefined && input.model !== next.model) { next.model = input.model; row('model', bot.model, next.model); }

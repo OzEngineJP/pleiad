@@ -65,6 +65,13 @@ export default async function (t) {
     const made = await call(human, 'routines.create', input());
     t.ok('人が作ると承認なしで通る（既定のモードは bot の今のモード・承認の期限は 30 分）', made.ok && !made.pending && made.result.id.startsWith('r_') && made.result.mode === 'default' && made.result.approvalTimeoutMin === 30 && made.result.createdBy.kind === 'human', JSON.stringify(made));
     const routineId = made.result.id;
+    botList.push({ id: 'b_other', name: 'Other', backend: 'other', mode: 'default', folders: [] });
+    const originalSource = host.modeSource;
+    host.modeSource = async id => id === 'other' ? { modes: () => ({ default: MODES.bypass, ask: ASK }) } : originalSource(id);
+    const changed = await service.planUpdate({ routineId, botId: 'b_other' });
+    t.ok('ルーティンの bot を替えても同名の default で権限を広げない', changed.next.mode === 'ask', changed.next.mode);
+    const explicit = await service.planUpdate({ routineId, botId: 'b_other', mode: 'default' });
+    t.ok('同名でも強いモードを明示したら承認が要る', explicit.next.mode === 'default' && explicit.reasons.includes('mode'));
     t.ok('list・get が返す（nextAt つき）', (await call(human, 'routines.list', {})).result.routines.some((r) => r.id === routineId && Number.isFinite(r.nextAt))
       && (await call(asking, 'routines.get', { routineId })).result.name === '朝のまとめ');
     t.ok('存在しない id は ROUTINE_NOT_FOUND（辞書の文・routines.list の案内つき）', (await call(human, 'routines.get', { routineId: 'r_none' })).code === 'ROUTINE_NOT_FOUND'
