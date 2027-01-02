@@ -2450,9 +2450,6 @@
         "warn": "⚠ This lets the agent do more without asking you.",
         "notice": "{{agent}} is waiting for your approval of an action"
       },
-      "fields": {
-        "routineMode": "Routine approval mode"
-      },
       "setting": {
         "label": "Setting",
         "question": "{{agent}} wants to change a setting",
@@ -2591,6 +2588,7 @@
       }
     },
     "settingApproval": {
+      "routineMode": "Routine approval mode",
       "agent": "The agent",
       "reason": "Reason: {{reason}}",
       "unset": "unset",
