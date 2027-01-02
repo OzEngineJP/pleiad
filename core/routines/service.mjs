@@ -308,15 +308,16 @@ export function createRoutineService({ dataDir = '', places, hostId, isThisHost,
       const fromModes = switched ? curBot && await modesOf(curBot) : modes;
       let mode = next.mode;
       if (input.mode !== undefined && input.mode !== '') mode = await resolveMode(bot, input.mode);
-      else if (switched && modes) mode = carryMode({ fromModes, fromMode: cur.mode, toModes: modes }) ?? await resolveMode(bot, '');
-      else if (modes && !modes[mode]) mode = await resolveMode(bot, '');
-      if (mode !== cur.mode || switched) {
-        const was = fromModes?.[cur.mode];
-        const now_ = modes?.[mode];
-        next.mode = mode;
-        change('mode', was?.label ?? cur.mode, now_?.label ?? mode);
-        if (now_ && (!was || strongerMode(now_, was))) reasons.push('mode');
-      }
+      else if (switched) {
+        const carried = fromModes && carryMode({ fromModes, fromMode: cur.mode, toModes: modes });
+        mode = carried ?? await resolveMode(bot, '');
+      } else if (modes && !modes[mode]) mode = await resolveMode(bot, '');
+      const was = fromModes?.[cur.mode];
+      const now_ = modes?.[mode];
+      const stronger = now_ && was && strongerMode(now_, was);
+      next.mode = mode;
+      if (mode !== cur.mode || stronger) change('mode', was?.label ?? cur.mode, now_?.label ?? mode);
+      if (now_ && (!was || stronger)) reasons.push('mode');
     }
     return { routine: cur, next, loosens: reasons.length > 0, reasons, rows };
   }

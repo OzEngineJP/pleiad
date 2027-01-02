@@ -67,11 +67,12 @@ export default async function (t) {
     const routineId = made.result.id;
     botList.push({ id: 'b_other', name: 'Other', backend: 'other', mode: 'default', folders: [] });
     const originalSource = host.modeSource;
-    host.modeSource = async id => id === 'other' ? { modes: () => ({ default: MODES.bypass, ask: ASK }) } : originalSource(id);
+    host.modeSource = async id => id === 'other' ? { modes: () => ({ bypass: MODES.bypass, default: MODES.bypass, ask: ASK }) } : originalSource(id);
     const changed = await service.planUpdate({ routineId, botId: 'b_other' });
     t.ok('ルーティンの bot を替えても同名の default で権限を広げない', changed.next.mode === 'ask', changed.next.mode);
     const explicit = await service.planUpdate({ routineId, botId: 'b_other', mode: 'default' });
-    t.ok('同名でも強いモードを明示したら承認が要る', explicit.next.mode === 'default' && explicit.reasons.includes('mode'));
+    t.ok('同名でも強いモードを明示したら変更行と承認理由が残る', explicit.next.mode === 'default'
+      && explicit.rows.some(r => r.path === 'mode') && explicit.reasons.includes('mode'));
     t.ok('list・get が返す（nextAt つき）', (await call(human, 'routines.list', {})).result.routines.some((r) => r.id === routineId && Number.isFinite(r.nextAt))
       && (await call(asking, 'routines.get', { routineId })).result.name === '朝のまとめ');
     t.ok('存在しない id は ROUTINE_NOT_FOUND（辞書の文・routines.list の案内つき）', (await call(human, 'routines.get', { routineId: 'r_none' })).code === 'ROUTINE_NOT_FOUND'
@@ -164,6 +165,24 @@ export default async function (t) {
     await approvals.at(-1).proceed();
     t.ok('許可の後は消えている・実行の履歴の根の投稿は残る', (await service.get({ routineId })) === null && (await channels.read({ channelId: ch.id })).posts.some((p) => p.id === ran.result.postId));
     t.ok('消えたものの delete・run・resume は ROUTINE_NOT_FOUND', (await call(human, 'routines.delete', { routineId })).code === 'ROUTINE_NOT_FOUND' && (await call(human, 'routines.run', { routineId })).code === 'ROUTINE_NOT_FOUND');
+    botList.push({ id: 'b_free', name: 'Free', backend: 'fake', mode: 'bypass', folders: [] },
+      { id: 'b_old', name: 'Old', backend: 'fake', mode: 'bypass', folders: [] });
+    const old = await call(human, 'routines.create', input({ botId: 'b_old', mode: 'bypass' }));
+    const same = await service.planUpdate({ routineId: old.result.id, botId: 'b_other' });
+    t.ok('エージェントが違っても同じ強さの bypass なら変更行も承認理由も増えない', same.next.mode === 'bypass'
+      && !same.rows.some(r => r.path === 'mode') && !same.reasons.includes('mode'));
+    const replace = { routineId: old.result.id, botId: 'b_free' };
+    botList.at(-1).backend = 'missing';
+    host.modeSource = async id => id === 'missing' ? null : originalSource(id);
+    const unavailable = await service.planUpdate(replace);
+    t.ok('元のエージェントが引けなければ新しい bot のモードで承認を求める', unavailable.next.mode === 'bypass' && unavailable.reasons.includes('mode'));
+    botList.pop();
+    const plan = await service.planUpdate(replace);
+    const request = await call(asking, 'routines.update', replace);
+    t.ok('消えた bot からの付け替えを AI が頼むと mode が承認理由になる', plan.reasons.includes('mode') && request.pending === true);
+    const replaced = await call(human, 'routines.update', replace);
+    t.ok('人が消えた bot から確認なしの bot に付け替えると承認なしで bypass のまま', replaced.ok && !replaced.pending
+      && replaced.result.botId === 'b_free' && replaced.result.mode === 'bypass', replaced.result?.mode);
     service.stop();
     await channels.close();   // DB の接続（スレッドの状態）を離してから置き場を消す
   } finally {
