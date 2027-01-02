@@ -17,7 +17,12 @@ export const title = 'bot とルーティンを 2 台で動かす: 移す前と�
 const HUMAN = { kind: 'human' };
 const MODES = { ask: { label: 'ask', scope: 'workspace', autonomy: 'ask' }, full: { label: 'full', scope: 'full', autonomy: 'never' } };
 const backend = (id) => ({ id, modes: () => MODES, capabilities: { accounts: 'token', compatEndpoints: true } });
-const BACKENDS = { claude: backend('claude'), codex: backend('codex') };
+const withModes = (id, modes) => ({ ...backend(id), modes: () => modes });
+const BACKENDS = {
+  claude: backend('claude'), codex: backend('codex'),
+  devin: withModes('devin', { careful: { scope: 'workspace', autonomy: 'ask' }, open: { scope: 'full', autonomy: 'never' } }),
+  opencode: withModes('opencode', { guarded: { scope: 'workspace', autonomy: 'ask' }, open: { scope: 'full', autonomy: 'never' } }),
+};
 const code = async (fn) => { try { await fn(); return null; } catch (e) { return e.code ?? String(e); } };
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 5)); };
 
@@ -140,6 +145,22 @@ export default async function (t) {
     t.ok('own と main は、どちらか 1 つだけ', await code(() => b.bots.setHost({ botId: 'bot_1' })) === 'INVALID' && await code(() => b.bots.setHost({ botId: 'bot_1', own: true, main: true })) === 'INVALID');
     await a.bots.setHost({ botId: 'bot_1', main: true }); await settle();
     t.ok('メインのホストは専用にできない', await code(() => a.bots.setHost({ botId: 'bot_1', own: true })) === 'INVALID');
+
+    // ---- bot のエージェントを替えたとき、ルーティンのモードを写す範囲
+    const carrier = await a.bots.create({ name: 'Carrier', backend: 'claude' }, HUMAN);
+    const modeRoutine = (id, host) => ({ id, name: id, botId: carrier.id, channelId: 'channel_1', hostId: host, prompt: 'p', trigger: { kind: 'daily', at: '09:00' }, mode: 'ask', approvalTimeoutMin: 30, notify: 'all', paused: true, createdBy: HUMAN, createdAt: 1 });
+    for (const host of ['a', 'b', 'c']) await a.places.put('routine', `r_mode_${host}`, modeRoutine(`r_mode_${host}`, host));
+    await settle();
+    await b.bots.setHost({ botId: carrier.id, own: true }); await settle();
+    await b.bots.update({ botId: carrier.id, backend: 'devin' }, HUMAN); await settle();
+    const routineModeOf = (id) => a.places.of(null).get('routine', id)?.data.mode;
+    t.ok('専用のホストで替えても、ほかのホストで動くルーティンのモードは変わらない',
+      routineModeOf('r_mode_b') === 'careful' && routineModeOf('r_mode_a') === 'ask' && routineModeOf('r_mode_c') === 'ask',
+      JSON.stringify(['a', 'b', 'c'].map((host) => routineModeOf(`r_mode_${host}`))));
+    await a.bots.update({ botId: carrier.id, backend: 'opencode' }, HUMAN); await settle();
+    t.ok('メインで替えると、メインに従うホストのルーティンだけ変わり、専用のホストのルーティンは変わらない',
+      routineModeOf('r_mode_a') === 'guarded' && routineModeOf('r_mode_c') === 'guarded' && routineModeOf('r_mode_b') === 'careful',
+      JSON.stringify(['a', 'b', 'c'].map((host) => routineModeOf(`r_mode_${host}`))));
 
     // ---- ホストで動かせない候補を持つ動かし方
     const cloudOnly = {

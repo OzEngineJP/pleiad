@@ -2588,6 +2588,7 @@
       }
     },
     "settingApproval": {
+      "routineMode": "Routine approval mode",
       "agent": "The agent",
       "reason": "Reason: {{reason}}",
       "unset": "unset",

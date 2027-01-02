@@ -65,6 +65,25 @@ export default async function (t) {
     const made = await call(human, 'routines.create', input());
     t.ok('人が作ると承認なしで通る（既定のモードは bot の今のモード・承認の期限は 30 分）', made.ok && !made.pending && made.result.id.startsWith('r_') && made.result.mode === 'default' && made.result.approvalTimeoutMin === 30 && made.result.createdBy.kind === 'human', JSON.stringify(made));
     const routineId = made.result.id;
+    botList.push({ id: 'b_wide', name: 'Wide', backend: 'wide', mode: 'default', folders: [] }, { id: 'b_same', name: 'Same', backend: 'same', mode: 'default', folders: [] });
+    const modeSource = host.modeSource;
+    host.modeSource = async (id) => id === 'wide'
+      ? { modes: () => ({ default: { label: '都度確認', scope: 'full', autonomy: 'ask' }, auto: { scope: 'full', autonomy: 'judge' }, plan: { scope: 'readonly', autonomy: 'ask' }, yolo: { scope: 'full', autonomy: 'never' } }) }
+      : id === 'same' ? { modes: () => MODES } : modeSource(id);
+    const wide = await service.planUpdate({ routineId, botId: 'b_wide' });
+    t.ok('担当 bot を別エージェントへ替えると、同名でも範囲が広がる都度確認は承認理由が mode・変更行が残る',
+      wide.next.mode === 'default' && wide.reasons.includes('mode') && wide.rows.some((r) => r.path === 'mode'), JSON.stringify({ mode: wide.next.mode, rows: wide.rows, reasons: wide.reasons }));
+    t.ok('AI からなら同名のモードでも強くなる付け替えは承認', (await call(asking, 'routines.update', { routineId, botId: 'b_wide' })).pending === true);
+    const same = await service.planUpdate({ routineId, botId: 'b_same' });
+    t.ok('名前も強さも変わらない付け替えは、モードの変更行も承認理由も足さない', same.next.mode === 'default' && !same.rows.some((r) => r.path === 'mode') && !same.reasons.includes('mode'));
+    const stored = structuredClone(places.of(null).get('routine', routineId).data);
+    await places.put('routine', routineId, { ...stored, mode: 'auto' });
+    const autoWide = await service.planUpdate({ routineId, botId: 'b_wide' });
+    t.ok('範囲が広がる auto は、付け替え先では都度確認に寄せる', autoWide.next.mode === 'default' && autoWide.reasons.includes('mode'));
+    await places.put('routine', routineId, { ...stored, botId: 'b_gone' });
+    const missing = await service.planUpdate({ routineId, botId: 'b_wide' });
+    t.ok('元の bot を引けないときは付け替え先の bot のモードにそろえ、AI なら承認理由に mode が入る', missing.next.mode === 'default' && missing.reasons.includes('mode'));
+    await places.put('routine', routineId, stored);
     t.ok('list・get が返す（nextAt つき）', (await call(human, 'routines.list', {})).result.routines.some((r) => r.id === routineId && Number.isFinite(r.nextAt))
       && (await call(asking, 'routines.get', { routineId })).result.name === '朝のまとめ');
     t.ok('存在しない id は ROUTINE_NOT_FOUND（辞書の文・routines.list の案内つき）', (await call(human, 'routines.get', { routineId: 'r_none' })).code === 'ROUTINE_NOT_FOUND'

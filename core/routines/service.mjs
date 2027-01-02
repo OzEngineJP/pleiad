@@ -34,6 +34,7 @@ import { createSecretStore, defaultCipher } from '../secret-store.mjs';
 import { agentT } from '../i18n.mjs';
 import { newId } from '../channels/types.mjs';
 import { strongerMode, looserThanDefault } from '../bots/approval.mjs';
+import { carryModeCautious, knownMode } from '../modes.mjs';
 import { clock as defaultClock } from './clock.mjs';
 import { createRoutineStore, RoutineStoreError, nameProblem, promptProblem, timeoutProblem, APPROVAL_TIMEOUT_DEFAULT_MIN, ROUTINE_NOTIFY, ROUTINE_NOTIFY_DEFAULT } from './store.mjs';
 import { routineNoticeQuiet } from './notice.mjs';
@@ -299,20 +300,32 @@ export function createRoutineService({ dataDir = '', places, hostId, isThisHost,
       if (!ROUTINE_NOTIFY.includes(input.notify)) throw invalid(`notify: one of ${ROUTINE_NOTIFY.join(', ')}`);
       next.notify = input.notify; change('notify', cur.notify, input.notify);
     }
-    // モード: 指定が無くても、bot を替えて今のモードがそのバックエンドに無ければ、新しい bot のモードにそろえる
+    // モード: 担当 bot を替えたときは、保存した強さを新しいエージェントの語彙で写す。明示した mode はそのまま確かめる
     if (bot) {
       const modes = await modesOf(bot);
+      const switched = input.botId !== undefined && input.botId !== cur.botId;
+      const curBot = switched ? await bots.get({ botId: cur.botId }).catch(() => null) : bot;
+      const fromModes = curBot ? await modesOf(curBot) : null;
       let mode = next.mode;
+      const sourceMode = fromModes ? knownMode(fromModes, cur.mode) ?? cur.mode : null;
+      let was = sourceMode ? fromModes?.[sourceMode] : null;
       if (input.mode !== undefined && input.mode !== '') mode = await resolveMode(bot, input.mode);
-      else if (modes && !modes[mode]) mode = await resolveMode(bot, '');
-      if (mode !== cur.mode) {
-        const curBot = await bots.get({ botId: cur.botId }).catch(() => null);
-        const was = (curBot ? await modesOf(curBot) : null)?.[cur.mode];
-        const now_ = modes?.[mode];
-        next.mode = mode;
-        change('mode', was?.label ?? cur.mode, now_?.label ?? mode);
-        if (now_ && (!was || strongerMode(now_, was))) reasons.push('mode');
-      }
+      else if (switched && modes) {
+        if (!fromModes) {
+          // 元の bot ・エージェントを引けないときは強さが分からないので、付け替え先の bot のモードにそろえる
+          mode = await resolveMode(bot, '');
+          was = null;
+        } else {
+          const carried = carryModeCautious({ fromModes, fromMode: cur.mode, toModes: modes });
+          mode = carried.mode ?? await resolveMode(bot, '');
+          was = carried.fromEntry ?? was;
+        }
+      } else if (modes && !modes[mode]) mode = await resolveMode(bot, '');
+      const now_ = modes?.[mode];
+      const stronger = now_ && (!was || strongerMode(now_, was));
+      next.mode = mode;
+      if (mode !== cur.mode || stronger) change('mode', was?.label ?? cur.mode, now_?.label ?? mode);
+      if (stronger) reasons.push('mode');
     }
     return { routine: cur, next, loosens: reasons.length > 0, reasons, rows };
   }

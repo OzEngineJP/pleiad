@@ -2542,6 +2542,7 @@
       }
     },
     "settingApproval": {
+      "routineMode": "ルーティンの承認モード",
       "agent": "エージェント",
       "reason": "理由: {{reason}}",
       "unset": "未設定",
