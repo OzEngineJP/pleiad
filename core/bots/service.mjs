@@ -543,7 +543,7 @@ export function createBotService({ dataDir = '', places, hostId, isThisHost, cha
           if (nowEntry && (!before || strongerMode(nowEntry, before))) reasons.push('mode');
           const mirror = places?.of(storedWorkspace(bot.workspaceId));
           for (const planned of mirror ? routineModeCarries(mirror, bot.id, bot.backend, next.backend, next.mode) : []) {
-            if (planned.after !== planned.before) row('routineMode', `${planned.name}: ${planned.before}`, `${planned.name}: ${planned.after}`);
+            if (planned.after !== planned.before || planned.stronger) row('routineMode', `${planned.name}: ${planned.before}`, `${planned.name}: ${planned.after}`);
             if (planned.stronger && !reasons.includes('mode')) reasons.push('mode');
           }
         }

@@ -357,11 +357,15 @@ export default async function (t) {
     const routineRow = (id, mode) => ({ name: id, botId: owl, channelId: 'c_1', hostId: 'h1', prompt: 'p', trigger: { kind: 'daily', at: '09:00' }, mode, approvalTimeoutMin: 30, notify: 'all', paused: false, createdBy: { kind: 'human' }, createdAt: 1 });
     await f.places.put('routine', 'r_auto', routineRow('r_auto', 'auto'));
     await f.places.put('routine', 'r_plan', routineRow('r_plan', 'plan'));
+    await f.places.put('routine', 'r_ask', routineRow('r_ask', 'default'));
     const agyPlan = await f.service.planUpdate({ botId: owl, backend: 'agyfull' });
     t.ok('Claude の auto は、作業場所に限るモードの無いエージェントでは都度確認。同名で広がるときは承認理由が mode',
       agyPlan.next.mode === 'default' && agyPlan.reasons.includes('mode') && !('routineModes' in agyPlan)
         && agyPlan.rows.some((r) => r.path === 'routineMode' && r.before === 'r_auto: auto' && r.after === 'r_auto: default'),
       JSON.stringify({ mode: agyPlan.next.mode, reasons: agyPlan.reasons, rows: agyPlan.rows }));
+    t.ok('同じ名前のまま範囲が広がるルーティンも変更の行に出す。強さも名前も変わらないものは出さない',
+      agyPlan.rows.some((r) => r.path === 'routineMode' && r.before === 'r_ask: default' && r.after === 'r_ask: default')
+        && !agyPlan.rows.some((r) => r.path === 'routineMode' && r.before.startsWith('r_plan')), JSON.stringify(agyPlan.rows));
     const agyAsk = await call(asking, 'bots.update', { botId: owl, backend: 'agyfull' });
     t.ok('AI が強くなるエージェントへ替えるときは承認', agyAsk.pending === true, JSON.stringify(agyAsk));
     t.ok('承認カードに、モードが変わるルーティンの名前と前後が出る',
