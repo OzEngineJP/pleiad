@@ -342,14 +342,12 @@ export default async function (t) {
     const swapped = await call(human, 'bots.update', { botId: owl, backend: 'antigravity' });
     t.ok('人が変えるとモードは yolo・モデルとエフォートは既定に戻る', swapped.ok && swapped.result.mode === 'yolo' && swapped.result.model === '' && swapped.result.effort === '');
     t.ok('バックエンドを変えても今の会話はそのまま（次の新しい会話から）', sessions[sess.sessionId].backend === 'claude');
-    const restored = await call(asking, 'bots.update', { botId: owl, backend: 'claude' });
-    t.ok('Antigravity の yolo は承認なしで Claude の bypass に移る', restored.ok && restored.result?.mode === 'bypass', restored.result?.mode);
+    t.ok('弱いモードへ戻る向き（Antigravity → Claude）は承認なし', (await call(asking, 'bots.update', { botId: owl, backend: 'claude' })).ok);
     t.ok('無い bot の update は BOT_NOT_FOUND', (await call(asking, 'bots.update', { botId: 'b_nope', name: 'Z' })).code === 'BOT_NOT_FOUND');
     t.ok('承認モードは update の引数にできない（strict）', (await call(human, 'bots.update', { botId: owl, mode: 'bypass' })).code === 'INVALID');
 
-    t.ok('Claude の bypass は Codex の yolo に移る', (await call(human, 'bots.update', { botId: owl, backend: 'codex' })).result.mode === 'yolo');
-    await call(human, 'bots.setMode', { botId: owl, mode: 'ask' });
-    t.ok('作業場所に限る Codex の ask は Claude の default に移る', (await call(human, 'bots.update', { botId: owl, backend: 'claude' })).result.mode === 'default');
+    t.ok('Claude の bot を Codex に変えると、そのエージェントの既定のモードになる', (await call(human, 'bots.update', { botId: owl, backend: 'codex' })).result.mode === 'ask');
+    await call(human, 'bots.update', { botId: owl, backend: 'claude' });
     const thread = await f.service.createSession({ botId: owl, channel: { id: 'c_1', kind: 'channel', name: 'checkout-perf', cwd: folderA }, threadId: 'p_1', kind: 'thread', rootText: 'ページが重い\nなぜ' });
     t.ok('スレッドの会話の題は「🦉 Owl · #チャンネル › 根の頭」・チャンネルの cwd が bot のフォルダーの中ならそれ',
       calls.conversations.at(-1).info.title === '🦉 NightOwl · #checkout-perf › ページが重い なぜ' && thread.cwd === folderA && sessions[thread.sessionId].bot.threadId === 'p_1' && sessions[thread.sessionId].bot.kind === 'thread', calls.conversations.at(-1).info.title);

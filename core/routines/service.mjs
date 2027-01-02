@@ -34,7 +34,6 @@ import { createSecretStore, defaultCipher } from '../secret-store.mjs';
 import { agentT } from '../i18n.mjs';
 import { newId } from '../channels/types.mjs';
 import { strongerMode, looserThanDefault } from '../bots/approval.mjs';
-import { carryMode } from '../modes.mjs';
 import { clock as defaultClock } from './clock.mjs';
 import { createRoutineStore, RoutineStoreError, nameProblem, promptProblem, timeoutProblem, APPROVAL_TIMEOUT_DEFAULT_MIN, ROUTINE_NOTIFY, ROUTINE_NOTIFY_DEFAULT } from './store.mjs';
 import { routineNoticeQuiet } from './notice.mjs';
@@ -269,8 +268,7 @@ export function createRoutineService({ dataDir = '', places, hostId, isThisHost,
     if (target !== cur.hostId) {
       next.hostId = target; next.movedAt = clk.now(); change('host', cur.hostId, next.hostId);
     }
-    const curBot = await bots.get({ botId: cur.botId }).catch(() => null);   // 消えた bot のルーティンも、名前などは直せる
-    let bot = curBot;
+    let bot = await bots.get({ botId: cur.botId }).catch(() => null);   // 消えた bot のルーティンも、名前などは直せる
     if (input.botId !== undefined && input.botId !== cur.botId) {
       bot = await needBot(input.botId, store.isOwn(next));
       next.botId = bot.id; change('bot', cur.botId, bot.id);
@@ -301,23 +299,20 @@ export function createRoutineService({ dataDir = '', places, hostId, isThisHost,
       if (!ROUTINE_NOTIFY.includes(input.notify)) throw invalid(`notify: one of ${ROUTINE_NOTIFY.join(', ')}`);
       next.notify = input.notify; change('notify', cur.notify, input.notify);
     }
-    // bot を替えてエージェントが変わるときは、明示がなければルーティンの承認モードを強さで引き継ぐ
+    // モード: 指定が無くても、bot を替えて今のモードがそのバックエンドに無ければ、新しい bot のモードにそろえる
     if (bot) {
       const modes = await modesOf(bot);
-      const switched = curBot?.backend !== bot.backend;
-      const fromModes = switched ? curBot && await modesOf(curBot) : modes;
       let mode = next.mode;
       if (input.mode !== undefined && input.mode !== '') mode = await resolveMode(bot, input.mode);
-      else if (switched) {
-        const carried = fromModes && carryMode({ fromModes, fromMode: cur.mode, toModes: modes });
-        mode = carried ?? await resolveMode(bot, '');
-      } else if (modes && !modes[mode]) mode = await resolveMode(bot, '');
-      const was = fromModes?.[cur.mode];
-      const now_ = modes?.[mode];
-      const stronger = now_ && was && strongerMode(now_, was);
-      next.mode = mode;
-      if (mode !== cur.mode || stronger) change('mode', was?.label ?? cur.mode, now_?.label ?? mode);
-      if (now_ && (!was || stronger)) reasons.push('mode');
+      else if (modes && !modes[mode]) mode = await resolveMode(bot, '');
+      if (mode !== cur.mode) {
+        const curBot = await bots.get({ botId: cur.botId }).catch(() => null);
+        const was = (curBot ? await modesOf(curBot) : null)?.[cur.mode];
+        const now_ = modes?.[mode];
+        next.mode = mode;
+        change('mode', was?.label ?? cur.mode, now_?.label ?? mode);
+        if (now_ && (!was || strongerMode(now_, was))) reasons.push('mode');
+      }
     }
     return { routine: cur, next, loosens: reasons.length > 0, reasons, rows };
   }
