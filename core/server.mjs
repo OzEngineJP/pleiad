@@ -12653,10 +12653,12 @@ agentTasks = await createAgentTasks({
         account: prev.target.endpoint ? endpointSlot(prev.target.endpoint) : limitAccount(prev.target.backend, prev.target.account), message: failed.error });
     const judged = { judge: prev.judge ?? 'none', signals: prev.signals ?? null, probabilities: prev.probabilities ?? null, fallback: prev.fallback ?? null };
     // 選んだ候補を確かめ直す（routeDelegation の preflight と同じ。一覧では裁かず、走らせない版は次の候補へ）
-    const child = continuing ? await store.get(oldSessionId) : null;
-    const source = continuing ? getBackend(child?.backend ?? task.backend) : null;
-    if (continuing && (!source || child.nextSettings)) return null;
-    let ok, next, backend = null, account = '', endpoint = '', model = null, switchMode = null;
+    // タスクの記録はターン開始時のもの。人が変えた子の設定を使い、変更の予約があれば任せ直さない。
+    const child = await store.get(oldSessionId);
+    const source = getBackend(child?.backend);
+    const sourceModes = source?.modes();
+    if (!sourceModes || !Object.hasOwn(sourceModes, child.mode) || child.nextSettings) return null;
+    let ok, next, backend = null, account = '', endpoint = '', model = null, mode;
     // ログインが切れた委譲先（Issue #232）。同じエージェント・アカウントなら、ほかのモデルでも同じログインで断られる
     const loggedOut = continuing ? failed.triedLimits.filter(x => x?.auth && x.backend) : [];
     const loginBlocked = (b, a) => loggedOut.some(x => x.backend === b && (x.account || '') === (a || '')) ? { reason: 'login_expired' } : null;
@@ -12689,15 +12691,13 @@ agentTasks = await createAgentTasks({
       const confirmed = await confirmRoutingTarget(next.target, cwd).catch(() => null);
       if (confirmed) {
         const scoped = confirmed.backend;
-        if (continuing) {
-          const decision = source.id === scoped.id ? { mode: child.mode, escalation: false }
-            : resolveDelegatedMode({ parentMode: child.mode, parentModes: source.modes(), childModes: scoped.modes() });
-          if (!decision.mode || decision.escalation) {
-            rejected[targetCandidate(next.target)] = 'unavailable';
-            continue;
-          }
-          switchMode = decision.mode;
+        const decision = source.id === scoped.id ? { mode: child.mode, escalation: false }
+          : resolveDelegatedMode({ parentMode: child.mode, parentModes: sourceModes, childModes: scoped.modes() });
+        if (!decision.mode || decision.escalation) {
+          rejected[targetCandidate(next.target)] = 'unavailable';
+          continue;
         }
+        mode = decision.mode;
         ({ backend, account, endpoint, model } = confirmed);
         break;
       }
@@ -12709,11 +12709,9 @@ agentTasks = await createAgentTasks({
     // 自動圧縮の線（コンテキスト）。依頼元が決めた線（delegation.parentContextLimit。pleiad_delegate・pleiad_task_send）が先で、無ければ
     // 次の候補に選んである線（選んでいなければ null）。空回りで自動に広げた線は、モデルが変わるので持ち越さない。
     // モデルの長さへの丸めは走らせるときの effectiveContextLimit が受け持つ
-    const parentLimit = (child ?? await store.get(oldSessionId).catch(() => null))?.delegation?.parentContextLimit;
+    const parentLimit = child.delegation?.parentContextLimit;
     const nextLimit = validContextLimit(parentLimit) ? parentLimit
       : contextLimitFor({ settings, tier: next.tier ?? effortTierFor({ settings, candidate: nextCandidate }), candidate: nextCandidate });
-    const modes = backend.modes();
-    const mode = continuing ? switchMode : modes[task.mode] ? task.mode : firstMode(modes);
     const reroutedLabel = !endpoint && accountKind(backend)
       ? (next.target.accountLabel && (next.target.account ?? null) === account
         ? maskEmail(next.target.accountLabel)

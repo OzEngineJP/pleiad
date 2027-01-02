@@ -35,7 +35,7 @@ export default async function (t) {
   const server = await startServer({ dataDir: scratch, env: {
     PLEIAD_BACKENDS: 'fake,antigravity', PLEIAD_AGY_BIN: `node "${path.join(ROOT, 'tests/lib/fake-agy.mjs')}"`,
     PLEIAD_FAKE_GATE_DIR: gateDir, PLEIAD_WORKTREES: 'on', PLEIAD_WORKTREE_GRACE_MS: '0', FAKE_AGY_VERIFICATION_FILE: verificationFile,
-    FAKE_AGY_EXTRA_MODELS: 'gemini-4-neon-high,claude-opus-5-5-high,gemini-3.8-flash-high,gemini-3.8-pro-high,gemini-3.8-mini-high,gemini-3.8-nano-high,gemini-3.8-turbo-high,gemini-3.8-after-reply,claude-opus-4-6-thinking,gemini-3.8-iso-high,gemini-3.8-keep-high,gemini-3.8-text-high,gemini-3.8-linea-high,gemini-3.8-lineb-high,gemini-3.8-verify-high',
+    FAKE_AGY_EXTRA_MODELS: 'gemini-4-neon-high,claude-opus-5-5-high,gemini-3.8-flash-high,gemini-3.8-pro-high,gemini-3.8-mini-high,gemini-3.8-nano-high,gemini-3.8-turbo-high,gemini-3.8-after-reply,claude-opus-4-6-thinking,gemini-3.8-iso-high,gemini-3.8-keep-high,gemini-3.8-text-high,gemini-3.8-linea-high,gemini-3.8-lineb-high,gemini-3.8-verify-high,gemini-3.8-mode-high',
     PLEIAD_ROUTING_USAGE: 'on' } });
   // 承認カード（子の承認の中継・親より強い子の引き上げの確認）が出たら許して進める。引き上げは server-agent-tasks・server-delegation-settings が数える
   const c = await open({ port: server.port, token: server.token, onEvent: async (ev, api) => {
@@ -82,6 +82,35 @@ export default async function (t) {
       await sleep(100);
     }
     const sid = (await c.cmd('newSession', { backend: 'fake', cwd: repo })).sessionId;
+
+    // 作り直しでも失敗した子の範囲と自律を超えない。fake の default は作業場所、Antigravity の default は全部
+    const modeOf = async id => (await c.cmd('listSessions')).find(s => s.id === id)?.mode;
+    // 使用量の無い fake が後回しにならないよう、上の段から始め、断られたら下の段へ移る
+    const rejectFirst = (model, t1) => c.cmd('setDelegationRouting', { settings: {
+      table: { trivial: ['t2', 't2', 't2'] }, tiers: { t1, t2: ['fake:rejected-' + model] },
+    } });
+    await rejectFirst('scope', ['antigravity:gemini-3.8-mode-high']);
+    const scoped = await delegate(sid, { kind: 'trivial', task: 'echo:scope' });
+    const scopedRow = await settle(scoped.data.taskId);
+    t.ok('同名の default で範囲を広げず、読むだけで作り直す', scopedRow.backend === 'antigravity'
+      && scopedRow.sessionId !== scoped.data.sessionId && scopedRow.mode === 'plan' && await modeOf(scopedRow.sessionId) === 'plan', scopedRow.mode);
+
+    const free = (await c.cmd('newSession', { backend: 'fake', cwd: repo })).sessionId;
+    await c.cmd('setMode', { sessionId: free, mode: 'bypass' });
+    await setTiers(['antigravity:gemini-3.8-mode-high', 'fake:fast'], []);
+    const retry = await delegate(free, { kind: 'trivial', task: 'fail' });
+    const retryRow = await settle(retry.data.taskId);
+    t.ok('確認なしの yolo から別の子を bypass で作り直す', retryRow.backend === 'fake' && retryRow.sessionId !== retry.data.sessionId
+      && retryRow.mode === 'bypass' && await modeOf(retryRow.sessionId) === 'bypass', retryRow.mode);
+
+    await rejectFirst('chain', ['antigravity:gemini-3.8-mode-high', 'fake:fast']);
+    const chain = await delegate(free, { kind: 'trivial', task: 'limit-no-reply' });
+    const chained = await settle(chain.data.taskId);
+    const hops = chained.routing.attempts;
+    t.ok('作り直した子が上限でさらに切り替わっても確認なしを保つ', chained.status === 'completed' && chained.backend === 'fake'
+      && hops?.length === 2 && !hops[0].continued && hops[1].continued && hops[1].target.backend === 'antigravity'
+      && chained.mode === 'bypass' && await modeOf(chained.sessionId) === 'bypass', JSON.stringify({ mode: chained.mode, hops }));
+    await c.cmd('setMode', { sessionId: free, mode: 'default' });
 
     // ---- 返事の前に上限で断られた子は、同じ会話を次の候補で続ける
     await setTiers(['antigravity:gemini-3.8-flash-high', 'fake:fast']);
